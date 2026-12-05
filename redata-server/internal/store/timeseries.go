@@ -97,6 +97,11 @@ func (p *Postgres) ListTsChannels(ctx context.Context, runID uuid.UUID) ([]TsCha
 // existing one is returned with created=false so the upload handler can
 // answer 200 instead of 202 (design D11). ErrNotFound if the run does not
 // exist.
+//
+// A FAILED job is the exception: the client retried the same chunk after a
+// transient failure, so the row is revived in place (status received, error
+// cleared) and returned with created=true — store-and-forward retries must
+// be able to succeed after a failure, not deadlock against a dead row.
 func (p *Postgres) CreateIngestJob(ctx context.Context, in IngestJobCreate) (IngestJob, bool, error) {
 	row := p.pool.QueryRow(ctx,
 		`INSERT INTO redata_ts_ingests
@@ -110,13 +115,17 @@ func (p *Postgres) CreateIngestJob(ctx context.Context, in IngestJobCreate) (Ing
 		return job, true, nil
 	}
 
-	// A unique violation means a concurrent or retried flush already created
-	// the job (chunk_id is the table's only natural unique key): return the
-	// existing one with created=false so the upload handler can answer 200
-	// instead of 202 (design D11). mapErr folds the driver error into the
-	// sentinel, so this checks ErrAlreadyExists rather than the pg error.
+	// mapErr folds the driver error into the sentinel, so this checks
+	// ErrAlreadyExists rather than the pg error code.
 	if in.ChunkID != nil && errors.Is(err, ErrAlreadyExists) {
 		if existing, gerr := p.GetIngestJobByChunkID(ctx, *in.ChunkID); gerr == nil {
+			if existing.Status == IngestStatusFailed {
+				if revived, uerr := p.UpdateIngestJobStatus(ctx, existing.ID, IngestJobUpdate{
+					Status: IngestStatusReceived,
+				}); uerr == nil {
+					return revived, true, nil
+				}
+			}
 			return existing, false, nil
 		}
 	}
@@ -181,6 +190,20 @@ func (p *Postgres) UpdateIngestJobStatus(ctx context.Context, id uuid.UUID, up I
 		 RETURNING `+ingestJobColumns,
 		id, string(up.Status), up.Error, up.ChannelCount, up.TimeColumn)
 	return scanIngestJob(row.Scan)
+}
+
+// DeleteIngestJob removes a job row. The upload handler uses it to roll
+// back a job when staging its file fails: nothing else references the job,
+// and the client's chunk retry starts clean. ErrNotFound if missing.
+func (p *Postgres) DeleteIngestJob(ctx context.Context, id uuid.UUID) error {
+	tag, err := p.pool.Exec(ctx, `DELETE FROM redata_ts_ingests WHERE ingest_id = $1`, id)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // MarkInterruptedJobs fails every job left in received/ingesting. A restart

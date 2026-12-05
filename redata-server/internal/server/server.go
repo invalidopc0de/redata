@@ -12,15 +12,20 @@ import (
 //
 //   - graphql is served at /query
 //   - playground is served at /playground
+//   - upload serves POST /api/v1/runs/{runId}/timeseries (the timeseries
+//     slice; pass ingest.UnavailableHandler when timeseries is unconfigured
+//     so the endpoint answers 503 with the reason instead of falling
+//     through to the SPA)
 //   - if staticDir exists and is a directory, it is served at / with SPA
 //     fallback (unknown paths return index.html so client-side routes like
 //     /run/123 survive a hard reload); otherwise / serves the playground,
 //     so a local `go run` without a frontend build still has a browsable
 //     entry point.
-func NewRouter(graphql, playground http.Handler, staticDir string) http.Handler {
+func NewRouter(graphql, playground, upload http.Handler, staticDir string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/query", graphql)
 	mux.Handle("/playground", playground)
+	mux.Handle("POST /api/v1/runs/{runId}/timeseries", upload)
 
 	if staticDir != "" && isDir(staticDir) {
 		mux.Handle("/", spaHandler(staticDir))

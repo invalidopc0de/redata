@@ -7,6 +7,7 @@ package ingest
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/minio/minio-go/v7"
@@ -88,6 +89,20 @@ func (s *ObjectStore) ensureBucket(ctx context.Context, name string) error {
 	default:
 		return fmt.Errorf("ensuring bucket %q: %w", name, err)
 	}
+}
+
+// PutUpload stores a fully received upload at key in the staging bucket.
+// size must be exact (the upload handler spills to a temp file first, so it
+// is): with a known size minio-go can apply automatic multipart for very
+// large files instead of betting on aws-chunked streaming support.
+func (s *ObjectStore) PutUpload(ctx context.Context, key string, r io.Reader, size int64) error {
+	_, err := s.client.PutObject(ctx, s.stagingBucket, key, r, size, minio.PutObjectOptions{
+		ContentType: "application/octet-stream",
+	})
+	if err != nil {
+		return fmt.Errorf("staging upload to s3://%s/%s: %w", s.stagingBucket, key, err)
+	}
+	return nil
 }
 
 // splitEndpoint parses the configured endpoint — "https://host:port",

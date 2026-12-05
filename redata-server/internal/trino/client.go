@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	url2 "net/url"
 	"strings"
 	"time"
 
@@ -22,11 +23,16 @@ type Client struct {
 	db *sql.DB
 }
 
-// New connects to url (e.g. http://trino:8080) and verifies reachability
-// with a bounded ping: the server fails fast at startup rather than
-// discovering a dead engine mid-ingest (NFR-3).
-func New(url string) (*Client, error) {
-	db, err := sql.Open("trino", url)
+// New connects to url (e.g. http://trino:8080) as user and verifies
+// reachability with a bounded ping: the server fails fast at startup rather
+// than discovering a dead engine mid-ingest (NFR-3).
+//
+// user becomes X-Trino-User via the DSN's userinfo — Trino deployments
+// without anonymous statement submission reject requests that lack it (the
+// driver omits the header when the DSN carries no user), and it gives
+// reData an identifiable identity in Trino's audit log.
+func New(url, user string) (*Client, error) {
+	db, err := sql.Open("trino", buildDSN(url, user))
 	if err != nil {
 		return nil, fmt.Errorf("opening trino connection: %w", err)
 	}
@@ -37,6 +43,23 @@ func New(url string) (*Client, error) {
 		return nil, fmt.Errorf("connecting to trino at %s: %w", url, err)
 	}
 	return &Client{db: db}, nil
+}
+
+// buildDSN injects user into the URL's userinfo when absent (a DSN that
+// already carries a user wins; an empty user leaves the URL untouched).
+func buildDSN(url, user string) string {
+	if user == "" {
+		return url
+	}
+	u, err := url2.Parse(url)
+	if err != nil {
+		return url // let sql.Open surface the parse error
+	}
+	if u.User != nil {
+		return url
+	}
+	u.User = url2.User(user)
+	return u.String()
 }
 
 // Close releases the connection pool.

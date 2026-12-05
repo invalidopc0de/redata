@@ -40,6 +40,7 @@ type Postgres struct {
 // downsampled plot queries.
 type Trino struct {
 	URL            string `yaml:"url"`
+	User           string `yaml:"user"`
 	Catalog        string `yaml:"catalog"`
 	Namespace      string `yaml:"namespace"`
 	StagingCatalog string `yaml:"staging_catalog"`
@@ -204,6 +205,7 @@ func applyEnvOverrides(cfg *Config) error {
 		{"REDATA_POSTGRES_SSLMODE", &cfg.Postgres.SSLMode},
 		{"REDATA_STATIC_DIR", &cfg.StaticDir},
 		{"REDATA_TRINO_URL", &cfg.Trino.URL},
+		{"REDATA_TRINO_USER", &cfg.Trino.User},
 		{"REDATA_TRINO_CATALOG", &cfg.Trino.Catalog},
 		{"REDATA_TRINO_NAMESPACE", &cfg.Trino.Namespace},
 		{"REDATA_TRINO_STAGING_CATALOG", &cfg.Trino.StagingCatalog},
@@ -259,7 +261,12 @@ func applyDefaults(cfg *Config) {
 		cfg.Postgres.SSLMode = "disable"
 	}
 	// Timeseries defaults: catalog/namespace naming matches deploy/trino;
-	// bucket names match the compose/k8s warehouse layout.
+	// bucket names match the compose/k8s warehouse layout. The Trino user
+	// is sent as X-Trino-User (required by deployments without anonymous
+	// statement submission) and identifies reData in query audit logs.
+	if cfg.Trino.User == "" {
+		cfg.Trino.User = "redata"
+	}
 	if cfg.Trino.Catalog == "" {
 		cfg.Trino.Catalog = "iceberg"
 	}

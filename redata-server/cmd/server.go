@@ -37,10 +37,9 @@ func main() {
 
 	// Timeseries ingest (design D10-D12): fail — not silently resume — any
 	// jobs a previous shutdown left in flight (re-ingest is not idempotent,
-	// D8), then provision the object-store buckets when the timeseries
-	// config is complete. A server without that config still serves metadata
-	// features; timeseries endpoints report a clear error until it is
-	// supplied.
+	// D8), then start the pipeline when the timeseries config is complete.
+	// A server without that config still serves metadata features; the
+	// timeseries endpoints answer 503 with the reason until it is supplied.
 	marked, err := db.MarkInterruptedJobs(ctx)
 	if err != nil {
 		log.Fatalf("redata-server: marking interrupted ingest jobs: %v", err)
@@ -48,10 +47,17 @@ func main() {
 	if marked > 0 {
 		log.Printf("redata-server: marked %d interrupted ingest job(s) failed; re-upload to ingest", marked)
 	}
-	if err := cfg.ValidateTimeseries(); err != nil {
-		log.Printf("redata-server: timeseries ingest disabled: %v", err)
-	} else if _, perr := startTimeseries(ctx, cfg, db); perr != nil {
-		log.Fatalf("redata-server: timeseries startup: %v", perr)
+
+	var uploadHandler http.Handler
+	if verr := cfg.ValidateTimeseries(); verr != nil {
+		log.Printf("redata-server: timeseries ingest disabled: %v", verr)
+		uploadHandler = ingest.UnavailableHandler(verr)
+	} else {
+		ts, serr := startTimeseries(ctx, cfg, db)
+		if serr != nil {
+			log.Fatalf("redata-server: timeseries startup: %v", serr)
+		}
+		uploadHandler = ingest.NewUploadHandler(db, db, ts.files, ts.service, cfg.Ingest.MaxUploadBytes)
 	}
 
 	srv := handler.New(graph.NewExecutableSchema(graph.Config{
@@ -73,7 +79,7 @@ func main() {
 		Cache: lru.New[string](100),
 	})
 
-	router := server.NewRouter(srv, playground.Handler("reData GraphQL", "/query"), cfg.StaticDir)
+	router := server.NewRouter(srv, playground.Handler("reData GraphQL", "/query"), uploadHandler, cfg.StaticDir)
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -84,11 +90,16 @@ func main() {
 	log.Fatal(http.ListenAndServe(":"+port, router))
 }
 
+// timeseries bundles the running ingest pipeline's pieces.
+type timeseries struct {
+	service *ingest.Service
+	files   *ingest.ObjectStore
+}
+
 // startTimeseries prepares the ingest infrastructure: the object-store
 // client plus idempotent bucket provisioning, the Trino connection, and the
-// worker pool. The upload endpoint (next step of the slice) enqueues jobs
-// into the returned service.
-func startTimeseries(ctx context.Context, cfg *config.Config, jobs ingest.JobStore) (*ingest.Service, error) {
+// worker pool. The upload handler builds on the returned pieces.
+func startTimeseries(ctx context.Context, cfg *config.Config, jobs ingest.JobStore) (*timeseries, error) {
 	objectStore, err := ingest.NewObjectStore(cfg.S3)
 	if err != nil {
 		return nil, err
@@ -96,7 +107,7 @@ func startTimeseries(ctx context.Context, cfg *config.Config, jobs ingest.JobSto
 	if err := objectStore.EnsureBuckets(ctx); err != nil {
 		return nil, err
 	}
-	engine, err := trino.New(cfg.Trino.URL)
+	engine, err := trino.New(cfg.Trino.URL, cfg.Trino.User)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +119,7 @@ func startTimeseries(ctx context.Context, cfg *config.Config, jobs ingest.JobSto
 	svc.Start(ctx)
 	log.Printf("redata-server: timeseries ingest ready (staging s3://%s, warehouse s3://%s, trino %s, %d workers)",
 		cfg.S3.StagingBucket, cfg.S3.WarehouseBucket, cfg.Trino.URL, cfg.Ingest.Workers)
-	return svc, nil
+	return &timeseries{service: svc, files: objectStore}, nil
 }
 
 // Compile-time wiring checks: the concrete types satisfy the pipeline's
@@ -117,4 +128,8 @@ var (
 	_ ingest.JobStore   = (*store.Postgres)(nil)
 	_ ingest.FileStore  = (*ingest.ObjectStore)(nil)
 	_ ingest.SQLBackend = (*trino.Client)(nil)
+	_ ingest.RunLookup  = (*store.Postgres)(nil)
+	_ ingest.JobWrites  = (*store.Postgres)(nil)
+	_ ingest.UploadSink = (*ingest.ObjectStore)(nil)
+	_ ingest.JobQueue   = (*ingest.Service)(nil)
 )

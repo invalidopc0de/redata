@@ -16,7 +16,21 @@ func stub(marker string) http.Handler {
 
 func newTestRouter(t *testing.T, staticDir string) http.Handler {
 	t.Helper()
-	return NewRouter(stub("GRAPHQL"), stub("PLAYGROUND"), staticDir)
+	return NewRouter(stub("GRAPHQL"), stub("PLAYGROUND"), stub("UPLOAD"), staticDir)
+}
+
+// TestUploadRouteMounted checks the timeseries upload endpoint is wired
+// into the mux ahead of the SPA fallback.
+func TestUploadRouteMounted(t *testing.T) {
+	h := newTestRouter(t, "")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs/abc-123/timeseries", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Body.String() != "UPLOAD" {
+		t.Errorf("POST /api/v1/runs/{id}/timeseries = %d %q, want the upload handler",
+			w.Code, w.Body.String())
+	}
 }
 
 func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {

@@ -354,3 +354,85 @@ func TestMarkInterruptedJobs(t *testing.T) {
 		t.Errorf("second MarkInterruptedJobs = (%d, %v), want (0, nil)", again, err)
 	}
 }
+
+func TestIngestJobChunkReviveAfterFailure(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	run, err := p.CreateRun(ctx, "revive run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	chunkID := uuid.New()
+
+	first, created, err := p.CreateIngestJob(ctx, IngestJobCreate{
+		RunID: run.ID, Filename: "c.parquet", SizeBytes: 5, ChunkID: &chunkID,
+	})
+	if err != nil || !created {
+		t.Fatalf("CreateIngestJob = (%v, %v), want (job, true)", first.ID, created)
+	}
+
+	// Fail it, as the pipeline would on a transient error.
+	errMsg := "trino exploded"
+	if _, err := p.UpdateIngestJobStatus(ctx, first.ID, IngestJobUpdate{
+		Status: IngestStatusFailed, Error: &errMsg,
+	}); err != nil {
+		t.Fatalf("UpdateIngestJobStatus(failed): %v", err)
+	}
+
+	// The client retries the same chunk: the job is revived in place and
+	// reported as new (created=true) so the handler re-enqueues it —
+	// store-and-forward retries must be able to succeed after a failure.
+	revived, created, err := p.CreateIngestJob(ctx, IngestJobCreate{
+		RunID: run.ID, Filename: "c.parquet", SizeBytes: 5, ChunkID: &chunkID,
+	})
+	if err != nil {
+		t.Fatalf("CreateIngestJob(retry): %v", err)
+	}
+	if !created {
+		t.Error("revived job not reported as created")
+	}
+	if revived.ID != first.ID {
+		t.Errorf("revive created a new job (%v != %v)", revived.ID, first.ID)
+	}
+	if revived.Status != IngestStatusReceived {
+		t.Errorf("status = %q, want received", revived.Status)
+	}
+	if revived.Error != nil {
+		t.Errorf("error = %q, want cleared", *revived.Error)
+	}
+
+	// A non-failed duplicate still dedups silently.
+	same, created, err := p.CreateIngestJob(ctx, IngestJobCreate{
+		RunID: run.ID, Filename: "c.parquet", SizeBytes: 5, ChunkID: &chunkID,
+	})
+	if err != nil || created || same.ID != first.ID {
+		t.Errorf("second create = (%v, %v, %v), want dedup to the existing job", same.ID, created, err)
+	}
+}
+
+func TestIngestJobDelete(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	run, err := p.CreateRun(ctx, "delete run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	job, _, err := p.CreateIngestJob(ctx, IngestJobCreate{
+		RunID: run.ID, Filename: "d.parquet", SizeBytes: 1,
+	})
+	if err != nil {
+		t.Fatalf("CreateIngestJob: %v", err)
+	}
+
+	if err := p.DeleteIngestJob(ctx, job.ID); err != nil {
+		t.Fatalf("DeleteIngestJob: %v", err)
+	}
+	if _, err := p.GetIngestJob(ctx, job.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetIngestJob after delete = %v, want ErrNotFound", err)
+	}
+	if err := p.DeleteIngestJob(ctx, job.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("second DeleteIngestJob = %v, want ErrNotFound", err)
+	}
+}

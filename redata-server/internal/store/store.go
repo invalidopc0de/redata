@@ -183,8 +183,10 @@ type TsChannelStore interface {
 type IngestStore interface {
 	// CreateIngestJob inserts a job in status received. When ChunkID is set
 	// and already known, the existing job is returned with created=false —
-	// idempotent flush retries (design D11). ErrNotFound if the run does
-	// not exist.
+	// idempotent flush retries (design D11) — unless that job FAILED, in
+	// which case it is revived in place (status received, error cleared)
+	// and returned with created=true so the retry can succeed. ErrNotFound
+	// if the run does not exist.
 	CreateIngestJob(ctx context.Context, in IngestJobCreate) (job IngestJob, created bool, err error)
 	// GetIngestJob returns one job. ErrNotFound if missing.
 	GetIngestJob(ctx context.Context, id uuid.UUID) (IngestJob, error)
@@ -198,6 +200,10 @@ type IngestStore interface {
 	// update's error text and optional channel count / time column.
 	// ErrNotFound if missing.
 	UpdateIngestJobStatus(ctx context.Context, id uuid.UUID, up IngestJobUpdate) (IngestJob, error)
+	// DeleteIngestJob removes a job row — the upload handler rolls back a
+	// job when staging its file fails, so the client's chunk retry starts
+	// clean. ErrNotFound if missing.
+	DeleteIngestJob(ctx context.Context, id uuid.UUID) error
 	// MarkInterruptedJobs fails every job left in received/ingesting — a
 	// restart cannot safely resume them because re-ingest is not idempotent
 	// (design D8) — and returns how many were marked.
