@@ -16,6 +16,7 @@ import (
 	"github.com/invalidopc0de/redata-server/internal/ingest"
 	"github.com/invalidopc0de/redata-server/internal/server"
 	"github.com/invalidopc0de/redata-server/internal/store"
+	"github.com/invalidopc0de/redata-server/internal/trino"
 	"github.com/vektah/gqlparser/v2/ast"
 )
 
@@ -49,8 +50,8 @@ func main() {
 	}
 	if err := cfg.ValidateTimeseries(); err != nil {
 		log.Printf("redata-server: timeseries ingest disabled: %v", err)
-	} else if _, perr := provisionTimeseries(ctx, cfg); perr != nil {
-		log.Fatalf("redata-server: timeseries provisioning: %v", perr)
+	} else if _, perr := startTimeseries(ctx, cfg, db); perr != nil {
+		log.Fatalf("redata-server: timeseries startup: %v", perr)
 	}
 
 	srv := handler.New(graph.NewExecutableSchema(graph.Config{
@@ -83,18 +84,37 @@ func main() {
 	log.Fatal(http.ListenAndServe(":"+port, router))
 }
 
-// provisionTimeseries prepares the ingest infrastructure: the object-store
-// client plus idempotent bucket provisioning. The upload endpoint and worker
-// pool (later steps of the slice) build on the returned store.
-func provisionTimeseries(ctx context.Context, cfg *config.Config) (*ingest.ObjectStore, error) {
-	store, err := ingest.NewObjectStore(cfg.S3)
+// startTimeseries prepares the ingest infrastructure: the object-store
+// client plus idempotent bucket provisioning, the Trino connection, and the
+// worker pool. The upload endpoint (next step of the slice) enqueues jobs
+// into the returned service.
+func startTimeseries(ctx context.Context, cfg *config.Config, jobs ingest.JobStore) (*ingest.Service, error) {
+	objectStore, err := ingest.NewObjectStore(cfg.S3)
 	if err != nil {
 		return nil, err
 	}
-	if err := store.EnsureBuckets(ctx); err != nil {
+	if err := objectStore.EnsureBuckets(ctx); err != nil {
 		return nil, err
 	}
-	log.Printf("redata-server: timeseries ingest ready (staging s3://%s, warehouse s3://%s)",
-		cfg.S3.StagingBucket, cfg.S3.WarehouseBucket)
-	return store, nil
+	engine, err := trino.New(cfg.Trino.URL)
+	if err != nil {
+		return nil, err
+	}
+	svc := ingest.NewService(jobs, objectStore, engine, ingest.TrinoConfig{
+		Catalog:        cfg.Trino.Catalog,
+		Namespace:      cfg.Trino.Namespace,
+		StagingCatalog: cfg.Trino.StagingCatalog,
+	}, cfg.Ingest.Workers)
+	svc.Start(ctx)
+	log.Printf("redata-server: timeseries ingest ready (staging s3://%s, warehouse s3://%s, trino %s, %d workers)",
+		cfg.S3.StagingBucket, cfg.S3.WarehouseBucket, cfg.Trino.URL, cfg.Ingest.Workers)
+	return svc, nil
 }
+
+// Compile-time wiring checks: the concrete types satisfy the pipeline's
+// seams as passed above.
+var (
+	_ ingest.JobStore   = (*store.Postgres)(nil)
+	_ ingest.FileStore  = (*ingest.ObjectStore)(nil)
+	_ ingest.SQLBackend = (*trino.Client)(nil)
+)

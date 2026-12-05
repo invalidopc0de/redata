@@ -1,0 +1,100 @@
+// Package trino is reData's query-engine client: a thin database/sql
+// wrapper around the official Trino driver plus the metadata queries the
+// ingest pipeline needs. Queries use fully-qualified names
+// (catalog.schema.table); no default catalog or schema is configured.
+package trino
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+
+	_ "github.com/trinodb/trino-go-client/trino" // registers the "trino" driver
+)
+
+// connectTimeout bounds the startup reachability check.
+const connectTimeout = 10 * time.Second
+
+// Client executes statements against a Trino coordinator.
+type Client struct {
+	db *sql.DB
+}
+
+// New connects to url (e.g. http://trino:8080) and verifies reachability
+// with a bounded ping: the server fails fast at startup rather than
+// discovering a dead engine mid-ingest (NFR-3).
+func New(url string) (*Client, error) {
+	db, err := sql.Open("trino", url)
+	if err != nil {
+		return nil, fmt.Errorf("opening trino connection: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("connecting to trino at %s: %w", url, err)
+	}
+	return &Client{db: db}, nil
+}
+
+// Close releases the connection pool.
+func (c *Client) Close() { c.db.Close() }
+
+// Exec runs a statement (DDL, INSERT) and waits for completion. Long loads
+// are fine: the driver polls the query until it finishes.
+func (c *Client) Exec(ctx context.Context, query string) error {
+	_, err := c.db.ExecContext(ctx, query)
+	return err
+}
+
+// TableColumns returns a table's columns (name -> normalized type) via
+// SHOW COLUMNS. present is false when the table does not exist — checked
+// through the catalog's information_schema rather than sniffing error
+// strings for TABLE_NOT_FOUND.
+func (c *Client) TableColumns(ctx context.Context, catalog, schema, table string) (columns map[string]string, present bool, err error) {
+	var count int
+	existsSQL := fmt.Sprintf(
+		"SELECT count(*) FROM %s.information_schema.tables WHERE table_schema = %s AND table_name = %s",
+		catalog, SQLLiteral(schema), SQLLiteral(table))
+	if err := c.db.QueryRowContext(ctx, existsSQL).Scan(&count); err != nil {
+		return nil, false, fmt.Errorf("checking existence of %s.%s.%s: %w", catalog, schema, table, err)
+	}
+	if count == 0 {
+		return nil, false, nil
+	}
+
+	rows, err := c.db.QueryContext(ctx,
+		fmt.Sprintf("SHOW COLUMNS FROM %s.%s.%s", catalog, schema, table))
+	if err != nil {
+		return nil, false, fmt.Errorf("showing columns of %s.%s.%s: %w", catalog, schema, table, err)
+	}
+	defer rows.Close()
+
+	columns = map[string]string{}
+	for rows.Next() {
+		// SHOW COLUMNS yields (Column, Type, Extra, Comment) on modern Trino.
+		var name, typ, extra, comment string
+		if err := rows.Scan(&name, &typ, &extra, &comment); err != nil {
+			return nil, false, fmt.Errorf("scanning columns of %s.%s.%s: %w", catalog, schema, table, err)
+		}
+		columns[name] = NormalizeType(typ)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("reading columns of %s.%s.%s: %w", catalog, schema, table, err)
+	}
+	return columns, true, nil
+}
+
+// NormalizeType makes type strings comparable across sources: lowercase,
+// spaces removed ("decimal(10, 2)" and "DECIMAL(10,2)" both normalize to
+// "decimal(10,2)").
+func NormalizeType(t string) string {
+	return strings.ToLower(strings.ReplaceAll(t, " ", ""))
+}
+
+// SQLLiteral quotes a string as a single-quoted SQL literal.
+func SQLLiteral(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
