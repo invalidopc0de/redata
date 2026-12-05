@@ -63,13 +63,11 @@ metadata:
   name: trino
   namespace: redata
 spec:
-  type: NodePort
+  type: ClusterIP
   selector:
     app: trino
   ports:
     - port: 8080
-      targetPort: 8080
-      nodePort: 30000
 ---
 apiVersion: apps/v1
 kind: Deployment
