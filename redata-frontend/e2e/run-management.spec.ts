@@ -1,0 +1,136 @@
+import {test, expect} from '@playwright/test';
+import {createRun, deleteRunById, uniqueName, watchConsoleErrors} from './helpers';
+
+// Covers US-1..US-5 of docs/design/frontend-user-stories.md: one run travels
+// the whole journey — created, inspected, property-mutated, renamed, and
+// deleted — driven exclusively through accessible queries (role/label/name),
+// so the test doubles as a keyboard/AT sanity check.
+
+test('run lifecycle: create → inspect → properties → rename → delete', async ({page}) => {
+  const consoleErrors = watchConsoleErrors(page);
+  const runName = uniqueName('e2e lifecycle');
+
+  // --- US-2: create a run from Home -------------------------------
+  await page.goto('/');
+  await page.getByRole('button', {name: 'New Run'}).first().click();
+  const dialog = page.getByRole('dialog', {name: 'New Run'});
+  await expect(dialog).toBeVisible();
+
+  // Submitting an empty name is blocked by native validation, which focuses
+  // the first invalid field; the dialog stays open and the draft is kept.
+  await dialog.getByRole('button', {name: 'Create'}).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel('Name')).toBeFocused();
+
+  await dialog.getByLabel('Name').fill(runName);
+  await dialog.getByRole('button', {name: 'Create'}).click();
+  await expect(dialog).toBeHidden();
+
+  // --- US-1: the new run appears in the list ------------------------
+  const runLink = page.getByRole('link', {name: runName});
+  await expect(runLink).toBeVisible();
+
+  // --- US-3: open the run detail via its link -----------------------
+  await runLink.click();
+  await expect(page).toHaveURL(/\/run\/[0-9a-f-]{36}/);
+  await expect(page.getByRole('heading', {name: runName, level: 1})).toBeVisible();
+  await expect(page.getByText('No system')).toBeVisible();
+  await expect(page.getByText('No properties yet.')).toBeVisible();
+
+  // --- US-4: property upsert — same name twice stays one row --------
+  const propForm = page.locator('form.prop-form');
+  await propForm.getByLabel('Name').fill('thrust');
+  await propForm.getByLabel('Value').fill('10k');
+  await propForm.getByRole('button', {name: 'Set'}).click();
+  const thrustRow = page.getByRole('row').filter({hasText: 'thrust'});
+  await expect(thrustRow).toHaveCount(1);
+  await expect(thrustRow).toContainText('10k');
+  await expect(page.getByText('No properties yet.')).toHaveCount(0);
+
+  // Upsert: the form clears after a successful set, so re-enter the same
+  // name with a new value — one row, updated in place.
+  await propForm.getByLabel('Name').fill('thrust');
+  await propForm.getByLabel('Value').fill('12k lbf');
+  await propForm.getByRole('button', {name: 'Set'}).click();
+  await expect(thrustRow).toHaveCount(1);
+  await expect(thrustRow).toContainText('12k lbf');
+
+  // --- US-4: edit a property value through its dialog ---------------
+  await page.getByRole('button', {name: 'Edit property thrust'}).click();
+  const editDialog = page.getByRole('dialog', {name: 'Edit property: thrust'});
+  await expect(editDialog).toBeVisible();
+  await editDialog.getByLabel('Value').fill('13k lbf');
+  await editDialog.getByRole('button', {name: 'Save'}).click();
+  await expect(editDialog).toBeHidden();
+  await expect(thrustRow).toContainText('13k lbf');
+
+  // --- US-4: delete a property --------------------------------------
+  await page.getByRole('button', {name: 'Delete property thrust'}).click();
+  await expect(thrustRow).toHaveCount(0);
+  await expect(page.getByText('No properties yet.')).toBeVisible();
+
+  // --- US-5: rename ---------------------------------------------------
+  await page.getByRole('button', {name: 'Rename', exact: true}).click();
+  const renameDialog = page.getByRole('dialog', {name: 'Rename run'});
+  await expect(renameDialog).toBeVisible();
+  await expect(renameDialog.getByLabel('Name')).toHaveValue(runName);
+  const renamed = `${runName} (rerun)`;
+  await renameDialog.getByLabel('Name').fill(renamed);
+  await renameDialog.getByRole('button', {name: 'Save'}).click();
+  await expect(renameDialog).toBeHidden();
+  await expect(page.getByRole('heading', {name: renamed, level: 1})).toBeVisible();
+
+  // --- US-5: delete behind a confirmation ------------------------------
+  // Focus must start on the safe action (Cancel), per the design stories.
+  await page.getByRole('button', {name: 'Delete run'}).click();
+  const deleteDialog = page.getByRole('alertdialog', {name: 'Delete run'});
+  await expect(deleteDialog).toBeVisible();
+  await expect(deleteDialog.getByRole('button', {name: 'Cancel'})).toBeFocused();
+  await deleteDialog.getByRole('button', {name: 'Delete', exact: true}).click();
+
+  // Deletion returns to Home and the run is gone.
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('link', {name: renamed})).toHaveCount(0);
+
+  expect(consoleErrors, `console errors: ${consoleErrors.join('; ')}`).toEqual([]);
+});
+
+test('search filters runs by name', async ({page}) => {
+  const consoleErrors = watchConsoleErrors(page);
+  const runName = uniqueName('e2e search');
+  const runId = await createRun(page.request, runName);
+  try {
+    await page.goto('/search');
+
+    const filter = page.getByRole('searchbox', {name: 'Filter runs by name'});
+    await expect(filter).toBeVisible();
+
+    await filter.fill(runName);
+    await expect(page.getByRole('link', {name: runName})).toBeVisible();
+    await expect(page.getByText(/1 of \d+ runs matching/)).toBeVisible();
+
+    // Case-insensitive substring matching.
+    await filter.fill(runName.toUpperCase().split(' ')[0]);
+    await expect(page.getByRole('link', {name: runName})).toBeVisible();
+
+    // No matches → empty state.
+    await filter.fill('zzz-no-such-run-zzz');
+    await expect(page.getByText('No matching runs')).toBeVisible();
+    await expect(page.getByRole('link', {name: runName})).toHaveCount(0);
+  } finally {
+    await deleteRunById(page.request, runId);
+  }
+  expect(consoleErrors, `console errors: ${consoleErrors.join('; ')}`).toEqual([]);
+});
+
+test('unknown run id shows the not-found state', async ({page}) => {
+  const consoleErrors = watchConsoleErrors(page);
+  await page.goto('/run/00000000-0000-0000-0000-000000000000');
+  await expect(page.getByText('Run not found')).toBeVisible();
+
+  // The not-found state is not a dead end.
+  await page.getByRole('button', {name: 'All runs'}).click();
+  await expect(page.getByRole('heading', {name: 'Runs', level: 1})).toBeVisible();
+
+  expect(consoleErrors, `console errors: ${consoleErrors.join('; ')}`).toEqual([]);
+});
