@@ -18,12 +18,8 @@ metadata:
     app: postgres
   namespace: redata
 data:
-  init-redata.sql: |
-    CREATE TABLE redata_runs(
-        RunId uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        Name varchar(255)
-    );
-
+  # The reData server owns its own schema via goose migrations embedded in
+  # the binary — only Trino's Iceberg JDBC-catalog tables live here.
   init-iceberg-metadata.sql: |
     CREATE TABLE iceberg_tables
     (

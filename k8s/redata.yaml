@@ -4,6 +4,13 @@ metadata:
   name: redata-config
 data:
   redata.yaml: |
+    postgres:
+      host: postgres
+      port: 5432
+      database: redata
+      user: redata
+      password: 1gMAfO7Xa49TpYHoqtYH
+      sslmode: disable
     trino:
       host: http://trino
       port: 8080
