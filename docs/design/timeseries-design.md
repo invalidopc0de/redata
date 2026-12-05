@@ -815,6 +815,6 @@ None yet.
 
 | Review | Date | Outcome | Actions / Notes |
 | ------ | ---- | ------- | --------------- |
-| PDR | | | |
+| PDR | 2026-12-05 | Pass | First presentation challenged on ingest transport (gRPC streaming?). Revised after requirements rounds: D10 (client-edge buffered flushes over plain HTTP), D11 (idempotent chunk_id), D12 (Python reference client hiding GraphQL) added; FR-1/8/10/11/12, IR-2/3, dataflow, spikes, tests, contracts updated (commit `3324862`). Re-presented delta; user passed. |
 | CDR | | | |
 | Verification | | | |
