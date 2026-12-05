@@ -1,0 +1,10 @@
+/* Brand overrides for the reData docs site. */
+:root {
+  --ifm-color-primary: #b3541e;
+  --ifm-color-primary-dark: #a14b1b;
+  --ifm-color-primary-darker: #984619;
+  --ifm-color-primary-darkest: #7d3915;
+  --ifm-color-primary-light: #c55d21;
+  --ifm-color-primary-lighter: #ce6524;
+  --ifm-color-primary-lightest: #e07630;
+}

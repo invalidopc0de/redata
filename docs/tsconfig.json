@@ -1,0 +1,8 @@
+{
+  // This is the TypeScript configuration for the Docusaurus site.
+  "extends": "@docusaurus/tsconfig",
+  "compilerOptions": {
+    "baseUrl": "."
+  },
+  "exclude": [".docusaurus", "build", "node_modules"]
+}
