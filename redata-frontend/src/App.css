@@ -97,6 +97,14 @@
   overflow-x: auto;
 }
 
+/* Blueprint 6 tables are content-sized (no `fill` prop); stretch them to
+   the content column so they line up with the page header row. When the
+   content is wider than the viewport the table still overflows and the
+   wrapper scrolls, as before. */
+.table-scroll .bp6-html-table {
+  width: 100%;
+}
+
 .row-actions {
   display: flex;
   gap: 0.25rem;
@@ -118,6 +126,13 @@
   align-items: flex-end;
   flex-wrap: wrap;
   margin-top: 0.5rem;
+}
+
+/* FormGroup's default 16px bottom margin is for stacked forms; in this row
+   flex aligns on margin boxes, so it would drop the submit button 16px
+   below the inputs. Zero it here so the button sits on the input baseline. */
+.prop-form-row .bp6-form-group {
+  margin-bottom: 0;
 }
 
 .prop-form-row > * {
