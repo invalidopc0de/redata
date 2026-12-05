@@ -1,0 +1,356 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Small pointer helpers (the store API uses pointers for nullable columns).
+func sptr(s string) *string       { return &s }
+func i64ptr(i int64) *int64       { return &i }
+func iptr(i int) *int             { return &i }
+func tptr(t time.Time) *time.Time { return &t }
+
+func TestTsChannelUpsertAndList(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	run, err := p.CreateRun(ctx, "static fire #1", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+
+	tsMin := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tsMax := tsMin.Add(time.Hour)
+
+	ch, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: run.ID, Name: "thrust", Unit: sptr("lbf"),
+		SourceColumn: "thrust", IcebergColumn: "thrust",
+		RowCount: i64ptr(10000), TsMin: tptr(tsMin), TsMax: tptr(tsMax),
+	})
+	if err != nil {
+		t.Fatalf("UpsertTsChannel: %v", err)
+	}
+	if ch.RunID != run.ID || ch.Name != "thrust" || ch.Unit == nil || *ch.Unit != "lbf" {
+		t.Errorf("unexpected channel: %+v", ch)
+	}
+	if ch.RowCount == nil || *ch.RowCount != 10000 {
+		t.Errorf("row_count = %v, want 10000", ch.RowCount)
+	}
+	if ch.TsMin == nil || !ch.TsMin.Equal(tsMin) || ch.TsMax == nil || !ch.TsMax.Equal(tsMax) {
+		t.Errorf("ts range = [%v, %v], want [%v, %v]", ch.TsMin, ch.TsMax, tsMin, tsMax)
+	}
+
+	// A second channel (ordering) and an update of the first (same id,
+	// last-writer-wins stats, unit cleared when the upsert has none).
+	if _, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: run.ID, Name: "ego", SourceColumn: "ego", IcebergColumn: "ego",
+	}); err != nil {
+		t.Fatalf("UpsertTsChannel(ego): %v", err)
+	}
+	newMax := tsMax.Add(time.Minute)
+	updated, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: run.ID, Name: "thrust",
+		SourceColumn: "thrust [lbf]", IcebergColumn: "thrust",
+		RowCount: i64ptr(20000), TsMin: tptr(tsMin), TsMax: tptr(newMax),
+	})
+	if err != nil {
+		t.Fatalf("UpsertTsChannel(thrust again): %v", err)
+	}
+	if updated.ID != ch.ID {
+		t.Errorf("upsert created a new channel (%v != %v)", updated.ID, ch.ID)
+	}
+	if updated.Unit != nil {
+		t.Errorf("unit = %q, want nil after upsert without unit", *updated.Unit)
+	}
+	if updated.RowCount == nil || *updated.RowCount != 20000 {
+		t.Errorf("row_count = %v, want 20000", updated.RowCount)
+	}
+	if updated.TsMax == nil || !updated.TsMax.Equal(newMax) {
+		t.Errorf("ts_max = %v, want %v", updated.TsMax, newMax)
+	}
+
+	channels, err := p.ListTsChannels(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("ListTsChannels: %v", err)
+	}
+	if len(channels) != 2 || channels[0].Name != "ego" || channels[1].Name != "thrust" {
+		t.Errorf("ListTsChannels not ordered/complete: %+v", channels)
+	}
+
+	// Unknown run: empty list, not an error (ListProperties convention).
+	empty, err := p.ListTsChannels(ctx, uuid.New())
+	if err != nil || len(empty) != 0 {
+		t.Errorf("ListTsChannels(unknown) = %v, %v; want empty, nil", empty, err)
+	}
+}
+
+func TestTsChannelUpsertUnknownRun(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	_, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: uuid.New(), Name: "thrust", SourceColumn: "thrust", IcebergColumn: "thrust",
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("UpsertTsChannel(unknown run) = %v, want ErrNotFound", err)
+	}
+}
+
+func TestTsChannelCascadeDelete(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	run, err := p.CreateRun(ctx, "cascade run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	if _, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: run.ID, Name: "thrust", SourceColumn: "thrust", IcebergColumn: "thrust",
+	}); err != nil {
+		t.Fatalf("UpsertTsChannel: %v", err)
+	}
+	if err := p.DeleteRun(ctx, run.ID); err != nil {
+		t.Fatalf("DeleteRun: %v", err)
+	}
+
+	channels, err := p.ListTsChannels(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("ListTsChannels: %v", err)
+	}
+	if len(channels) != 0 {
+		t.Errorf("channels survived run deletion: %+v", channels)
+	}
+}
+
+func TestIngestJobLifecycle(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	run, err := p.CreateRun(ctx, "job run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+
+	job, created, err := p.CreateIngestJob(ctx, IngestJobCreate{
+		RunID: run.ID, Filename: "chunk-0001.parquet", SizeBytes: 1234,
+		TimeColumn: sptr("t"),
+	})
+	if err != nil || !created {
+		t.Fatalf("CreateIngestJob(created, err) = (%v, %v); want (true, nil)", created, err)
+	}
+	if job.Status != IngestStatusReceived {
+		t.Errorf("initial status = %q, want received", job.Status)
+	}
+	if job.TimeColumn == nil || *job.TimeColumn != "t" {
+		t.Errorf("time_column = %v, want t (upload override)", job.TimeColumn)
+	}
+
+	// received → ingesting: worker records the resolved time column.
+	job, err = p.UpdateIngestJobStatus(ctx, job.ID, IngestJobUpdate{
+		Status: IngestStatusIngesting, TimeColumn: sptr("timestamp"),
+	})
+	if err != nil {
+		t.Fatalf("UpdateIngestJobStatus(ingesting): %v", err)
+	}
+	if job.Status != IngestStatusIngesting {
+		t.Errorf("status = %q, want ingesting", job.Status)
+	}
+	if job.TimeColumn == nil || *job.TimeColumn != "timestamp" {
+		t.Errorf("time_column = %v, want timestamp (resolved)", job.TimeColumn)
+	}
+
+	// ingesting → complete: channel count lands, no error.
+	count := 3
+	job, err = p.UpdateIngestJobStatus(ctx, job.ID, IngestJobUpdate{
+		Status: IngestStatusComplete, ChannelCount: &count,
+	})
+	if err != nil {
+		t.Fatalf("UpdateIngestJobStatus(complete): %v", err)
+	}
+	if job.Status != IngestStatusComplete || job.ChannelCount == nil || *job.ChannelCount != 3 {
+		t.Errorf("complete job = %+v, want status complete, channel_count 3", job)
+	}
+	if job.Error != nil {
+		t.Errorf("error = %q, want nil", *job.Error)
+	}
+
+	// A failure transition sets the error verbatim; a later status change
+	// with nil error clears it.
+	errMsg := "parquet: column 'label' is not numeric"
+	job, err = p.UpdateIngestJobStatus(ctx, job.ID, IngestJobUpdate{
+		Status: IngestStatusFailed, Error: &errMsg,
+	})
+	if err != nil {
+		t.Fatalf("UpdateIngestJobStatus(failed): %v", err)
+	}
+	if job.Error == nil || *job.Error != errMsg {
+		t.Errorf("error = %v, want %q", job.Error, errMsg)
+	}
+	job, err = p.UpdateIngestJobStatus(ctx, job.ID, IngestJobUpdate{Status: IngestStatusReceived})
+	if err != nil {
+		t.Fatalf("UpdateIngestJobStatus(re-reset): %v", err)
+	}
+	if job.Error != nil {
+		t.Errorf("error = %q after reset, want nil", *job.Error)
+	}
+
+	// Get round-trips.
+	got, err := p.GetIngestJob(ctx, job.ID)
+	if err != nil || got.ID != job.ID {
+		t.Errorf("GetIngestJob = %+v, %v", got, err)
+	}
+	if _, err := p.GetIngestJob(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetIngestJob(unknown) = %v, want ErrNotFound", err)
+	}
+
+	// List is newest first.
+	older, _, err := p.CreateIngestJob(ctx, IngestJobCreate{RunID: run.ID, Filename: "older.parquet", SizeBytes: 1})
+	if err != nil {
+		t.Fatalf("CreateIngestJob(older): %v", err)
+	}
+	// Force a deterministic order: older job gets an older created_at.
+	if _, err := p.pool.Exec(ctx,
+		`UPDATE redata_ts_ingests SET created_at = created_at - interval '1 hour' WHERE ingest_id = $1`,
+		older.ID); err != nil {
+		t.Fatalf("backdate: %v", err)
+	}
+	jobs, err := p.ListIngestJobs(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("ListIngestJobs: %v", err)
+	}
+	if len(jobs) != 2 || jobs[0].ID != job.ID || jobs[1].ID != older.ID {
+		t.Errorf("ListIngestJobs order = %v, want [newest, older]", jobs)
+	}
+}
+
+func TestIngestJobChunkDedup(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	run, err := p.CreateRun(ctx, "dedup run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	chunkID := uuid.New()
+
+	first, created, err := p.CreateIngestJob(ctx, IngestJobCreate{
+		RunID: run.ID, Filename: "chunk.parquet", SizeBytes: 10, ChunkID: &chunkID,
+	})
+	if err != nil || !created {
+		t.Fatalf("CreateIngestJob(first) = (%v, %v); want (true, nil)", created, err)
+	}
+
+	// A retried flush (same chunk id) returns the existing job, not a new
+	// one — design D11.
+	retry, created, err := p.CreateIngestJob(ctx, IngestJobCreate{
+		RunID: run.ID, Filename: "chunk.parquet", SizeBytes: 10, ChunkID: &chunkID,
+	})
+	if err != nil {
+		t.Fatalf("CreateIngestJob(retry): %v", err)
+	}
+	if created {
+		t.Error("retry with known chunk_id reported created=true")
+	}
+	if retry.ID != first.ID {
+		t.Errorf("retry returned job %v, want existing %v", retry.ID, first.ID)
+	}
+
+	byChunk, err := p.GetIngestJobByChunkID(ctx, chunkID)
+	if err != nil || byChunk.ID != first.ID {
+		t.Errorf("GetIngestJobByChunkID = %+v, %v; want the first job", byChunk, err)
+	}
+	if _, err := p.GetIngestJobByChunkID(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetIngestJobByChunkID(unknown) = %v, want ErrNotFound", err)
+	}
+
+	// Jobs without a chunk id never dedup.
+	a, createdA, err := p.CreateIngestJob(ctx, IngestJobCreate{RunID: run.ID, Filename: "f1.parquet", SizeBytes: 1})
+	b, createdB, err2 := p.CreateIngestJob(ctx, IngestJobCreate{RunID: run.ID, Filename: "f1.parquet", SizeBytes: 1})
+	if err != nil || err2 != nil || !createdA || !createdB || a.ID == b.ID {
+		t.Errorf("chunkless creates = (%v, %v), (%v, %v), err %v %v; want two distinct jobs",
+			a.ID, createdA, b.ID, createdB, err, err2)
+	}
+}
+
+func TestIngestJobUnknownRun(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	_, _, err := p.CreateIngestJob(ctx, IngestJobCreate{
+		RunID: uuid.New(), Filename: "x.parquet", SizeBytes: 1,
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("CreateIngestJob(unknown run) = %v, want ErrNotFound", err)
+	}
+}
+
+func TestMarkInterruptedJobs(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	run, err := p.CreateRun(ctx, "restart run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+
+	received, _, err := p.CreateIngestJob(ctx, IngestJobCreate{RunID: run.ID, Filename: "a.parquet", SizeBytes: 1})
+	if err != nil {
+		t.Fatalf("CreateIngestJob(a): %v", err)
+	}
+	ingesting, _, err := p.CreateIngestJob(ctx, IngestJobCreate{RunID: run.ID, Filename: "b.parquet", SizeBytes: 1})
+	if err != nil {
+		t.Fatalf("CreateIngestJob(b): %v", err)
+	}
+	complete, _, err := p.CreateIngestJob(ctx, IngestJobCreate{RunID: run.ID, Filename: "c.parquet", SizeBytes: 1})
+	if err != nil {
+		t.Fatalf("CreateIngestJob(c): %v", err)
+	}
+	if _, err := p.UpdateIngestJobStatus(ctx, ingesting.ID, IngestJobUpdate{Status: IngestStatusIngesting}); err != nil {
+		t.Fatalf("UpdateIngestJobStatus(ingesting): %v", err)
+	}
+	if _, err := p.UpdateIngestJobStatus(ctx, complete.ID, IngestJobUpdate{Status: IngestStatusComplete}); err != nil {
+		t.Fatalf("UpdateIngestJobStatus(complete): %v", err)
+	}
+
+	marked, err := p.MarkInterruptedJobs(ctx)
+	if err != nil {
+		t.Fatalf("MarkInterruptedJobs: %v", err)
+	}
+	if marked != 2 {
+		t.Errorf("MarkInterruptedJobs marked %d, want 2 (received + ingesting)", marked)
+	}
+
+	for _, id := range []uuid.UUID{received.ID, ingesting.ID} {
+		job, err := p.GetIngestJob(ctx, id)
+		if err != nil {
+			t.Fatalf("GetIngestJob(%v): %v", id, err)
+		}
+		if job.Status != IngestStatusFailed {
+			t.Errorf("job %v status = %q, want failed", id, job.Status)
+		}
+		if job.Error == nil || !strings.Contains(*job.Error, "interrupted") {
+			t.Errorf("job %v error = %v, want an 'interrupted' message", id, job.Error)
+		}
+	}
+
+	// Complete jobs are untouched.
+	job, err := p.GetIngestJob(ctx, complete.ID)
+	if err != nil {
+		t.Fatalf("GetIngestJob(complete): %v", err)
+	}
+	if job.Status != IngestStatusComplete || job.Error != nil {
+		t.Errorf("complete job disturbed: %+v", job)
+	}
+
+	// Idempotent: nothing left to mark.
+	again, err := p.MarkInterruptedJobs(ctx)
+	if err != nil || again != 0 {
+		t.Errorf("second MarkInterruptedJobs = (%d, %v), want (0, nil)", again, err)
+	}
+}

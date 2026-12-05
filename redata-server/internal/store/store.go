@@ -88,9 +88,127 @@ type PropertyStore interface {
 	ListProperties(ctx context.Context, runID uuid.UUID) ([]RunProperty, error)
 }
 
+// TsChannel is telemetry channel metadata for a run. The samples themselves
+// live in Iceberg (Trino-managed); this row is the catalog entry the channel
+// tree and the plot queries resolve channel ids against. (run_id, name) is
+// unique — repeated uploads of the same channel name update this row.
+type TsChannel struct {
+	ID            uuid.UUID
+	RunID         uuid.UUID
+	Name          string
+	Unit          *string
+	SourceColumn  string
+	IcebergColumn string
+	RowCount      *int64
+	TsMin         *time.Time
+	TsMax         *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// TsChannelUpsert is the input for UpsertTsChannel: metadata discovered
+// from an ingested Parquet file's footer.
+type TsChannelUpsert struct {
+	RunID         uuid.UUID
+	Name          string
+	Unit          *string
+	SourceColumn  string
+	IcebergColumn string
+	RowCount      *int64
+	TsMin         *time.Time
+	TsMax         *time.Time
+}
+
+// IngestJobStatus is an ingest job's lifecycle state:
+// received → ingesting → complete | failed (terminal).
+type IngestJobStatus string
+
+const (
+	IngestStatusReceived  IngestJobStatus = "received"
+	IngestStatusIngesting IngestJobStatus = "ingesting"
+	IngestStatusComplete  IngestJobStatus = "complete"
+	IngestStatusFailed    IngestJobStatus = "failed"
+)
+
+// IngestJob is one uploaded Parquet file moving through the ingest pipeline.
+// ChunkID is the client-minted idempotency key (nil for plain uploads);
+// SessionID is a client-side grouping tag — the server holds no session
+// state.
+type IngestJob struct {
+	ID           uuid.UUID
+	RunID        uuid.UUID
+	Filename     string
+	SizeBytes    int64
+	Status       IngestJobStatus
+	Error        *string
+	ChannelCount *int
+	TimeColumn   *string
+	ChunkID      *uuid.UUID
+	SessionID    *uuid.UUID
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// IngestJobCreate is the input for CreateIngestJob.
+type IngestJobCreate struct {
+	RunID      uuid.UUID
+	Filename   string
+	SizeBytes  int64
+	TimeColumn *string // explicit override from the upload; the worker resolves/overwrites it from the file
+	ChunkID    *uuid.UUID
+	SessionID  *uuid.UUID
+}
+
+// IngestJobUpdate carries the fields UpdateIngestJobStatus sets. Error is
+// applied verbatim (nil clears any previous error); ChannelCount and
+// TimeColumn are preserved when nil.
+type IngestJobUpdate struct {
+	Status       IngestJobStatus
+	Error        *string
+	ChannelCount *int
+	TimeColumn   *string
+}
+
+// TsChannelStore persists telemetry channel metadata.
+type TsChannelStore interface {
+	// UpsertTsChannel inserts or updates (on run_id + name) a channel's
+	// metadata from an ingest. ErrNotFound if the run does not exist.
+	UpsertTsChannel(ctx context.Context, in TsChannelUpsert) (TsChannel, error)
+	// ListTsChannels returns a run's channels ordered by name. An unknown
+	// run yields an empty list, not an error.
+	ListTsChannels(ctx context.Context, runID uuid.UUID) ([]TsChannel, error)
+}
+
+// IngestStore persists ingest jobs.
+type IngestStore interface {
+	// CreateIngestJob inserts a job in status received. When ChunkID is set
+	// and already known, the existing job is returned with created=false —
+	// idempotent flush retries (design D11). ErrNotFound if the run does
+	// not exist.
+	CreateIngestJob(ctx context.Context, in IngestJobCreate) (job IngestJob, created bool, err error)
+	// GetIngestJob returns one job. ErrNotFound if missing.
+	GetIngestJob(ctx context.Context, id uuid.UUID) (IngestJob, error)
+	// GetIngestJobByChunkID returns the job for a chunk id. ErrNotFound if
+	// unknown (the upload handler's early-dedup path uses this before
+	// streaming a body).
+	GetIngestJobByChunkID(ctx context.Context, chunkID uuid.UUID) (IngestJob, error)
+	// ListIngestJobs returns a run's jobs newest first.
+	ListIngestJobs(ctx context.Context, runID uuid.UUID) ([]IngestJob, error)
+	// UpdateIngestJobStatus moves a job to a new status, applying the
+	// update's error text and optional channel count / time column.
+	// ErrNotFound if missing.
+	UpdateIngestJobStatus(ctx context.Context, id uuid.UUID, up IngestJobUpdate) (IngestJob, error)
+	// MarkInterruptedJobs fails every job left in received/ingesting — a
+	// restart cannot safely resume them because re-ingest is not idempotent
+	// (design D8) — and returns how many were marked.
+	MarkInterruptedJobs(ctx context.Context) (int, error)
+}
+
 // Compile-time checks that the PostgreSQL store satisfies the interfaces.
 var (
-	_ SystemStore   = (*Postgres)(nil)
-	_ RunStore      = (*Postgres)(nil)
-	_ PropertyStore = (*Postgres)(nil)
+	_ SystemStore    = (*Postgres)(nil)
+	_ RunStore       = (*Postgres)(nil)
+	_ PropertyStore  = (*Postgres)(nil)
+	_ TsChannelStore = (*Postgres)(nil)
+	_ IngestStore    = (*Postgres)(nil)
 )

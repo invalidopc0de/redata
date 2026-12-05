@@ -1,0 +1,203 @@
+package store
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+)
+
+// tsChannelColumns is the shared projection for channel reads; the order
+// matches scanTsChannel.
+const tsChannelColumns = `channel_id, run_id, name, unit, source_column,
+	iceberg_column, row_count, ts_min, ts_max, created_at, updated_at`
+
+// ingestJobColumns is the shared projection for ingest job reads; the order
+// matches scanIngestJob.
+const ingestJobColumns = `ingest_id, run_id, filename, size_bytes, status, error,
+	channel_count, time_column, chunk_id, session_id, created_at, updated_at`
+
+func scanTsChannel(scan func(dest ...any) error) (TsChannel, error) {
+	var ch TsChannel
+	if err := scan(&ch.ID, &ch.RunID, &ch.Name, &ch.Unit, &ch.SourceColumn,
+		&ch.IcebergColumn, &ch.RowCount, &ch.TsMin, &ch.TsMax,
+		&ch.CreatedAt, &ch.UpdatedAt); err != nil {
+		return TsChannel{}, mapErr(err)
+	}
+	return ch, nil
+}
+
+func scanIngestJob(scan func(dest ...any) error) (IngestJob, error) {
+	var (
+		job    IngestJob
+		status string
+	)
+	if err := scan(&job.ID, &job.RunID, &job.Filename, &job.SizeBytes, &status,
+		&job.Error, &job.ChannelCount, &job.TimeColumn, &job.ChunkID,
+		&job.SessionID, &job.CreatedAt, &job.UpdatedAt); err != nil {
+		return IngestJob{}, mapErr(err)
+	}
+	job.Status = IngestJobStatus(status)
+	return job, nil
+}
+
+// UpsertTsChannel inserts or updates (on run_id + name) a channel's metadata
+// from an ingested file's footer statistics. A repeated upload of the same
+// channel name updates the row in place (last writer wins on the stats),
+// matching the property-upsert precedent. ErrNotFound if the run does not
+// exist (foreign key).
+func (p *Postgres) UpsertTsChannel(ctx context.Context, in TsChannelUpsert) (TsChannel, error) {
+	row := p.pool.QueryRow(ctx,
+		`INSERT INTO redata_ts_channels
+		 (run_id, name, unit, source_column, iceberg_column, row_count, ts_min, ts_max)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		 ON CONFLICT (run_id, name) DO UPDATE SET
+		  unit = EXCLUDED.unit,
+		  source_column = EXCLUDED.source_column,
+		  iceberg_column = EXCLUDED.iceberg_column,
+		  row_count = EXCLUDED.row_count,
+		  ts_min = EXCLUDED.ts_min,
+		  ts_max = EXCLUDED.ts_max,
+		  updated_at = now()
+		 RETURNING `+tsChannelColumns,
+		in.RunID, in.Name, in.Unit, in.SourceColumn, in.IcebergColumn,
+		in.RowCount, in.TsMin, in.TsMax)
+	return scanTsChannel(row.Scan)
+}
+
+// ListTsChannels returns a run's channels ordered by name. An unknown run
+// yields an empty list, not an error (same convention as ListProperties).
+func (p *Postgres) ListTsChannels(ctx context.Context, runID uuid.UUID) ([]TsChannel, error) {
+	rows, err := p.pool.Query(ctx,
+		`SELECT `+tsChannelColumns+`
+		 FROM redata_ts_channels
+		 WHERE run_id = $1
+		 ORDER BY name`, runID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+
+	var channels []TsChannel
+	for rows.Next() {
+		ch, err := scanTsChannel(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		channels = append(channels, ch)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapErr(err)
+	}
+	return channels, nil
+}
+
+// CreateIngestJob inserts a job in status received. A unique violation on
+// chunk_id means a concurrent or retried flush already created the job: the
+// existing one is returned with created=false so the upload handler can
+// answer 200 instead of 202 (design D11). ErrNotFound if the run does not
+// exist.
+func (p *Postgres) CreateIngestJob(ctx context.Context, in IngestJobCreate) (IngestJob, bool, error) {
+	row := p.pool.QueryRow(ctx,
+		`INSERT INTO redata_ts_ingests
+		 (run_id, filename, size_bytes, status, time_column, chunk_id, session_id)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		 RETURNING `+ingestJobColumns,
+		in.RunID, in.Filename, in.SizeBytes, string(IngestStatusReceived),
+		in.TimeColumn, in.ChunkID, in.SessionID)
+	job, err := scanIngestJob(row.Scan)
+	if err == nil {
+		return job, true, nil
+	}
+
+	// A unique violation means a concurrent or retried flush already created
+	// the job (chunk_id is the table's only natural unique key): return the
+	// existing one with created=false so the upload handler can answer 200
+	// instead of 202 (design D11). mapErr folds the driver error into the
+	// sentinel, so this checks ErrAlreadyExists rather than the pg error.
+	if in.ChunkID != nil && errors.Is(err, ErrAlreadyExists) {
+		if existing, gerr := p.GetIngestJobByChunkID(ctx, *in.ChunkID); gerr == nil {
+			return existing, false, nil
+		}
+	}
+	return IngestJob{}, false, err
+}
+
+// GetIngestJob returns one job. ErrNotFound if missing.
+func (p *Postgres) GetIngestJob(ctx context.Context, id uuid.UUID) (IngestJob, error) {
+	row := p.pool.QueryRow(ctx,
+		`SELECT `+ingestJobColumns+` FROM redata_ts_ingests WHERE ingest_id = $1`, id)
+	return scanIngestJob(row.Scan)
+}
+
+// GetIngestJobByChunkID returns the job for a chunk id. ErrNotFound if
+// unknown.
+func (p *Postgres) GetIngestJobByChunkID(ctx context.Context, chunkID uuid.UUID) (IngestJob, error) {
+	row := p.pool.QueryRow(ctx,
+		`SELECT `+ingestJobColumns+` FROM redata_ts_ingests WHERE chunk_id = $1`, chunkID)
+	return scanIngestJob(row.Scan)
+}
+
+// ListIngestJobs returns a run's jobs newest first (created_at DESC, then
+// ingest_id DESC for a deterministic tiebreak).
+func (p *Postgres) ListIngestJobs(ctx context.Context, runID uuid.UUID) ([]IngestJob, error) {
+	rows, err := p.pool.Query(ctx,
+		`SELECT `+ingestJobColumns+`
+		 FROM redata_ts_ingests
+		 WHERE run_id = $1
+		 ORDER BY created_at DESC, ingest_id DESC`, runID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+
+	var jobs []IngestJob
+	for rows.Next() {
+		job, err := scanIngestJob(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, job)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapErr(err)
+	}
+	return jobs, nil
+}
+
+// UpdateIngestJobStatus moves a job to a new status. The update's Error is
+// applied verbatim (nil clears any previous error — a fresh ingesting
+// transition should not carry a stale one); ChannelCount and TimeColumn are
+// preserved when nil. ErrNotFound if missing.
+func (p *Postgres) UpdateIngestJobStatus(ctx context.Context, id uuid.UUID, up IngestJobUpdate) (IngestJob, error) {
+	row := p.pool.QueryRow(ctx,
+		`UPDATE redata_ts_ingests
+		 SET status = $2,
+		     error = $3,
+		     channel_count = COALESCE($4, channel_count),
+		     time_column = COALESCE($5, time_column),
+		     updated_at = now()
+		 WHERE ingest_id = $1
+		 RETURNING `+ingestJobColumns,
+		id, string(up.Status), up.Error, up.ChannelCount, up.TimeColumn)
+	return scanIngestJob(row.Scan)
+}
+
+// MarkInterruptedJobs fails every job left in received/ingesting. A restart
+// cannot safely resume them: re-ingesting a file that may have partially
+// committed would duplicate data (v1 has no dedup beyond chunk_id), so the
+// operator re-uploads — the client's fixed chunk_id makes even that safe
+// once the original job had committed.
+func (p *Postgres) MarkInterruptedJobs(ctx context.Context) (int, error) {
+	tag, err := p.pool.Exec(ctx,
+		`UPDATE redata_ts_ingests
+		 SET status = $1,
+		     error = 'interrupted by server restart; re-upload',
+		     updated_at = now()
+		 WHERE status IN ($2, $3)`,
+		string(IngestStatusFailed), string(IngestStatusReceived), string(IngestStatusIngesting))
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	return int(tag.RowsAffected()), nil
+}
