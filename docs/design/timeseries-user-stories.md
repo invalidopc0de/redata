@@ -4,8 +4,9 @@ Status: In Review (approval required before `/explore` and the RunInfo
 Telemetry section are implemented — ui-design workflow, same gate as slice 1)
 Date: 2026-12-05
 Design source: `docs/design/timeseries-design.md` (PDR-passed; D7 route,
-D9 drag+keyboard, Frontend section). Slice-1 stories live in
-`frontend-user-stories.md`; numbering continues from there.
+D9 drag+keyboard, Frontend section), refined during story review into a
+**three-panel Explore layout with a selection-driven inspector**. Slice-1
+stories live in `frontend-user-stories.md`; numbering continues from there.
 
 ## Context
 
@@ -15,47 +16,65 @@ parity as a hard requirement, WCAG 2.2 AA (axe in e2e), Blueprint.js 6,
 single-origin deployment. New this slice: dygraphs 2.2.2 for the plot canvas;
 plot data arrives via the GraphQL `series` query (server-side downsampling).
 
+**Three-panel refinement (this review):** `/explore` is tree · plot ·
+inspector. The right-hand **inspector** is a property sheet for the *current
+tree selection*: select a run and it shows that run's metadata + telemetry
+summary; select a channel and it shows the channel's details. Selection and
+"add to plot" are deliberately **separate verbs** — clicking or arrowing to a
+node inspects it, and only an explicit action (drag, `+`, the inspector's
+"Add to plot" button, or Enter on a focused channel) plots. This prevents
+accidentally stacking series while a user is just reading metadata.
+
 ## Flow map (delta on the slice-1 map)
 
 ```
  Navbar: reData→/  ·  Runs→/  ·  Explore→/explore  ·  Search→/search
                                   (replaces the Explorer stub route)
 
- [Explore] ──▶ EXPLORE  /explore  (two-pane)
-               ┌─────────────────────────────┬──────────────────────────────┐
-               │ channel tree (left, ~300px) │ plot panel (right)           │
-               │  search/filter input        │  toolbar: [Reset zoom]       │
-               │  run node (lazy: channels   │           [Reload at range]  │
-               │    fetched on expand)       │  series chips (remove ×)     │
-               │   └ channel node:           │  ┌────────────────────────┐  │
-               │     name [unit] · rows      │  │ dygraphs canvas        │  │
-               │     grip (drag) / + (add)   │  │ (drop target while     │  │
-               │                             │  │  dragging: highlighted)│  │
-               └─────────────────────────────┴──└────────────────────────┘  │
-                                                                    aria-live region
+ [Explore] ──▶ EXPLORE  /explore  (three panels)
+ ┌───────────────┬──────────────────────────────┬───────────────────────┐
+ │ channel tree  │ plot (dygraphs)              │ inspector (toggle)    │
+ │ runs → chans  │ [Reset zoom][Reload range]  │ follows selection:    │
+ │ (lazy per run)│ chips [thrust ×][ego ×]     │  ─ run selected ─     │
+ │               │ ┌─────────────────────────┐  │   name · system · ts  │
+ │ ▸ run A       │ │ canvas (drop target     │  │   Properties (ro):    │
+ │   ▸ thrust    │ │  while dragging)        │  │    config = rev-C     │
+ │   ▸ ego       │ └─────────────────────────┘  │   Telemetry: 3 ch ·   │
+ │ ▸ run B       │                             │    00:00–00:10 ·      │
+ │               │ empty: "drag a channel here │    last ingest DONE    │
+ │  selection ───┼──updates inspector, never──▶│   [Open run page →]    │
+ │  (click/arrow/│        plots                │  ─ channel selected ─  │
+ │   Tab focus)  │                             │   thrust [lbf]         │
+ │               │                             │   source "thrust [lbf]"│
+ │               │                             │   600 rows · 00:00–9:59│
+ │               │                             │   run: Static Fire #7  │
+ │               │                             │   [Add to plot]        │
+ └───────────────┴──────────────────────────────┴───────────────────────┘
+                              aria-live region (add/remove/error)
 
    states: runs loading/error/empty · tree per-run channels
-           loading/error/empty · plot empty ("drag or press + on a channel") /
-           loading / error / no-data-in-range · series query error=Callout
+           loading/error/empty · inspector empty(no selection)/run/channel/
+           loading/error · plot empty/loading/error/no-data-in-range
 
-   drag:  pointerdown on grip → capture → 4px threshold → cursor grabbing,
-          plot panel data-dropping highlight → pointerup over panel → add
-   keyboard: channel node focusable; Enter/Space or its "+" button adds;
-          chips carry remove buttons; every add/remove announced politely
+   select/inspect : click, arrow keys, or Tab-focus a node → inspector
+   add to plot    : drag grip → panel, OR node "+" button, OR inspector
+                    "Add to plot" button, OR Enter/Space on focused channel
+   inspector      : collapsible (toggle); auto-collapses below ~1100px so
+                    the plot reclaims width
 
  [RunInfo /run/:id] ──▶ + TELEMETRY section (below properties)
-               upload: file input (.parquet) + optional time-column override
-                       → POST upload → 202 → jobs list
-               jobs:   poll ingestJobs(runId) every 2s while any job is
-                       RECEIVED/INGESTING; stop when all settled
+               upload:   file input (.parquet) + optional time-column
+                         override → POST → 202 → jobs list
+               jobs:     poll ingestJobs(runId) every 2s while any job is
+                         RECEIVED/INGESTING; stop when all settled
                channels: table name · unit · rows · time range
-                       + [Explore these channels] link → /explore
-               empty:  "No telemetry yet." hint above the upload control
+                         + [Explore these channels] → /explore
+               empty:    "No telemetry yet." hint above the upload control
 ```
 
 No dead ends: Explore is reachable from the navbar and from RunInfo; the
-plot's empty state points at the tree; RunInfo's Telemetry link lands on
-Explore with the run's channels one expand away.
+plot's empty state points at the tree; the inspector's "Open run page" links
+to the full RunInfo; RunInfo's Telemetry link lands back on Explore.
 
 ## Stories
 
@@ -73,34 +92,76 @@ that I can see what data exists before plotting it.
     present), and row count; a run with zero channels shows a dim "no
     channels" leaf, not an error.
   - Given the search input, when typed, then loaded run/channel nodes filter
-    by case-insensitive substring (client-side over loaded nodes only —
-    the input's placeholder says so).
+    by case-insensitive substring (client-side over loaded nodes only — the
+    placeholder says so).
   - Given the runs query fails, then an alert-role callout replaces the pane
     (no blank tree).
-  - The tree is keyboard-navigable (arrow keys between nodes per Blueprint
-    TreeView semantics) and each run/channel node is reachable by Tab.
+  - **Selecting** a node (click, arrow-key, or Tab focus) updates the
+    inspector (US-8) and does **nothing else** — it never plots (see US-9).
+  - The tree is keyboard-navigable (arrow keys per Blueprint TreeView
+    semantics); each run/channel node is reachable by Tab.
 - **States:** loading (spinner) / error (callout) / empty ("No runs yet.") /
   success (tree).
-- **Entry/exit:** navbar "Explore", RunInfo link; exits via plot actions
-  (US-8) or navbar.
+- **Entry/exit:** navbar "Explore", RunInfo link; exits via inspector actions
+  (US-8), plot actions (US-9), or navbar.
 
-### US-8: Plot channels by drag — and by keyboard
+### US-8: Inspect the selected run or channel
 
-As a test engineer, I want to add a channel's series to the plot by dragging
-it there (with a keyboard equivalent), so that plotting is fast with a mouse
-and never blocked for keyboard users.
+As a test engineer, I want a right-hand property sheet that follows my tree
+selection so that I can read a run's metadata or a channel's details without
+navigating away from the plot.
 
-- **Screen(s):** Explore — channel nodes → plot panel.
+- **Screen(s):** Explore — right inspector panel (collapsible).
 - **Acceptance criteria:**
-  - Given a pointer drag from a channel's grip (role=button, accessible name
-    "Drag {name} to plot"), when the pointer moves ≥4px, then the cursor is
-    grabbing and the plot panel highlights as a drop target; when released
-    over the panel, then the channel's series is fetched (`series` query,
-    range defaulting to the channel's tsMin..tsMax, buckets default 1200)
-    and plotted; when released elsewhere, then nothing changes.
-  - Given a keyboard user, when a channel node is focused and Enter/Space is
-    pressed (or its "Add to plot" button activated), then the same series is
-    added — **parity is a hard requirement** (design D9).
+  - Given **no selection**, then the inspector shows a placeholder ("Select a
+    run or channel to inspect").
+  - Given a **run** node selected, then the panel shows: run name, system
+    (or "No system"), created/updated timestamps, a **read-only** properties
+    list (name → value), a telemetry summary line (channel count, overall
+    time range = min tsMin..max tsMax, and the **latest** ingest status from
+    a single `ingestJobs` fetch — *not* polled), and an "Open run page →"
+    link to `/run/:id`.
+  - Given a **channel** node selected, then the panel shows: channel name +
+    unit, its source column (the original Parquet header), row count, time
+    range (tsMin..tsMax), the parent run (linked to `/run/:id`), and an
+    **"Add to plot"** button.
+  - Given the selected channel's series is **already plotted**, then the
+    inspector button reads "Plotted" and offers "Remove from plot" instead.
+  - Given the inspector is **collapsed** (via its toggle, or automatically
+    below ~1100px viewport), then the plot takes the full width and the
+    toggle re-opens the panel; selection still updates it while open.
+  - The panel's controls (link, Add/Remove button, toggle) are keyboard
+    reachable (Tab) when the panel is open.
+  - Given the selected node's data fails to load, then an alert-role callout
+    renders inside the panel (tree and plot unaffected).
+- **States:** empty (no selection) / run / channel / loading / error (callout).
+- **Entry/exit:** driven by tree selection (US-7); exits via its link/button
+  or the collapse toggle.
+
+### US-9: Plot channels by drag — and by keyboard
+
+As a test engineer, I want to add a channel's series to the plot by an
+**explicit** action (drag, `+`, the inspector button, or Enter), with a
+keyboard-equivalent path, so that plotting is fast with a mouse, works
+without one, and never fires by accident while I'm browsing.
+
+- **Screen(s):** Explore — tree nodes / inspector → plot panel.
+- **Acceptance criteria:**
+  - Given a channel is **selected** (click/arrow/Tab), then only the
+    inspector updates — **no series is plotted by selecting** (the accident
+    guard this refinement exists for).
+  - Given a **pointer drag** from a channel's grip (role=button, accessible
+    name "Drag {name} to plot"), when the pointer moves ≥4px, then the cursor
+    is grabbing and the plot panel highlights as a drop target; released over
+    the panel, the channel's series is fetched (`series` query; range defaults
+    to the channel's tsMin..tsMax, buckets default 1200) and plotted;
+    released elsewhere, nothing changes.
+  - Given the channel node's **`+`** button, or the inspector's **"Add to
+    plot"** button, when activated, then the same series is added.
+  - Given a **keyboard** user with a channel node focused, then Enter/Space
+    adds its series (the keyboard shortcut for `+`) — **parity is a hard
+    requirement** (design D9). Every add path is reachable and operable
+    without a mouse.
   - Given channels from **different runs**, when both are added, then both
     series plot together (the query accepts channel ids across runs).
   - Given an add succeeds or fails, then a polite live region announces it
@@ -108,11 +169,11 @@ and never blocked for keyboard users.
     renders an alert-role callout and plots nothing.
   - Given a range with no samples, then the plot shows its no-data state
     rather than a blank canvas with no explanation.
-- **States:** plot empty ("Drag a channel here or press + on one") / loading
-  (spinner over panel) / error (callout) / success (canvas).
-- **Entry/exit:** tree nodes; exits stay on Explore.
+- **States:** plot empty ("Drag a channel here, or select one and press +") /
+  loading (spinner over panel) / error (callout) / success (canvas).
+- **Entry/exit:** tree/inspector actions; exits stay on Explore.
 
-### US-9: Manage plotted series and re-query at a zoomed range
+### US-10: Manage plotted series and re-query at a zoomed range
 
 As a test engineer, I want to remove series and re-downsample at the range
 I'm looking at, so that deep zoom into a huge run stays usable.
@@ -120,21 +181,22 @@ I'm looking at, so that deep zoom into a huge run stays usable.
 - **Screen(s):** Explore — series chips + plot toolbar.
 - **Acceptance criteria:**
   - Given plotted series, then a chip per series (name + unit) sits below
-    the toolbar, each with a remove button; removing updates the chart and
-    is announced politely.
+    the toolbar, each with a remove button; removing updates the chart, is
+    announced politely, and flips the channel's inspector button back to
+    "Add to plot".
   - Given dygraphs drag-select zoom, then the chart zooms client-side;
     "Reset zoom" returns to the full queried range.
   - Given "Reload at this range", then the `series` query re-runs with
-    from/to = the currently visible x-range and the chart redraws at the
-    new resolution (server-side re-downsample — this is what makes 100M-
-    sample runs navigable; design FR-6).
-  - Given a zoom re-query fails, then the previous chart stays visible and
-    an alert-role callout explains the failure.
+    from/to = the currently visible x-range and the chart redraws at the new
+    resolution (server-side re-downsample — this is what makes 100M-sample
+    runs navigable; design FR-6).
+  - Given a zoom re-query fails, then the previous chart stays visible and an
+    alert-role callout explains the failure.
 - **States:** idle / re-querying (toolbar busy, chart kept) / error (callout,
   chart kept).
 - **Entry/exit:** Explore; exits via tree changes or navbar.
 
-### US-10: Upload a telemetry file to a run
+### US-11: Upload a telemetry file to a run
 
 As a test engineer, I want to attach recorded Parquet files to a run from
 its page, so that data recorded outside a live session still lands in the
@@ -147,17 +209,17 @@ lakehouse.
     auto-detection default; submitting without a file is blocked by native
     validation.
   - Given a valid file, when submitted, then the upload POSTs multipart and
-    a 202 moves the file into the jobs list (US-11); the input clears for
+    a 202 moves the file into the jobs list (US-12); the input clears for
     the next file.
   - Given a 4xx (not Parquet, oversize, unknown run), then an alert-role
     callout states the server's reason and nothing enters the jobs list.
-  - Given a network/5xx failure, then the callout says the upload failed
-    and the selected file stays selected for retry (input preserved).
+  - Given a network/5xx failure, then the callout says the upload failed and
+    the selected file stays selected for retry (input preserved).
 - **States:** idle / uploading (button spinner, control disabled) / error
   (callout) / success (job appears).
 - **Entry/exit:** RunInfo; exits stay on RunInfo.
 
-### US-11: Watch ingest jobs settle
+### US-12: Watch ingest jobs settle
 
 As a test engineer, I want to see each upload move through the pipeline and
 fail loudly when it can't, so that I know when a run's data is actually
@@ -167,7 +229,7 @@ queryable.
 - **Acceptance criteria:**
   - Given jobs exist, the list shows filename, size, status
     (RECEIVED/INGESTING/COMPLETE/FAILED), and — for failures — the server's
-    error text (truncated with title attr for the full message).
+    error text (truncated with a title attr for the full message).
   - While any job is RECEIVED or INGESTING, the list polls
     `ingestJobs(runId)` every 2s; when all jobs are settled, polling stops
     (no idle traffic).
@@ -178,9 +240,9 @@ queryable.
     uploads are simply re-uploaded).
 - **States:** empty (hint) / polling (status badges) / settled / error text
   per failed job.
-- **Entry/exit:** RunInfo; upload (US-10) feeds it.
+- **Entry/exit:** RunInfo; upload (US-11) feeds it.
 
-### US-12: Review ingested channels and jump to plotting
+### US-13: Review ingested channels and jump to plotting
 
 As a test engineer, I want the run's ingested-channel table with a one-click
 path to plotting them, so that review and exploration connect.
@@ -189,7 +251,7 @@ path to plotting them, so that review and exploration connect.
 - **Acceptance criteria:**
   - Given completed ingests, a table lists channels: name, unit, row count,
     and time range (tsMin..tsMax, RFC3339-rendered); it refreshes when a job
-    completes (piggybacks the US-11 polling stop).
+    completes (piggybacks the US-12 polling stop).
   - Given the run has channels, an "Explore these channels" button links to
     `/explore`; given none, the button is absent.
   - The table region is keyboard-scrollable and labeled (slice-1 table
@@ -202,22 +264,33 @@ path to plotting them, so that review and exploration connect.
 Playwright suite in `redata-frontend/e2e/` (slice-1 harness), driven by a
 committed small fixture Parquet:
 
-- `timeseries.spec.ts`: US-10 upload via RunInfo → US-11 job completes →
-  US-12 channel table; US-7 tree expand shows channels; **US-8 keyboard path
-  is the primary automated route** (focus node, press Enter, assert series
-  chip + canvas); chip remove (US-9); "Reload at this range" asserted via a
-  network stub capturing the re-queried from/to; axe WCAG 2.2 AA scans of
-  `/explore` (idle, tree-open, plotted states) and RunInfo Telemetry.
+- `timeseries.spec.ts`:
+  - **US-8 inspector** is the primary automated surface: select a run →
+    assert header/properties/telemetry-summary render; select a channel →
+    assert its details + "Add to plot"; assert selecting a node does **not**
+    add a chip (the accident guard); toggle collapse.
+  - **US-9 keyboard path** is the primary automated plot route: focus a
+    channel node, press Enter, assert a series chip + canvas series appear;
+    assert the node's `+` and the inspector button produce the same result;
+    cross-run add asserted via two runs' channels.
+  - **US-10** chip remove; "Reload at this range" asserted via a network
+    stub capturing the re-queried from/to.
+  - **US-11/12/13** RunInfo: upload fixture → job completes → channel table;
+    jobs poll-then-stop; "Explore these channels" navigates.
+  - axe WCAG 2.2 AA scans of `/explore` (idle, tree-open, run-selected,
+    channel-selected, plotted, inspector-collapsed) and RunInfo Telemetry.
 - Pointer-drag path: exercised manually and documented in the slice's CDR;
-  best-effort automation via dispatched pointer events (HTML5 DnD is not
-  used — design D9 chose pointer events, which Playwright can drive, but
-  timing-sensitive; the keyboard path is the contract).
+  best-effort automation via dispatched pointer events (design D9 chose
+  pointer events over HTML5 DnD; timing-sensitive, so the keyboard path is
+  the contract).
 - Python client integration tests (separate) cover the non-UI ingest/query
   paths end to end.
 
 ## Process note
 
-Codifies the PDR-approved D7/D9/FR-5/FR-6 frontend behavior. Per the
-ui-design skill, these stories require explicit approval before the
-`/explore` page and RunInfo Telemetry section are implemented; the e2e
-suite above is the contract that gets revised first if stories change.
+Codifies the PDR-approved D7/D9/FR-5/FR-6 frontend behavior, refined during
+story review into the three-panel selection-driven inspector (US-7/8/9) with
+the select-vs-add separation. Per the ui-design skill, these stories require
+explicit approval before the `/explore` page and RunInfo Telemetry section
+are implemented; the e2e suite above is the contract that gets revised first
+if stories change.
