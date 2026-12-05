@@ -30,19 +30,18 @@ accidentally stacking series while a user is just reading metadata.
 ```d2
 direction: right
 
-nav: "Navbar (every screen)\nreData · Runs · Explore · Search"
-
+nav: "Navbar (every screen)"
 home: "Runs /"
 search: "Search /search"
-runinfo: "Run Info /run/:id\n+ Telemetry section"
+runinfo: "Run Info /run/:id"
 
 explore: "Explore /explore" {
-  tree: "channel tree\nruns → channels (lazy)"
-  inspector: "inspector (collapsible)\nproperty sheet for selection"
-  plot: "plot (dygraphs)\ndrop target · chips · toolbar"
+  tree: "Channel tree (runs, lazy channels)"
+  inspector: "Inspector (collapsible, follows selection)"
+  plot: "Plot (dygraphs, chips, toolbar)"
 
-  tree -> inspector: "select / arrow / Tab\n(inspects only — never plots)"
-  tree -> plot: "drag grip · + button ·\nEnter on focused channel"
+  tree -> inspector: "select / arrow / Tab (inspects, never plots)"
+  tree -> plot: "drag grip, + button, or Enter on channel"
   inspector -> plot: "Add to plot"
 }
 
@@ -53,7 +52,7 @@ nav -> explore
 home -> runinfo: "run name link"
 search -> runinfo: "result link"
 runinfo -> explore: "Explore these channels"
-explore.inspector -> runinfo: "Open run page →"
+explore -> runinfo: "Open run page (inspector link)"
 ```
 
 **Screen anatomy — Explore (three panels):** channel tree (left, ~300px;
