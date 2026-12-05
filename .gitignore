@@ -197,3 +197,11 @@ dist
 
 # JetBrains IDE (whole directory; supersedes the per-file patterns above)
 .idea/
+
+# Python (clients/python)
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+dist/

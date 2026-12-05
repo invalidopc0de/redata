@@ -671,12 +671,15 @@ timeseries endpoints (metadata features unaffected) — documented behavior.
 ### Deployment
 
 - **`docker-compose.yml` (repo root, new):** postgres:14 (Iceberg catalog init
-  SQL extracted to `deploy/postgres/init-iceberg-catalog.sql`, shared with the
-  k8s ConfigMap), seaweedfs (all-in-one: `server -master -volume -filer -s3`,
-  bucket auto-create), trino (catalogs: iceberg JDBC + hive file-metastore on
-  s3a; S3 endpoint → seaweedfs), redata (built image; waits for postgres).
-  This is the documented full-stack local dev environment (replaces "docker
-  run + external postgres" for this slice's features).
+  SQL in `deploy/postgres/init-iceberg-catalog.sql`, content-identical to the
+  k8s ConfigMap), seaweedfs (all-in-one: `server -master -volume -filer -s3`),
+  trino (configs in `deploy/trino/`: iceberg JDBC + hive file-metastore on
+  s3a; S3 endpoint → seaweedfs), redata (built image; waits for postgres
+  healthy). This is the documented full-stack local dev environment (replaces
+  "docker run + external postgres" for this slice's features). The **server
+  provisions both S3 buckets at startup** (idempotent MakeBucket for staging +
+  warehouse) — SeaweedFS does not auto-create buckets for Trino's S3 client,
+  and the hive metastore dir lives in the staging bucket.
 - **k8s:** `minio.yaml` → `seaweedfs.yaml` (single-node, ephemeral like the
   postgres dev deployment — documented); `trino.yaml` gains the hive staging
   catalog + endpoint/credential swap; `redata.yaml` ConfigMap gains trino/s3/

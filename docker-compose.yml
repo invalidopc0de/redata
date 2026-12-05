@@ -1,0 +1,81 @@
+# reData full local stack: reData server + Postgres (metadata & Iceberg
+# catalog) + SeaweedFS (S3: staging uploads + Iceberg warehouse) + Trino
+# (query engine / Iceberg writer).
+#
+#   docker compose up -d --build     # then http://localhost:8080 (or your override)
+#
+# Host ports are overridable via a local .env (see .env.example); container
+# ports are fixed. Dev credentials only - never use these outside development.
+name: redata
+
+services:
+  postgres:
+    image: postgres:14
+    environment:
+      POSTGRES_DB: redata
+      POSTGRES_USER: redata
+      POSTGRES_PASSWORD: redata
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./deploy/postgres/init-iceberg-catalog.sql:/docker-entrypoint-initdb.d/init-iceberg-catalog.sql:ro
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U redata -d redata"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    # This build has no `server -all` flag; components are explicit (spike finding).
+    command: server -master -volume -filer -s3 -dir=/data -volume.max=10
+    volumes:
+      - sw-data:/data
+    ports:
+      - "${SEAWEEDFS_S3_PORT:-8333}:8333"
+
+  trino:
+    image: trinodb/trino:latest
+    volumes:
+      - ./deploy/trino:/etc/trino:ro
+    ports:
+      - "${TRINO_HTTP_PORT:-8889}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  redata:
+    build:
+      context: .
+    environment:
+      PORT: "8080"
+      REDATA_POSTGRES_HOST: postgres
+      REDATA_POSTGRES_PORT: "5432"
+      REDATA_POSTGRES_DATABASE: redata
+      REDATA_POSTGRES_USER: redata
+      REDATA_POSTGRES_PASSWORD: redata
+      REDATA_TRINO_URL: http://trino:8080
+      REDATA_TRINO_CATALOG: iceberg
+      REDATA_TRINO_NAMESPACE: telemetry
+      REDATA_TRINO_STAGING_CATALOG: staging
+      REDATA_S3_ENDPOINT: http://seaweedfs:8333
+      REDATA_S3_REGION: us-east-1
+      REDATA_S3_ACCESS_KEY: redata
+      REDATA_S3_SECRET_KEY: redata-dev-secret
+      REDATA_S3_PATH_STYLE: "true"
+      REDATA_S3_STAGING_BUCKET: redata-timeseries-staging
+      REDATA_INGEST_WORKERS: "2"
+    ports:
+      - "${REDATA_HTTP_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_started
+      trino:
+        condition: service_started
+
+volumes:
+  pg-data:
+  sw-data:
