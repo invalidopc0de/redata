@@ -1,6 +1,6 @@
 # Run Management & Properties (Core Slice) — Design Proposal
 
-Status: Draft
+Status: Approved (PDR 2026-12-04)
 Author: Mark Saunders
 Date: 2026-12-04
 Branch: `feature/runs-and-properties` (off `feature/go-server`)
@@ -493,6 +493,6 @@ _None yet._
 
 | Review | Date | Outcome | Actions / Notes |
 | ------ | ---- | ------- | --------------- |
-| PDR | 2026-12-04 | _pending_ | Presented in chat; awaiting user verdict |
+| PDR | 2026-12-04 | Pass | User approved as designed; D1–D7 all accepted, no follow-up actions |
 | CDR | | | |
 | Verification | | | |
