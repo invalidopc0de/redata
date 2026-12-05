@@ -27,50 +27,65 @@ accidentally stacking series while a user is just reading metadata.
 
 ## Flow map (delta on the slice-1 map)
 
+```d2
+direction: right
+
+nav: "Navbar (every screen)\nreData · Runs · Explore · Search"
+
+home: "Runs /"
+search: "Search /search"
+runinfo: "Run Info /run/:id\n+ Telemetry section"
+
+explore: "Explore /explore" {
+  tree: "channel tree\nruns → channels (lazy)"
+  inspector: "inspector (collapsible)\nproperty sheet for selection"
+  plot: "plot (dygraphs)\ndrop target · chips · toolbar"
+
+  tree -> inspector: "select / arrow / Tab\n(inspects only — never plots)"
+  tree -> plot: "drag grip · + button ·\nEnter on focused channel"
+  inspector -> plot: "Add to plot"
+}
+
+nav -> home
+nav -> search
+nav -> explore
+
+home -> runinfo: "run name link"
+search -> runinfo: "result link"
+runinfo -> explore: "Explore these channels"
+explore.inspector -> runinfo: "Open run page →"
 ```
- Navbar: reData→/  ·  Runs→/  ·  Explore→/explore  ·  Search→/search
-                                  (replaces the Explorer stub route)
 
- [Explore] ──▶ EXPLORE  /explore  (three panels)
- ┌───────────────┬──────────────────────────────┬───────────────────────┐
- │ channel tree  │ plot (dygraphs)              │ inspector (toggle)    │
- │ runs → chans  │ [Reset zoom][Reload range]  │ follows selection:    │
- │ (lazy per run)│ chips [thrust ×][ego ×]     │  ─ run selected ─     │
- │               │ ┌─────────────────────────┐  │   name · system · ts  │
- │ ▸ run A       │ │ canvas (drop target     │  │   Properties (ro):    │
- │   ▸ thrust    │ │  while dragging)        │  │    config = rev-C     │
- │   ▸ ego       │ └─────────────────────────┘  │   Telemetry: 3 ch ·   │
- │ ▸ run B       │                             │    00:00–00:10 ·      │
- │               │ empty: "drag a channel here │    last ingest DONE    │
- │  selection ───┼──updates inspector, never──▶│   [Open run page →]    │
- │  (click/arrow/│        plots                │  ─ channel selected ─  │
- │   Tab focus)  │                             │   thrust [lbf]         │
- │               │                             │   source "thrust [lbf]"│
- │               │                             │   600 rows · 00:00–9:59│
- │               │                             │   run: Static Fire #7  │
- │               │                             │   [Add to plot]        │
- └───────────────┴──────────────────────────────┴───────────────────────┘
-                              aria-live region (add/remove/error)
+**Screen anatomy — Explore (three panels):** channel tree (left, ~300px;
+runs → channels lazy-loaded) · plot (center; dygraphs canvas, drop target;
+series chips; Reset zoom / Reload at this range) · inspector (right,
+collapsible; property sheet for the current selection — run or channel).
 
-   states: runs loading/error/empty · tree per-run channels
-           loading/error/empty · inspector empty(no selection)/run/channel/
-           loading/error · plot empty/loading/error/no-data-in-range
+**Two verbs, deliberately separate:**
 
-   select/inspect : click, arrow keys, or Tab-focus a node → inspector
-   add to plot    : drag grip → panel, OR node "+" button, OR inspector
-                    "Add to plot" button, OR Enter/Space on focused channel
-   inspector      : collapsible (toggle); auto-collapses below ~1100px so
-                    the plot reclaims width
+- *select / inspect*: click, arrow keys, or Tab-focus a node → inspector
+  updates; nothing is plotted.
+- *add to plot*: drag the channel's grip onto the plot panel, the node's
+  `+` button, the inspector's "Add to plot" button, or Enter/Space on a
+  focused channel.
 
- [RunInfo /run/:id] ──▶ + TELEMETRY section (below properties)
-               upload:   file input (.parquet) + optional time-column
-                         override → POST → 202 → jobs list
-               jobs:     poll ingestJobs(runId) every 2s while any job is
-                         RECEIVED/INGESTING; stop when all settled
-               channels: table name · unit · rows · time range
-                         + [Explore these channels] → /explore
-               empty:    "No telemetry yet." hint above the upload control
-```
+**States:** runs loading/error/empty · tree per-run channels
+loading/error/empty · inspector empty (no selection) / run / channel /
+loading / error · plot empty / loading / error / no-data-in-range. The
+inspector collapses via its toggle and auto-collapses below ~1100px so the
+plot reclaims width.
+
+**RunInfo delta:** Telemetry section below properties — upload (file +
+optional time-column override), jobs list (polls every 2s while any job is
+RECEIVED/INGESTING, stops when settled), ingested-channels table, and an
+"Explore these channels" link back to `/explore`.
+
+**Mockups** (design-review artifacts, wiremd sketch style): source lives in
+`mockups/src/`, rendered HTML in `mockups/rendered/`. Open
+[Explore](mockups/rendered/timeseries-explore.html) or
+[RunInfo Telemetry](mockups/rendered/timeseries-runinfo-telemetry.html) in a
+browser. Re-render after editing a source:
+`wiremd mockups/src/<name>.md -o mockups/rendered/<name>.html -s sketch`.
 
 No dead ends: Explore is reachable from the navbar and from RunInfo; the
 plot's empty state points at the tree; the inspector's "Open run page" links
