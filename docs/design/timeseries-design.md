@@ -21,14 +21,29 @@ Plotting uses **dygraphs** (user's explicit choice): a fast canvas time-series
 chart with built-in zoom/pan/cursor/legend. The exploration UI is a tree of
 telemetry channels on the left that the user **drags onto the graph** to plot.
 
+**Who ingests (user correction during PDR review):** the primary clients are
+*test software, not browsers* — HITL rigs, test stands / launch sites, and
+developers running tests at their desks, streaming data into reData mid-test.
+Browser upload stays as a convenience, but the real ingest contract is
+programmatic: a **Python reference client** that (a) buffers live samples and
+flushes Parquet chunks, (b) uploads recorded files, and (c) **hides GraphQL
+entirely** for the query side — mechanical/ops users will not write GraphQL
+queries, so runs/channels/series must be ordinary Python calls returning
+analysis-friendly data.
+
 ## Requirements
 
 ### Functional
 
-- FR-1: Upload a Parquet file attached to a run via a REST multipart endpoint;
-  the server streams it to object storage without buffering it in memory and
-  returns a job id immediately. — *Source: user request ("timeseries data
-  ingest"); scale answer (">100M samples/run") drives streaming.*
+- FR-1: Three ingest paths into the same server pipeline: (a) **client
+  library streaming** — buffered Parquet chunk flushes from test software
+  (primary), (b) **programmatic file upload** — recorded Parquet files via the
+  REST multipart endpoint, (c) **browser upload UI** — convenience for desk
+  developers (kept per user decision). All paths stream to object storage
+  without buffering whole files in server memory and return a job id
+  immediately. — *Source: user request + PDR-round answers ("client-edge
+  buffered flushes", "both live push + file upload", "keep upload UI as
+  convenience"); scale answer drives streaming.*
 - FR-2: Asynchronous ingest job: discover the file's schema, register channels,
   load the data into the Iceberg warehouse via Trino, and expose job status and
   terminal errors to the UI. — *Source: ingest request; spike learning that a
@@ -53,17 +68,35 @@ telemetry channels on the left that the user **drags onto the graph** to plot.
   range. — *Source: user's request; WCAG 2.2 AA target inherited from slice-1
   stories; Modern Web Guidance drag guide.*
 - FR-8: RunInfo gains a Telemetry section: upload control, live job status,
-  ingested-channel list. — *Source: upload must be run-scoped; continuity with
-  slice-1 UI.*
+  ingested-channel list. The UI mints a `chunkId` per submit so an accidental
+  double-submit deduplicates instead of double-ingesting (FR-12). — *Source:
+  upload must be run-scoped; continuity with slice-1 UI; user decision to keep
+  the browser upload as a convenience.*
 - FR-9: Deployment: SeaweedFS replaces MinIO everywhere (k8s manifests, new
   root docker-compose for the full local stack); server config gains typed
   `trino`, `s3`, and `ingest` sections. — *Source: MinIO's Docker Hub repos
   were deleted (Sep 2026) and quay.io now 401s anonymously; user chose
   SeaweedFS. Typed config sections also fix the docs-site inaccuracy that
   claims trino/s3 sections "exist" today.*
-- FR-10: Docs site (contract) documents the new API surface, architecture, and
-  dev environment; README roadmap items checked off. — *Source: docs policy
-  (contract rule) from slice 1.*
+- FR-10: Docs site (contract) documents the new API surface, architecture,
+  dev environment, and the Python client; README roadmap items checked off.
+  — *Source: docs policy (contract rule) from slice 1; the client is a
+  shipped artifact, so it is contract-documented like everything else.*
+- FR-11: **Python reference client** (`clients/python`, package `redata`):
+  live-push sessions (buffer → Parquet flush → upload with idempotent
+  `chunk_id`, bounded retries), recorded-file upload, and a GraphQL-hiding
+  query API (runs, channels, series with sane defaults; optional pandas
+  output). Core deps httpx + pyarrow; pandas is an optional extra. Distributed
+  from the monorepo (pip-installable from git); PyPI publication deferred.
+  — *Source: user answers ("Python reference client") + "mechanical/ops
+  people won't know how to query GraphQL" — the query abstraction is a
+  first-class requirement, not a convenience.*
+- FR-12: **Idempotent chunk ingest**: every flush carries a client-generated
+  `chunk_id`; the server accepts a repeat of an already-seen `chunk_id` as the
+  same job (no duplicate data), making store-and-forward retries across
+  intermittent stand/launch-site connectivity safe. — *Source: design analysis
+  of the HITL/launch-site use case (network blips must not duplicate or lose
+  chunks).*
 
 ### Interface
 
@@ -72,12 +105,14 @@ telemetry channels on the left that the user **drags onto the graph** to plot.
   `ingestJob`, `series`. — *Source: slice-1 convention (GraphQL is the query
   surface).*
 - IR-2: REST upload contract: `POST /api/v1/runs/{runId}/timeseries`,
-  `multipart/form-data` with `file` (Parquet) and optional `timeColumn`;
-  `202` + `{id, status}`; `400`/`404`/`413`/`502` error semantics. — *Source:
-  assumption stated at requirements round (not vetoed); large payloads do not
-  belong in JSON-over-GraphQL.*
+  `multipart/form-data` with `file` (Parquet), optional `timeColumn`,
+  optional `chunkId` (idempotency key, FR-12) and `sessionId` (client session
+  grouping); `202` + `{id, status}` for new jobs, `200` + the existing job for
+  a repeated `chunkId`; `400`/`404`/`413`/`502` error semantics. — *Source:
+  requirements-round assumption (not vetoed) + FR-12.*
 - IR-3: Postgres migration `00002`: `redata_ts_channels`, `redata_ts_ingests`
-  (goose-owned, slice-1 D4 convention). — *Source: slice-1 schema ownership.*
+  (with nullable `chunk_id` UNIQUE + `session_id` columns; goose-owned,
+  slice-1 D4 convention). — *Source: slice-1 schema ownership.*
 - IR-4: Trino contract: Iceberg catalog `iceberg` (JDBC catalog on the
   existing Postgres), namespace `telemetry`, table per run `run_<32hex>`;
   hive staging catalog (file metastore on `s3a://`) with one external table
@@ -127,7 +162,22 @@ telemetry channels on the left that the user **drags onto the graph** to plot.
 - Channel deletion and data deletion/compaction (Iceberg row-level deletes and
   `ALTER TABLE EXECUTE optimize` exist in Trino 484 but are deferred; raw
   staging files are retained, cleanup policy undefined).
-- Real-time/streaming ingest (push of live samples); only file batch ingest.
+- Real-time/streaming *server* ingest (long-lived sessions, gRPC/Arrow-Flight
+  endpoints, sub-second freshness) — the client-edge flush model covers
+  "streaming" at the cadence Iceberg can land anyway; a TSDB would be a
+  different storage-engine conversation, not this slice.
+- Non-Python client libraries (Go/C#/LabVIEW): the REST + chunk contract is
+  documented so other languages can implement against it; the Python client
+  is the reference.
+- PyPI publication of the client (name squatting, release workflow, and
+  distribution policy are decisions for later; monorepo git-install first).
+- Server-side schema evolution of a run's Iceberg table beyond what Trino
+  verifiably supports (additive column evolution is an implementation-verify
+  item, not a promise); channel/column deletion.
+- Exact-duplicate *file content* uploaded as two separate uploads without a
+  shared `chunkId` (duplicates data; documented limitation, NFR-7). The
+  client and the browser UI both mint a `chunkId` per submit, so accidental
+  double-submits are deduplicated.
 - Downsampling variants (v1 is AVG per bucket only); per-series y-axis
   assignment (single autoscaled axis); partitioning/sorting of Iceberg tables.
 - Multi-worker Trino tuning, SeaweedFS erasure coding/replication beyond
@@ -293,6 +343,47 @@ Enter, or an explicit "Add to plot" button), with `aria-live` announcements
 when series are added/removed. Drag-only interaction would fail the slice-1
 accessibility target.
 
+### D10: Ingest transport — client-edge buffered flushes over plain HTTP (chosen)
+
+- **A (chosen):** test software buffers samples client-side and POSTs Parquet
+  chunks (REST multipart) on a time/size threshold; the server pipeline is
+  exactly the spike-validated one. Pros: the wire is not the bottleneck (a
+  100-channel 1 kHz stand pushes ~800 KB/s ≈ 6.4 Mbps; Parquet compresses
+  3–10×); blips retry a *chunk*, not a session; store-and-forward falls out
+  of chunk idempotency (D11); zero new server protocols; near-real-time =
+  flush interval. Cons: landing latency = flush interval (Iceberg commits are
+  micro-batches anyway); small-file growth per run table (levers: flush
+  thresholds; compaction deferred).
+- **B: server-side streaming sessions (gRPC bidi / chunked HTTP).** Rejected:
+  big server build (session lifecycle, backpressure, server-side Parquet
+  writing — unspiked, crash recovery), and the payoff (landing latency) is
+  capped by Iceberg/Trino micro-batch commits regardless of transport.
+- **C: Arrow Flight (gRPC-based columnar transfer).** Rejected for the same
+  reason; it is the right prior art only if a future slice demands true
+  real-time landing — which would mean a different storage engine (TSDB),
+  not a protocol swap on this one.
+
+### D11: Chunk idempotency — client-minted `chunk_id`, server dedups (chosen)
+
+Every flush carries a UUID minted when the chunk is cut; retries reuse it.
+`redata_ts_ingests.chunk_id` is UNIQUE (nullable — Postgres unique indexes
+ignore NULLs, so non-client uploads are unaffected); an upload bearing a
+seen `chunk_id` returns the existing job (200) instead of ingesting twice.
+Rejected: content hashing (expensive at GB scale, false-positive prone);
+server-minted ids (useless across a dead connection — the client never
+learns the id it should retry with).
+
+### D12: Client shape — one Python package, GraphQL fully hidden (chosen)
+
+`clients/python` in the monorepo, package `redata`, core deps httpx +
+pyarrow (Parquet writing), pandas as an optional extra for DataFrame output.
+Ingest API (sessions/push/upload_file) **and** query API (runs/channels/
+series with auto ranges/buckets) — the ops-facing half exists precisely
+because "mechanical/ops people won't know how to query GraphQL". Rejected:
+raw-GraphQL-only delivery (fails the audience); per-language libraries now
+(contract documented, Python reference first); PyPI now (distribution
+decisions deferred — git-install first).
+
 ## Proposed design
 
 ### Architecture overview
@@ -301,8 +392,9 @@ accessibility target.
                         ┌────────────────────────── reData server (Go) ──────────────────────────┐
  UI (React/Blueprint)   │  HTTP mux                                                     workers │
   /explore  /run/:id ───┼─▶ GraphQL /query ──▶ resolvers ──▶ store (pgx) ──▶ Postgres (metadata) │
-  dygraphs plot         │  REST /api/v1/runs/{id}/timeseries ─▶ ingest service ─▶ job queue ────▶│
-                        │        (multipart stream)                  │                (goroutines)│
+  dygraphs plot         │                                                                        │
+  redata py client ─────┼─▶ REST /api/v1/runs/{id}/timeseries ─▶ ingest service ─▶ job queue ──▶│
+  (stand/HITL/desktop)  │        (multipart stream + chunkId/sessionId)          (goroutines)   │
                         └────────────────────────────────────────────┼────────────────────────────┘
                                                                      │ parquet footer (range GET)
                                                                      ▼
@@ -346,6 +438,8 @@ CREATE TABLE redata_ts_ingests (
     error          TEXT,
     channel_count  INT,
     time_column    TEXT,                      -- resolved time column name
+    chunk_id       UUID UNIQUE,               -- client-minted idempotency key (FR-12); NULL for plain uploads (unique indexes ignore NULLs)
+    session_id     UUID,                      -- client session grouping tag; server holds no session state
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -360,13 +454,19 @@ follows the same shape).
 ### Ingest pipeline (job lifecycle)
 
 1. **Upload (REST, synchronous part):** `POST /api/v1/runs/{runId}/timeseries`
-   → validate run exists (404) → `r.MultipartReader()` stream → enforce
+   → validate run exists (404) → **chunk dedup (FR-12):** if a `chunkId`
+   field was parsed before the file part (client convention: scalar fields
+   first) and is already known, return the existing job (200) without reading
+   the body; otherwise stream → `r.MultipartReader()` → enforce
    `ingest.max_upload_bytes` via counting writer (413 on breach, before any
    202) → check `PAR1` magic in the first bytes as they stream (400 on
    mismatch) → stream body to `s3://redata-timeseries-staging/uploads/<jobId>/data.parquet`
    (minio-go PutObject; automatic multipart >5 GiB) → insert job row
-   (`received`) → enqueue → **202** `{id, status:"received"}`. S3 failure →
-   502 with a clear message; job row is removed (nothing to recover).
+   (`received`, with `chunk_id`/`session_id` when provided; a late duplicate
+   `chunk_id` surfaces here → return the existing job 200 and abandon the
+   staged object — staging GC deferred) → enqueue → **202** `{id, status:"received"}`.
+   S3 failure → 502 with a clear message; job row is removed (nothing to
+   recover).
 2. **Worker (async, pool size `ingest.workers`, default 2):** mark `ingesting`
    → open the staged object and read the **parquet footer only** through a
    range-backed `io.ReadSeekAt` over minio-go (parquet-go schema/row-count/
@@ -391,6 +491,57 @@ follows the same shape).
    file stays for diagnosis.
 4. **Boot recovery:** jobs left in `received`/`ingesting` → `failed`
    ("interrupted by server restart; re-upload") — D8.
+
+### Streaming ingest: the Python reference client
+
+`clients/python`, package `redata` (D12). Core deps: `httpx`, `pyarrow`;
+optional extra: `pandas`. Distributed from the monorepo for now:
+`pip install git+https://github.com/invalidopc0de/redata.git#subdirectory=clients/python`.
+The server holds **no session state** — a session is purely client-side; the
+server sees idempotent chunk jobs tagged with `session_id`.
+
+**Ingest API (sketch):**
+
+```python
+from redata import Client
+
+c = Client("http://redata.example:8080")   # or $REDATA_URL
+
+run = c.create_run("static-fire-1")
+session = c.session(run)                   # client-side buffering
+
+with session:
+    while rig.running:                     # caller's DAQ code
+        s = rig.read()
+        session.push(s.t, {"thrust": s.thrust, "ego": s.ego})
+# close() flushes the remainder; retries reuse a chunk's fixed chunk_id
+
+c.upload_file(run, "recorded-2026-12-05.parquet")   # recorded-file path
+```
+
+- **Flush policy:** flush when ≥ `flush_interval` (default 30s) **or**
+  ≥ `flush_rows` (default 1,000,000) elapsed; always on `close()`. Each flush
+  serializes a snappy Parquet chunk with a **fixed `chunk_id`** minted when
+  the chunk is cut, so retries reuse it (D11).
+- **Backpressure, never silent loss:** bounded buffer (`max_buffer_rows`);
+  when the network is down past the cap, `push()` blocks with a warning
+  (HITL correctness over liveness); uploads retry with exponential backoff
+  and jitter. Operators see failures; data does not evaporate.
+- **Schema rule (v1):** a run's first chunk fixes its Iceberg table schema
+  (channel names → sanitized columns; value types from pushed data). Later
+  sessions on the same run must push the **same channel set with compatible
+  types**; a mismatch fails the job with a verbatim error and the client
+  raises `SchemaMismatch`. Additive evolution via Trino `ALTER TABLE ... ADD
+  COLUMN` is an implementation-verify item (Spikes table); relaxing the rule
+  is a follow-up, not a v1 promise.
+- **Query API (GraphQL fully hidden — the mechanical/ops audience):**
+  `c.runs()`, `c.create_run(name)`, `c.run(name_or_id)`, `run.channels()`,
+  `c.series(channel, since="-1h")` / `c.series(channels=[...], from_, to,
+  buckets=1200)` → `Series` objects with `.timestamps`/`.values` and (pandas
+  extra) `.to_pandas()` → wide `DataFrame(ts, <channel>…)`. Sane defaults:
+  auto range from the channel's `ts_min`/`ts_max`, bucket clamp per IR-1.
+- **Docs:** contract page on the docs site (install, quickstart, API
+  reference) — the client is a shipped artifact, so the docs policy covers it.
 
 ### Identifier sanitization & name mapping
 
@@ -439,7 +590,8 @@ type RunChannel { id: ID!  run: Run!  name: String!  unit: String
 enum IngestJobStatus { RECEIVED INGESTING COMPLETE FAILED }
 type IngestJob { id: ID!  run: Run!  filename: String!  sizeBytes: Int!
                  status: IngestJobStatus!  error: String  channelCount: Int
-                 timeColumn: String  createdAt: DateTime!  updatedAt: DateTime! }
+                 timeColumn: String  chunkId: ID  sessionId: ID
+                 createdAt: DateTime!  updatedAt: DateTime! }
 input SeriesInput { channelIds: [ID!]!  from: DateTime!  to: DateTime!  buckets: Int }
 type Series { channel: RunChannel!  timestamps: [Float!]!  values: [Float!]! }
 
@@ -535,7 +687,8 @@ timeseries endpoints (metadata features unaffected) — documented behavior.
 
 | Contract | Direction | Definition | Status |
 | -------- | --------- | ---------- | ------ |
-| REST upload | exposes | `POST /api/v1/runs/{runId}/timeseries` (multipart: file, timeColumn?) → 202 `{id,status}` / 400 / 404 / 413 / 502 | proposed |
+| REST upload | exposes | `POST /api/v1/runs/{runId}/timeseries` (multipart: file, timeColumn?, chunkId?, sessionId?) → 202 `{id,status}` / 200 on known chunkId / 400 / 404 / 413 / 502 | proposed |
+| Python client package | exposes | `redata` (`clients/python`): `Client`, sessions/`push`, `upload_file`, runs/channels/series query API; pip git-install; pandas optional extra | proposed |
 | GraphQL types/queries | exposes | IR-1 (`RunChannel`, `IngestJob`, `Series`, 4 queries) | proposed |
 | Postgres migration | exposes | `00002_ts_metadata.sql` (channels, ingests) | proposed |
 | Iceberg layout | depends | `iceberg.telemetry.run_<32hex>`, `ts timestamp(3)` + mapped numeric columns | proposed (spike-verified) |
@@ -548,9 +701,12 @@ timeseries endpoints (metadata features unaffected) — documented behavior.
 
 ```
  INGEST:
- [browser file input] --multipart--> [server: validate run/size/magic]
+ [test stand / HITL rig / desk] --> [redata py client: buffered samples]
+   --flush (parquet chunk + fixed chunkId) --+
+ [browser file input / recorded file] --------+--multipart-->
+   [server: validate run/size/magic/chunkId-dedup]
    --stream--> [SeaweedFS s3a://redata-timeseries-staging/uploads/<job>/data.parquet]
-   --202--> [job row: received] --> [worker pool]
+   --202 (or 200 + existing job when chunkId is known)--> [job row: received] --> [worker pool]
    worker: [parquet footer via range GETs] --schema--> [channels upsert: Postgres]
          --> [hive DDL: staging.ingest.job_<hex>] --> [Trino INSERT INTO iceberg... SELECT]
          --> [Iceberg data+manifests+metadata: SeaweedFS warehouse]
@@ -565,9 +721,11 @@ timeseries endpoints (metadata features unaffected) — documented behavior.
 
 ### Flow description
 
-1. Upload streams from the browser through the server to SeaweedFS; only the
-   job row is written to Postgres synchronously; 202 returns immediately
-   (NFR-1: bounded memory at every step).
+1. Uploads — Python-client Parquet flushes from stands, recorded files, or
+   the browser convenience UI — stream through the server to SeaweedFS; only
+   the job row is written to Postgres synchronously; 202 returns immediately
+   (NFR-1: bounded memory at every step). A repeated `chunkId` short-circuits
+   to 200 with the existing job and never ingests twice (FR-12).
 2. The worker reads only the parquet footer (range GETs), registers channels
    (Postgres upsert on `(run_id, name)`), and drives Trino to convert the
    staged file into the run's Iceberg table; the hive table is dropped after.
@@ -593,6 +751,7 @@ timeseries endpoints (metadata features unaffected) — documented behavior.
 | Range-backed parquet footer reads (minio-go + parquet-go) | no | — | Implementation risk; fallback = temp-file download (bounded by max_upload_bytes) |
 | dygraphs v2 + TS types + React lifecycle | no (types exist: @types/dygraphs 2.2.0) | — | Render smoke test early in implementation |
 | SeaweedFS S3 auth beyond open dev mode | no | — | Production note: configure identity/credentials; dev compose stays open |
+| Trino Iceberg `ALTER TABLE ... ADD COLUMN` (additive schema evolution) | no | — | v1 session schema rule is fixed-per-run (clear `SchemaMismatch` errors); if ALTER works on Trino 484 iceberg, relax the rule in a follow-up |
 | Playwright HTML5-vs-pointer DnD | n/a (design uses pointer events per guidance) | — | e2e drives the keyboard path primarily; drag verified manually + best-effort automation |
 
 ## Test strategy
@@ -623,6 +782,14 @@ timeseries endpoints (metadata features unaffected) — documented behavior.
   observed axis change), axe WCAG 2.x AA scan of `/explore` incl. open tree +
   plotted state; pointer-drag path exercised manually (documented) and
   best-effort automated.
+- **Python client** (pytest: unit with mocked HTTP + integration against the
+  compose stack): flush thresholds (time/rows), fixed `chunk_id` across
+  retries, dedup acceptance (same chunk uploaded twice → one job, second
+  response 200), `SchemaMismatch` on a changed channel set, blocking
+  backpressure when the endpoint is down, query wrappers (runs/channels/
+  series + pandas extra), and the full-story round trip: push synthetic
+  samples → jobs complete → `c.series(...)` returns the expected downsampled
+  values.
 - **Scale honesty**: verification records the 1M-row dev measurement and
   labels ≥100M as extrapolation unless a larger fixture run is performed
   (optional, timeboxed).
