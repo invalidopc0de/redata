@@ -11,7 +11,7 @@ COPY redata-frontend ./
 
 RUN yarn run build
 
-FROM golang:1.23-bookworm AS server-build
+FROM golang:1.26-bookworm AS server-build
 WORKDIR /src
 
 COPY redata-server ./
