@@ -25,6 +25,12 @@ automatically.  This can be done with: `skaffold dev`
 NOTE: The example setup in `/k8s` uses hard-coded secrets (access keys, etc).  These
 are purely for development purposes and should be changed for a production setup.
 
+NOTE: The `minio` manifests pull `quay.io/minio/minio:latest`, which is currently
+unreachable from some networks (quay.io blocked; no `minio/minio` on Docker Hub).
+MinIO is only needed for future blob/timeseries slices — the reData server,
+Postgres, and Trino all deploy and work without it. If the pull fails for you,
+the rest of the environment still runs.
+
 Style
 =====
 
@@ -33,13 +39,34 @@ Style
 Roadmap
 =======
 
-- [ ] Run management (create/update/delete)
-- [ ] Run key/value properties
+- [x] Run management (create/update/delete)
+- [x] Run key/value properties
 - [ ] Blob data upload/download
 - [ ] Timeseries CSV upload
 - [ ] Timeseries Parquet upload
 - [ ] Timeseries data plotting
 - [ ] Automated tool support (Run badges)
+
+Documentation
+=============
+
+The user-facing docs live in `/docs` as a Docusaurus site and are treated as
+a **contract**: they describe only features that exist and are verified to
+work, each with its verification status. See the
+[docs policy](docs/docs/docs-policy.md) for the rules.
+
+To preview locally:
+
+```sh
+cd docs
+yarn install
+yarn start   # http://localhost:3000/redata/
+```
+
+Keeping it honest: any change to behavior updates the docs in the same
+branch. After changing the GraphQL schema, regenerate the derived
+artifacts: `yarn codegen` in `redata-frontend/` and `yarn sync-schema` in
+`docs/`.
 
 
 Example Use Cases
