@@ -60,6 +60,8 @@ explore.inspector -> runinfo: "Open run page →"
 runs → channels lazy-loaded) · plot (center; dygraphs canvas, drop target;
 series chips; Reset zoom / Reload at this range) · inspector (right,
 collapsible; property sheet for the current selection — run or channel).
+Both panel boundaries are **user-resizable splitters** (mouse drag plus a
+keyboard path; widths persist across visits).
 
 **Two verbs, deliberately separate:**
 
@@ -75,10 +77,12 @@ loading / error · plot empty / loading / error / no-data-in-range. The
 inspector collapses via its toggle and auto-collapses below ~1100px so the
 plot reclaims width.
 
-**RunInfo delta:** Telemetry section below properties — upload (file +
-optional time-column override), jobs list (polls every 2s while any job is
-RECEIVED/INGESTING, stops when settled), ingested-channels table, and an
-"Explore these channels" link back to `/explore`.
+**RunInfo delta:** an "Upload telemetry" button in the run header (beside
+Rename / Delete run) opens an **upload dialog** (file + optional time-column
+override); the Telemetry section below properties shows the jobs list
+(polls every 2s while any job is RECEIVED/INGESTING, stops when settled),
+the ingested-channels table, and an "Explore these channels" link back to
+`/explore`.
 
 **Mockups** (design-review artifacts, wiremd sketch style): source lives in
 `mockups/src/`, rendered HTML in `mockups/rendered/`. Open
@@ -115,6 +119,10 @@ that I can see what data exists before plotting it.
     inspector (US-8) and does **nothing else** — it never plots (see US-9).
   - The tree is keyboard-navigable (arrow keys per Blueprint TreeView
     semantics); each run/channel node is reachable by Tab.
+  - The tree/plot boundary is a **user-resizable splitter**: drag with the
+    mouse, or keyboard — the separator is focusable (`role="separator"`,
+    arrow keys resize, WCAG 2.2 AA "dragging movements" alternative); tree
+    width clamps 200–500px and the chosen width persists across visits.
 - **States:** loading (spinner) / error (callout) / empty ("No runs yet.") /
   success (tree).
 - **Entry/exit:** navbar "Explore", RunInfo link; exits via inspector actions
@@ -145,6 +153,9 @@ navigating away from the plot.
   - Given the inspector is **collapsed** (via its toggle, or automatically
     below ~1100px viewport), then the plot takes the full width and the
     toggle re-opens the panel; selection still updates it while open.
+  - The plot/inspector boundary is a **user-resizable splitter** (same
+    mouse + keyboard rules and persistence as the tree/plot one, US-7);
+    inspector width clamps 240–600px.
   - The panel's controls (link, Add/Remove button, toggle) are keyboard
     reachable (Tab) when the panel is open.
   - Given the selected node's data fails to load, then an alert-role callout
@@ -213,26 +224,36 @@ I'm looking at, so that deep zoom into a huge run stays usable.
 
 ### US-11: Upload a telemetry file to a run
 
-As a test engineer, I want to attach recorded Parquet files to a run from
-its page, so that data recorded outside a live session still lands in the
-lakehouse.
+As a test engineer, I want to attach recorded Parquet files to a run from a
+button in its header, so that data recorded outside a live session still
+lands in the lakehouse.
 
-- **Screen(s):** Run Info — Telemetry section, upload control.
+- **Screen(s):** Run Info — "Upload telemetry" button in the run header
+  (beside Rename / Delete run); the Upload-telemetry dialog; the Telemetry
+  section's empty state offers the same dialog.
 - **Acceptance criteria:**
-  - Given the section, it offers a file input (accept `.parquet`) and an
-    optional time-column override text field with a helper explaining the
-    auto-detection default; submitting without a file is blocked by native
-    validation.
-  - Given a valid file, when submitted, then the upload POSTs multipart and
-    a 202 moves the file into the jobs list (US-12); the input clears for
-    the next file.
-  - Given a 4xx (not Parquet, oversize, unknown run), then an alert-role
-    callout states the server's reason and nothing enters the jobs list.
-  - Given a network/5xx failure, then the callout says the upload failed and
-    the selected file stays selected for retry (input preserved).
-- **States:** idle / uploading (button spinner, control disabled) / error
-  (callout) / success (job appears).
-- **Entry/exit:** RunInfo; exits stay on RunInfo.
+  - Given the run header, when "Upload telemetry" is activated, then a
+    dialog opens (Blueprint Dialog, slice-1 pattern) with a file input
+    (accept `.parquet`, required) and an optional time-column override field
+    with a helper explaining the auto-detection default; focus starts on the
+    file input.
+  - Given no file selected, when Upload is submitted, then native validation
+    blocks and focuses the input; the dialog stays open.
+  - Given a valid file, when Upload is submitted, then the Upload button
+    shows a loading state and the controls disable; on 202 the dialog
+    closes and the new job appears in the Telemetry jobs list (US-12).
+  - Given a 4xx (not Parquet, oversize, unknown run) or a network/5xx
+    failure, then an alert-role callout renders INSIDE the dialog with the
+    server's reason (or a generic failure message), the dialog stays open,
+    and the selected file is preserved for retry.
+  - Given Cancel or Esc while not uploading, then the dialog closes and
+    nothing is sent.
+  - Given the Telemetry section is empty, then its "No telemetry yet." hint
+    includes an Upload-telemetry button that opens the same dialog.
+- **States:** dialog idle / uploading (spinner, controls disabled) /
+  in-dialog error (callout) / success (close + job appears).
+- **Entry/exit:** RunInfo header or the Telemetry empty state; exits stay
+  on RunInfo.
 
 ### US-12: Watch ingest jobs settle
 
@@ -248,8 +269,9 @@ queryable.
   - While any job is RECEIVED or INGESTING, the list polls
     `ingestJobs(runId)` every 2s; when all jobs are settled, polling stops
     (no idle traffic).
-  - Given the run has no jobs, then a dim "No telemetry yet." hint shows
-    above the upload control.
+  - Given the run has no jobs, then the Telemetry section shows a dim "No
+    telemetry yet." hint with an Upload-telemetry button (US-11's dialog);
+    the jobs/channels tables are hidden.
   - A FAILED job's row states that a re-upload of the same file retries it
     (design D8/D11: failed jobs are revived by chunk-id retry; plain file
     uploads are simply re-uploaded).
@@ -290,8 +312,12 @@ committed small fixture Parquet:
     cross-run add asserted via two runs' channels.
   - **US-10** chip remove; "Reload at this range" asserted via a network
     stub capturing the re-queried from/to.
-  - **US-11/12/13** RunInfo: upload fixture → job completes → channel table;
-    jobs poll-then-stop; "Explore these channels" navigates.
+  - **US-11/12/13** RunInfo: open the upload dialog from the header button →
+    upload fixture → job completes → channel table; jobs poll-then-stop;
+    "Explore these channels" navigates.
+  - **US-7/US-8 splitters:** keyboard resize (arrow keys on the focused
+    separator) changes the panel width and persists across reload;
+    mouse-drag resize exercised best-effort.
   - axe WCAG 2.2 AA scans of `/explore` (idle, tree-open, run-selected,
     channel-selected, plotted, inspector-collapsed) and RunInfo Telemetry.
 - Pointer-drag path: exercised manually and documented in the slice's CDR;

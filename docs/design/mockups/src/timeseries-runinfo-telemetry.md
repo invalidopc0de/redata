@@ -1,7 +1,8 @@
-# Run Info — Telemetry section (`/run/:id`)
+# Run Info — Telemetry (`/run/:id`)
 
-Added below the Properties section. Upload a Parquet file, watch ingest jobs
-settle, review the ingested channels, and jump to plotting.
+Upload lives in a **dialog** opened from a header button next to Rename /
+Delete run; the Telemetry section below properties shows jobs, channels, and
+the link to plotting.
 
 [[ :logo: reData | *Runs* | Explore | Search ]]
 
@@ -9,7 +10,7 @@ settle, review the ingested channels, and jump to plotting.
 
 System: Zephyr engine stand · Created 2026-12-01 14:02 · Updated 2026-12-05 09:31
 
-[Rename] [Delete run]{danger}
+[Upload telemetry]* [Rename] [Delete run]
 
 ### Properties
 
@@ -22,20 +23,6 @@ System: Zephyr engine stand · Created 2026-12-01 14:02 · Updated 2026-12-05 09
 
 ### Telemetry
 
-Upload a recorded Parquet file. The time column is auto-detected; override
-it here only if the file uses an unusual name.
-
-File
-[_____________________________]{type:file required}
-
-Time column override *(optional — leave blank to auto-detect)*
-[_____________________________]
-
-[Upload]*
-
-> **Polling:** while any job is RECEIVED or INGESTING, this list refreshes
-> every 2s; when all jobs settle, polling stops (no idle traffic).
-
 #### Ingest jobs
 
 | File | Size | Status | Channels | Detail |
@@ -44,9 +31,12 @@ Time column override *(optional — leave blank to auto-detect)*
 | chunk-0002.parquet | 8.4 KB | COMPLETE | 2 | time `timestamp` |
 | chunk-0001.parquet | 8.4 KB | FAILED | — | schema mismatch: expected… |
 
-> A **FAILED** job's Detail shows the server's error (truncated, full text on
-> hover). Re-uploading the same file retries it — failed jobs are revived by
-> chunk-id (D8/D11); plain file uploads are simply re-uploaded.
+> A **FAILED** job's Detail shows the server's error (truncated, full text
+> on hover). Re-uploading the same file retries it — failed jobs are revived
+> by chunk-id (D8/D11); plain file uploads are simply re-uploaded.
+>
+> **Polling:** while any job is RECEIVED or INGESTING, this list refreshes
+> every 2s; when all jobs settle, polling stops (no idle traffic).
 
 #### Ingested channels
 
@@ -58,20 +48,36 @@ Time column override *(optional — leave blank to auto-detect)*
 
 [Explore these channels →](#)
 
-> **Empty state (no telemetry yet):** a dim "No telemetry yet." hint shows
-> above the upload control; the jobs and channels tables are hidden; the
-> "Explore these channels" button is absent.
+## Upload telemetry dialog
+
+*(opens from the header button — or from the Telemetry empty state)*
+
+::: modal
+## Upload telemetry
+
+File
+[_____________________________]{type:file required}
+
+Time column override *(optional — leave blank to auto-detect)*
+[_____________________________]
+
+[Cancel] [Upload]*
+:::
+
+> **Dialog behavior (slice-1 pattern):** focus starts on the file input;
+> Esc/Cancel closes when not uploading; during upload the Upload button
+> shows a spinner and the controls disable; errors (4xx reason, network
+> failure) render as an alert callout INSIDE the dialog with the file
+> selection preserved for retry; on 202 the dialog closes and the job
+> appears in the list above.
 >
-> **Upload states:** idle / uploading (button spinner, control disabled) /
-> error (alert callout with the server's reason; a 4xx keeps the file
-> un-submitted, a network/5xx failure keeps the file selected for retry) /
-> success (the 202 adds a job to the list and clears the input).
+> **Button order:** Upload telemetry first (the slice's primary action),
+> Rename, Delete run last (destructive stays rightmost, slice-1 convention).
 >
-> **Accessibility:** the channels table region is keyboard-scrollable and
-> labeled (slice-1 table convention); the upload control uses a real
-> `input[type=file]` with an associated label.
+> **Empty state (no telemetry yet):** the Telemetry section shows a dim
+> "No telemetry yet." hint with an Upload telemetry button that opens the
+> same dialog; jobs/channels tables hidden; "Explore these channels" absent.
 >
-> **Design note:** this section lives on the full RunInfo page
-> (`/run/:id`). The Explore inspector (Variant B) shows a *read-only*
-> telemetry summary and links here — it does not duplicate the upload or
-> jobs UI.
+> **Accessibility:** real `input[type=file]` with an associated label; the
+> dialog uses Blueprint Dialog semantics (focus trap, Esc to close) — a
+> regular dialog, not an alertdialog (nothing destructive here).

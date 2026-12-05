@@ -442,9 +442,10 @@ body.wmd-root {
   </style>
 </head>
 <body class="wmd-root wmd-sketch">
-  <h1 class="wmd-h1">Run Info — Telemetry section (/run/:id)</h1>
-<p class="wmd-paragraph">Added below the Properties section. Upload a Parquet file, watch ingest jobs
-settle, review the ingested channels, and jump to plotting.</p>
+  <h1 class="wmd-h1">Run Info — Telemetry (/run/:id)</h1>
+<p class="wmd-paragraph">Upload lives in a <strong>dialog</strong> opened from a header button next to Rename /
+Delete run; the Telemetry section below properties shows jobs, channels, and
+the link to plotting.</p>
 <nav class="wmd-nav">
   <div class="wmd-nav-content">
     <div class="wmd-brand"><span class="wmd-icon" data-icon="logo" aria-label="logo">◈</span>reData</div>
@@ -456,6 +457,7 @@ settle, review the ingested channels, and jump to plotting.</p>
 <h2 class="wmd-h2">Static Fire #7</h2>
 <p class="wmd-paragraph">System: Zephyr engine stand · Created 2026-12-01 14:02 · Updated 2026-12-05 09:31</p>
 <div class="wmd-container-button-group">
+  <button class="wmd-button wmd-button-primary">Upload telemetry</button>
   <button class="wmd-button">Rename</button>
   <button class="wmd-button">Delete run</button>
 </div>
@@ -480,19 +482,6 @@ settle, review the ingested channels, and jump to plotting.</p>
   </tbody>
 </table>
 <h3 class="wmd-h3">Telemetry</h3>
-<p class="wmd-paragraph">Upload a recorded Parquet file. The time column is auto-detected; override
-it here only if the file uses an unusual name.</p>
-<div class="wmd-container-form-group">
-  File
-  <input type="file" class="wmd-input" required style="width: 29ch; max-width: 29ch;" />
-</div>
-<p class="wmd-paragraph">Time column override <em>(optional — leave blank to auto-detect)</em>
-[_____________________________]</p>
-<button class="wmd-button wmd-button-primary">Upload</button>
-<blockquote class="wmd-blockquote">
-  <p class="wmd-paragraph"><strong>Polling:</strong> while any job is RECEIVED or INGESTING, this list refreshes
-every 2s; when all jobs settle, polling stops (no idle traffic).</p>
-</blockquote>
 <h4 class="wmd-h4">Ingest jobs</h4>
 <table class="wmd-table">
   <thead>
@@ -529,9 +518,11 @@ every 2s; when all jobs settle, polling stops (no idle traffic).</p>
   </tbody>
 </table>
 <blockquote class="wmd-blockquote">
-  <p class="wmd-paragraph">A <strong>FAILED</strong> job's Detail shows the server's error (truncated, full text on
-hover). Re-uploading the same file retries it — failed jobs are revived by
-chunk-id (D8/D11); plain file uploads are simply re-uploaded.</p>
+  <p class="wmd-paragraph">A <strong>FAILED</strong> job's Detail shows the server's error (truncated, full text
+on hover). Re-uploading the same file retries it — failed jobs are revived
+by chunk-id (D8/D11); plain file uploads are simply re-uploaded.</p>
+  <p class="wmd-paragraph"><strong>Polling:</strong> while any job is RECEIVED or INGESTING, this list refreshes
+every 2s; when all jobs settle, polling stops (no idle traffic).</p>
 </blockquote>
 <h4 class="wmd-h4">Ingested channels</h4>
 <table class="wmd-table">
@@ -565,21 +556,36 @@ chunk-id (D8/D11); plain file uploads are simply re-uploaded.</p>
   </tbody>
 </table>
 <p class="wmd-paragraph"><a href="#">Explore these channels →</a></p>
+<h2 class="wmd-h2">Upload telemetry dialog</h2>
+<p class="wmd-paragraph"><em>(opens from the header button — or from the Telemetry empty state)</em></p>
+<div class="wmd-container-modal">
+  <h2 class="wmd-h2">Upload telemetry</h2>
+  <div class="wmd-container-form-group">
+  File
+  <input type="file" class="wmd-input" required style="width: 29ch; max-width: 29ch;" />
+</div>
+  <p class="wmd-paragraph">Time column override <em>(optional — leave blank to auto-detect)</em>
+[_____________________________]</p>
+  <div class="wmd-container-button-group">
+  <button class="wmd-button">Cancel</button>
+  <button class="wmd-button wmd-button-primary">Upload</button>
+</div>
+</div>
 <blockquote class="wmd-blockquote">
-  <p class="wmd-paragraph"><strong>Empty state (no telemetry yet):</strong> a dim "No telemetry yet." hint shows
-above the upload control; the jobs and channels tables are hidden; the
-"Explore these channels" button is absent.</p>
-  <p class="wmd-paragraph"><strong>Upload states:</strong> idle / uploading (button spinner, control disabled) /
-error (alert callout with the server's reason; a 4xx keeps the file
-un-submitted, a network/5xx failure keeps the file selected for retry) /
-success (the 202 adds a job to the list and clears the input).</p>
-  <p class="wmd-paragraph"><strong>Accessibility:</strong> the channels table region is keyboard-scrollable and
-labeled (slice-1 table convention); the upload control uses a real
-input[type=file] with an associated label.</p>
-  <p class="wmd-paragraph"><strong>Design note:</strong> this section lives on the full RunInfo page
-(/run/:id). The Explore inspector (Variant B) shows a <em>read-only</em>
-telemetry summary and links here — it does not duplicate the upload or
-jobs UI.</p>
+  <p class="wmd-paragraph"><strong>Dialog behavior (slice-1 pattern):</strong> focus starts on the file input;
+Esc/Cancel closes when not uploading; during upload the Upload button
+shows a spinner and the controls disable; errors (4xx reason, network
+failure) render as an alert callout INSIDE the dialog with the file
+selection preserved for retry; on 202 the dialog closes and the job
+appears in the list above.</p>
+  <p class="wmd-paragraph"><strong>Button order:</strong> Upload telemetry first (the slice's primary action),
+Rename, Delete run last (destructive stays rightmost, slice-1 convention).</p>
+  <p class="wmd-paragraph"><strong>Empty state (no telemetry yet):</strong> the Telemetry section shows a dim
+"No telemetry yet." hint with an Upload telemetry button that opens the
+same dialog; jobs/channels tables hidden; "Explore these channels" absent.</p>
+  <p class="wmd-paragraph"><strong>Accessibility:</strong> real input[type=file] with an associated label; the
+dialog uses Blueprint Dialog semantics (focus trap, Esc to close) — a
+regular dialog, not an alertdialog (nothing destructive here).</p>
 </blockquote>
 </body>
 </html>

@@ -113,4 +113,7 @@ Telemetry: 3 channels · 00:00:00 → 00:09:59 · last ingest COMPLETE
 > does nothing.
 >
 > **Design note:** equal wireframe columns; implementation widths are
-> tree ~300px · plot fluid · inspector ~300px (collapsible).
+> tree ~300px · plot fluid · inspector ~300px (collapsible). Both panel
+> boundaries are **user-resizable splitters** (mouse drag + keyboard path,
+> widths persist across visits — US-7/US-8); splitters are deliberately not
+> drawn in this wireframe.
