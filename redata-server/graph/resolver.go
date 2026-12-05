@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"github.com/invalidopc0de/redata-server/internal/series"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
 
@@ -18,4 +19,12 @@ type Resolver struct {
 	SystemStore   store.SystemStore
 	RunStore      store.RunStore
 	PropertyStore store.PropertyStore
+	ChannelStore  store.TsChannelStore
+	IngestStore   store.IngestStore
+
+	// Plot is nil when the server has no timeseries configuration; the
+	// series query then reports that plainly instead of failing obscurely.
+	// (Named Plot, not Series, because gqlgen generates a Series() resolver
+	// method on Resolver that would shadow a same-named field.)
+	Plot *series.Service
 }

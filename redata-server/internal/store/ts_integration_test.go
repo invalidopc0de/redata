@@ -436,3 +436,37 @@ func TestIngestJobDelete(t *testing.T) {
 		t.Errorf("second DeleteIngestJob = %v, want ErrNotFound", err)
 	}
 }
+
+func TestGetTsChannel(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	run, err := p.CreateRun(ctx, "channel get run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	unit := "lbf"
+	rows := int64(42)
+	tsMin := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	created, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: run.ID, Name: "thrust", Unit: &unit,
+		SourceColumn: "thrust [lbf]", IcebergColumn: "thrust",
+		RowCount: &rows, TsMin: &tsMin,
+	})
+	if err != nil {
+		t.Fatalf("UpsertTsChannel: %v", err)
+	}
+
+	got, err := p.GetTsChannel(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetTsChannel: %v", err)
+	}
+	if got.Name != "thrust" || got.Unit == nil || *got.Unit != "lbf" ||
+		got.RowCount == nil || *got.RowCount != 42 {
+		t.Errorf("channel = %+v, want the upserted metadata", got)
+	}
+
+	if _, err := p.GetTsChannel(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetTsChannel(unknown) = %v, want ErrNotFound", err)
+	}
+}

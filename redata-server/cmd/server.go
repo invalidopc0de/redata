@@ -14,6 +14,7 @@ import (
 	"github.com/invalidopc0de/redata-server/graph"
 	"github.com/invalidopc0de/redata-server/internal/config"
 	"github.com/invalidopc0de/redata-server/internal/ingest"
+	"github.com/invalidopc0de/redata-server/internal/series"
 	"github.com/invalidopc0de/redata-server/internal/server"
 	"github.com/invalidopc0de/redata-server/internal/store"
 	"github.com/invalidopc0de/redata-server/internal/trino"
@@ -49,6 +50,7 @@ func main() {
 	}
 
 	var uploadHandler http.Handler
+	var tsBundle *timeseries
 	if verr := cfg.ValidateTimeseries(); verr != nil {
 		log.Printf("redata-server: timeseries ingest disabled: %v", verr)
 		uploadHandler = ingest.UnavailableHandler(verr)
@@ -57,7 +59,16 @@ func main() {
 		if serr != nil {
 			log.Fatalf("redata-server: timeseries startup: %v", serr)
 		}
+		tsBundle = ts
 		uploadHandler = ingest.NewUploadHandler(db, db, ts.files, ts.service, cfg.Ingest.MaxUploadBytes)
+	}
+
+	var seriesService *series.Service
+	if tsBundle != nil {
+		seriesService = series.NewService(db, tsBundle.engine, series.Config{
+			Catalog:   cfg.Trino.Catalog,
+			Namespace: cfg.Trino.Namespace,
+		})
 	}
 
 	srv := handler.New(graph.NewExecutableSchema(graph.Config{
@@ -65,6 +76,9 @@ func main() {
 			SystemStore:   db,
 			RunStore:      db,
 			PropertyStore: db,
+			ChannelStore:  db,
+			IngestStore:   db,
+			Plot:          seriesService,
 		},
 	}))
 
@@ -94,6 +108,7 @@ func main() {
 type timeseries struct {
 	service *ingest.Service
 	files   *ingest.ObjectStore
+	engine  *trino.Client
 }
 
 // startTimeseries prepares the ingest infrastructure: the object-store
@@ -119,7 +134,7 @@ func startTimeseries(ctx context.Context, cfg *config.Config, jobs ingest.JobSto
 	svc.Start(ctx)
 	log.Printf("redata-server: timeseries ingest ready (staging s3://%s, warehouse s3://%s, trino %s, %d workers)",
 		cfg.S3.StagingBucket, cfg.S3.WarehouseBucket, cfg.Trino.URL, cfg.Ingest.Workers)
-	return &timeseries{service: svc, files: objectStore}, nil
+	return &timeseries{service: svc, files: objectStore, engine: engine}, nil
 }
 
 // Compile-time wiring checks: the concrete types satisfy the pipeline's
@@ -132,4 +147,5 @@ var (
 	_ ingest.JobWrites  = (*store.Postgres)(nil)
 	_ ingest.UploadSink = (*ingest.ObjectStore)(nil)
 	_ ingest.JobQueue   = (*ingest.Service)(nil)
+	_ series.Reader     = (*trino.Client)(nil)
 )

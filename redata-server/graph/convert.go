@@ -1,0 +1,161 @@
+package graph
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/invalidopc0de/redata-server/graph/model"
+	"github.com/invalidopc0de/redata-server/internal/store"
+)
+
+// Shared resolver helpers live here — not in schema.resolvers.go — because
+// gqlgen rewrites that file and comments out any non-resolver code it finds.
+
+// Run list bounds: unbounded lists are a footgun, so clamp instead of
+// failing. Callers paging past the end get an empty list.
+const (
+	defaultRunLimit = 50
+	maxRunLimit     = 500
+)
+
+// internalError logs the underlying cause server-side and returns a generic
+// client-facing error, so internals never leak into GraphQL responses.
+func internalError(op string, err error) error {
+	log.Printf("%s: %v", op, err)
+	return errors.New("internal server error")
+}
+
+// parseID parses a GraphQL ID as a UUID with a user-facing message.
+func parseID(id, field string) (uuid.UUID, error) {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("invalid %s: must be a UUID", field)
+	}
+	return parsed, nil
+}
+
+// parseTime parses an RFC3339 timestamp field with a user-facing message.
+// Timestamps are RFC3339 strings throughout the schema (the slice-1
+// createdAt/updatedAt convention), not a dedicated scalar.
+func parseTime(value, field string) (time.Time, error) {
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("invalid %s: must be an RFC3339 timestamp", field)
+	}
+	return parsed, nil
+}
+
+func toModelSystem(s store.System) *model.System {
+	return &model.System{ID: s.ID.String(), Name: s.Name}
+}
+
+func toModelProperty(p store.RunProperty) *model.RunProperty {
+	return &model.RunProperty{
+		ID:    p.ID.String(),
+		Name:  p.Name,
+		Value: p.Value,
+	}
+}
+
+// toModelRun maps a fully loaded store run. Properties is always a non-nil
+// slice because the schema field is a non-null list.
+func toModelRun(run store.Run) *model.Run {
+	m := &model.Run{
+		ID:         run.ID.String(),
+		Name:       run.Name,
+		CreatedAt:  run.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:  run.UpdatedAt.Format(time.RFC3339),
+		Properties: make([]*model.RunProperty, 0, len(run.Properties)),
+	}
+	if run.System != nil {
+		m.System = toModelSystem(*run.System)
+	}
+	for _, p := range run.Properties {
+		m.Properties = append(m.Properties, toModelProperty(p))
+	}
+	return m
+}
+
+func toModelRunChannel(ch store.TsChannel) *model.RunChannel {
+	m := &model.RunChannel{
+		ID:           ch.ID.String(),
+		Name:         ch.Name,
+		SourceColumn: ch.SourceColumn,
+		CreatedAt:    ch.CreatedAt.Format(time.RFC3339),
+	}
+	if ch.Unit != nil {
+		unit := *ch.Unit
+		m.Unit = &unit
+	}
+	if ch.RowCount != nil {
+		// The Int64 scalar binds to Go int (64-bit); row counts fit.
+		rowCount := int(*ch.RowCount)
+		m.RowCount = &rowCount
+	}
+	if ch.TsMin != nil {
+		tsMin := ch.TsMin.Format(time.RFC3339)
+		m.TsMin = &tsMin
+	}
+	if ch.TsMax != nil {
+		tsMax := ch.TsMax.Format(time.RFC3339)
+		m.TsMax = &tsMax
+	}
+	return m
+}
+
+// toModelIngestJobStatus maps the store's lowercase status onto the schema
+// enum. The store's set is closed; an unknown value is a server-side
+// invariant break, not a client error.
+func toModelIngestJobStatus(status store.IngestJobStatus) (model.IngestJobStatus, error) {
+	switch status {
+	case store.IngestStatusReceived:
+		return model.IngestJobStatusReceived, nil
+	case store.IngestStatusIngesting:
+		return model.IngestJobStatusIngesting, nil
+	case store.IngestStatusComplete:
+		return model.IngestJobStatusComplete, nil
+	case store.IngestStatusFailed:
+		return model.IngestJobStatusFailed, nil
+	default:
+		return "", fmt.Errorf("unknown ingest job status %q", string(status))
+	}
+}
+
+func toModelIngestJob(job store.IngestJob) (*model.IngestJob, error) {
+	status, err := toModelIngestJobStatus(job.Status)
+	if err != nil {
+		return nil, err
+	}
+	m := &model.IngestJob{
+		ID:        job.ID.String(),
+		Filename:  job.Filename,
+		SizeBytes: int(job.SizeBytes), // Int64 binds to Go int (64-bit)
+		Status:    status,
+		CreatedAt: job.CreatedAt.Format(time.RFC3339),
+		UpdatedAt: job.UpdatedAt.Format(time.RFC3339),
+	}
+	if job.Error != nil {
+		msg := *job.Error
+		m.Error = &msg
+	}
+	if job.ChannelCount != nil {
+		count := int32(*job.ChannelCount)
+		m.ChannelCount = &count
+	}
+	if job.TimeColumn != nil {
+		column := *job.TimeColumn
+		m.TimeColumn = &column
+	}
+	if job.ChunkID != nil {
+		chunkID := job.ChunkID.String()
+		m.ChunkID = &chunkID
+	}
+	if job.SessionID != nil {
+		sessionID := job.SessionID.String()
+		m.SessionID = &sessionID
+	}
+	return m, nil
+}

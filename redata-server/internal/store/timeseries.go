@@ -92,6 +92,13 @@ func (p *Postgres) ListTsChannels(ctx context.Context, runID uuid.UUID) ([]TsCha
 	return channels, nil
 }
 
+// GetTsChannel returns one channel by id. ErrNotFound if missing.
+func (p *Postgres) GetTsChannel(ctx context.Context, id uuid.UUID) (TsChannel, error) {
+	row := p.pool.QueryRow(ctx,
+		`SELECT `+tsChannelColumns+` FROM redata_ts_channels WHERE channel_id = $1`, id)
+	return scanTsChannel(row.Scan)
+}
+
 // CreateIngestJob inserts a job in status received. A unique violation on
 // chunk_id means a concurrent or retried flush already created the job: the
 // existing one is returned with created=false so the upload handler can

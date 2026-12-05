@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/invalidopc0de/redata-server/graph/model"
+	"github.com/invalidopc0de/redata-server/internal/series"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
 
@@ -460,3 +461,289 @@ func TestInternalErrorsDoNotLeak(t *testing.T) {
 }
 
 func int32Ptr(v int32) *int32 { return &v }
+
+// ---- timeseries fakes ----
+
+type fakeChannelStore struct {
+	byRun map[uuid.UUID][]store.TsChannel
+	err   error
+}
+
+func (f *fakeChannelStore) GetTsChannel(_ context.Context, id uuid.UUID) (store.TsChannel, error) {
+	if f.err != nil {
+		return store.TsChannel{}, f.err
+	}
+	for _, channels := range f.byRun {
+		for _, ch := range channels {
+			if ch.ID == id {
+				return ch, nil
+			}
+		}
+	}
+	return store.TsChannel{}, store.ErrNotFound
+}
+
+func (f *fakeChannelStore) UpsertTsChannel(_ context.Context, _ store.TsChannelUpsert) (store.TsChannel, error) {
+	panic("unused in resolver tests")
+}
+
+func (f *fakeChannelStore) ListTsChannels(_ context.Context, runID uuid.UUID) ([]store.TsChannel, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.byRun[runID], nil
+}
+
+type fakeIngestStore struct {
+	jobs []store.IngestJob
+	err  error
+}
+
+func (f *fakeIngestStore) GetIngestJob(_ context.Context, id uuid.UUID) (store.IngestJob, error) {
+	if f.err != nil {
+		return store.IngestJob{}, f.err
+	}
+	for _, job := range f.jobs {
+		if job.ID == id {
+			return job, nil
+		}
+	}
+	return store.IngestJob{}, store.ErrNotFound
+}
+
+func (f *fakeIngestStore) ListIngestJobs(_ context.Context, _ uuid.UUID) ([]store.IngestJob, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.jobs, nil
+}
+
+func (f *fakeIngestStore) CreateIngestJob(_ context.Context, _ store.IngestJobCreate) (store.IngestJob, bool, error) {
+	panic("unused in resolver tests")
+}
+
+func (f *fakeIngestStore) GetIngestJobByChunkID(_ context.Context, _ uuid.UUID) (store.IngestJob, error) {
+	panic("unused in resolver tests")
+}
+
+func (f *fakeIngestStore) UpdateIngestJobStatus(_ context.Context, _ uuid.UUID, _ store.IngestJobUpdate) (store.IngestJob, error) {
+	panic("unused in resolver tests")
+}
+
+func (f *fakeIngestStore) DeleteIngestJob(_ context.Context, _ uuid.UUID) error {
+	panic("unused in resolver tests")
+}
+
+func (f *fakeIngestStore) MarkInterruptedJobs(_ context.Context) (int, error) {
+	panic("unused in resolver tests")
+}
+
+// fakeSeriesReader feeds the real series.Service canned rows.
+type fakeSeriesReader struct {
+	rows [][]any
+	sql  string
+}
+
+func (f *fakeSeriesReader) QueryRows(_ context.Context, query string) ([][]any, error) {
+	f.sql = query
+	return f.rows, nil
+}
+
+func newTsTestResolver(channels *fakeChannelStore, ingest *fakeIngestStore, reader *fakeSeriesReader) *Resolver {
+	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
+	r.ChannelStore = channels
+	r.IngestStore = ingest
+	r.Plot = series.NewService(channels, reader, series.Config{Catalog: "iceberg", Namespace: "telemetry"})
+	return r
+}
+
+// tsChannelFixture registers a run and a channel under it, and returns both
+// ids plus the channel. The run is seeded into the resolver's run store so
+// the run-existence check in RunChannels/IngestJobs passes.
+func tsChannelFixture(r *Resolver) (uuid.UUID, store.TsChannel) {
+	runID := uuid.New()
+	r.RunStore.(*fakeRuns).runs = append(r.RunStore.(*fakeRuns).runs, store.Run{
+		ID: runID, Name: "run", CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
+	})
+	unit := "lbf"
+	ch := store.TsChannel{
+		ID:            uuid.New(),
+		RunID:         runID,
+		Name:          "thrust",
+		Unit:          &unit,
+		SourceColumn:  "thrust [lbf]",
+		IcebergColumn: "thrust",
+		CreatedAt:     time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC),
+		UpdatedAt:     time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC),
+	}
+	rowCount := int64(1234)
+	ch.RowCount = &rowCount
+	cs := r.ChannelStore.(*fakeChannelStore)
+	cs.byRun = map[uuid.UUID][]store.TsChannel{runID: {ch}}
+	return runID, ch
+}
+
+func TestRunChannelsListsAndErrors(t *testing.T) {
+	channels := &fakeChannelStore{}
+	r := newTsTestResolver(channels, &fakeIngestStore{}, &fakeSeriesReader{})
+	runID, ch := tsChannelFixture(r)
+
+	got, err := r.Query().RunChannels(context.Background(), runID.String())
+	if err != nil {
+		t.Fatalf("RunChannels: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != ch.ID.String() {
+		t.Fatalf("channels = %+v, want the fixture", got)
+	}
+	if got[0].Name != "thrust" || got[0].Unit == nil || *got[0].Unit != "lbf" {
+		t.Errorf("model conversion wrong: %+v", got[0])
+	}
+	if got[0].SourceColumn != "thrust [lbf]" {
+		t.Errorf("sourceColumn = %q", got[0].SourceColumn)
+	}
+	if got[0].RowCount == nil || *got[0].RowCount != 1234 {
+		t.Errorf("rowCount = %v", got[0].RowCount)
+	}
+
+	unknown, err := r.Query().RunChannels(context.Background(), uuid.New().String())
+	if err == nil || err.Error() != "run not found" {
+		t.Errorf("unknown run = (%v, %v), want 'run not found'", unknown, err)
+	}
+	if _, err := r.Query().RunChannels(context.Background(), "nope"); err == nil ||
+		!strings.Contains(err.Error(), "must be a UUID") {
+		t.Errorf("bad id err = %v, want UUID validation", err)
+	}
+}
+
+func TestIngestJobsMapsEveryStatus(t *testing.T) {
+	channels := &fakeChannelStore{}
+
+	count := 3
+	errMsg := "trino exploded"
+	chunkID := uuid.New()
+	sessionID := uuid.New()
+	ingest := &fakeIngestStore{}
+	r := newTsTestResolver(channels, ingest, &fakeSeriesReader{})
+	runID, _ := tsChannelFixture(r)
+	ingest.jobs = []store.IngestJob{
+		{ID: uuid.New(), RunID: runID, Filename: "a.parquet", SizeBytes: 100, Status: store.IngestStatusReceived,
+			CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC()},
+		{ID: uuid.New(), RunID: runID, Filename: "b.parquet", SizeBytes: 200, Status: store.IngestStatusIngesting,
+			TimeColumn: strPtr("ts"), ChunkID: &chunkID, SessionID: &sessionID,
+			CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC()},
+		{ID: uuid.New(), RunID: runID, Filename: "c.parquet", SizeBytes: 300, Status: store.IngestStatusFailed,
+			Error: &errMsg, ChannelCount: &count,
+			CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC()},
+		{ID: uuid.New(), RunID: runID, Filename: "d.parquet", SizeBytes: 400, Status: store.IngestStatusComplete,
+			CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC()},
+	}
+
+	got, err := r.Query().IngestJobs(context.Background(), runID.String())
+	if err != nil {
+		t.Fatalf("IngestJobs: %v", err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("jobs = %d, want 4", len(got))
+	}
+	want := []model.IngestJobStatus{
+		model.IngestJobStatusReceived, model.IngestJobStatusIngesting,
+		model.IngestJobStatusFailed, model.IngestJobStatusComplete,
+	}
+	for i, job := range got {
+		if job.Status != want[i] {
+			t.Errorf("job[%d].status = %v, want %v", i, job.Status, want[i])
+		}
+	}
+	if got[1].TimeColumn == nil || *got[1].TimeColumn != "ts" ||
+		got[1].ChunkID == nil || *got[1].ChunkID != chunkID.String() ||
+		got[1].SessionID == nil || *got[1].SessionID != sessionID.String() {
+		t.Errorf("ingesting job fields lost: %+v", got[1])
+	}
+	if got[2].Error == nil || *got[2].Error != errMsg ||
+		got[2].ChannelCount == nil || *got[2].ChannelCount != 3 {
+		t.Errorf("failed job fields lost: %+v", got[2])
+	}
+
+	unknown, err := r.Query().IngestJobs(context.Background(), uuid.New().String())
+	if err == nil || err.Error() != "run not found" {
+		t.Errorf("unknown run = (%v, %v), want 'run not found'", unknown, err)
+	}
+}
+
+func TestIngestJobUnknownIsNull(t *testing.T) {
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	job, err := r.Query().IngestJob(context.Background(), uuid.New().String())
+	if err != nil || job != nil {
+		t.Errorf("IngestJob(unknown) = (%v, %v), want (nil, nil)", job, err)
+	}
+}
+
+func TestSeriesResolverHappyPath(t *testing.T) {
+	channels := &fakeChannelStore{}
+	reader := &fakeSeriesReader{}
+	r := newTsTestResolver(channels, &fakeIngestStore{}, reader)
+	_, ch := tsChannelFixture(r)
+
+	// The channel's bucket-0 sample lands at the epoch anchor.
+	reader.rows = [][]any{{ch.ID.String(), float64(time.Unix(0, 0).Unix()), 42.0}}
+
+	from := time.Unix(0, 0).UTC()
+	to := from.Add(10 * time.Second)
+	got, err := r.Query().Series(context.Background(), model.SeriesInput{
+		ChannelIds: []string{ch.ID.String()},
+		From:       from.Format(time.RFC3339),
+		To:         to.Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatalf("Series: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("series = %d, want 1", len(got))
+	}
+	if got[0].Channel.ID != ch.ID.String() || got[0].Channel.Name != "thrust" {
+		t.Errorf("series channel = %+v", got[0].Channel)
+	}
+	// 10s span, default buckets -> width 1; the grid is 10 dense points.
+	if len(got[0].Timestamps) != 10 || len(got[0].Values) != 10 {
+		t.Fatalf("grid = %d/%d, want 10/10", len(got[0].Timestamps), len(got[0].Values))
+	}
+	if got[0].Values[0] == nil || *got[0].Values[0] != 42.0 {
+		t.Errorf("value[0] = %v, want 42", got[0].Values[0])
+	}
+	if got[0].Values[1] != nil {
+		t.Errorf("value[1] = %v, want nil gap", got[0].Values[1])
+	}
+}
+
+func TestSeriesResolverPassesThroughInvalid(t *testing.T) {
+	channels := &fakeChannelStore{}
+	r := newTsTestResolver(channels, &fakeIngestStore{}, &fakeSeriesReader{})
+	from := time.Unix(0, 0).UTC()
+
+	_, err := r.Query().Series(context.Background(), model.SeriesInput{
+		ChannelIds: []string{uuid.New().String()},
+		From:       from.Format(time.RFC3339),
+		To:         from.Add(time.Hour).Format(time.RFC3339),
+	})
+	if err == nil || !strings.Contains(err.Error(), "channel not found") {
+		t.Errorf("err = %v, want channel-not-found pass-through", err)
+	}
+
+	badRange := model.SeriesInput{
+		ChannelIds: []string{uuid.New().String()},
+		From:       "not-a-time",
+		To:         from.Format(time.RFC3339),
+	}
+	if _, err := r.Query().Series(context.Background(), badRange); err == nil ||
+		!strings.Contains(err.Error(), "RFC3339") {
+		t.Errorf("err = %v, want RFC3339 validation", err)
+	}
+}
+
+func TestSeriesResolverUnconfigured(t *testing.T) {
+	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{}) // Plot nil
+	_, err := r.Query().Series(context.Background(), model.SeriesInput{})
+	if err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Errorf("err = %v, want not-configured error", err)
+	}
+}

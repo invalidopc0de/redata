@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Live e2e for the timeseries GraphQL surface (WP3 smoke).
+
+Against the compose stack on :18090: create run -> upload parquet ->
+poll ingestJobs -> runChannels -> series downsample assertions.
+"""
+import json
+import time
+import urllib.request
+import uuid
+
+GRAPHQL = "http://localhost:18090/query"
+UPLOAD = "http://localhost:18090/api/v1/runs/{}/timeseries"
+
+
+class GraphQLError(Exception):
+    pass
+
+
+def gql(query, variables=None):
+    body = json.dumps({"query": query, "variables": variables}).encode()
+    req = urllib.request.Request(GRAPHQL, data=body,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as resp:
+        payload = json.load(resp)
+    if payload.get("errors"):
+        raise GraphQLError(json.dumps(payload["errors"]))
+    return payload["data"]
+
+
+def upload(run_id, path, chunk_id):
+    boundary = uuid.uuid4().hex
+    fields = {"timeColumn": "timestamp", "chunkId": chunk_id}
+    parts = []
+    for name, value in fields.items():
+        parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode())
+    with open(path, "rb") as f:
+        data = f.read()
+    parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"fixture600.parquet\"\r\nContent-Type: application/octet-stream\r\n\r\n".encode())
+    parts.append(data)
+    parts.append(f"\r\n--{boundary}--\r\n".encode())
+    req = urllib.request.Request(UPLOAD.format(run_id), data=b"".join(parts),
+                                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req) as resp:
+        return resp.status, json.load(resp)
+
+
+def main():
+    data = gql('mutation { createRun(input: {name: "wp3-series-e2e"}) { id } }')
+    run_id = data["createRun"]["id"]
+    print(f"run: {run_id}")
+
+    chunk_id = str(uuid.uuid4())
+    status, body = upload(run_id, "/tmp/fixture600.parquet", chunk_id)
+    print(f"upload: HTTP {status} {body}")
+    assert status == 202, status
+
+    # Poll ingestJobs until settled (the same query RunInfo will poll).
+    job_query = """query ($runId: ID!) {
+      ingestJobs(runId: $runId) { id filename status error channelCount timeColumn sizeBytes }
+    }"""
+    for _ in range(60):
+        jobs = gql(job_query, {"runId": run_id})["ingestJobs"]
+        if jobs and jobs[0]["status"] in ("COMPLETE", "FAILED"):
+            break
+        time.sleep(2)
+    else:
+        raise SystemExit(f"job never settled: {jobs}")
+    job = jobs[0]
+    print(f"job: {job}")
+    assert job["status"] == "COMPLETE", job
+    assert job["channelCount"] == 2, job
+    assert job["timeColumn"] == "timestamp", job
+
+    channels = gql("""query ($runId: ID!) {
+      runChannels(runId: $runId) { id name unit sourceColumn rowCount tsMin tsMax }
+    }""", {"runId": run_id})["runChannels"]
+    print(f"channels: {json.dumps(channels, indent=2)}")
+    names = {c["name"] for c in channels}
+    assert names == {"thrust", "temp"}, names
+    by_name = {c["name"]: c for c in channels}
+    assert by_name["thrust"]["rowCount"] == 600
+    assert by_name["temp"]["tsMin"] is not None and by_name["temp"]["tsMax"] is not None
+
+    # Downsample check: 600s span, 10 buckets -> 60s width.
+    # thrust[i] = i, so bucket k (seconds 60k..60k+59) averages 60k + 29.5.
+    # temp[i] = 20 + i%10, every bucket holds each residue 6x -> 24.5.
+    series_query = """query ($input: SeriesInput!) {
+      series(input: $input) { channel { name unit } timestamps values }
+    }"""
+    inp = {
+        "channelIds": [by_name["thrust"]["id"], by_name["temp"]["id"]],
+        "from": "2026-01-01T00:00:00Z",
+        "to": "2026-01-01T00:10:00Z",
+        "buckets": 10,
+    }
+    series = gql(series_query, {"input": inp})["series"]
+    assert len(series) == 2, series
+    for s in series:
+        name = s["channel"]["name"]
+        stamps, values = s["timestamps"], s["values"]
+        assert len(stamps) == 10 and len(values) == 10, (name, len(stamps))
+        print(f"{name}: values={values}")
+        if name == "thrust":
+            expected = [60 * k + 29.5 for k in range(10)]
+            assert values == expected, (values, expected)
+        else:
+            assert all(v == 24.5 for v in values), values
+
+    # Gap check: query a range with no data -> all nulls.
+    inp2 = dict(inp, **{"from": "2026-06-01T00:00:00Z", "to": "2026-06-01T00:10:00Z"})
+    empty = gql(series_query, {"input": inp2})["series"]
+    for s in empty:
+        assert all(v is None for v in s["values"]), s["channel"]["name"]
+    print("gap check: all nulls, OK")
+
+    # Error path through GraphQL: unknown channel id is rejected.
+    try:
+        gql(series_query, {"input": dict(inp, channelIds=[str(uuid.uuid4())])})
+        raise SystemExit("expected channel-not-found error")
+    except GraphQLError as e:
+        assert "channel not found" in str(e), e
+        print("unknown channel rejected, OK")
+
+    print("ALL E2E CHECKS PASSED")
+
+
+if __name__ == "__main__":
+    main()

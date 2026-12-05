@@ -8,20 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/invalidopc0de/redata-server/graph/model"
+	"github.com/invalidopc0de/redata-server/internal/series"
 	"github.com/invalidopc0de/redata-server/internal/store"
-)
-
-// Run list bounds: unbounded lists are a footgun, so clamp instead of
-// failing. Callers paging past the end get an empty list.
-const (
-	defaultRunLimit = 50
-	maxRunLimit     = 500
 )
 
 // CreateSystem is the resolver for the createSystem field.
@@ -229,6 +221,129 @@ func (r *queryResolver) RunProperties(ctx context.Context, runID string) ([]*mod
 	return models, nil
 }
 
+// RunChannels is the resolver for the runChannels field. The tree lazy-loads
+// a run's channels on expand; an unknown run is a "run not found" error (the
+// design's 404-style), not an empty list, so the UI can tell "no channels"
+// from "wrong id".
+func (r *queryResolver) RunChannels(ctx context.Context, runID string) ([]*model.RunChannel, error) {
+	id, err := parseID(runID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := r.RunStore.GetRun(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("runChannels", err)
+	}
+	channels, err := r.ChannelStore.ListTsChannels(ctx, id)
+	if err != nil {
+		return nil, internalError("runChannels", err)
+	}
+	models := make([]*model.RunChannel, 0, len(channels))
+	for _, channel := range channels {
+		// RunChannel.run is intentionally not populated (same convention
+		// as RunProperty.run): the client already holds the run it asked
+		// channels for, and populating it would mean an extra lookup per
+		// channel.
+		models = append(models, toModelRunChannel(channel))
+	}
+	return models, nil
+}
+
+// IngestJobs is the resolver for the ingestJobs field (newest first).
+func (r *queryResolver) IngestJobs(ctx context.Context, runID string) ([]*model.IngestJob, error) {
+	id, err := parseID(runID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := r.RunStore.GetRun(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("ingestJobs", err)
+	}
+	jobs, err := r.IngestStore.ListIngestJobs(ctx, id)
+	if err != nil {
+		return nil, internalError("ingestJobs", err)
+	}
+	models := make([]*model.IngestJob, 0, len(jobs))
+	for _, job := range jobs {
+		m, err := toModelIngestJob(job)
+		if err != nil {
+			return nil, internalError("ingestJobs", err)
+		}
+		models = append(models, m)
+	}
+	return models, nil
+}
+
+// IngestJob is the resolver for the ingestJob field. An unknown id is a null
+// result, not a GraphQL error (same convention as run).
+func (r *queryResolver) IngestJob(ctx context.Context, id string) (*model.IngestJob, error) {
+	jobID, err := parseID(id, "id")
+	if err != nil {
+		return nil, err
+	}
+	job, err := r.IngestStore.GetIngestJob(ctx, jobID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, internalError("ingestJob", err)
+	}
+	return toModelIngestJob(job)
+}
+
+// Series is the resolver for the series field. Request-caused failures
+// (unknown channel, bad range, too many channels) pass through with their
+// message; anything else is an internal error. A server without timeseries
+// configuration says so plainly.
+func (r *queryResolver) Series(ctx context.Context, input model.SeriesInput) ([]*model.Series, error) {
+	if r.Plot == nil {
+		return nil, errors.New("series queries are not configured on this server: set trino/s3/ingest config")
+	}
+	ids := make([]uuid.UUID, 0, len(input.ChannelIds))
+	for i, raw := range input.ChannelIds {
+		id, err := parseID(raw, fmt.Sprintf("channelIds[%d]", i))
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	from, err := parseTime(input.From, "from")
+	if err != nil {
+		return nil, err
+	}
+	to, err := parseTime(input.To, "to")
+	if err != nil {
+		return nil, err
+	}
+	buckets := series.DefaultBuckets
+	if input.Buckets != nil {
+		buckets = int(*input.Buckets)
+	}
+
+	results, err := r.Plot.Query(ctx, ids, from, to, buckets)
+	if err != nil {
+		var invalid *series.InvalidError
+		if errors.As(err, &invalid) {
+			return nil, invalid
+		}
+		return nil, internalError("series", err)
+	}
+
+	models := make([]*model.Series, 0, len(results))
+	for _, result := range results {
+		models = append(models, &model.Series{
+			Channel:    toModelRunChannel(result.Channel),
+			Timestamps: result.Timestamps,
+			Values:     result.Values,
+		})
+	}
+	return models, nil
+}
+
 // Mutation returns MutationResolver implementation.
 func (r *Resolver) Mutation() MutationResolver { return &mutationResolver{r} }
 
@@ -237,50 +352,3 @@ func (r *Resolver) Query() QueryResolver { return &queryResolver{r} }
 
 type mutationResolver struct{ *Resolver }
 type queryResolver struct{ *Resolver }
-
-// internalError logs the underlying cause server-side and returns a generic
-// client-facing error, so internals never leak into GraphQL responses.
-func internalError(op string, err error) error {
-	log.Printf("%s: %v", op, err)
-	return errors.New("internal server error")
-}
-
-// parseID parses a GraphQL ID as a UUID with a user-facing message.
-func parseID(id, field string) (uuid.UUID, error) {
-	parsed, err := uuid.Parse(id)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("invalid %s: must be a UUID", field)
-	}
-	return parsed, nil
-}
-
-func toModelSystem(s store.System) *model.System {
-	return &model.System{ID: s.ID.String(), Name: s.Name}
-}
-
-func toModelProperty(p store.RunProperty) *model.RunProperty {
-	return &model.RunProperty{
-		ID:    p.ID.String(),
-		Name:  p.Name,
-		Value: p.Value,
-	}
-}
-
-// toModelRun maps a fully loaded store run. Properties is always a non-nil
-// slice because the schema field is a non-null list.
-func toModelRun(run store.Run) *model.Run {
-	m := &model.Run{
-		ID:         run.ID.String(),
-		Name:       run.Name,
-		CreatedAt:  run.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:  run.UpdatedAt.Format(time.RFC3339),
-		Properties: make([]*model.RunProperty, 0, len(run.Properties)),
-	}
-	if run.System != nil {
-		m.System = toModelSystem(*run.System)
-	}
-	for _, p := range run.Properties {
-		m.Properties = append(m.Properties, toModelProperty(p))
-	}
-	return m
-}

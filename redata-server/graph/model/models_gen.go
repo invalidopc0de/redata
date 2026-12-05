@@ -2,6 +2,12 @@
 
 package model
 
+import (
+	"fmt"
+	"io"
+	"strconv"
+)
+
 type BlobParent interface {
 	IsBlobParent()
 }
@@ -11,6 +17,21 @@ type Blob struct {
 	Parent       BlobParent `json:"parent"`
 	Name         string     `json:"name"`
 	DataLocation string     `json:"data_location"`
+}
+
+type IngestJob struct {
+	ID           string          `json:"id"`
+	Run          *Run            `json:"run"`
+	Filename     string          `json:"filename"`
+	SizeBytes    int             `json:"sizeBytes"`
+	Status       IngestJobStatus `json:"status"`
+	Error        *string         `json:"error,omitempty"`
+	ChannelCount *int32          `json:"channelCount,omitempty"`
+	TimeColumn   *string         `json:"timeColumn,omitempty"`
+	ChunkID      *string         `json:"chunkId,omitempty"`
+	SessionID    *string         `json:"sessionId,omitempty"`
+	CreatedAt    string          `json:"createdAt"`
+	UpdatedAt    string          `json:"updatedAt"`
 }
 
 type Mutation struct {
@@ -45,6 +66,18 @@ type Run struct {
 
 func (Run) IsBlobParent() {}
 
+type RunChannel struct {
+	ID           string  `json:"id"`
+	Run          *Run    `json:"run"`
+	Name         string  `json:"name"`
+	Unit         *string `json:"unit,omitempty"`
+	SourceColumn string  `json:"sourceColumn"`
+	RowCount     *int    `json:"rowCount,omitempty"`
+	TsMin        *string `json:"tsMin,omitempty"`
+	TsMax        *string `json:"tsMax,omitempty"`
+	CreatedAt    string  `json:"createdAt"`
+}
+
 type RunProperty struct {
 	ID    string `json:"id"`
 	Run   *Run   `json:"run"`
@@ -56,6 +89,19 @@ type RunTag struct {
 	ID    string `json:"id"`
 	Run   *Run   `json:"run"`
 	Value string `json:"value"`
+}
+
+type Series struct {
+	Channel    *RunChannel `json:"channel"`
+	Timestamps []float64   `json:"timestamps"`
+	Values     []*float64  `json:"values"`
+}
+
+type SeriesInput struct {
+	ChannelIds []string `json:"channelIds"`
+	From       string   `json:"from"`
+	To         string   `json:"to"`
+	Buckets    *int32   `json:"buckets,omitempty"`
 }
 
 type System struct {
@@ -73,4 +119,49 @@ type UpdateRun struct {
 type UpdateRunProperty struct {
 	ID    string `json:"id"`
 	Value string `json:"value"`
+}
+
+type IngestJobStatus string
+
+const (
+	IngestJobStatusReceived  IngestJobStatus = "RECEIVED"
+	IngestJobStatusIngesting IngestJobStatus = "INGESTING"
+	IngestJobStatusComplete  IngestJobStatus = "COMPLETE"
+	IngestJobStatusFailed    IngestJobStatus = "FAILED"
+)
+
+var AllIngestJobStatus = []IngestJobStatus{
+	IngestJobStatusReceived,
+	IngestJobStatusIngesting,
+	IngestJobStatusComplete,
+	IngestJobStatusFailed,
+}
+
+func (e IngestJobStatus) IsValid() bool {
+	switch e {
+	case IngestJobStatusReceived, IngestJobStatusIngesting, IngestJobStatusComplete, IngestJobStatusFailed:
+		return true
+	}
+	return false
+}
+
+func (e IngestJobStatus) String() string {
+	return string(e)
+}
+
+func (e *IngestJobStatus) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = IngestJobStatus(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid IngestJobStatus", str)
+	}
+	return nil
+}
+
+func (e IngestJobStatus) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
 }

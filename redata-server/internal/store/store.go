@@ -177,6 +177,9 @@ type TsChannelStore interface {
 	// ListTsChannels returns a run's channels ordered by name. An unknown
 	// run yields an empty list, not an error.
 	ListTsChannels(ctx context.Context, runID uuid.UUID) ([]TsChannel, error)
+	// GetTsChannel returns one channel by id. ErrNotFound if missing (the
+	// series query resolves plot channel ids through this).
+	GetTsChannel(ctx context.Context, id uuid.UUID) (TsChannel, error)
 }
 
 // IngestStore persists ingest jobs.

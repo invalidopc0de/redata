@@ -110,6 +110,40 @@ func (c *Client) TableColumns(ctx context.Context, catalog, schema, table string
 	return columns, true, nil
 }
 
+// QueryRows runs a SELECT and returns every row, each column decoded by the
+// driver into its natural Go type (float64, string, time.Time, nil for NULL).
+// The plot path scans into any-shaped rows because the column types are
+// known by construction, not by the client.
+func (c *Client) QueryRows(ctx context.Context, query string) ([][]any, error) {
+	rows, err := c.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("querying: %w", err)
+	}
+	defer rows.Close()
+
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil, fmt.Errorf("reading column types: %w", err)
+	}
+
+	var out [][]any
+	for rows.Next() {
+		vals := make([]any, len(types))
+		ptrs := make([]any, len(types))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, fmt.Errorf("scanning row: %w", err)
+		}
+		out = append(out, vals)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading rows: %w", err)
+	}
+	return out, nil
+}
+
 // NormalizeType makes type strings comparable across sources: lowercase,
 // spaces removed ("decimal(10, 2)" and "DECIMAL(10,2)" both normalize to
 // "decimal(10,2)").

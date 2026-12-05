@@ -570,19 +570,27 @@ UNION ALL branch over its run's table:
 ```sql
 SELECT channel_id, bucket, avg(val) AS val FROM (
   SELECT '<channel-uuid>' AS channel_id,
-         floor(to_unixtime(ts) / <bucket_seconds>) * <bucket_seconds> AS bucket,
+         floor(to_unixtime(with_timezone(ts, 'UTC')) / <bucket_seconds>) * <bucket_seconds> AS bucket,
          <iceberg_column> AS val
   FROM iceberg.telemetry.run_<run-hex>
-  WHERE ts >= <from> AND ts < <to>
+  WHERE ts >= TIMESTAMP '<from-utc-wallclock>' AND ts < TIMESTAMP '<to-utc-wallclock>'
   UNION ALL ...
-) GROUP BY channel_id, bucket
+) GROUP BY channel_id, bucket ORDER BY channel_id, bucket
 ```
 
+- `with_timezone(ts, 'UTC')` pins the stored naive wall clock (the pipeline
+  stores parquet timestamps as-is; telemetry timestamps are UTC epochs) to
+  UTC before `to_unixtime`, so bucketing is independent of the Trino session
+  time zone and matches the Go grid anchor. Found necessary during live
+  verification (a PST-session coordinator skewed buckets by +8h otherwise).
 - `<bucket_seconds>` = max(1, ceil((to−from)/buckets)); `buckets` clamped
-  1–10000 (default 1200); `channelIds` clamped ≤ 20; `from < to` enforced.
+  1–10000 (default 1200); `channelIds` ≤ 20 (**error**, not truncation —
+  dropping plotted channels silently would confuse the UI); `from < to`
+  enforced.
 - One Trino round-trip per plot query regardless of channel count.
 - Go assembles the **dense grid**: full bucket axis × channels, `null` where
-  the SQL returned nothing (dygraphs renders gaps natively).
+  the SQL returned nothing (dygraphs renders gaps natively). The axis is
+  anchored to the first bucket boundary at or before `from`.
 - All interpolated literals are numeric or validated UUIDs/hex table names.
 
 ### GraphQL surface (IR-1 detail)
@@ -808,7 +816,30 @@ the traceability table pass or carries an explicit rationale.
 
 <!-- Filled in during/after Phase 4. -->
 
-None yet.
+1. **Plot bucketing pins UTC** (`internal/series`): the design's
+   `to_unixtime(ts)` bucket expression interpreted the stored naive timestamp
+   in the Trino *session* zone; live verification against a PST-session
+   coordinator skewed buckets +8h. Implemented as
+   `to_unixtime(with_timezone(ts, 'UTC'))`, making bucketing independent of
+   the session zone (verified end-to-end, exact bucket averages).
+2. **GraphQL timestamps are RFC3339 strings, not a `DateTime` scalar**
+   (IR-1): matches the slice-1 `createdAt`/`updatedAt` convention and avoids
+   a new scalar; `SeriesInput.from/to` parse with `time.RFC3339` and reject
+   anything else with a clear message.
+3. **`Series.values` is `[Float]!`** (nullable elements), not IR-1's
+   `[Float!]!`: gaps must serialize as `null` inside the list for dygraphs;
+   a non-null element list cannot carry them.
+4. **`sizeBytes`/`rowCount` use an `Int64` scalar** (IR-1 said `Int`): an
+   8 GiB upload cap exceeds GraphQL's 32-bit Int; the scalar binds to Go
+   `int` (64-bit platforms).
+5. **Trino identity**: `trino.user` config (default `redata`) is injected as
+   DSN userinfo → `X-Trino-User`; deployments without anonymous statement
+   submission 401 the startup ping otherwise (found during live
+   verification).
+6. **Resolver helpers live in `graph/convert.go`**, not
+   `graph/schema.resolvers.go`: gqlgen rewrites the latter and comments out
+   non-resolver code; keeping helpers in a separate file survives
+   regeneration.
 
 ## Requirements traceability
 
