@@ -191,3 +191,9 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+
+# macOS
+.DS_Store
+
+# JetBrains IDE (whole directory; supersedes the per-file patterns above)
+.idea/
