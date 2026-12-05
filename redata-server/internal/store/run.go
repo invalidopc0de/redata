@@ -104,10 +104,14 @@ func (p *Postgres) GetRun(ctx context.Context, id uuid.UUID) (Run, error) {
 	if err != nil {
 		return Run{}, err
 	}
-	if err := p.attachProperties(ctx, []Run{run}); err != nil {
+	// attachProperties mutates the slice elements, so the run must be
+	// read back out of the slice — returning `run` directly would drop
+	// the attached properties (the slice holds a copy).
+	runs := []Run{run}
+	if err := p.attachProperties(ctx, runs); err != nil {
 		return Run{}, err
 	}
-	return run, nil
+	return runs[0], nil
 }
 
 // ListRuns returns runs newest first (created_at DESC, then run_id DESC for

@@ -227,6 +227,30 @@ func TestListRunsOrderAndPaging(t *testing.T) {
 	}
 }
 
+func TestGetRunPreloadsProperties(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	run, err := p.CreateRun(ctx, "getrun host", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	if _, err := p.SetProperty(ctx, run.ID, "thrust", "12k lbf"); err != nil {
+		t.Fatalf("SetProperty: %v", err)
+	}
+
+	got, err := p.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if len(got.Properties) != 1 {
+		t.Fatalf("GetRun properties = %+v, want 1 (regression: attachProperties copy bug)", got.Properties)
+	}
+	if got.Properties[0].Name != "thrust" || got.Properties[0].Value != "12k lbf" {
+		t.Errorf("GetRun property = %+v", got.Properties[0])
+	}
+}
+
 func TestListRunsPreloadsProperties(t *testing.T) {
 	p := openTestStore(t)
 	ctx := context.Background()
