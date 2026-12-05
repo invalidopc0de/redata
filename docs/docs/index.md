@@ -26,12 +26,12 @@ during a test.
 | Systems API (create, list; optional run association) | ✅ working | Same as above |
 | GraphQL HTTP surface (`/query`, `/playground`) | ✅ working | httptest routing tests; live HTTP checks |
 | Static frontend serving with SPA fallback | ✅ working | httptest tests; live HTTP checks (index, deep links, assets) |
-| Web UI (Home, Search, RunInfo) | ✅ implemented & served | Production build (strict `tsc`, Vite) and ESLint clean; served by the Go server. Browser interaction smoke: see status notes below |
+| Web UI (Home, Search, RunInfo) | ✅ working | Production build (strict `tsc`, Vite) and ESLint clean; Playwright e2e suite (full user journeys + axe WCAG 2.x AA scans) against a running server |
 | Docker image (frontend + server, one container) | ✅ building & running | `docker build` + `docker run` with env-var config, exercised by the HTTP smoke suite |
 
 Verification evidence lives in the repo: `go test ./...` (unit; integration
-tests activate with `REDATA_TEST_POSTGRES_URL`), `yarn lint` / `yarn build`
-in `redata-frontend/`, and the test strategy in
+tests activate with `REDATA_TEST_POSTGRES_URL`), `yarn lint` / `yarn build` /
+`yarn test:e2e` in `redata-frontend/`, and the test strategy in
 [docs/design/run-management-design.md](https://github.com/invalidopc0de/redata/blob/feature/runs-and-properties/docs/design/run-management-design.md).
 
 ## Not implemented (roadmap)

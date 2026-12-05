@@ -83,11 +83,16 @@ on rename (no DB triggers).
 
 ## Frontend (`redata-frontend/`)
 
-React 18 + Vite 6 + TypeScript (strict) + Mantine 7 + react-router 7.
+React 18 + Vite 6 + TypeScript (strict) + Blueprint.js 6 + react-router 7.
+Blueprint supplies dialogs, tables, and forms used for their intended
+purpose; the UI is dense and keyboard-first (visible focus, Enter/Esc in
+dialogs and forms).
 
 - **Data layer:** [urql](https://urql.dev) v5 client against same-origin
   `/query` (the Go server serves UI and API from one origin; Vite proxies
-  `/query` to `localhost:8080` in frontend-only dev).
+  `/query` to `localhost:8080` in frontend-only dev). Network-only by
+  design — no document cache, so every read reflects server state (a cache
+  served stale results after mutations).
 - **Type safety:** `graphql-codegen` generates TypeScript types from the
   server's `schema.graphqls` — the single source of truth for the contract.
   Operations in `src/api/operations.ts` carry `TypedDocumentNode`

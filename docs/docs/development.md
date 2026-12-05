@@ -143,3 +143,22 @@ python3 scripts/smoke.py http://localhost:8080
 It uses only the Python standard library and exits non-zero on any failed
 check. This is the suite referenced by the verification statuses on the
 [overview](index.md) page.
+
+## Browser end-to-end tests (Playwright)
+
+`redata-frontend/e2e/` drives the real UI in Chromium against a running
+instance: a full run-lifecycle journey (create → inspect → property CRUD →
+rename → delete) driven exclusively through accessible queries — so it
+doubles as a keyboard/AT sanity check — plus search filtering, the
+run-not-found state, and axe WCAG 2.x AA scans of every page and the
+destructive dialog. Any console error fails the journey tests.
+
+```bash
+cd redata-frontend
+yarn playwright install chromium   # once per machine
+REDATA_E2E_BASE_URL=http://localhost:8080 yarn test:e2e
+```
+
+The base URL defaults to `http://localhost:8080`. Tests create and delete
+their own runs via the API, so they are safe against a shared dev
+database.

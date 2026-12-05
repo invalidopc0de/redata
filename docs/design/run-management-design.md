@@ -535,6 +535,32 @@ implementation and is reflected in the shipped code and the docs site.
     smoke, the UI read path was verified with headless Chrome DOM dumps
     against the live server (Home list + RunInfo deep link render real API
     data). UI-driven mutation flows remain exercised at the API layer.
+    (Superseded by deviation 14: mutation flows are now e2e-tested.)
+11. **UI framework: Mantine 7 → Blueprint.js 6.** User decision made after
+    the PDR: "keyboard optimized with a clean, but information dense UI"
+    — Blueprint is dense and keyboard-first by design, and its dialogs,
+    tables, and forms are used for their intended purpose. All pages were
+    rewritten; the requirements were captured as user stories first
+    (`docs/design/frontend-user-stories.md`, US-1…US-6 + flow map). The
+    frontend data-layer decisions (urql + codegen, D5) are unchanged.
+12. **SPA fallback stale-snapshot bug found by e2e:** `spaHandler` read
+    `index.html` once at construction, so a frontend rebuild (new bundle
+    hashes) under a running server left it serving a stale entry point
+    referencing deleted chunks — the app rendered blank with a MIME-type
+    error. Fixed to read per request (plus `Cache-Control: no-cache` on
+    the fallback); regression test `TestSPAFallbackPicksUpIndexChanged`.
+13. **urql document cache removed (network-only):** with `cacheExchange`
+    enabled, refetches after mutations served stale query results — the
+    e2e suite caught a property row not updating after an upsert. The
+    client now uses `fetchExchange` only; the query surface is small and
+    always-fresh beats instant-paint here. Rationale documented in
+    `src/api/client.ts`.
+14. **Automated browser e2e added (beyond the plan's manual smoke):**
+    Playwright + axe-core suite in `redata-frontend/e2e/` — a
+    role/label-driven lifecycle journey (create → inspect → property CRUD →
+    rename → delete), search filtering, run-not-found state, console-error
+    assertions, and WCAG 2.x AA scans of every page and the destructive
+    dialog. This closes the FR-7 gap noted in deviation 10.
 
 No changes to the approved dataflow, interface contracts, or the store's
 eager-loading/no-N+1 invariant.
@@ -551,7 +577,7 @@ eager-loading/no-N+1 invariant.
 | FR-4 retrieve runs (get/list, bounded, newest first) | `store.TestListRunsOrderAndPaging`, `TestListRunsPreloadsProperties`; `graph.TestRunsClampLimitAndOffset`, `TestRunsEmptyListIsNotNull`, `TestRunQueryMissingIsNull`; smoke "runs list", "oversized limit clamped" | pass | |
 | FR-5 run properties CRUD + upsert | `store.TestPropertyUpsert`, `TestPropertyUpdateAndDelete`, `TestPropertyUnknownRun`, `TestGetRunPreloadsProperties`; `graph` property tests; handler lifecycle; smoke "upsert"/"updateRunProperty"/"deleteRunProperty"; browser DOM (RunInfo renders properties) | pass | |
 | FR-6 minimal systems | `store.TestSystemCreateAndList`, `TestSystemDuplicateName`; `graph.TestCreateSystem*`; smoke "createSystem", "duplicate system", "systems list" | pass | |
-| FR-7 frontend wired end to end | `tsc -b` (strict) + `vite build` + `eslint` clean; headless-Chrome DOM: Home renders live run list, `/run/:id` deep link renders run + properties via SPA fallback; vite dev proxy returns real GraphQL through :5173 | pass | UI-driven mutation clicks not exercised in a browser; mutation resolvers are API-verified (smoke suite) and the forms are type-checked |
+| FR-7 frontend wired end to end | `tsc -b` (strict) + `vite build` + `eslint` clean; Playwright e2e: lifecycle journey drives every mutation (create, property upsert/update/delete, rename, delete) through the real UI, search + not-found states, axe WCAG 2.x AA scans; vite dev proxy returns real GraphQL through :5173 | pass | |
 | FR-8 working dev environment | `docker build` succeeds; `docker run` (non-root, env-only config) passes the full `scripts/smoke.py` suite incl. static serving; local `go run` workflow verified; k8s/skaffold: recorded in the review record | pass | |
 | FR-9 docs site (contract) | `docs`: `yarn build` succeeds (broken links throw); `yarn sync-schema` regenerates the schema page; policy codified in `docs/docs/docs-policy.md`; every documented claim maps to a row above | pass | |
 | IR-1 GraphQL schema | handler lifecycle + error tests; smoke suite; generated docs page matches `schema.graphqls` (sync script) | pass | |
