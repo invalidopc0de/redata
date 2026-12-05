@@ -110,6 +110,38 @@ func TestStaticWithoutIndexServesFilesOnly(t *testing.T) {
 	}
 }
 
+func TestSPAFallbackPicksUpIndexChanged(t *testing.T) {
+	// Regression: the handler used to snapshot index.html at construction,
+	// so a frontend rebuild (new bundle hashes) left a running server
+	// serving a stale entry point that referenced deleted chunks.
+	dir := t.TempDir()
+	index := filepath.Join(dir, "index.html")
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(index, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("FIRST")
+
+	h := spaHandler(dir)
+
+	if body := get(t, h, "/deep/link").Body.String(); body != "FIRST" {
+		t.Fatalf("fallback = %q, want FIRST", body)
+	}
+
+	// Simulate a rebuild replacing the entry point mid-flight.
+	write("SECOND")
+	if body := get(t, h, "/deep/link").Body.String(); body != "SECOND" {
+		t.Fatalf("fallback after rebuild = %q, want SECOND", body)
+	}
+
+	// The root path serves the entry point too (dir → fallback).
+	if body := get(t, h, "/").Body.String(); body != "SECOND" {
+		t.Fatalf("root = %q, want SECOND", body)
+	}
+}
+
 func TestPathTraversalFallsBackInsideStaticDir(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("SPA"), 0o644); err != nil {

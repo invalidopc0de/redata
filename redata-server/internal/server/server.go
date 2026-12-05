@@ -40,13 +40,6 @@ func isDir(path string) bool {
 func spaHandler(dir string) http.Handler {
 	files := http.FileServer(http.Dir(dir))
 
-	index, err := os.ReadFile(filepath.Join(dir, "index.html"))
-	if err != nil {
-		// A static dir without index.html is a build mistake; serve the
-		// files as-is and let misses 404 rather than masking it.
-		return files
-	}
-
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Clean makes the path absolute and drops any ".." segments, so the
 		// join can never escape dir; anything that is not a regular file
@@ -54,6 +47,15 @@ func spaHandler(dir string) http.Handler {
 		full := filepath.Join(dir, filepath.Clean(r.URL.Path))
 		if fi, err := os.Stat(full); err == nil && !fi.IsDir() {
 			files.ServeHTTP(w, r)
+			return
+		}
+
+		// Read the entry point per request, never at construction time:
+		// a long-running dev server must pick up frontend rebuilds (new
+		// bundle hashes) without a restart.
+		index, err := os.ReadFile(filepath.Join(dir, "index.html"))
+		if err != nil {
+			http.NotFound(w, r)
 			return
 		}
 
