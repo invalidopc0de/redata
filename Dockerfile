@@ -1,42 +1,38 @@
-FROM rust:1.84 AS server-build
-WORKDIR /app
-
-COPY src/redata-server ./
-
-RUN --mount=type=cache,target=/app/target/ \
-    --mount=type=cache,target=/usr/local/cargo/registry/ \
-    <<EOF
-set -e
-cargo build --locked --release
-cp ./target/release/redata-server /app/main
-EOF
-
+# syntax=docker/dockerfile:1
 
 FROM node:23 AS frontend-build
-
 WORKDIR /app
 
-COPY ./src/redata-frontend/package.json ./
-COPY ./src/redata-frontend/yarn.lock ./
+COPY redata-frontend/package.json redata-frontend/yarn.lock ./
 
-RUN yarn install
+RUN yarn install --frozen-lockfile
 
-ENV PATH=/app/node_modules/.bin:$PATH
-
-COPY ./src/redata-frontend /app
+COPY redata-frontend ./
 
 RUN yarn run build
+
+FROM golang:1.23-bookworm AS server-build
+WORKDIR /src
+
+COPY redata-server ./
+
+# vendor/ is committed, so the build is fully offline and reproducible
+RUN CGO_ENABLED=0 go build -mod=vendor -o /redata-server ./cmd
 
 FROM debian:bookworm-slim
 LABEL authors="Mark Saunders"
 
+RUN useradd --system --uid 10001 redata
+
 WORKDIR /app
 
-COPY --from=server-build /app/main /app
+COPY --from=server-build /redata-server /app/redata-server
 COPY --from=frontend-build /app/dist /www/static
 
-ENV ROCKET_ADDRESS=0.0.0.0
-ENV ROCKET_PORT=8080
-ENV ROCKET_LOG_LEVEL=debug
+ENV PORT=8080
 
-ENTRYPOINT ["/app/main"]
+USER redata
+
+EXPOSE 8080
+
+ENTRYPOINT ["/app/redata-server"]
