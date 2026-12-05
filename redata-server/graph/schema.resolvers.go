@@ -6,19 +6,227 @@ package graph
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
+	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/invalidopc0de/redata-server/graph/model"
+	"github.com/invalidopc0de/redata-server/internal/store"
+)
+
+// Run list bounds: unbounded lists are a footgun, so clamp instead of
+// failing. Callers paging past the end get an empty list.
+const (
+	defaultRunLimit = 50
+	maxRunLimit     = 500
 )
 
 // CreateSystem is the resolver for the createSystem field.
 func (r *mutationResolver) CreateSystem(ctx context.Context, input model.NewSystem) (*model.System, error) {
-	panic(fmt.Errorf("not implemented: CreateSystem - createSystem"))
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return nil, errors.New("system name must not be empty")
+	}
+	system, err := r.SystemStore.CreateSystem(ctx, name)
+	if err != nil {
+		if errors.Is(err, store.ErrAlreadyExists) {
+			return nil, fmt.Errorf("system %q already exists", name)
+		}
+		return nil, internalError("createSystem", err)
+	}
+	return toModelSystem(system), nil
+}
+
+// CreateRun is the resolver for the createRun field.
+func (r *mutationResolver) CreateRun(ctx context.Context, input model.NewRun) (*model.Run, error) {
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return nil, errors.New("run name must not be empty")
+	}
+	var systemID *uuid.UUID
+	if input.SystemID != nil {
+		id, err := parseID(*input.SystemID, "systemId")
+		if err != nil {
+			return nil, err
+		}
+		systemID = &id
+	}
+	run, err := r.RunStore.CreateRun(ctx, name, systemID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("system not found")
+		}
+		return nil, internalError("createRun", err)
+	}
+	return toModelRun(run), nil
+}
+
+// UpdateRun is the resolver for the updateRun field.
+func (r *mutationResolver) UpdateRun(ctx context.Context, input model.UpdateRun) (*model.Run, error) {
+	id, err := parseID(input.ID, "id")
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return nil, errors.New("run name must not be empty")
+	}
+	run, err := r.RunStore.UpdateRun(ctx, id, name)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("updateRun", err)
+	}
+	return toModelRun(run), nil
+}
+
+// DeleteRun is the resolver for the deleteRun field.
+func (r *mutationResolver) DeleteRun(ctx context.Context, id string) (bool, error) {
+	runID, err := parseID(id, "id")
+	if err != nil {
+		return false, err
+	}
+	if err := r.RunStore.DeleteRun(ctx, runID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("run not found")
+		}
+		return false, internalError("deleteRun", err)
+	}
+	return true, nil
+}
+
+// SetRunProperty is the resolver for the setRunProperty field.
+func (r *mutationResolver) SetRunProperty(ctx context.Context, input model.NewRunProperty) (*model.RunProperty, error) {
+	runID, err := parseID(input.RunID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return nil, errors.New("property name must not be empty")
+	}
+	property, err := r.PropertyStore.SetProperty(ctx, runID, name, input.Value)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("setRunProperty", err)
+	}
+	return toModelProperty(property), nil
+}
+
+// UpdateRunProperty is the resolver for the updateRunProperty field.
+func (r *mutationResolver) UpdateRunProperty(ctx context.Context, input model.UpdateRunProperty) (*model.RunProperty, error) {
+	id, err := parseID(input.ID, "id")
+	if err != nil {
+		return nil, err
+	}
+	property, err := r.PropertyStore.UpdateProperty(ctx, id, input.Value)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("property not found")
+		}
+		return nil, internalError("updateRunProperty", err)
+	}
+	return toModelProperty(property), nil
+}
+
+// DeleteRunProperty is the resolver for the deleteRunProperty field.
+func (r *mutationResolver) DeleteRunProperty(ctx context.Context, id string) (bool, error) {
+	propertyID, err := parseID(id, "id")
+	if err != nil {
+		return false, err
+	}
+	if err := r.PropertyStore.DeleteProperty(ctx, propertyID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("property not found")
+		}
+		return false, internalError("deleteRunProperty", err)
+	}
+	return true, nil
 }
 
 // Systems is the resolver for the systems field.
 func (r *queryResolver) Systems(ctx context.Context) ([]*model.System, error) {
-	panic(fmt.Errorf("not implemented: Systems - systems"))
+	systems, err := r.SystemStore.ListSystems(ctx)
+	if err != nil {
+		return nil, internalError("systems", err)
+	}
+	models := make([]*model.System, 0, len(systems))
+	for _, system := range systems {
+		models = append(models, toModelSystem(system))
+	}
+	return models, nil
+}
+
+// Run is the resolver for the run field.
+func (r *queryResolver) Run(ctx context.Context, id string) (*model.Run, error) {
+	runID, err := parseID(id, "id")
+	if err != nil {
+		return nil, err
+	}
+	run, err := r.RunStore.GetRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// An unknown run is a null result, not a GraphQL error.
+			return nil, nil
+		}
+		return nil, internalError("run", err)
+	}
+	return toModelRun(run), nil
+}
+
+// Runs is the resolver for the runs field.
+func (r *queryResolver) Runs(ctx context.Context, limit *int32, offset *int32) ([]*model.Run, error) {
+	l := int32(defaultRunLimit)
+	if limit != nil {
+		l = *limit
+	}
+	if l < 1 {
+		l = 1
+	}
+	if l > maxRunLimit {
+		l = maxRunLimit
+	}
+	o := int32(0)
+	if offset != nil && *offset > 0 {
+		o = *offset
+	}
+
+	runs, err := r.RunStore.ListRuns(ctx, int(l), int(o))
+	if err != nil {
+		return nil, internalError("runs", err)
+	}
+	models := make([]*model.Run, 0, len(runs))
+	for _, run := range runs {
+		models = append(models, toModelRun(run))
+	}
+	return models, nil
+}
+
+// RunProperties is the resolver for the runProperties field.
+//
+// Note: the returned properties do not populate RunProperty.run; querying
+// that nested field yields null. Clients already hold the run they are
+// listing properties for.
+func (r *queryResolver) RunProperties(ctx context.Context, runID string) ([]*model.RunProperty, error) {
+	id, err := parseID(runID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	properties, err := r.PropertyStore.ListProperties(ctx, id)
+	if err != nil {
+		return nil, internalError("runProperties", err)
+	}
+	models := make([]*model.RunProperty, 0, len(properties))
+	for _, property := range properties {
+		models = append(models, toModelProperty(property))
+	}
+	return models, nil
 }
 
 // Mutation returns MutationResolver implementation.
@@ -29,3 +237,50 @@ func (r *Resolver) Query() QueryResolver { return &queryResolver{r} }
 
 type mutationResolver struct{ *Resolver }
 type queryResolver struct{ *Resolver }
+
+// internalError logs the underlying cause server-side and returns a generic
+// client-facing error, so internals never leak into GraphQL responses.
+func internalError(op string, err error) error {
+	log.Printf("%s: %v", op, err)
+	return errors.New("internal server error")
+}
+
+// parseID parses a GraphQL ID as a UUID with a user-facing message.
+func parseID(id, field string) (uuid.UUID, error) {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("invalid %s: must be a UUID", field)
+	}
+	return parsed, nil
+}
+
+func toModelSystem(s store.System) *model.System {
+	return &model.System{ID: s.ID.String(), Name: s.Name}
+}
+
+func toModelProperty(p store.RunProperty) *model.RunProperty {
+	return &model.RunProperty{
+		ID:    p.ID.String(),
+		Name:  p.Name,
+		Value: p.Value,
+	}
+}
+
+// toModelRun maps a fully loaded store run. Properties is always a non-nil
+// slice because the schema field is a non-null list.
+func toModelRun(run store.Run) *model.Run {
+	m := &model.Run{
+		ID:         run.ID.String(),
+		Name:       run.Name,
+		CreatedAt:  run.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:  run.UpdatedAt.Format(time.RFC3339),
+		Properties: make([]*model.RunProperty, 0, len(run.Properties)),
+	}
+	if run.System != nil {
+		m.System = toModelSystem(*run.System)
+	}
+	for _, p := range run.Properties {
+		m.Properties = append(m.Properties, toModelProperty(p))
+	}
+	return m
+}

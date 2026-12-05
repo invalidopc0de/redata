@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
@@ -11,18 +12,33 @@ import (
 	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/99designs/gqlgen/graphql/playground"
 	"github.com/invalidopc0de/redata-server/graph"
+	"github.com/invalidopc0de/redata-server/internal/config"
+	"github.com/invalidopc0de/redata-server/internal/store"
 	"github.com/vektah/gqlparser/v2/ast"
 )
 
 const defaultPort = "8080"
 
 func main() {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = defaultPort
+	cfg, err := config.Load("")
+	if err != nil {
+		log.Fatalf("redata-server: loading config: %v", err)
 	}
 
-	srv := handler.New(graph.NewExecutableSchema(graph.Config{Resolvers: &graph.Resolver{}}))
+	ctx := context.Background()
+	db, err := store.Open(ctx, cfg.Postgres.DSN())
+	if err != nil {
+		log.Fatalf("redata-server: opening store: %v", err)
+	}
+	defer db.Close()
+
+	srv := handler.New(graph.NewExecutableSchema(graph.Config{
+		Resolvers: &graph.Resolver{
+			SystemStore:   db,
+			RunStore:      db,
+			PropertyStore: db,
+		},
+	}))
 
 	srv.AddTransport(transport.Options{})
 	srv.AddTransport(transport.GET{})
@@ -35,9 +51,14 @@ func main() {
 		Cache: lru.New[string](100),
 	})
 
-	http.Handle("/", playground.Handler("GraphQL playground", "/query"))
 	http.Handle("/query", srv)
+	http.Handle("/", playground.Handler("reData GraphQL", "/query"))
 
-	log.Printf("connect to http://localhost:%s/ for GraphQL playground", port)
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = defaultPort
+	}
+
+	log.Printf("redata-server: GraphQL at http://localhost:%s/query, playground at /", port)
 	log.Fatal(http.ListenAndServe(":"+port, nil))
 }

@@ -16,6 +16,17 @@ type Blob struct {
 type Mutation struct {
 }
 
+type NewRun struct {
+	Name     string  `json:"name"`
+	SystemID *string `json:"systemId,omitempty"`
+}
+
+type NewRunProperty struct {
+	RunID string `json:"runId"`
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 type NewSystem struct {
 	Name string `json:"name"`
 }
@@ -24,8 +35,12 @@ type Query struct {
 }
 
 type Run struct {
-	ID     string  `json:"id"`
-	System *System `json:"system"`
+	ID         string         `json:"id"`
+	Name       string         `json:"name"`
+	System     *System        `json:"system,omitempty"`
+	Properties []*RunProperty `json:"properties"`
+	CreatedAt  string         `json:"createdAt"`
+	UpdatedAt  string         `json:"updatedAt"`
 }
 
 func (Run) IsBlobParent() {}
@@ -49,3 +64,13 @@ type System struct {
 }
 
 func (System) IsBlobParent() {}
+
+type UpdateRun struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type UpdateRunProperty struct {
+	ID    string `json:"id"`
+	Value string `json:"value"`
+}
