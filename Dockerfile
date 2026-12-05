@@ -1,7 +1,11 @@
 # syntax=docker/dockerfile:1
 
-FROM node:23 AS frontend-build
+FROM node:26-bookworm AS frontend-build
 WORKDIR /app
+
+# Recent node images no longer ship yarn; install the classic 1.x line
+# that matches local development.
+RUN npm install -g yarn@1.22.22
 
 COPY redata-frontend/package.json redata-frontend/yarn.lock ./
 
@@ -30,6 +34,8 @@ COPY --from=server-build /redata-server /app/redata-server
 COPY --from=frontend-build /app/dist /www/static
 
 ENV PORT=8080
+# Where this image bakes the frontend build (frontend-build stage above).
+ENV REDATA_STATIC_DIR=/www/static
 
 USER redata
 

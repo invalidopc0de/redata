@@ -1,2 +1,14 @@
-src/redata-server/target/*
-src/redata-frontend/node_modules/*
+# VCS / IDE / OS noise
+.git
+.idea
+.DS_Store
+
+# Frontend: rebuilt inside the image; keep big/local dirs out of context
+**/node_modules
+redata-frontend/dist
+
+# Docs site is not part of the runtime image
+docs
+
+# Former Rust build artifacts (server moved to Go)
+target
