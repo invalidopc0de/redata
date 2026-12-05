@@ -127,6 +127,37 @@ func TestLoadMissingFile(t *testing.T) {
 	}
 }
 
+func TestLoadWithoutDefaultFileUsesEnv(t *testing.T) {
+	orig := DefaultConfigPath
+	DefaultConfigPath = filepath.Join(t.TempDir(), "missing.yaml")
+	t.Cleanup(func() { DefaultConfigPath = orig })
+
+	t.Setenv("REDATA_POSTGRES_HOST", "db.example")
+	t.Setenv("REDATA_POSTGRES_DATABASE", "redata")
+	t.Setenv("REDATA_POSTGRES_USER", "redata")
+	t.Setenv("REDATA_POSTGRES_PASSWORD", "pw")
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Postgres.Host != "db.example" || cfg.Postgres.Port != 5432 {
+		t.Errorf("cfg = %+v, want env-supplied settings with defaults", cfg.Postgres)
+	}
+}
+
+func TestLoadWithoutDefaultFileStillValidates(t *testing.T) {
+	orig := DefaultConfigPath
+	DefaultConfigPath = filepath.Join(t.TempDir(), "missing.yaml")
+	t.Cleanup(func() { DefaultConfigPath = orig })
+
+	// A missing default file must not turn into a half-configured server.
+	_, err := Load("")
+	if err == nil || !strings.Contains(err.Error(), "missing required settings") {
+		t.Fatalf("err = %v, want missing-required-settings error", err)
+	}
+}
+
 func TestLoadInvalidYAML(t *testing.T) {
 	_, err := Load(writeFile(t, "postgres: [unclosed"))
 	if err == nil || !strings.Contains(err.Error(), "parsing config") {

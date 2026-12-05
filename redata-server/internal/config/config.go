@@ -8,7 +8,9 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -18,7 +20,8 @@ import (
 )
 
 // DefaultConfigPath is where the Kubernetes deployment mounts the config.
-const DefaultConfigPath = "/etc/redata/redata.yaml"
+// It is a variable (not a constant) so tests can point it elsewhere.
+var DefaultConfigPath = "/etc/redata/redata.yaml"
 
 // Postgres holds the connection settings for the metadata database.
 type Postgres struct {
@@ -39,22 +42,33 @@ type Config struct {
 // Load reads configuration from path (or $REDATA_CONFIG, or
 // DefaultConfigPath), applies environment overrides, fills defaults, and
 // validates required fields. Environment overrides win over the file.
+//
+// An explicitly requested config file must exist. The *default* location is
+// optional: when absent, environment overrides and defaults must supply the
+// settings (this is how local `go run` works without a file), and
+// Validate still enforces the required ones — a half-configured server
+// fails fast either way.
 func Load(path string) (*Config, error) {
-	if path == "" {
+	explicit := path != ""
+	if !explicit {
 		path = os.Getenv("REDATA_CONFIG")
+		explicit = path != ""
 	}
-	if path == "" {
+	if !explicit {
 		path = DefaultConfigPath
 	}
 
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("reading config %s: %w", path, err)
-	}
-
 	var cfg Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("parsing config %s: %w", path, err)
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if err := yaml.Unmarshal(data, &cfg); err != nil {
+			return nil, fmt.Errorf("parsing config %s: %w", path, err)
+		}
+	case errors.Is(err, fs.ErrNotExist) && !explicit:
+		// No file at the default location: rely on env overrides + defaults.
+	case err != nil:
+		return nil, fmt.Errorf("reading config %s: %w", path, err)
 	}
 
 	if err := applyEnvOverrides(&cfg); err != nil {
