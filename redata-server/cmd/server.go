@@ -13,6 +13,7 @@ import (
 	"github.com/99designs/gqlgen/graphql/playground"
 	"github.com/invalidopc0de/redata-server/graph"
 	"github.com/invalidopc0de/redata-server/internal/config"
+	"github.com/invalidopc0de/redata-server/internal/server"
 	"github.com/invalidopc0de/redata-server/internal/store"
 	"github.com/vektah/gqlparser/v2/ast"
 )
@@ -51,14 +52,13 @@ func main() {
 		Cache: lru.New[string](100),
 	})
 
-	http.Handle("/query", srv)
-	http.Handle("/", playground.Handler("reData GraphQL", "/query"))
+	router := server.NewRouter(srv, playground.Handler("reData GraphQL", "/query"), cfg.StaticDir)
 
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = defaultPort
 	}
 
-	log.Printf("redata-server: GraphQL at http://localhost:%s/query, playground at /", port)
-	log.Fatal(http.ListenAndServe(":"+port, nil))
+	log.Printf("redata-server: listening on :%s (GraphQL at /query, playground at /playground)", port)
+	log.Fatal(http.ListenAndServe(":"+port, router))
 }
