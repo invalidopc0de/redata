@@ -1,8 +1,8 @@
 import {useParams, useSearchParams} from "react-router";
 
 function Explorer() {
-    let { viewId } = useParams();
-    let [searchParams] = useSearchParams();
+    const { viewId } = useParams();
+    const [searchParams] = useSearchParams();
 
     return (
         <div>
