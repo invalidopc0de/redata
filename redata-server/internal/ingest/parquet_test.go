@@ -1,0 +1,215 @@
+package ingest
+
+import (
+	"bytes"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/parquet-go/parquet-go"
+)
+
+// writeParquetFixture serializes rows to parquet bytes using the parquet-go
+// reflect writer — fixtures are generated in-process, no external tooling.
+// rows may be a single struct or a slice of structs (the writer takes one
+// row at a time; the schema is inferred from the first).
+func writeParquetFixture(t *testing.T, rows any) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := parquet.NewWriter(&buf)
+
+	rv := reflect.ValueOf(rows)
+	if rv.Kind() == reflect.Slice {
+		for i := 0; i < rv.Len(); i++ {
+			if err := w.Write(rv.Index(i).Interface()); err != nil {
+				t.Fatalf("writing fixture row %d: %v", i, err)
+			}
+		}
+	} else {
+		if err := w.Write(rows); err != nil {
+			t.Fatalf("writing fixture: %v", err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("closing fixture writer: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func discoverFixture(t *testing.T, data []byte, override string) (FileSchema, error) {
+	t.Helper()
+	return DiscoverFileSchema(bytes.NewReader(data), int64(len(data)), override)
+}
+
+type wideRow struct {
+	Timestamp time.Time `parquet:"timestamp"`
+	Thrust    float64   `parquet:"thrust [lbf]"`
+	Ego       float64   `parquet:"ego"`
+	Pressure  int64     `parquet:"pressure"`
+}
+
+func wideRows() []wideRow {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	return []wideRow{
+		{Timestamp: base, Thrust: 1000, Ego: 250, Pressure: 14},
+		{Timestamp: base.Add(time.Second), Thrust: 1050, Ego: 260, Pressure: 15},
+		{Timestamp: base.Add(2 * time.Second), Thrust: 1100, Ego: 270, Pressure: 16},
+	}
+}
+
+func TestDiscoverFileSchemaWide(t *testing.T) {
+	data := writeParquetFixture(t, wideRows())
+	schema, err := discoverFixture(t, data, "")
+	if err != nil {
+		t.Fatalf("DiscoverFileSchema: %v", err)
+	}
+
+	if schema.TimeColumn != "timestamp" {
+		t.Errorf("TimeColumn = %q, want timestamp", schema.TimeColumn)
+	}
+	if schema.RowCount != 3 {
+		t.Errorf("RowCount = %d, want 3", schema.RowCount)
+	}
+	if len(schema.Channels) != 3 {
+		t.Fatalf("got %d channels, want 3: %+v", len(schema.Channels), schema.Channels)
+	}
+
+	thrust := schema.Channels[0]
+	if thrust.SourceColumn != "thrust [lbf]" || thrust.Name != "thrust" ||
+		thrust.Unit != "lbf" || thrust.IcebergColumn != "thrust" || thrust.SQLType != "double" {
+		t.Errorf("thrust channel = %+v", thrust)
+	}
+	if schema.Channels[1].Name != "ego" || schema.Channels[1].SQLType != "double" {
+		t.Errorf("ego channel = %+v", schema.Channels[1])
+	}
+	if schema.Channels[2].Name != "pressure" || schema.Channels[2].SQLType != "bigint" {
+		t.Errorf("pressure channel = %+v", schema.Channels[2])
+	}
+
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if schema.TsMin == nil || !schema.TsMin.Equal(base) {
+		t.Errorf("TsMin = %v, want %v", schema.TsMin, base)
+	}
+	wantMax := base.Add(2 * time.Second)
+	if schema.TsMax == nil || !schema.TsMax.Equal(wantMax) {
+		t.Errorf("TsMax = %v, want %v", schema.TsMax, wantMax)
+	}
+}
+
+func TestDiscoverTimestampNotFirst(t *testing.T) {
+	type row struct {
+		Thrust    float64   `parquet:"thrust"`
+		Timestamp time.Time `parquet:"ts"`
+	}
+	data := writeParquetFixture(t, []row{{Thrust: 1, Timestamp: time.Unix(0, 0).UTC()}})
+
+	schema, err := discoverFixture(t, data, "")
+	if err != nil {
+		t.Fatalf("DiscoverFileSchema: %v", err)
+	}
+	if schema.TimeColumn != "ts" {
+		t.Errorf("TimeColumn = %q, want ts (only timestamp column)", schema.TimeColumn)
+	}
+	if len(schema.Channels) != 1 || schema.Channels[0].Name != "thrust" {
+		t.Errorf("channels = %+v, want just thrust", schema.Channels)
+	}
+}
+
+func TestDiscoverOverride(t *testing.T) {
+	data := writeParquetFixture(t, wideRows())
+
+	// Override naming the actual timestamp column is a no-op win.
+	if _, err := discoverFixture(t, data, "timestamp"); err != nil {
+		t.Errorf("override=timestamp: %v", err)
+	}
+	// Override naming a missing column errors and lists candidates.
+	_, err := discoverFixture(t, data, "nope")
+	if err == nil || !strings.Contains(err.Error(), "nope") ||
+		!strings.Contains(err.Error(), "thrust [lbf]") {
+		t.Errorf("override=nope err = %v, want mention of the column and candidates", err)
+	}
+	// Override naming a non-timestamp column errors clearly.
+	_, err = discoverFixture(t, data, "pressure")
+	if err == nil || !strings.Contains(err.Error(), "not a timestamp column") {
+		t.Errorf("override=pressure err = %v, want 'not a timestamp column'", err)
+	}
+}
+
+func TestDiscoverNoTimestampColumn(t *testing.T) {
+	type row struct {
+		Thrust   float64 `parquet:"thrust"`
+		Pressure int64   `parquet:"pressure"`
+	}
+	data := writeParquetFixture(t, []row{{Thrust: 1, Pressure: 2}})
+
+	_, err := discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), "no timestamp column") {
+		t.Errorf("err = %v, want 'no timestamp column' guidance", err)
+	}
+}
+
+func TestDiscoverRejectsNonNumeric(t *testing.T) {
+	type row struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		Label     string    `parquet:"label"`
+		Thrust    float64   `parquet:"thrust"`
+	}
+	data := writeParquetFixture(t, []row{{Timestamp: time.Unix(0, 0).UTC(), Label: "x", Thrust: 1}})
+
+	_, err := discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), `"label"`) ||
+		!strings.Contains(err.Error(), "numeric") {
+		t.Errorf("err = %v, want rejection naming column \"label\"", err)
+	}
+}
+
+func TestDiscoverRejectsSanitizeCollision(t *testing.T) {
+	type row struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		A         float64   `parquet:"thrust"`
+		B         float64   `parquet:"THRUST!"`
+	}
+	data := writeParquetFixture(t, []row{{Timestamp: time.Unix(0, 0).UTC(), A: 1, B: 2}})
+
+	_, err := discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), "sanitize to the same identifier") {
+		t.Errorf("err = %v, want sanitize-collision rejection", err)
+	}
+}
+
+func TestDiscoverRejectsSecondTimestamp(t *testing.T) {
+	type row struct {
+		T1 time.Time `parquet:"t1"`
+		T2 time.Time `parquet:"t2"`
+		V  float64   `parquet:"v"`
+	}
+	data := writeParquetFixture(t, []row{{T1: time.Unix(0, 0).UTC(), T2: time.Unix(0, 0).UTC(), V: 1}})
+
+	// v1 allows exactly one time column per file: with t1 as the time
+	// column, t2 is rejected as a value channel (and vice versa).
+	_, err := discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), "only supported as the time column") {
+		t.Errorf("err = %v, want second-timestamp rejection", err)
+	}
+}
+
+func TestDiscoverSingleColumnRejected(t *testing.T) {
+	type row struct {
+		Timestamp time.Time `parquet:"timestamp"`
+	}
+	data := writeParquetFixture(t, []row{{Timestamp: time.Unix(0, 0).UTC()}})
+
+	_, err := discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), "time column plus at least one value channel") {
+		t.Errorf("err = %v, want single-column rejection", err)
+	}
+}
+
+func TestDiscoverNotParquet(t *testing.T) {
+	garbage := []byte("this is definitely not a parquet file, just some bytes")
+	_, err := discoverFixture(t, garbage, "")
+	if err == nil || !strings.Contains(err.Error(), "not a readable parquet file") {
+		t.Errorf("err = %v, want not-a-parquet rejection", err)
+	}
+}

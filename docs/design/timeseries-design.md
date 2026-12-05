@@ -545,8 +545,12 @@ c.upload_file(run, "recorded-2026-12-05.parquet")   # recorded-file path
 
 ### Identifier sanitization & name mapping
 
-- Iceberg/Trino column: lowercase; non-`[a-z0-9_]` → `_`; leading digit →
-  `_` prefix; trailing `_` if reserved word; dedupe collisions with `_2`, `_3`…
+- Iceberg/Trino column: lowercase; every character outside `[a-z0-9]` becomes
+  `_` and runs collapse (including source underscore runs); leading/trailing
+  underscores trimmed; leading digit → `_` prefix; trailing `_` if reserved
+  word (best-effort keyword list). Two source columns that sanitize to the
+  same identifier are **rejected** at ingest with a clear error — silent `_2`
+  suffixes would decouple channel names from column names.
 - The **original** parquet column name is preserved as `source_column` and the
   channel `name` (display); `iceberg_column` is the sanitized identifier. All
   SQL is built from validated UUIDs and sanitized identifiers only — no user
@@ -759,7 +763,7 @@ timeseries endpoints (metadata features unaffected) — documented behavior.
 
 ## Test strategy
 
-- **Go unit** (no external deps): name sanitization + dedupe + reserved words;
+- **Go unit** (no external deps): name sanitization + collision rejection + reserved words;
   time-column resolution (D6) incl. failure messages; unit/ name-split
   convention; series SQL builder (clamp rules, literal safety — no user string
   reaches SQL raw); dense-grid assembly (nulls, ordering); config validation
