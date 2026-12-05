@@ -1,19 +1,21 @@
-import { Anchor, Group } from '@mantine/core';
-import { Link } from 'react-router';
+import {Navbar, NavbarGroup, NavbarHeading} from '@blueprintjs/core';
+import {Link} from 'react-router';
 
-// Minimal top navigation shared by the pages.
+// Dense app bar: brand + primary navigation. Blueprint's navbar is a light,
+// 50px bar; links get focus-visible outlines (see App.css) for keyboard use.
 function Nav() {
     return (
-        <Group justify="space-between" mb="lg">
-            <Anchor component={Link} to="/" underline="hover" fw={700} size="xl" c="dark">
-                reData
-            </Anchor>
-            <Group gap="md">
-                <Anchor component={Link} to="/search" underline="hover">
-                    Search
-                </Anchor>
-            </Group>
-        </Group>
+        <Navbar>
+            <NavbarGroup>
+                <NavbarHeading>
+                    <Link to="/" className="nav-brand">reData</Link>
+                </NavbarHeading>
+                <nav aria-label="Main" className="nav-links">
+                    <Link to="/">Runs</Link>
+                    <Link to="/search">Search</Link>
+                </nav>
+            </NavbarGroup>
+        </Navbar>
     );
 }
 

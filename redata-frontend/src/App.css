@@ -1,6 +1,171 @@
-#root {
-  max-width: 1280px;
+/* ===== App layout ===== */
+
+.page-main {
+  max-width: 1020px;
   margin: 0 auto;
-  padding: 2rem;
-  text-align: center;
+  padding: 1.5rem 1rem 3rem;
+}
+
+/* Dense UI: keep Blueprint's heading scale in check for information density. */
+.page-main h1 {
+  font-size: 1.5rem;
+  margin-top: 0;
+}
+
+.page-main h2 {
+  font-size: 1.15rem;
+}
+
+.page-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.run-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.run-header h1 {
+  margin-bottom: 0.15rem;
+}
+
+.run-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.dim {
+  opacity: 0.7;
+  margin: 0.25rem 0;
+}
+
+/* ===== Nav ===== */
+
+.nav-brand {
+  color: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  margin-right: 1.25rem;
+}
+
+.nav-links {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.nav-links a {
+  color: inherit;
+  text-decoration: none;
+  padding: 0.3rem 0.6rem;
+  border-radius: 3px;
+  opacity: 0.75;
+}
+
+.nav-links a:hover {
+  opacity: 1;
+  background-color: rgba(17, 20, 24, 0.07);
+}
+
+.nav-links a:focus-visible {
+  outline: 2px solid var(--bp-intent-primary-rest, #2b72a7);
+  outline-offset: 1px;
+  opacity: 1;
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-bottom: 0.75rem;
+}
+
+/* ===== Tables ===== */
+
+/* The scrollable region wrapper carries role="region" + tabIndex in markup
+   so keyboard users can scroll overflowing tables. */
+.table-scroll {
+  overflow-x: auto;
+}
+
+.row-actions {
+  display: flex;
+  gap: 0.25rem;
+  justify-content: flex-end;
+}
+
+/* ===== Forms ===== */
+
+.prop-form {
+  margin-top: 1.25rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid rgba(17, 20, 24, 0.12);
+  border-radius: 4px;
+}
+
+.prop-form-row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+
+.prop-form-row > * {
+  flex: 1;
+  min-width: 180px;
+}
+
+.prop-form-row .bp6-button {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+/* ===== Validation feedback (Modern Web Guidance) ===== */
+
+/* Error styling only after interaction (:user-invalid), combined with the
+   browser's native validation bubble — multiple indicators, not color alone. */
+form :is(input, select, textarea):user-invalid {
+  border-color: var(--bp-intent-danger-rest, #db3737);
+}
+
+/* Respect reduced-motion system preference (accessibility checklist). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Dialog titles render as h1 (first heading in the modal scope); keep them
+   visually compact. */
+.bp6-dialog-header h1 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+
+/* ===== Screen-reader-only utility ===== */
+
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
 }

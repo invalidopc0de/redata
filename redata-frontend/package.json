@@ -8,12 +8,13 @@
     "build": "tsc -b && vite build",
     "codegen": "graphql-codegen",
     "lint": "eslint .",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
     "preview": "vite preview"
   },
   "dependencies": {
-    "@mantine/core": "^7.16.2",
-    "@mantine/hooks": "^7.16.2",
-    "@phosphor-icons/react": "^2.1.7",
+    "@blueprintjs/core": "^6.24.0",
+    "@blueprintjs/icons": "^6.17.0",
     "@urql/core": "^6.0.4",
     "chart.js": "^4.4.7",
     "graphql": "^17.1.0",
@@ -24,10 +25,12 @@
     "urql": "^5.0.5"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^9.17.0",
     "@graphql-codegen/cli": "^8.0.0",
     "@graphql-codegen/typescript": "^7.0.1",
     "@graphql-codegen/typescript-operations": "^7.0.3",
+    "@playwright/test": "^1.65.2",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",

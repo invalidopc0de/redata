@@ -1,7 +1,7 @@
-import '@mantine/core/styles.css';
+import '@blueprintjs/core/lib/css/blueprint.css';
+import '@blueprintjs/icons/lib/css/blueprint-icons.css';
 import './App.css'
 
-import {MantineProvider} from '@mantine/core';
 import {Provider} from 'urql';
 import {client} from './api/client';
 import Search from "./pages/Search.tsx";
@@ -14,16 +14,14 @@ function App() {
 
   return (
       <Provider value={client}>
-          <MantineProvider>
-              <BrowserRouter>
-                  <Routes>
-                      <Route index element={<Home />} />
-                      <Route path={"search"} element={<Search/>} />
-                      <Route path={"run/:runId"} element={<RunInfo />} />
-                      <Route path={"explorer/:viewId?"} element={<Explorer />} />
-                  </Routes>
-              </BrowserRouter>
-          </MantineProvider>
+          <BrowserRouter>
+              <Routes>
+                  <Route index element={<Home />} />
+                  <Route path={"search"} element={<Search/>} />
+                  <Route path={"run/:runId"} element={<RunInfo />} />
+                  <Route path={"explorer/:viewId?"} element={<Explorer />} />
+              </Routes>
+          </BrowserRouter>
       </Provider>
   )
 }

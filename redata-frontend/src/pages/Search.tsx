@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import { Alert, Anchor, Container, Loader, Stack, Text, TextInput, Title } from '@mantine/core';
-import { MagnifyingGlass } from '@phosphor-icons/react';
-import { useQuery } from 'urql';
-import { Link, useSearchParams } from 'react-router';
+import {useState} from 'react';
+import {Callout, HTMLTable, H1, InputGroup, NonIdealState, Spinner} from '@blueprintjs/core';
+import {IconNames} from '@blueprintjs/icons';
+import {useQuery} from 'urql';
+import {Link, useSearchParams} from 'react-router';
 import Nav from '../components/Nav';
-import { runsQuery } from '../api/operations';
+import {runsQuery} from '../api/operations';
 
 // The server caps run lists at 500; filtering is client-side until
 // server-side search lands (a later roadmap-adjacent item).
@@ -13,7 +13,7 @@ const SEARCH_LIMIT = 500;
 function Search() {
     const [searchParams] = useSearchParams();
     const [q, setQ] = useState(searchParams.get('q') ?? '');
-    const [state] = useQuery({ query: runsQuery, variables: { limit: SEARCH_LIMIT } });
+    const [state] = useQuery({query: runsQuery, variables: {limit: SEARCH_LIMIT}});
 
     const query = q.trim().toLowerCase();
     const all = state.data?.runs ?? [];
@@ -22,44 +22,63 @@ function Search() {
         : all;
 
     return (
-        <Container size="md">
+        <>
             <Nav/>
-            <Title order={2} mb="md">Search</Title>
-            <TextInput
-                placeholder="What data are you looking for?"
-                leftSection={<MagnifyingGlass size={16}/>}
-                value={q}
-                onChange={(event) => setQ(event.currentTarget.value)}
-                mb="md"
-            />
+            <main className="page-main">
+                <H1>Search</H1>
+                <InputGroup
+                    leftIcon={IconNames.SEARCH}
+                    type="search"
+                    placeholder="Filter runs by name…"
+                    aria-label="Filter runs by name"
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                    style={{maxWidth: 480, marginBottom: '0.75rem'}}
+                />
 
-            {state.fetching && <Loader />}
-            {state.error && <Alert color="red">{state.error.message}</Alert>}
+                {state.fetching && <Spinner/>}
+                {state.error && (
+                    <Callout intent="danger" icon={IconNames.ERROR} role="alert">
+                        {state.error.message}
+                    </Callout>
+                )}
 
-            {!state.fetching && !state.error && (
-                <>
-                    <Text c="dimmed" mb="sm">
-                        {results.length} of {all.length} runs
-                        {query ? ` matching "${q.trim()}"` : ''}
-                        {all.length >= SEARCH_LIMIT ? ` (most recent ${SEARCH_LIMIT})` : ''}
-                    </Text>
-                    {results.length === 0 ? (
-                        <Text c="dimmed">No matching runs.</Text>
-                    ) : (
-                        <Stack gap={6}>
-                            {results.map((run) => (
-                                <Anchor key={run.id} component={Link} to={`/run/${run.id}`} underline="hover">
-                                    {run.name}
-                                    <Text span c="dimmed" ml="sm">
-                                        {new Date(run.createdAt).toLocaleDateString()}
-                                    </Text>
-                                </Anchor>
-                            ))}
-                        </Stack>
-                    )}
-                </>
-            )}
-        </Container>
+                {!state.fetching && !state.error && (
+                    <>
+                        <p className="dim">
+                            {results.length} of {all.length} runs
+                            {query ? ` matching "${q.trim()}"` : ''}
+                            {all.length >= SEARCH_LIMIT ? ` (most recent ${SEARCH_LIMIT})` : ''}
+                        </p>
+                        {results.length === 0 ? (
+                            <NonIdealState icon={IconNames.SEARCH} title="No matching runs"
+                                           description="Try a different name filter."/>
+                        ) : (
+                            <div role="region" aria-label="Search results" tabIndex={0} className="table-scroll">
+                                <HTMLTable compact striped interactive>
+                                    <thead>
+                                    <tr>
+                                        <th>Name</th>
+                                        <th>System</th>
+                                        <th>Created</th>
+                                    </tr>
+                                    </thead>
+                                    <tbody>
+                                    {results.map((run) => (
+                                        <tr key={run.id}>
+                                            <td><Link to={`/run/${run.id}`}>{run.name}</Link></td>
+                                            <td>{run.system?.name ?? '—'}</td>
+                                            <td>{new Date(run.createdAt).toLocaleDateString()}</td>
+                                        </tr>
+                                    ))}
+                                    </tbody>
+                                </HTMLTable>
+                            </div>
+                        )}
+                    </>
+                )}
+            </main>
+        </>
     );
 }
 
