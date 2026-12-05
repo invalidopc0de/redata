@@ -9,8 +9,9 @@ focused channel.
 
 ## Variant A — channel selected, two series plotted
 
-::: columns-3
-::: column Channel tree
+## Layout {.grid-3}
+
+### Channel tree
 
 Filter loaded nodes...
 
@@ -21,8 +22,7 @@ Filter loaded nodes...
 - ▸ Hot Fire #12
 - ▸ Drop Test #3
 
-:::
-::: column Plot
+### Plot
 
 [Reset zoom] [Reload at this range]
 
@@ -33,10 +33,9 @@ dygraphs canvas — thrust, ego · 00:00:00 → 00:09:59 UTC · 1200 buckets
 drag-select = zoom · this panel is the drop target while dragging
 :::
 
-:::
-::: column Inspector
+### Inspector
 
-### chamber pressure  (psi)
+#### chamber pressure (psi)
 
 Source column: chamber pressure (psi)
 Rows: 600
@@ -45,13 +44,11 @@ Run: Static Fire #7
 
 [Add to plot]*
 
-:::
-:::
-
 ## Variant B — run selected
 
-::: columns-3
-::: column Channel tree
+## Layout {.grid-3}
+
+### Channel tree
 
 - ▾ **Static Fire #7**  *(selected)*
   - ⠿ thrust (lbf) · 600 rows · [+]
@@ -59,8 +56,7 @@ Run: Static Fire #7
   - ⠿ chamber pressure (psi) · 600 rows · [+]
 - ▸ Hot Fire #12
 
-:::
-::: column Plot
+### Plot
 
 plotted: **thrust (lbf) ×** · **ego ×**
 
@@ -68,10 +64,9 @@ plotted: **thrust (lbf) ×** · **ego ×**
 dygraphs canvas — unchanged: selecting a run never touches the plot
 :::
 
-:::
-::: column Inspector
+### Inspector
 
-### Static Fire #7
+#### Static Fire #7
 
 System: Zephyr engine stand
 Created 2026-12-01 14:02 · Updated 2026-12-05 09:31
@@ -86,8 +81,7 @@ Telemetry: 3 channels · 00:00:00 → 00:09:59 · last ingest COMPLETE
 
 [Open run page →](#)
 
-:::
-:::
+## States & interaction notes
 
 > **Inspector variants:** A = channel selected — details + Add to plot;
 > flips to "Plotted / Remove from plot" when its series is on the chart.

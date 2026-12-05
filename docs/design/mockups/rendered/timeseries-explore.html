@@ -456,11 +456,11 @@ focused channel.</p>
   </div>
 </nav>
 <h2 class="wmd-h2">Variant A — channel selected, two series plotted</h2>
-<div class="wmd-container-columns-3">
-
-</div>
-<p class="wmd-paragraph">Filter loaded nodes...</p>
-<ul class="wmd-list">
+<div class="wmd-grid wmd-grid-3 wmd-grid-3" style="--grid-columns: 3">
+  <div class="wmd-grid-item">
+    <h3 class="wmd-h3">Channel tree</h3>
+    <p class="wmd-paragraph">Filter loaded nodes...</p>
+    <ul class="wmd-list">
   <li class="wmd-list-item">▾ Static Fire #7<ul class="wmd-list">
   <li class="wmd-list-item">⠿ thrust (lbf) · 600 rows · [+]</li>
   <li class="wmd-list-item">⠿ ego · 600 rows · [+]</li>
@@ -469,35 +469,34 @@ focused channel.</p>
   <li class="wmd-list-item">▸ Hot Fire #12</li>
   <li class="wmd-list-item">▸ Drop Test #3</li>
 </ul>
-<div class="wmd-container-section">
-
-</div>
-<div class="wmd-container-button-group">
+  </div>
+  <div class="wmd-grid-item">
+    <h3 class="wmd-h3">Plot</h3>
+    <div class="wmd-container-button-group">
   <button class="wmd-button">Reset zoom</button>
   <button class="wmd-button">Reload at this range</button>
 </div>
-<p class="wmd-paragraph">plotted: <strong>thrust (lbf) ×</strong> · <strong>ego ×</strong></p>
-<div class="wmd-container-card">
+    <p class="wmd-paragraph">plotted: <strong>thrust (lbf) ×</strong> · <strong>ego ×</strong></p>
+    <div class="wmd-container-card">
   <p class="wmd-paragraph">dygraphs canvas — thrust, ego · 00:00:00 → 00:09:59 UTC · 1200 buckets
 drag-select = zoom · this panel is the drop target while dragging</p>
 </div>
-<div class="wmd-container-section">
-
-</div>
-<h3 class="wmd-h3">chamber pressure  (psi)</h3>
-<p class="wmd-paragraph">Source column: chamber pressure (psi)
+  </div>
+  <div class="wmd-grid-item">
+    <h3 class="wmd-h3">Inspector</h3>
+    <h4 class="wmd-h4">chamber pressure (psi)</h4>
+    <p class="wmd-paragraph">Source column: chamber pressure (psi)
 Rows: 600
 Range: 00:00:00 → 00:09:59 UTC
 Run: Static Fire #7</p>
-<button class="wmd-button wmd-button-primary">Add to plot</button>
-<div class="wmd-container-section">
-
+    <button class="wmd-button wmd-button-primary">Add to plot</button>
+  </div>
 </div>
 <h2 class="wmd-h2">Variant B — run selected</h2>
-<div class="wmd-container-columns-3">
-
-</div>
-<ul class="wmd-list">
+<div class="wmd-grid wmd-grid-3 wmd-grid-3" style="--grid-columns: 3">
+  <div class="wmd-grid-item">
+    <h3 class="wmd-h3">Channel tree</h3>
+    <ul class="wmd-list">
   <li class="wmd-list-item">▾ Static Fire #7  (selected)<ul class="wmd-list">
   <li class="wmd-list-item">⠿ thrust (lbf) · 600 rows · [+]</li>
   <li class="wmd-list-item">⠿ ego · 600 rows · [+]</li>
@@ -505,20 +504,20 @@ Run: Static Fire #7</p>
 </ul></li>
   <li class="wmd-list-item">▸ Hot Fire #12</li>
 </ul>
-<div class="wmd-container-section">
-
-</div>
-<p class="wmd-paragraph">plotted: <strong>thrust (lbf) ×</strong> · <strong>ego ×</strong></p>
-<div class="wmd-container-card">
+  </div>
+  <div class="wmd-grid-item">
+    <h3 class="wmd-h3">Plot</h3>
+    <p class="wmd-paragraph">plotted: <strong>thrust (lbf) ×</strong> · <strong>ego ×</strong></p>
+    <div class="wmd-container-card">
   <p class="wmd-paragraph">dygraphs canvas — unchanged: selecting a run never touches the plot</p>
 </div>
-<div class="wmd-container-section">
-
-</div>
-<h3 class="wmd-h3">Static Fire #7</h3>
-<p class="wmd-paragraph">System: Zephyr engine stand
+  </div>
+  <div class="wmd-grid-item">
+    <h3 class="wmd-h3">Inspector</h3>
+    <h4 class="wmd-h4">Static Fire #7</h4>
+    <p class="wmd-paragraph">System: Zephyr engine stand
 Created 2026-12-01 14:02 · Updated 2026-12-05 09:31</p>
-<table class="wmd-table">
+    <table class="wmd-table">
   <thead>
     <tr>
       <th class="wmd-table-cell wmd-align-left">Property</th>
@@ -540,11 +539,11 @@ Created 2026-12-01 14:02 · Updated 2026-12-05 09:31</p>
   </tr>
   </tbody>
 </table>
-<p class="wmd-paragraph">Telemetry: 3 channels · 00:00:00 → 00:09:59 · last ingest COMPLETE</p>
-<p class="wmd-paragraph"><a href="#">Open run page →</a></p>
-<div class="wmd-container-section">
-
+    <p class="wmd-paragraph">Telemetry: 3 channels · 00:00:00 → 00:09:59 · last ingest COMPLETE</p>
+    <p class="wmd-paragraph"><a href="#">Open run page →</a></p>
+  </div>
 </div>
+<h2 class="wmd-h2">States &amp; interaction notes</h2>
 <blockquote class="wmd-blockquote">
   <p class="wmd-paragraph"><strong>Inspector variants:</strong> A = channel selected — details + Add to plot;
 flips to "Plotted / Remove from plot" when its series is on the chart.
