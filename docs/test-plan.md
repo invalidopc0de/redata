@@ -176,12 +176,12 @@ CDRs and regenerated at release time.
 | REQ-automation.webhooks | test (planned) | handler tests (event → delivery, retry semantics) + integration against a sink | requirement planned; check detailed at design time |
 | REQ-automation.turnkey-jobs | test (planned) | integration: job lifecycle against a k8s test namespace | requirement planned; check detailed at design time |
 | REQ-ts.derived-channel | test (planned) | pipeline/series tests (derived data through the same surface) + e2e plot of a derived channel | requirement planned; check detailed at design time |
-| REQ-auth.rbac | test (planned) | authorization tests per action class (system admin/writer/reviewer/viewer, per-system scoping) + e2e role flows | requirement planned; action→role mapping + global-admin-tier question TBC at design time |
+| REQ-auth.rbac | test (planned) | authorization tests per action class (global admin; system admin/writer/reviewer/viewer, per-system scoping) + e2e role flows | requirement planned; action→role mapping + the global admin's full per-system authority TBC at design time |
 | REQ-auth.sso | test (planned) | OIDC flow against the Keycloak test provider (in skaffold) + e2e login journey | requirement planned; OIDC-only + Keycloak decided |
 | REQ-auth.service-identities | test (planned) | enrollment-flow tests (registration token → request → approve/auto-approve) incl. offline retry interacting with chunk-id idempotency | requirement planned; enrollment model decided; post-approval credential mechanics TBC |
 | REQ-auth.enforcement | test (planned) | dev-open vs. prod-enforce config tests; client migration harness | requirement planned; sequence decided (auth-aware client v1 first) |
 | REQ-security.audit-log | test (planned) | audit-write tests per mutation class + authorization tests on read access | requirement planned; event scope/retention TBC at design time |
-| REQ-admin.dashboard | test (planned) | e2e: approval + audit journeys behind the admin role; axe scan of the dashboard | requirement planned; occupants TBC at design time |
+| REQ-admin.dashboard | test (planned) | e2e: approval + audit + settings journeys behind the admin role; axe scan of the dashboard | requirement planned; server-wide-settings occupant decided; settings boundary (file vs. DB) TBC at design time |
 
 ### Interface
 

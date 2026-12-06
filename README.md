@@ -125,15 +125,16 @@ server), then the auth slice, then the phase-2 objects.
 **Auth & access (cross-cutting — planned; sequence: after client v1, before
 the phase-2 objects)**
 
-- [ ] OpenID-based RBAC scoped per system — roles: system admin, data
-      writer, reviewer, viewer (REQ-auth.rbac)
+- [ ] OpenID-based RBAC — a global admin (server-wide settings) above
+      per-system roles: system admin, data writer, reviewer, viewer
+      (REQ-auth.rbac)
 - [ ] Human SSO login — OIDC only; SAML bridged at the IdP layer (Keycloak in
       front); Keycloak runs in skaffold as the test provider (REQ-auth.sso)
 - [ ] Service-user enrollment — Tailscale-style: registration token → device
       ID → request → approval (or auto-approve); scoped, revocable,
       offline-retry-tolerant (REQ-auth.service-identities)
-- [ ] Admin dashboard — device approvals, revocation, audit log; config
-      settings a possible later occupant (REQ-admin.dashboard)
+- [ ] Admin dashboard — device approvals, revocation, audit log, and the
+      global admin's server-wide settings (REQ-admin.dashboard)
 - [ ] Audit log of state-changing actions (REQ-security.audit-log)
 - [ ] Deployment-configurable enforcement — dev stays open, production
       enforces; the Python client v1 ships auth-aware before this lands
