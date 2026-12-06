@@ -10,6 +10,7 @@ import json
 import time
 import urllib.request
 import uuid
+from datetime import datetime
 
 GRAPHQL = "http://localhost:18090/query"
 UPLOAD = "http://localhost:18090/api/v1/runs/{}/timeseries"
@@ -28,6 +29,13 @@ def gql(query, variables=None):
     if payload.get("errors"):
         raise GraphQLError(json.dumps(payload["errors"]))
     return payload["data"]
+
+
+def parse_ts(s):
+    """RFC3339 -> aware datetime, so instants compare across timezone
+    renderings (the two converters differ: RunChannel renders without UTC
+    normalization — pre-existing; PlotSnapshotChannel normalizes)."""
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
 def upload(run_id, path, chunk_id):
@@ -160,8 +168,11 @@ def main():
         assert frozen["unit"] == src["unit"], frozen
         assert frozen["sourceColumn"] == src["sourceColumn"], frozen
         assert frozen["rowCount"] == src["rowCount"], frozen
-        assert frozen["tsMin"] == src["tsMin"], frozen
-        assert frozen["tsMax"] == src["tsMax"], frozen
+        # Compare parsed instants, not renderings — the two fields come from
+        # different converters and can render the same instant differently on
+        # a non-UTC stack (review round 1, CR-1-2).
+        assert parse_ts(frozen["tsMin"]) == parse_ts(src["tsMin"]), frozen
+        assert parse_ts(frozen["tsMax"]) == parse_ts(src["tsMax"]), frozen
         assert frozen["runId"] == run_id, frozen
         assert frozen["runName"] == "wp3-series-e2e", frozen
     print("snapshot metadata equality, OK")

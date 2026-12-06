@@ -42,6 +42,22 @@ const (
 	MaxChannels    = 20
 )
 
+// ClampBuckets applies the package's bucket rules (design D5): values below
+// 1 clamp to 1, values above MaxBuckets clamp to MaxBuckets — clamped rather
+// than reset to the default, so a client asking for 50000 buckets wants "as
+// much resolution as possible", not the default. Shared with plot-snapshot
+// capture (design D10) so the open-time re-query is identical to what was
+// captured — one source of truth (review round 1, CR-1-3).
+func ClampBuckets(buckets int) int {
+	if buckets < 1 {
+		buckets = 1
+	}
+	if buckets > MaxBuckets {
+		buckets = MaxBuckets
+	}
+	return buckets
+}
+
 // tsLayout is Trino's TIMESTAMP literal format; values come from parsed
 // time.Time, so only digits, dashes, colons, dots and spaces can appear.
 const tsLayout = "2006-01-02 15:04:05.000000"
@@ -107,15 +123,8 @@ func (s *Service) Query(ctx context.Context, channelIDs []uuid.UUID, from, to ti
 		return nil, invalidf("from must be before to")
 	}
 	// Clamp to the documented range (design D5 / schema: "clamped
-	// server-side to 1..10000") rather than resetting to the default: a
-	// client asking for 50000 buckets wants "as much resolution as
-	// possible", not the default.
-	if buckets < 1 {
-		buckets = 1
-	}
-	if buckets > MaxBuckets {
-		buckets = MaxBuckets
-	}
+	// server-side to 1..10000") rather than resetting to the default.
+	buckets = ClampBuckets(buckets)
 
 	refs, err := s.resolve(ctx, channelIDs)
 	if err != nil {

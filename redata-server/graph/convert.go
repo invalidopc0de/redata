@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/invalidopc0de/redata-server/graph/model"
-	"github.com/invalidopc0de/redata-server/internal/series"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
 
@@ -22,26 +21,12 @@ const (
 	maxRunLimit     = 500
 )
 
-// Plot-snapshot bounds (design D10): capture is a new durable surface on an
-// open server, so the channel cap is generous; the name cap matches the
-// schema's varchar(255).
-const (
-	maxSnapshotChannels = 100
-	maxSnapshotNameLen  = 255
-)
-
-// clampSnapshotBuckets applies the series package's bucket rules (design
-// D10): snapshots store the clamped value, so the open-time re-query is
-// identical to what was captured.
-func clampSnapshotBuckets(buckets int) int {
-	if buckets < 1 {
-		buckets = 1
-	}
-	if buckets > series.MaxBuckets {
-		buckets = series.MaxBuckets
-	}
-	return buckets
-}
+// Plot-snapshot bounds (design D10). The channel cap is the series query's
+// own MaxChannels (review round 1, CR-1-1): a snapshot with more channels
+// than one series query can replay could be created but never opened, so
+// capture and replay share one bound. The name cap matches the schema's
+// varchar(255).
+const maxSnapshotNameLen = 255
 
 // internalError logs the underlying cause server-side and returns a generic
 // client-facing error, so internals never leak into GraphQL responses.

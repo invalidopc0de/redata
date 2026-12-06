@@ -935,7 +935,7 @@ func TestCreatePlotSnapshotValidation(t *testing.T) {
 	fromStr := from.Format(time.RFC3339)
 	toStr := from.Add(time.Hour).Format(time.RFC3339)
 
-	overCap := make([]string, maxSnapshotChannels+1)
+	overCap := make([]string, series.MaxChannels+1)
 	for i := range overCap {
 		overCap[i] = uuid.New().String()
 	}
@@ -953,7 +953,7 @@ func TestCreatePlotSnapshotValidation(t *testing.T) {
 		{
 			name:    "over the channel cap",
 			input:   model.PlotSnapshotInput{ChannelIds: overCap, From: fromStr, To: toStr},
-			wantErr: "at most 100",
+			wantErr: "at most 20",
 		},
 		{
 			name:    "from after to",

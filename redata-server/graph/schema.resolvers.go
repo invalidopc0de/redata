@@ -153,8 +153,8 @@ func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.P
 	if len(input.ChannelIds) == 0 {
 		return nil, errors.New("channelIds must not be empty")
 	}
-	if len(input.ChannelIds) > maxSnapshotChannels {
-		return nil, fmt.Errorf("too many channels: at most %d per snapshot", maxSnapshotChannels)
+	if len(input.ChannelIds) > series.MaxChannels {
+		return nil, fmt.Errorf("too many channels: at most %d per snapshot", series.MaxChannels)
 	}
 	ids := make([]uuid.UUID, 0, len(input.ChannelIds))
 	for i, raw := range input.ChannelIds {
@@ -180,7 +180,7 @@ func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.P
 	// the captured resolution exactly.
 	buckets := series.DefaultBuckets
 	if input.Buckets != nil {
-		buckets = clampSnapshotBuckets(int(*input.Buckets))
+		buckets = series.ClampBuckets(int(*input.Buckets))
 	}
 
 	resolved, missing, err := r.ChannelStore.GetTsChannelsByIDs(ctx, ids)
