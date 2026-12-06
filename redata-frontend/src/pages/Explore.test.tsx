@@ -523,6 +523,13 @@ describe('Explore snapshot mode', () => {
         { code: 'frozen01' },
       ),
     );
+    // …exactly once — a call count, not just "at least": StrictMode's
+    // double-effect must not double-fetch (the ref guard's contract, CR-2-7).
+    expect(
+      mocks.clientQuery.mock.calls.filter(
+        ([doc]) => (doc as { kind?: string })?.kind === 'snapshot',
+      ),
+    ).toHaveLength(1);
     // …and the series re-query carries exactly the frozen parameters.
     await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalled());
     expect(mocks.fetchSeries).toHaveBeenCalledWith(

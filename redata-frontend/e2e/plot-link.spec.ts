@@ -328,6 +328,45 @@ test.describe('plot snapshots', () => {
       recipient.getByRole('group', { name: 'Snapshot' }),
     ).toBeVisible();
 
+    // The branch froze the MODIFIED triple, not the baseline's: open the
+    // branch URL in a fresh context and request-capture its seeded view's
+    // series query (the baseline round-trip's idiom). The modified session
+    // had added the cross-run thrust and removed ego — a buggy capture that
+    // froze the baseline would not match.
+    const idsB = await channelIdsByName(page.request, runB.id);
+    const branchContext = await browser.newContext();
+    const branch = await branchContext.newPage();
+    const branchInputs = captureSeriesInputs(branch);
+    await branch.goto(branchUrl);
+    await expect(branch.getByRole('group', { name: 'Snapshot' })).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(
+      branch.getByRole('button', {
+        name: new RegExp(`Remove thrust \\(lbf\\) — ${runB.name} from plot`),
+      }),
+    ).toBeVisible();
+    const branchSeeded = branchInputs[branchInputs.length - 1];
+    expect(branchSeeded.channelIds).toEqual([ids.thrust, idsB.thrust]);
+    // The modified session's queried range (the fixture's full span — the
+    // add/remove kept it) and buckets; compare instants, not wire strings.
+    expect(Date.parse(branchSeeded.from)).toBe(Date.parse(captured.from));
+    expect(Date.parse(branchSeeded.to)).toBe(Date.parse(captured.to));
+    expect(branchSeeded.buckets).toBe(captured.buckets);
+
+    // …and the baseline is STILL untouched after the branch: re-open the
+    // original code and re-assert the original frozen triple.
+    await verify.reload();
+    await expect(
+      verify.getByRole('button', { name: 'Remove ego from plot', exact: true }),
+    ).toBeVisible({ timeout: 60_000 });
+    const reopenedAgain = reopenedInputs[reopenedInputs.length - 1];
+    expect(reopenedAgain.channelIds).toEqual(captured.channelIds);
+    expect(Date.parse(reopenedAgain.from)).toBe(Date.parse(captured.from));
+    expect(Date.parse(reopenedAgain.to)).toBe(Date.parse(captured.to));
+    expect(reopenedAgain.buckets).toBe(captured.buckets);
+    await branchContext.close();
+
     expect(
       consoleErrors,
       `console errors: ${consoleErrors.join(' | ')}`,
