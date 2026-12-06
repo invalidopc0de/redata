@@ -1,0 +1,22 @@
+# reData — Design Index
+
+| Feature | Folder | Status | Summary | Stories / requirements | Updated |
+| ------- | ------ | ------ | ------- | ---------------------- | ------- |
+| run-management | `run-management/` | implemented | Run management (create/rename/delete/list) + run key/value properties + minimal systems, wired end to end: schema → Postgres (goose) → gqlgen resolvers → Blueprint UI | US-runs.*, US-props.manage; REQ-runs.*, REQ-props.manage, REQ-systems.minimal, REQ-frontend.wired | 2026-12-05 |
+| timeseries-ingest | `timeseries-ingest/` | approved (PDR 2026-12-05 passed; CDR pending — backend implemented + live-verified, frontend awaits story approval) | Timeseries lakehouse: Parquet ingest (client-library streaming / REST upload / browser UI) through Trino + Iceberg + SeaweedFS via async jobs; GraphQL series queries with server-side downsampling; dygraphs Explore page; Python reference client hiding GraphQL | US-ts.*; REQ-ts.*, REQ-api.upload, REQ-engine.trino, REQ-storage.s3, REQ-data.parquet | 2026-12-05 |
+
+Status vocabulary: `proposed` (design written, PDR pending) → `approved`
+(PDR passed) → `implemented` (CDR passed) → `superseded` (point to its
+replacement).
+
+Authoritative project docs live one level up:
+[`../requirements.md`](../requirements.md) (requirement text, REQ- IDs),
+[`../user-stories.md`](../user-stories.md) (US- IDs + acceptance criteria),
+[`../test-plan.md`](../test-plan.md) (TEST- IDs, traceability matrix,
+results log). Each feature folder holds the living `design.md` plus frozen
+`pdr.md` / `cdr.md` review records — frozen records keep their original
+per-slice FR-/IR-/NFR- IDs, which map to the current REQ- IDs via the
+requirements.md appendix. For timeseries-ingest the folder also holds
+`mockups/` (wiremd design-review artifacts: source + rendered HTML).
+
+Last reviewed: 2026-12-05

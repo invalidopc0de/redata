@@ -31,8 +31,9 @@ during a test.
 
 Verification evidence lives in the repo: `go test ./...` (unit; integration
 tests activate with `REDATA_TEST_POSTGRES_URL`), `yarn lint` / `yarn build` /
-`yarn test:e2e` in `redata-frontend/`, and the test strategy in
-[docs/design/run-management-design.md](https://github.com/invalidopc0de/redata/blob/feature/runs-and-properties/docs/design/run-management-design.md).
+`yarn test:e2e` in `redata-frontend/`, and the authoritative test plan —
+traceability matrix plus results log — in `docs/test-plan.md` (design
+proposals and frozen review records under `docs/design/`).
 
 ## Not implemented (roadmap)
 
