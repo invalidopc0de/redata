@@ -315,15 +315,22 @@ never cascades to snapshots (a deleted source fails loudly at open — D2 —
 rather than silently erasing the citation). Operator-level SQL remains the
 management path until a management slice exists.
 
-### D10: Caps — 100 channels per snapshot; series clamps reused (unchanged; simplified by D2=B)
+### D10: Caps — 20 channels per snapshot (aligned to the series query); shared clamp (round-1 review CR-1-1/CR-1-3)
 
-Capture is a new *durable* surface on an open server, so it gets a generous
-bound: ≤ 100 channel ids per snapshot (the UI's chips are unusable well
-before that), `from` < `to` required, non-empty ids. Buckets reuse the
-series service clamp (default 1200, 1..10000) and are stored clamped, so the
-open-time re-query is identical to what was captured. The round-1 points-
-budget concern is moot: with D2=B nothing data-shaped is stored (a snapshot
-row is catalog metadata — a few KB at most).
+Capture is a new *durable* surface on an open server, so it gets an explicit
+bound: **≤ `series.MaxChannels` (20) channel ids** per snapshot, `from` <
+`to` required, non-empty ids. The round-1 review (CR-1-1) aligned this from
+the draft's 100: a 21–100-channel snapshot could be created but **never
+replayed** — the open-time re-query is one `series` call, which rejects
+>20 channels — and the UI cannot produce one anyway, because capture
+requires a successful series query, which already caps at 20. Capture and
+replay now share a single bound; an unsplottable snapshot is structurally
+impossible rather than gracefully failing. Buckets reuse the series
+service's clamp — now the shared, exported `series.ClampBuckets` (CR-1-3) —
+and are stored clamped, so the open-time re-query is identical to what was
+captured. The round-1 points-budget concern is moot: with D2=B nothing
+data-shaped is stored (a snapshot row is catalog metadata — a few KB at
+most).
 
 ## Proposed design
 
