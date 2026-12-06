@@ -82,7 +82,8 @@ Roadmap
 Ordered by the three review phases above; each item becomes its own slice
 (stories → PDR → design) before implementation. Requirement IDs cite
 `docs/requirements.md`; ordering per Mark Saunders, 2026-12-05: finish
-phase 1, then the Python client.
+phase 1, then the Python client (auth-aware, against the still-open
+server), then the auth slice, then the phase-2 objects.
 
 **Phase 1 — exploratory review** (the workflow in use today)
 
@@ -121,17 +122,22 @@ phase 1, then the Python client.
 - [ ] Blob data upload/download (grows into REQ-artifact.manage; logs/video
       special-cased later)
 
-**Auth & access (cross-cutting — planned; sequence vs. client v1 TBC)**
+**Auth & access (cross-cutting — planned; sequence: after client v1, before
+the phase-2 objects)**
 
-- [ ] OpenID-based RBAC over the whole surface — GraphQL, REST upload, UI
-      (REQ-auth.rbac)
-- [ ] Human SSO login — OIDC in reData; SAML bridged at the IdP layer if the
-      company IdP requires it (REQ-auth.sso)
-- [ ] Service-user identities for devices (HITL racks, launch-site telemetry
-      recorders, ATP racks) — scoped, revocable, offline-retry-tolerant
-      (REQ-auth.service-identities)
+- [ ] OpenID-based RBAC scoped per system — roles: system admin, data
+      writer, reviewer, viewer (REQ-auth.rbac)
+- [ ] Human SSO login — OIDC only; SAML bridged at the IdP layer (Keycloak in
+      front); Keycloak runs in skaffold as the test provider (REQ-auth.sso)
+- [ ] Service-user enrollment — Tailscale-style: registration token → device
+      ID → request → approval (or auto-approve); scoped, revocable,
+      offline-retry-tolerant (REQ-auth.service-identities)
+- [ ] Admin dashboard — device approvals, revocation, audit log; config
+      settings a possible later occupant (REQ-admin.dashboard)
+- [ ] Audit log of state-changing actions (REQ-security.audit-log)
 - [ ] Deployment-configurable enforcement — dev stays open, production
-      enforces; supersedes the current no-auth posture (REQ-auth.enforcement)
+      enforces; the Python client v1 ships auth-aware before this lands
+      (REQ-auth.enforcement)
 
 Documentation
 =============
