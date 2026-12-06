@@ -1,0 +1,624 @@
+# reData — User Stories
+
+Status: Baseline 2026-12-05 (merged from the slice-1 and timeseries story docs;
+IDs migrated per the appendix)
+Last updated: 2026-12-05
+
+This is the authoritative user-level record of who wants what and why. The
+system-level requirement text lives in [`requirements.md`](requirements.md) —
+stories cite the `REQ-…` IDs they derive from; design docs, the test plan
+(`docs/test-plan.md`), and reviews cite these IDs instead of restating them.
+
+**ID convention:** every story carries a stable `US-<feature>.<concern>` ID —
+the same tag scheme as requirements (`REQ-…`) and acceptance tests
+(`TEST-…`): meaningful, stable under add/delete/move, collision-free when
+independently-numbered sets merge (the old per-slice `US-1…US-13` numbering
+collided by construction; the migration map is in the appendix).
+
+## Context
+
+Shared by every story here (captured during requirements gathering):
+
+- **Users / personas:** reData operators — hardware test engineers and review
+  teams. First-party, daily power users of a self-hosted service; they know
+  the domain (runs, systems, test metadata, telemetry) and want low-friction
+  recording and review of test data. A second persona class arrives with the
+  timeseries slice: **mechanical/ops staff** who use the Python reference
+  client and never see GraphQL.
+- **Target device & platform:** desktop web (self-hosted, internal network).
+  Tablets tolerated; no mobile-specific layout work — pages wrap and tables
+  scroll rather than reflow.
+- **Input modality:** mouse + keyboard (explicit requirement: "keyboard
+  optimized"). Keyboard parity is a hard constraint: every action reachable
+  and operable without a mouse, visible focus everywhere, Enter/Esc work in
+  dialogs and forms.
+- **Accessibility target:** WCAG 2.2 AA (automated axe scans in the e2e
+  suite; manual keyboard checks in the journey test).
+- **Constraints:**
+  - Clean, information-dense UI (explicit requirement) — compact tables,
+    metadata on one line, no decorative space.
+  - Blueprint.js 6 as the component system (explicit choice, replaces
+    Mantine): dense by design, keyboard-first, framework dialogs/tables/
+    forms used for their intended purpose.
+  - dygraphs 2.2.2 for the plot canvas (timeseries slice); plot data arrives
+    via the GraphQL `series` query (server-side downsampling).
+  - Evergreen browsers (current Chrome/Edge/Firefox/Safari). No offline
+    support, no i18n, no auth (deferred-slice decision), trusted network.
+  - Single-origin deployment: the Go server serves UI + API (no CORS).
+
+## Flow maps
+
+### Core flows (slice 1)
+
+```
+                    ┌────────────────────────────────────────────────────────────┐
+                    │ Navbar (every screen): reData→/  ·  Runs→/  ·  Search→/search │
+                    └────────────────────────────────────────────────────────────┘
+
+ [entry /] ──▶ HOME (runs table: name · system · created, newest first)
+                 states: loading=Spinner · error=Callout(role=alert) ·
+                         empty=NonIdealState+"New Run" · success=table
+                 │
+                 ├─[New Run]──▶ dialog "New Run"
+                 │               name (required, focus first) · system (optional select,
+                 │               helper: "Immutable after creation.")
+                 │               submit empty → native validation focuses field (draft kept)
+                 │               success → dialog closes, list refetches, new row appears
+                 │               server error → Callout INSIDE dialog, draft preserved
+                 │               Cancel / Esc → close, draft kept in state
+                 │
+                 └─[run name link]──▶ RUN INFO  /run/:id
+                                      states: loading=Spinner ·
+                                      unknown/deleted id → NonIdealState "Run not found"
+                                      + [All runs] · success=dense header+meta+props
+                                      empty properties → dim hint line
+                 │
+                 ├─[Rename]──▶ dialog (prefilled, required) → save → H1 updates
+                 │               error → Callout inside dialog
+                 ├─[Delete run]──▶ alertdialog "Delete run"
+                 │               focus starts on Cancel (safe action); Delete is
+                 │               danger-styled; text warns about cascade + irreversibility
+                 │               confirm → run deleted, back to Home · Cancel/Esc → stay
+                 ├─[Set property]──▶ inline form (visible labels, name required)
+                 │               upsert: existing name updates value in place
+                 │               error → page Callout (form is inline, never behind overlay)
+                 ├─[Edit property]──▶ dialog (value only) → row updates
+                 └─[Delete property]──▶ direct row action (aria-labeled, no confirm —
+                                        cheap to re-add, values visible before deleting)
+
+ [/search] ──▶ SEARCH
+                 states: loading · error=Callout · no matches=NonIdealState ·
+                         success=filtered table + "N of M runs" count line
+                 filter input: type=search (Esc clears natively), live client-side
+                 substring match (server-side search is a later roadmap item)
+```
+
+No dead ends: every screen has navbar navigation + (RunInfo) an explicit back
+link; browser Back works on every screen (real routes).
+
+### Timeseries delta
+
+```d2
+direction: right
+
+nav: "Navbar (every screen)"
+home: "Runs /"
+search: "Search /search"
+runinfo: "Run Info /run/:id"
+
+explore: "Explore /explore" {
+  tree: "Channel tree (runs, lazy channels)"
+  inspector: "Inspector (collapsible, follows selection)"
+  plot: "Plot (dygraphs, chips, toolbar)"
+
+  tree -> inspector: "select / arrow / Tab (inspects, never plots)"
+  tree -> plot: "drag grip, + button, or Enter on channel"
+  inspector -> plot: "Add to plot"
+}
+
+nav -> home
+nav -> search
+nav -> explore
+
+home -> runinfo: "run name link"
+search -> runinfo: "result link"
+runinfo -> explore: "Explore these channels"
+explore -> runinfo: "Open run page (inspector link)"
+```
+
+**Screen anatomy — Explore (three panels):** channel tree (left, ~300px;
+runs → channels lazy-loaded) · plot (center; dygraphs canvas, drop target;
+series chips; Reset zoom / Reload at this range) · inspector (right,
+collapsible; property sheet for the current selection — run or channel).
+Both panel boundaries are **user-resizable splitters** (mouse drag plus a
+keyboard path; widths persist across visits).
+
+**Three-panel refinement (story review):** the right-hand **inspector** is a
+property sheet for the *current tree selection*: select a run and it shows
+that run's metadata + telemetry summary; select a channel and it shows the
+channel's details. Selection and "add to plot" are deliberately **separate
+verbs** — clicking or arrowing to a node inspects it, and only an explicit
+action (drag, `+`, the inspector's "Add to plot" button, or Enter on a
+focused channel) plots. This prevents accidentally stacking series while a
+user is just reading metadata.
+
+**Two verbs, deliberately separate:**
+
+- *select / inspect*: click, arrow keys, or Tab-focus a node → inspector
+  updates; nothing is plotted.
+- *add to plot*: drag the channel's grip onto the plot panel, the node's
+  `+` button, the inspector's "Add to plot" button, or Enter/Space on a
+  focused channel.
+
+**States:** runs loading/error/empty · tree per-run channels
+loading/error/empty · inspector empty (no selection) / run / channel /
+loading / error · plot empty / loading / error / no-data-in-range. The
+inspector collapses via its toggle and auto-collapses below ~1100px so the
+plot reclaims width.
+
+**RunInfo delta:** an "Upload telemetry" button in the run header (beside
+Rename / Delete run) opens an **upload dialog** (file + optional time-column
+override); the Telemetry section below properties shows the jobs list
+(polls every 2s while any job is RECEIVED/INGESTING, stops when settled),
+the ingested-channels table, and an "Explore these channels" link back to
+`/explore`.
+
+**Mockups** (design-review artifacts, wiremd sketch style): source lives in
+`design/timeseries-ingest/mockups/src/`, rendered HTML in
+`design/timeseries-ingest/mockups/rendered/`. Open
+[Explore](design/timeseries-ingest/mockups/rendered/timeseries-explore.html)
+or [RunInfo Telemetry](design/timeseries-ingest/mockups/rendered/timeseries-runinfo-telemetry.html)
+in a browser. Re-render after editing a source (run from `docs/design/`):
+`wiremd timeseries-ingest/mockups/src/<name>.md -o timeseries-ingest/mockups/rendered/<name>.html -s sketch`.
+
+No dead ends: Explore is reachable from the navbar and from RunInfo; the
+plot's empty state points at the tree; the inspector's "Open run page" links
+to the full RunInfo; RunInfo's Telemetry link lands back on Explore.
+
+## Stories — run management & properties (slice 1: implemented & verified)
+
+### US-runs.browse: See recent runs at a glance
+
+As a test engineer, I want the home page to list recent runs so that I can
+jump to the campaign I'm reviewing without remembering URLs.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** Home (`/`).
+- **Acceptance criteria:**
+  - Given runs exist, when Home loads, then a table shows name, system (or
+    "—"), and created time, newest first, each name linking to `/run/:id`.
+  - Given no runs exist, then an empty state offers a "New Run" action.
+  - Given the API fails, then an alert-role error callout is shown (no blank
+    page, no silent failure).
+  - The table region is keyboard-scrollable (`role="region"`, `tabIndex=0`)
+    and labeled.
+- **States:** empty / loading (spinner) / error (callout) / success (table).
+- **Entry/exit:** app entry; exits via row links, New Run dialog, navbar.
+- **Derived requirements:** REQ-runs.list, REQ-frontend.wired
+- **Status:** implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
+
+### US-runs.create: Register a new run
+
+As a test engineer, I want to create a run (optionally attached to a system)
+so that its data has a home.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** Home → "New Run" dialog.
+- **Acceptance criteria:**
+  - Given the dialog is open, when I submit a non-empty name, then it closes,
+    the list refetches, and the run appears.
+  - Given an empty name, when I submit, then native validation blocks the
+    submit, shows its bubble, and focuses the field — the draft is preserved.
+  - Given a server error, then a callout renders inside the dialog and the
+    draft (name/system) is preserved.
+  - Keyboard: focus starts on the name field; Enter submits; Esc/Cancel
+    closes without creating; the system select shows the helper "Immutable
+    after creation." (feedforward for the immutability constraint).
+- **States:** loading (button spinner) / error (in-dialog callout) /
+  success (close + refresh).
+- **Entry/exit:** Home button; exits to updated Home list.
+- **Derived requirements:** REQ-runs.create, REQ-systems.minimal, REQ-frontend.wired
+- **Status:** implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
+
+### US-runs.inspect: Inspect a run and its properties
+
+As a test engineer, I want one dense view of a run's metadata and its
+key/value properties so that I can review what was recorded for a test.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** Run Info (`/run/:id`, deep-linkable).
+- **Acceptance criteria:**
+  - Given a valid id, when the page loads, then it shows the run name (H1),
+    system (or "No system"), created/updated timestamps, and the properties
+    table ordered by name.
+  - Given an unknown or deleted id, then a "Run not found" state with an
+    "All runs" action is shown (not a blank/error page).
+  - Given zero properties, then a dim hint line ("No properties yet.") is
+    shown above the Set-property form.
+  - The page is reachable by direct URL / hard refresh (SPA fallback) and
+    Back returns to the previous screen.
+- **States:** loading / not-found / error (callout) / success / empty-props.
+- **Entry/exit:** Home links, Search results, deep links; exits via navbar,
+  back link, or run mutations.
+- **Derived requirements:** REQ-runs.list, REQ-frontend.wired
+- **Status:** implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
+
+### US-props.manage: Record and maintain run properties
+
+As a test engineer, I want to set, correct, and remove run key/value
+properties so that run metadata stays accurate.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** Run Info — inline Set-property form; Edit-property dialog;
+  per-row delete action.
+- **Acceptance criteria:**
+  - Given a new name, when I submit the form, then a property row appears.
+  - Given an existing name, when I submit again, then its value updates
+    in place (single row; upsert — the form states this behavior in plain
+    language: "Setting an existing name updates its value.").
+  - Given the name field is empty, when I submit, then native validation
+    blocks and focuses it.
+  - Given Edit on a row, then a dialog opens with the current value; saving
+    updates only the value; the dialog title names the property.
+  - Given Delete on a row, then the row is removed immediately (cheap,
+    visible data; no confirm forcing function needed — contrast with run
+    deletion).
+  - Errors never lose entered input; callouts announce via `role="alert"`.
+- **States:** loading (button spinners) / error (callout) / success (table
+  refresh).
+- **Entry/exit:** Run Info; exits stay on Run Info (refetched in place).
+- **Derived requirements:** REQ-props.manage, REQ-frontend.wired
+- **Status:** implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
+
+### US-runs.modify: Rename and delete runs
+
+As a test engineer, I want to correct a run's name and delete mistakes
+behind a confirmation so that destructive actions are intentional.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** Run Info — Rename dialog; Delete-run alertdialog.
+- **Acceptance criteria:**
+  - Given Rename, then a dialog opens with the current name prefilled and
+    focused; saving updates the H1 and the list.
+  - Given Delete run, then an alertdialog opens whose first-focused control
+    is Cancel (the safe action); the Delete button is danger-styled; the body
+    states the cascade ("and all of its properties") and irreversibility.
+  - Given confirm, then the run is gone and navigation returns to Home; the
+    run no longer appears in lists.
+  - Given Cancel/Esc, then nothing changes.
+  - Given a server error in either dialog, then the error callout renders
+    inside that dialog (never hidden behind the overlay) and the dialog
+    stays open.
+- **States:** loading / in-dialog error / success.
+- **Entry/exit:** Run Info actions; delete exits to Home; rename stays.
+- **Derived requirements:** REQ-runs.rename, REQ-runs.delete, REQ-frontend.wired
+- **Status:** implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
+
+### US-runs.search: Find runs by name
+
+As a test engineer, I want to filter runs by name so that I can find a
+campaign from a partial name.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** Search (`/search`).
+- **Acceptance criteria:**
+  - Given runs exist, when I type in the filter, then the table narrows to
+    case-insensitive name substrings and a count line shows
+    "N of M runs" (noting the 500-run server cap when hit).
+  - Given no matches, then a "No matching runs" empty state is shown.
+  - The filter is a `type="search"` input (Esc clears natively) with an
+    accessible name; results are real links to Run Info.
+  - Initial `?q=` URL parameter seeds the filter.
+- **States:** loading / error / empty / success.
+- **Entry/exit:** navbar; exits via result links.
+- **Derived requirements:** REQ-runs.list, REQ-frontend.wired
+- **Status:** implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
+
+## Stories — timeseries ingest & visualization (in progress)
+
+Backend (ingest pipeline, upload endpoint, GraphQL surface, Trino/Iceberg/
+SeaweedFS path) is implemented and live-verified; the frontend stories below
+are refined and **await the explicit approval gate** before `/explore` and
+the RunInfo Telemetry section are implemented (ui-design workflow). Design
+proposal + PDR record live under `docs/design/` (timeseries-ingest).
+
+### US-ts.browse-channels: Browse a run's telemetry channels
+
+As a test engineer, I want a tree of runs and their telemetry channels so
+that I can see what data exists before plotting it.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** Explore (`/explore`) — left tree pane.
+- **Acceptance criteria:**
+  - Given runs exist, when Explore loads, then run nodes are listed (name);
+    channels are **not** fetched until a run node is expanded (lazy, via
+    `runChannels`).
+  - Given a run is expanded, then its channels show name, unit (when
+    present), and row count; a run with zero channels shows a dim "no
+    channels" leaf, not an error.
+  - Given the search input, when typed, then loaded run/channel nodes filter
+    by case-insensitive substring (client-side over loaded nodes only — the
+    placeholder says so).
+  - Given the runs query fails, then an alert-role callout replaces the pane
+    (no blank tree).
+  - **Selecting** a node (click, arrow-key, or Tab focus) updates the
+    inspector (US-ts.inspect) and does **nothing else** — it never plots
+    (see US-ts.plot).
+  - The tree is keyboard-navigable (arrow keys per Blueprint TreeView
+    semantics); each run/channel node is reachable by Tab.
+  - The tree/plot boundary is a **user-resizable splitter**: drag with the
+    mouse, or keyboard — the separator is focusable (`role="separator"`,
+    arrow keys resize, WCAG 2.2 AA "dragging movements" alternative); tree
+    width clamps 200–500px and the chosen width persists across visits.
+- **States:** loading (spinner) / error (callout) / empty ("No runs yet.") /
+  success (tree).
+- **Entry/exit:** navbar "Explore", RunInfo link; exits via inspector actions
+  (US-ts.inspect), plot actions (US-ts.plot), or navbar.
+- **Derived requirements:** REQ-ts.browse-channels, REQ-ts.channel-metadata, REQ-ts.explore-page
+- **Status:** refined — awaiting approval before implementation
+
+### US-ts.inspect: Inspect the selected run or channel
+
+As a test engineer, I want a right-hand property sheet that follows my tree
+selection so that I can read a run's metadata or a channel's details without
+navigating away from the plot.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** Explore — right inspector panel (collapsible).
+- **Acceptance criteria:**
+  - Given **no selection**, then the inspector shows a placeholder ("Select a
+    run or channel to inspect").
+  - Given a **run** node selected, then the panel shows: run name, system
+    (or "No system"), created/updated timestamps, a **read-only** properties
+    list (name → value), a telemetry summary line (channel count, overall
+    time range = min tsMin..max tsMax, and the **latest** ingest status from
+    a single `ingestJobs` fetch — *not* polled), and an "Open run page →"
+    link to `/run/:id`.
+  - Given a **channel** node selected, then the panel shows: channel name +
+    unit, its source column (the original Parquet header), row count, time
+    range (tsMin..tsMax), the parent run (linked to `/run/:id`), and an
+    **"Add to plot"** button.
+  - Given the selected channel's series is **already plotted**, then the
+    inspector button reads "Plotted" and offers "Remove from plot" instead.
+  - Given the inspector is **collapsed** (via its toggle, or automatically
+    below ~1100px viewport), then the plot takes the full width and the
+    toggle re-opens the panel; selection still updates it while open.
+  - The plot/inspector boundary is a **user-resizable splitter** (same
+    mouse + keyboard rules and persistence as the tree/plot one,
+    US-ts.browse-channels); inspector width clamps 240–600px.
+  - The panel's controls (link, Add/Remove button, toggle) are keyboard
+    reachable (Tab) when the panel is open.
+  - Given the selected node's data fails to load, then an alert-role callout
+    renders inside the panel (tree and plot unaffected).
+- **States:** empty (no selection) / run / channel / loading / error (callout).
+- **Entry/exit:** driven by tree selection (US-ts.browse-channels); exits via
+  its link/button or the collapse toggle.
+- **Derived requirements:** REQ-ts.explore-page, REQ-ts.channel-metadata
+- **Status:** refined — awaiting approval before implementation
+
+### US-ts.plot: Plot channels by drag — and by keyboard
+
+As a test engineer, I want to add a channel's series to the plot by an
+**explicit** action (drag, `+`, the inspector button, or Enter), with a
+keyboard-equivalent path, so that plotting is fast with a mouse, works
+without one, and never fires by accident while I'm browsing.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** Explore — tree nodes / inspector → plot panel.
+- **Acceptance criteria:**
+  - Given a channel is **selected** (click/arrow/Tab), then only the
+    inspector updates — **no series is plotted by selecting** (the accident
+    guard this refinement exists for).
+  - Given a **pointer drag** from a channel's grip (role=button, accessible
+    name "Drag {name} to plot"), when the pointer moves ≥4px, then the cursor
+    is grabbing and the plot panel highlights as a drop target; released over
+    the panel, the channel's series is fetched (`series` query; range defaults
+    to the channel's tsMin..tsMax, buckets default 1200) and plotted;
+    released elsewhere, nothing changes.
+  - Given the channel node's **`+`** button, or the inspector's **"Add to
+    plot"** button, when activated, then the same series is added.
+  - Given a **keyboard** user with a channel node focused, then Enter/Space
+    adds its series (the keyboard shortcut for `+`) — **parity is a hard
+    requirement** (design decision D9). Every add path is reachable and
+    operable without a mouse.
+  - Given channels from **different runs**, when both are added, then both
+    series plot together (the query accepts channel ids across runs).
+  - Given an add succeeds or fails, then a polite live region announces it
+    ("Added thrust to plot" / the error message); a failed `series` query
+    renders an alert-role callout and plots nothing.
+  - Given a range with no samples, then the plot shows its no-data state
+    rather than a blank canvas with no explanation.
+- **States:** plot empty ("Drag a channel here, or select one and press +") /
+  loading (spinner over panel) / error (callout) / success (canvas).
+- **Entry/exit:** tree/inspector actions; exits stay on Explore.
+- **Derived requirements:** REQ-ts.plot-query, REQ-ts.explore-page
+- **Status:** refined — awaiting approval before implementation
+
+### US-ts.series: Manage plotted series and re-query at a zoomed range
+
+As a test engineer, I want to remove series and re-downsample at the range
+I'm looking at, so that deep zoom into a huge run stays usable.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** Explore — series chips + plot toolbar.
+- **Acceptance criteria:**
+  - Given plotted series, then a chip per series (name + unit) sits below
+    the toolbar, each with a remove button; removing updates the chart, is
+    announced politely, and flips the channel's inspector button back to
+    "Add to plot".
+  - Given dygraphs drag-select zoom, then the chart zooms client-side;
+    "Reset zoom" returns to the full queried range.
+  - Given "Reload at this range", then the `series` query re-runs with
+    from/to = the currently visible x-range and the chart redraws at the new
+    resolution (server-side re-downsample — this is what makes 100M-sample
+    runs navigable; REQ-ts.plot-query).
+  - Given a zoom re-query fails, then the previous chart stays visible and an
+    alert-role callout explains the failure.
+- **States:** idle / re-querying (toolbar busy, chart kept) / error (callout,
+  chart kept).
+- **Entry/exit:** Explore; exits via tree changes or navbar.
+- **Derived requirements:** REQ-ts.plot-query, REQ-scale.100m, REQ-ts.explore-page
+- **Status:** refined — awaiting approval before implementation
+
+### US-ts.upload: Upload a telemetry file to a run
+
+As a test engineer, I want to attach recorded Parquet files to a run from a
+button in its header, so that data recorded outside a live session still
+lands in the lakehouse.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** Run Info — "Upload telemetry" button in the run header
+  (beside Rename / Delete run); the Upload-telemetry dialog; the Telemetry
+  section's empty state offers the same dialog.
+- **Acceptance criteria:**
+  - Given the run header, when "Upload telemetry" is activated, then a
+    dialog opens (Blueprint Dialog, slice-1 pattern) with a file input
+    (accept `.parquet`, required) and an optional time-column override field
+    with a helper explaining the auto-detection default; focus starts on the
+    file input.
+  - Given no file selected, when Upload is submitted, then native validation
+    blocks and focuses the input; the dialog stays open.
+  - Given a valid file, when Upload is submitted, then the Upload button
+    shows a loading state and the controls disable; on 202 the dialog
+    closes and the new job appears in the Telemetry jobs list (US-ts.jobs).
+  - Given a 4xx (not Parquet, oversize, unknown run) or a network/5xx
+    failure, then an alert-role callout renders INSIDE the dialog with the
+    server's reason (or a generic failure message), the dialog stays open,
+    and the selected file is preserved for retry.
+  - Given Cancel or Esc while not uploading, then the dialog closes and
+    nothing is sent.
+  - Given the Telemetry section is empty, then its "No telemetry yet." hint
+    includes an Upload-telemetry button that opens the same dialog.
+- **States:** dialog idle / uploading (spinner, controls disabled) /
+  in-dialog error (callout) / success (close + job appears).
+- **Entry/exit:** RunInfo header or the Telemetry empty state; exits stay
+  on RunInfo.
+- **Derived requirements:** REQ-ts.ingest-paths, REQ-api.upload, REQ-ts.idempotent-chunk, REQ-ts.runinfo-telemetry
+- **Status:** refined — awaiting approval before implementation (backend
+  upload endpoint + chunk dedup implemented; UI pending)
+
+### US-ts.jobs: Watch ingest jobs settle
+
+As a test engineer, I want to see each upload move through the pipeline and
+fail loudly when it can't, so that I know when a run's data is actually
+queryable.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** Run Info — Telemetry section, jobs list.
+- **Acceptance criteria:**
+  - Given jobs exist, the list shows filename, size, status
+    (RECEIVED/INGESTING/COMPLETE/FAILED), and — for failures — the server's
+    error text (truncated with a title attr for the full message).
+  - While any job is RECEIVED or INGESTING, the list polls
+    `ingestJobs(runId)` every 2s; when all jobs are settled, polling stops
+    (no idle traffic).
+  - Given the run has no jobs, then the Telemetry section shows a dim "No
+    telemetry yet." hint with an Upload-telemetry button (US-ts.upload's
+    dialog); the jobs/channels tables are hidden.
+  - A FAILED job's row states that a re-upload of the same file retries it
+    (design decisions D8/D11: failed jobs are revived by chunk-id retry;
+    plain file uploads are simply re-uploaded).
+- **States:** empty (hint) / polling (status badges) / settled / error text
+  per failed job.
+- **Entry/exit:** RunInfo; upload (US-ts.upload) feeds it.
+- **Derived requirements:** REQ-ts.async-job, REQ-ts.runinfo-telemetry
+- **Status:** refined — awaiting approval before implementation
+
+### US-ts.channels: Review ingested channels and jump to plotting
+
+As a test engineer, I want the run's ingested-channel table with a one-click
+path to plotting them, so that review and exploration connect.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** Run Info — Telemetry section, channels table; Explore.
+- **Acceptance criteria:**
+  - Given completed ingests, a table lists channels: name, unit, row count,
+    and time range (tsMin..tsMax, RFC3339-rendered); it refreshes when a job
+    completes (piggybacks the US-ts.jobs polling stop).
+  - Given the run has channels, an "Explore these channels" button links to
+    `/explore`; given none, the button is absent.
+  - The table region is keyboard-scrollable and labeled (slice-1 table
+    convention).
+- **States:** empty / loading / error (callout) / success.
+- **Entry/exit:** RunInfo ↔ Explore.
+- **Derived requirements:** REQ-ts.channel-metadata, REQ-ts.runinfo-telemetry
+- **Status:** refined — awaiting approval before implementation
+
+## Verification mapping
+
+**Slice 1 (in place):** every acceptance criterion above maps to the
+Playwright suite in `redata-frontend/e2e/` (journey test drives
+US-runs.create → US-runs.inspect → US-props.manage → US-runs.modify through
+the UI with accessible queries, entering via US-runs.browse; search +
+not-found tests drive US-runs.search and the US-runs.inspect error path; axe
+scans cover the WCAG target; console-error watchers cover silent failures).
+Run with `yarn test:e2e` against a running instance (see
+`docs/site/docs/development.md`).
+
+**Timeseries (planned contract — built with the frontend):** Playwright
+suite in `redata-frontend/e2e/` (slice-1 harness), driven by a committed
+small fixture Parquet:
+
+- `timeseries.spec.ts`:
+  - **US-ts.inspect** is the primary automated surface: select a run →
+    assert header/properties/telemetry-summary render; select a channel →
+    assert its details + "Add to plot"; assert selecting a node does **not**
+    add a chip (the accident guard); toggle collapse.
+  - **US-ts.plot keyboard path** is the primary automated plot route: focus a
+    channel node, press Enter, assert a series chip + canvas series appear;
+    assert the node's `+` and the inspector button produce the same result;
+    cross-run add asserted via two runs' channels.
+  - **US-ts.series**: chip remove; "Reload at this range" asserted via a
+    network stub capturing the re-queried from/to.
+  - **US-ts.upload / US-ts.jobs / US-ts.channels** (RunInfo): open the
+    upload dialog from the header button → upload fixture → job completes →
+    channel table; jobs poll-then-stop; "Explore these channels" navigates.
+  - **US-ts.browse-channels / US-ts.inspect splitters:** keyboard resize
+    (arrow keys on the focused separator) changes the panel width and
+    persists across reload; mouse-drag resize exercised best-effort.
+  - axe WCAG 2.2 AA scans of `/explore` (idle, tree-open, run-selected,
+    channel-selected, plotted, inspector-collapsed) and RunInfo Telemetry.
+- Pointer-drag path: exercised manually and documented in the slice's CDR;
+  best-effort automation via dispatched pointer events (design decision D9
+  chose pointer events over HTML5 DnD; timing-sensitive, so the keyboard
+  path is the contract).
+- Python client integration tests cover the non-UI ingest/query paths end
+  to end (client not yet written; REQ-ts.python-client).
+
+Backend verification already performed: `scripts/smoke_timeseries.py`
+(stdlib-only live e2e against the compose stack — upload → job COMPLETE →
+channels → exact bucket averages → gap nulls → chunk-id dedup → error
+paths) and the Go suites; details in `docs/test-plan.md`.
+
+## Process notes
+
+- The slice-1 stories codified the PDR-approved REQ-frontend.wired behavior
+  plus the two explicit UI requirements added at CDR time (Blueprint.js,
+  keyboard-optimized dense UI). Per the ui-design skill's integration
+  clause, their approval was carried by the CDR gate; the slice is
+  implemented, CDR-passed (2026-12-05), and verified.
+- The timeseries stories codify the PDR-approved design decisions D7/D9 and
+  REQ-ts.browse-channels / REQ-ts.plot-query behavior, refined during story
+  review into the three-panel selection-driven inspector
+  (US-ts.browse-channels / US-ts.inspect / US-ts.plot) with the select-vs-add
+  separation. Per the ui-design skill, these stories require **explicit
+  approval before implementation**; the e2e contract above is revised first
+  if stories change.
+
+## Appendix — story ID migration map
+
+Old per-slice numbers are historical; the e2e spec comments and pre-
+restructure docs used them. Mapping:
+
+| Old ID | New ID | Old ID | New ID |
+| ------ | ------ | ------ | ------ |
+| US-1 (slice 1) | US-runs.browse | US-8 (timeseries) | US-ts.inspect |
+| US-2 (slice 1) | US-runs.create | US-9 (timeseries) | US-ts.plot |
+| US-3 (slice 1) | US-runs.inspect | US-10 (timeseries) | US-ts.series |
+| US-4 (slice 1) | US-props.manage | US-11 (timeseries) | US-ts.upload |
+| US-5 (slice 1) | US-runs.modify | US-12 (timeseries) | US-ts.jobs |
+| US-6 (slice 1) | US-runs.search | US-13 (timeseries) | US-ts.channels |
+| US-7 (timeseries) | US-ts.browse-channels | | |
+
+Requirement IDs migrated the same way — see the appendix in
+[`requirements.md`](requirements.md).
