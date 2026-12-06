@@ -205,3 +205,12 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 dist/
+
+# Agent/skill harness artifacts (installed skills and their lockfile) —
+# tooling state, not project content.
+.agents/
+skills-lock.json
+
+# Release-time verification report — regenerated whenever a release is cut
+# (see docs/test-plan.md → "Verification records"); never committed.
+docs/verification-log.md
