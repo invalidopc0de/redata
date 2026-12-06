@@ -2,7 +2,7 @@ import {defineConfig, devices} from '@playwright/test';
 
 // E2E tests drive a *running* reData instance — the Go server serves the UI
 // and the API together, so one process is all that's needed. Start one
-// first (see docs/docs/development.md), then:
+// first (see docs/site/docs/development.md), then:
 //
 //   REDATA_E2E_BASE_URL=http://localhost:18080 yarn test:e2e
 //

@@ -50,15 +50,17 @@ Roadmap
 Documentation
 =============
 
-The user-facing docs live in `/docs` as a Docusaurus site and are treated as
-a **contract**: they describe only features that exist and are verified to
-work, each with its verification status. See the
-[docs policy](docs/docs/docs-policy.md) for the rules.
+The user-facing docs live in `/docs/site` as a Docusaurus site and are
+treated as a **contract**: they describe only features that exist and are
+verified to work, each with its verification status. See the
+[docs policy](docs/site/docs/docs-policy.md) for the rules. Engineering docs
+(requirements, user stories, test plan, design proposals) live alongside in
+`/docs`.
 
 To preview locally:
 
 ```sh
-cd docs
+cd docs/site
 yarn install
 yarn start   # http://localhost:3000/redata/
 ```
@@ -66,7 +68,7 @@ yarn start   # http://localhost:3000/redata/
 Keeping it honest: any change to behavior updates the docs in the same
 branch. After changing the GraphQL schema, regenerate the derived
 artifacts: `yarn codegen` in `redata-frontend/` and `yarn sync-schema` in
-`docs/`.
+`docs/site/`.
 
 
 Example Use Cases
