@@ -1,7 +1,8 @@
-@import "tailwindcss";
-@import "tw-animate-css";
-@import "shadcn/tailwind.css";
-@import "@fontsource-variable/inter";
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+@import '@fontsource-variable/inter';
+@import 'dygraphs/dist/dygraph.css';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -141,8 +142,33 @@
   }
 }
 
+/* dygraphs dark-theme overrides. dygraphs v2 renders axis tick labels and
+   the legend as DOM (its own CSS documents the axis-label color as
+   "replaces old axisLabelColor option"), so text styling lives here; the
+   canvas-side colors (grid, axis lines, highlight background) are chart
+   options set in TimeseriesPlot. The app is dark-only, so the values below
+   target the dark scheme. */
+.dygraph-axis-label {
+  color: var(--muted-foreground);
+}
+
+.dygraph-legend {
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  font-size: 0.6875rem; /* Mira density; dygraphs defaults to 14px */
+  line-height: 1.4;
+  padding: 0.25rem 0.5rem;
+}
+
 /* Respect reduced-motion system preference (accessibility checklist; also
-   relied on by the Playwright suite's reducedMotion: 'reduce'). */
+   relied on by the Playwright suite's reducedMotion: 'reduce').
+   `transition-property: none` matters as much as the durations: leaving the
+   property at its initial `all` makes every width/height change start a
+   CSSTransition whose `fill: backwards` ready phase can outlast a frame in
+   headless browsers — pinning the OLD value over inline styles (caught via
+   the explore splitter tests). Property none means no transition object is
+   ever created, so reduced-motion values apply immediately everywhere. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -150,5 +176,7 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-property: none !important;
+    scroll-behavior: auto !important;
   }
 }

@@ -13,4 +13,9 @@ import { createClient, fetchExchange } from '@urql/core';
 export const client = createClient({
   url: '/query',
   exchanges: [fetchExchange],
+  // @urql/core v6 defaults queries to GraphQL-over-GET when the URL fits
+  // ('within-url-limit'). This app wants the conventional POST transport —
+  // queries/variables stay out of access logs and proxy URLs, and the
+  // e2e request captures filter on the POST body.
+  preferGetMethod: false,
 });

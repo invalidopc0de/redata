@@ -2,6 +2,12 @@
 type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
 /** Internal type. DO NOT USE DIRECTLY. */
 export type Incremental<T> = T | { [P in keyof T]?: P extends ' $fragmentName' | '__typename' ? T[P] : never };
+export type IngestJobStatus =
+  | 'COMPLETE'
+  | 'FAILED'
+  | 'INGESTING'
+  | 'RECEIVED';
+
 export type NewRun = {
   name: string;
   systemId?: string | number | null | undefined;
@@ -11,6 +17,13 @@ export type NewRunProperty = {
   name: string;
   runId: string | number;
   value: string;
+};
+
+export type SeriesInput = {
+  buckets?: number | null | undefined;
+  channelIds: Array<string | number>;
+  from: string;
+  to: string;
 };
 
 export type UpdateRun = {
@@ -84,3 +97,24 @@ export type DeleteRunPropertyMutationVariables = Exact<{
 
 
 export type DeleteRunPropertyMutation = { deleteRunProperty: boolean };
+
+export type RunChannelsQueryVariables = Exact<{
+  runId: string | number;
+}>;
+
+
+export type RunChannelsQuery = { runChannels: Array<{ id: string, name: string, unit: string | null, sourceColumn: string, rowCount: number | null, tsMin: string | null, tsMax: string | null }> };
+
+export type IngestJobsQueryVariables = Exact<{
+  runId: string | number;
+}>;
+
+
+export type IngestJobsQuery = { ingestJobs: Array<{ id: string, filename: string, sizeBytes: number, status: IngestJobStatus, error: string | null, channelCount: number | null, timeColumn: string | null, createdAt: string, updatedAt: string }> };
+
+export type SeriesQueryVariables = Exact<{
+  input: SeriesInput;
+}>;
+
+
+export type SeriesQuery = { series: Array<{ timestamps: Array<number>, values: Array<number | null>, channel: { id: string, name: string, unit: string | null } }> };

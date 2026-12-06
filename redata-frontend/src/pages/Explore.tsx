@@ -1,0 +1,497 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from 'urql';
+import {
+  ArrowClockwiseIcon,
+  MagnifyingGlassMinusIcon,
+  WarningOctagonIcon,
+  XIcon,
+} from '@phosphor-icons/react';
+import { runsQuery, runChannelsQuery } from '@/api/operations';
+import { client } from '@/api/client';
+import {
+  DEFAULT_BUCKETS,
+  fetchSeries,
+  formatUtcRange,
+  plotRange,
+  seriesLabels,
+  toRFC3339,
+  type PlotChannel,
+  type Range,
+  type SeriesResult,
+} from '@/api/timeseries';
+import Nav from '@/components/Nav';
+import {
+  ChannelTree,
+  type ChannelLoadState,
+  type RunNodeData,
+  type TreeSelection,
+} from '@/components/ChannelTree';
+import { ExploreInspector, InspectorRail } from '@/components/ExploreInspector';
+import { Splitter } from '@/components/Splitter';
+import { usePersistedWidth } from '@/lib/usePersistedWidth';
+import TimeseriesPlot, {
+  type TimeseriesPlotHandle,
+} from '@/components/TimeseriesPlot';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
+import { cn } from '@/lib/utils';
+
+type SeriesStatus = 'idle' | 'loading' | 'ok' | 'error';
+
+/**
+ * Explore (`/explore`): channel tree · plot · inspector (the approved
+ * mockups). Plotting is an explicit action — drag the grip, the node's `+`,
+ * the inspector button, or Enter/Space on a focused channel; selecting a
+ * node only drives the inspector (the accident guard, US-ts.plot).
+ */
+function Explore() {
+  const [runsState] = useQuery({ query: runsQuery });
+  const runs = useMemo<RunNodeData[]>(
+    () => (runsState.data?.runs ?? []).map((r) => ({ id: r.id, name: r.name })),
+    [runsState.data],
+  );
+
+  // --- Tree state ------------------------------------------------------------
+  const [filter, setFilter] = useState('');
+  const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
+  const [channelsByRun, setChannelsByRun] = useState<
+    Record<string, ChannelLoadState>
+  >({});
+  const [selection, setSelection] = useState<TreeSelection | null>(null);
+
+  // Lazy channel fetch on first expand (the load state lives here, keyed by
+  // run; the ref guards against duplicate fetches across re-expands).
+  const channelFetchRef = useRef<Set<string>>(new Set());
+
+  const toggleExpand = useCallback((runId: string) => {
+    setExpandedRuns((prev) => ({ ...prev, [runId]: !prev[runId] }));
+    if (channelFetchRef.current.has(runId)) return;
+    channelFetchRef.current.add(runId);
+    setChannelsByRun((prev) => ({ ...prev, [runId]: { loading: true } }));
+    void client
+      .query(runChannelsQuery, { runId })
+      .toPromise()
+      .then((result) => {
+        setChannelsByRun((prev) => ({
+          ...prev,
+          [runId]: result.error
+            ? { loading: false, error: result.error.message }
+            : { loading: false, channels: result.data?.runChannels ?? [] },
+        }));
+      });
+  }, []);
+
+  // --- Plot state ------------------------------------------------------------
+  const [plotChannels, setPlotChannels] = useState<PlotChannel[]>([]);
+  const [queriedRange, setQueriedRange] = useState<Range | null>(null);
+  const [series, setSeries] = useState<SeriesResult[] | null>(null);
+  const [seriesStatus, setSeriesStatus] = useState<SeriesStatus>('idle');
+  const [seriesError, setSeriesError] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  const plotRef = useRef<TimeseriesPlotHandle>(null);
+  const plotPanelRef = useRef<HTMLElement>(null);
+
+  // Clear-then-set so repeated identical messages still announce (live
+  // regions only fire on DOM changes); the small delay avoids colliding
+  // with in-flight focus/announcement speech (Modern Web Guidance).
+  const announce = useCallback((text: string) => {
+    setAnnouncement('');
+    window.setTimeout(() => setAnnouncement(text), 60);
+  }, []);
+
+  const loadSeries = useCallback(
+    async (channels: PlotChannel[], range: Range, successMessage?: string) => {
+      setSeriesStatus('loading');
+      setSeriesError(null);
+      try {
+        const data = await fetchSeries(channels, range);
+        setSeries(data);
+        setSeriesStatus('ok');
+        if (successMessage) announce(successMessage);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        // The previous chart stays visible on failure (US-ts.series); a
+        // first-add failure leaves nothing plotted (US-ts.plot).
+        setSeriesError(message);
+        setSeriesStatus('error');
+        announce(message);
+      }
+    },
+    [announce],
+  );
+
+  const addChannel = useCallback(
+    (channel: PlotChannel) => {
+      if (plotChannels.some((c) => c.id === channel.id)) return; // idempotent
+      const next = [...plotChannels, channel];
+      const range = plotRange(next, queriedRange);
+      setPlotChannels(next);
+      setQueriedRange(range);
+      void loadSeries(next, range, `Added ${channel.name} to plot`);
+    },
+    [plotChannels, queriedRange, loadSeries],
+  );
+
+  const removeChannel = useCallback(
+    (id: string) => {
+      const target = plotChannels.find((c) => c.id === id);
+      if (!target) return;
+      const next = plotChannels.filter((c) => c.id !== id);
+      setPlotChannels(next);
+      if (next.length === 0) {
+        setQueriedRange(null);
+        setSeries(null);
+        setSeriesStatus('idle');
+        setSeriesError(null);
+      } else {
+        const range = queriedRange ?? plotRange(next, null);
+        setQueriedRange(range);
+        void loadSeries(next, range, `Removed ${target.name} from plot`);
+      }
+    },
+    [plotChannels, queriedRange, loadSeries],
+  );
+
+  const reloadAtRange = useCallback(() => {
+    const visible = plotRef.current?.getVisibleXRange();
+    if (!visible || plotChannels.length === 0) return;
+    const range: Range = {
+      from: toRFC3339(visible[0] / 1000),
+      to: toRFC3339(visible[1] / 1000),
+    };
+    setQueriedRange(range);
+    void loadSeries(
+      plotChannels,
+      range,
+      'Plot re-queried at the current range',
+    );
+  }, [plotChannels, loadSeries]);
+
+  // --- Drag to plot (design D9: pointer events, not HTML5 DnD) ----------------
+  const [dropActive, setDropActive] = useState(false);
+  const [dropHover, setDropHover] = useState(false);
+
+  const overPlotPanel = (x: number, y: number) => {
+    const rect = plotPanelRef.current?.getBoundingClientRect();
+    return (
+      !!rect &&
+      x >= rect.left &&
+      x <= rect.right &&
+      y >= rect.top &&
+      y <= rect.bottom
+    );
+  };
+
+  const startDrag = useCallback(
+    (channel: PlotChannel, event: React.PointerEvent) => {
+      if (event.button !== 0) return;
+      event.preventDefault(); // no text selection / native drag artifacts
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const pointerId = event.pointerId;
+      let active = false;
+
+      const move = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
+        if (!active) {
+          // 4px threshold: a click on the grip must not start a drag.
+          if (
+            Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) <
+            4
+          ) {
+            return;
+          }
+          active = true;
+          setDropActive(true);
+          document.body.style.cursor = 'grabbing';
+        }
+        const over = overPlotPanel(moveEvent.clientX, moveEvent.clientY);
+        setDropHover((prev) => (prev === over ? prev : over));
+      };
+      const finish = (upEvent: PointerEvent) => {
+        if (upEvent.pointerId !== pointerId) return;
+        cleanup();
+        document.body.style.cursor = '';
+        setDropActive(false);
+        setDropHover(false);
+        if (active && overPlotPanel(upEvent.clientX, upEvent.clientY)) {
+          addChannel(channel);
+        }
+      };
+      const cancel = (cancelEvent: PointerEvent) => {
+        if (cancelEvent.pointerId !== pointerId) return;
+        // The browser took the gesture over: abort, never plot.
+        cleanup();
+        document.body.style.cursor = '';
+        setDropActive(false);
+        setDropHover(false);
+      };
+      const cleanup = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', cancel);
+      };
+
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', cancel);
+      event.currentTarget.setPointerCapture?.(pointerId);
+    },
+    [addChannel],
+  );
+
+  // --- Inspector -------------------------------------------------------------
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  useEffect(() => {
+    // Auto-collapse below ~1100px (US-ts.inspect); re-opening is manual.
+    const mq = window.matchMedia('(max-width: 1100px)');
+    const apply = () => {
+      if (mq.matches) setInspectorOpen(false);
+    };
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, []);
+
+  // --- Splitters ---------------------------------------------------------------
+  const [treeWidth, setTreeWidth] = usePersistedWidth(
+    'tree-width',
+    300,
+    200,
+    500,
+  );
+  const [inspectorWidth, setInspectorWidth] = usePersistedWidth(
+    'inspector-width',
+    300,
+    240,
+    600,
+  );
+
+  // --- Derived plot data -------------------------------------------------------
+  const plottedIds = useMemo(
+    () => new Set((series ?? []).map((s) => s.channel.id)),
+    [series],
+  );
+  const labelsById = useMemo(() => {
+    const labels = seriesLabels(plotChannels);
+    return new Map(plotChannels.map((c, i) => [c.id, labels[i] as string]));
+  }, [plotChannels]);
+  const chips = useMemo(
+    () =>
+      (series ?? []).map((s) => ({
+        id: s.channel.id,
+        label: labelsById.get(s.channel.id) ?? s.channel.name,
+      })),
+    [series, labelsById],
+  );
+  const hasData = useMemo(
+    () => (series ?? []).some((s) => s.values.some((v) => v !== null)),
+    [series],
+  );
+
+  const caption =
+    plotChannels.length === 0
+      ? 'Nothing plotted yet.'
+      : [
+          chips.map((chip) => chip.label).join(' · '),
+          queriedRange
+            ? formatUtcRange(queriedRange.from, queriedRange.to)
+            : '',
+          `${DEFAULT_BUCKETS} buckets`,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+
+  return (
+    <>
+      <Nav />
+      <main className="flex h-[calc(100dvh-2.75rem)] w-full">
+        <h1 className="sr-only">Explore</h1>
+
+        {/* Channel tree pane */}
+        <section
+          aria-label="Channel tree"
+          style={{ width: treeWidth }}
+          className="flex min-h-0 min-w-0 shrink-0 flex-col border-r"
+        >
+          {runsState.error && !runsState.data ? (
+            <Alert variant="destructive" className="m-2">
+              <WarningOctagonIcon aria-hidden="true" />
+              <AlertDescription>{runsState.error.message}</AlertDescription>
+            </Alert>
+          ) : runs.length === 0 && runsState.fetching ? (
+            <div className="grid flex-1 place-items-center">
+              <Spinner className="size-4" />
+            </div>
+          ) : runs.length === 0 ? (
+            <p className="p-3 text-sm text-muted-foreground">No runs yet.</p>
+          ) : (
+            <ChannelTree
+              runs={runs}
+              filter={filter}
+              onFilterChange={setFilter}
+              expandedRuns={expandedRuns}
+              channelsByRun={channelsByRun}
+              selection={selection}
+              plottedChannelIds={plottedIds}
+              onSelect={setSelection}
+              onToggleExpand={toggleExpand}
+              onAddToPlot={addChannel}
+              onDragStart={startDrag}
+            />
+          )}
+        </section>
+
+        <Splitter
+          label="Channel tree width"
+          side="left"
+          width={treeWidth}
+          min={200}
+          max={500}
+          onWidthChange={setTreeWidth}
+        />
+
+        {/* Plot pane — also the drop target while dragging a channel */}
+        <section
+          ref={plotPanelRef}
+          aria-label="Plot"
+          data-dropping={
+            dropActive ? (dropHover ? 'over' : 'target') : undefined
+          }
+          className={cn(
+            'relative flex min-w-0 flex-1 flex-col',
+            dropActive && 'ring-2 ring-link/70 ring-inset',
+            dropActive && dropHover && 'bg-accent/50',
+          )}
+        >
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => plotRef.current?.resetZoom()}
+              disabled={plotChannels.length === 0}
+            >
+              <MagnifyingGlassMinusIcon
+                aria-hidden="true"
+                data-icon="inline-start"
+              />
+              Reset zoom
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={reloadAtRange}
+              disabled={plotChannels.length === 0 || seriesStatus === 'loading'}
+            >
+              {seriesStatus === 'loading' ? (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+              ) : (
+                <ArrowClockwiseIcon
+                  aria-hidden="true"
+                  data-icon="inline-start"
+                />
+              )}
+              Reload at this range
+            </Button>
+          </div>
+
+          {chips.length > 0 && (
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1">
+              <span className="text-xs text-muted-foreground">plotted:</span>
+              {chips.map((chip) => (
+                <span
+                  key={chip.id}
+                  className="inline-flex items-center gap-0.5 border bg-muted py-0.5 pl-1.5 text-xs"
+                >
+                  {chip.label}
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Remove ${chip.label} from plot`}
+                    onClick={() => removeChannel(chip.id)}
+                  >
+                    <XIcon aria-hidden="true" className="size-3" />
+                  </Button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          <figure className="m-0 flex min-h-0 flex-1 flex-col">
+            <figcaption className="shrink-0 px-2 py-1 text-xs text-muted-foreground">
+              {caption}
+            </figcaption>
+            <div className="relative min-h-0 flex-1">
+              {seriesStatus === 'error' && (
+                <Alert
+                  variant="destructive"
+                  className="absolute inset-x-2 top-2 z-20"
+                >
+                  <WarningOctagonIcon aria-hidden="true" />
+                  <AlertDescription>{seriesError}</AlertDescription>
+                </Alert>
+              )}
+              {plotChannels.length === 0 ? (
+                <div className="grid h-full place-items-center px-4 text-center text-sm text-muted-foreground">
+                  Drag a channel here, or select one and press +
+                </div>
+              ) : seriesStatus === 'loading' && !series ? (
+                <div className="grid h-full place-items-center">
+                  <Spinner className="size-5" />
+                </div>
+              ) : !series ? null : !hasData ? (
+                <div className="grid h-full place-items-center px-4 text-center text-sm text-muted-foreground">
+                  No samples in this range.
+                </div>
+              ) : (
+                <>
+                  {seriesStatus === 'loading' && (
+                    <div className="absolute inset-0 z-10 grid place-items-center bg-background/60">
+                      <Spinner className="size-5" />
+                    </div>
+                  )}
+                  <TimeseriesPlot
+                    ref={plotRef}
+                    channels={plotChannels}
+                    series={series}
+                  />
+                </>
+              )}
+            </div>
+          </figure>
+        </section>
+
+        {inspectorOpen && (
+          <Splitter
+            label="Inspector width"
+            side="right"
+            width={inspectorWidth}
+            min={240}
+            max={600}
+            onWidthChange={setInspectorWidth}
+          />
+        )}
+        <ExploreInspector
+          open={inspectorOpen}
+          width={inspectorWidth}
+          selection={selection}
+          plottedIds={plottedIds}
+          onAddToPlot={addChannel}
+          onRemoveFromPlot={removeChannel}
+          onToggleCollapsed={() => setInspectorOpen(false)}
+        />
+        {!inspectorOpen && (
+          <InspectorRail onOpen={() => setInspectorOpen(true)} />
+        )}
+      </main>
+
+      {/* Single polite status region (registered on load, per the guidance). */}
+      <div role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </div>
+    </>
+  );
+}
+
+export default Explore;

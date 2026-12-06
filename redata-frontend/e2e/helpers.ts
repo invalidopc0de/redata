@@ -1,4 +1,6 @@
-import type {APIRequestContext, Page} from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
+import { expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 
 let suiteCounter = 0;
 
@@ -8,21 +10,47 @@ export function uniqueName(base: string): string {
   return `${base} ${Date.now().toString(36)}-${suiteCounter}`;
 }
 
+const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+
+/** axe WCAG scan — the suite's shared a11y gate. */
+export async function expectNoViolations(
+  page: Page,
+  where: string,
+): Promise<void> {
+  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const summary = results.violations.map((v) => {
+    const targets = v.nodes.slice(0, 5).map((n) => n.target.join(' '));
+    return `${v.id} (${v.impact}): ${v.help} — ${v.nodes.length} node(s): ${targets.join(' | ')}`;
+  });
+  expect(
+    summary,
+    `a11y violations on ${where}: ${summary.join(' || ')}`,
+  ).toEqual([]);
+}
+
 /** Minimal GraphQL call against the instance under test (API-level setup). */
 export async function gql<T>(
   request: APIRequestContext,
   query: string,
   variables?: Record<string, unknown>,
 ): Promise<T> {
-  const res = await request.post('/query', {data: {query, variables: variables ?? {}}});
-  const body = (await res.json()) as { data?: T; errors?: { message: string }[] };
+  const res = await request.post('/query', {
+    data: { query, variables: variables ?? {} },
+  });
+  const body = (await res.json()) as {
+    data?: T;
+    errors?: { message: string }[];
+  };
   if (body.errors?.length) {
     throw new Error(`GraphQL errors: ${JSON.stringify(body.errors)}`);
   }
   return body.data as T;
 }
 
-export async function createRun(request: APIRequestContext, name: string): Promise<string> {
+export async function createRun(
+  request: APIRequestContext,
+  name: string,
+): Promise<string> {
   const data = await gql<{ createRun: { id: string } }>(
     request,
     'mutation($input: NewRun!) { createRun(input: $input) { id } }',
@@ -31,7 +59,10 @@ export async function createRun(request: APIRequestContext, name: string): Promi
   return data.createRun.id;
 }
 
-export async function deleteRunById(request: APIRequestContext, id: string): Promise<void> {
+export async function deleteRunById(
+  request: APIRequestContext,
+  id: string,
+): Promise<void> {
   await gql(request, 'mutation($id: ID!) { deleteRun(id: $id) }', { id });
 }
 

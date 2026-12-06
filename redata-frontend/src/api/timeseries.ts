@@ -1,0 +1,159 @@
+// Timeseries plot support: the imperative `series` query (the plot owns its
+// data lifecycle — US-ts.plot / US-ts.series failure paths differ from what
+// the declarative hooks give), range math, and the shared UTC formatting
+// helpers used by the inspector, the plot caption, and the RunInfo tables.
+import { client } from './client';
+import { seriesQuery } from './operations';
+import type { RunChannelsQuery } from './generated/graphql';
+
+/** One catalog row from `runChannels` (the tree/inspector channel shape). */
+export type ChannelRow = RunChannelsQuery['runChannels'][number];
+
+/**
+ * A channel as the plot tracks it: the catalog row plus its run — channel
+ * names can repeat across runs, and labels/chips disambiguate with the run
+ * name (US-ts.plot's cross-run case).
+ */
+export interface PlotChannel extends ChannelRow {
+  runId: string;
+  runName: string;
+}
+
+/** One channel's server-side-downsampled series (the GraphQL `Series`). */
+export interface SeriesResult {
+  channel: { id: string; name: string; unit: string | null };
+  /** Complete bucket axis, Unix epoch seconds. */
+  timestamps: number[];
+  /** Same length as timestamps; null where a bucket holds no samples. */
+  values: (number | null)[];
+}
+
+export interface Range {
+  from: string;
+  to: string;
+}
+
+/** Downsampling buckets per plot query (the schema's default). */
+export const DEFAULT_BUCKETS = 1200;
+
+/**
+ * Fetch all plotted channels in one query (ids may span runs). Errors throw
+ * with the server's message — the caller routes it to the alert callout and
+ * the polite live region (the add path plots nothing new; the reload path
+ * keeps the previous chart).
+ */
+export async function fetchSeries(
+  channels: PlotChannel[],
+  range: Range,
+  buckets = DEFAULT_BUCKETS,
+): Promise<SeriesResult[]> {
+  const result = await client
+    .query(seriesQuery, {
+      input: {
+        channelIds: channels.map((c) => c.id),
+        from: range.from,
+        to: range.to,
+        buckets,
+      },
+    })
+    .toPromise();
+  if (result.error) {
+    throw new Error(result.error.message);
+  }
+  return (result.data?.series ?? []).map((s) => ({
+    channel: s.channel,
+    timestamps: s.timestamps,
+    values: s.values,
+  }));
+}
+
+/** RFC3339 (UTC) from Unix epoch seconds. */
+export function toRFC3339(epochSeconds: number): string {
+  return new Date(epochSeconds * 1000).toISOString();
+}
+
+/**
+ * The range for a (re)query: the union of the plotted channels' catalog
+ * bounds with the current range — adding a channel widens the view to cover
+ * its data, a zoom re-query keeps its own range. Channels without bounds are
+ * skipped; if nothing has bounds (not expected for ingested channels, but
+ * the schema allows null), fall back to the last hour so the query always
+ * has from/to.
+ */
+export function plotRange(
+  channels: PlotChannel[],
+  current: Range | null,
+): Range {
+  let min = current
+    ? Date.parse(current.from) / 1000
+    : Number.POSITIVE_INFINITY;
+  let max = current ? Date.parse(current.to) / 1000 : Number.NEGATIVE_INFINITY;
+  for (const c of channels) {
+    if (c.tsMin) min = Math.min(min, Date.parse(c.tsMin) / 1000);
+    if (c.tsMax) max = Math.max(max, Date.parse(c.tsMax) / 1000);
+  }
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
+    const now = Math.floor(Date.now() / 1000);
+    return { from: toRFC3339(now - 3600), to: toRFC3339(now) };
+  }
+  return { from: toRFC3339(min), to: toRFC3339(max) };
+}
+
+function utcParts(iso: string): { day: string; time: string } | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const s = d.toISOString();
+  return { day: s.slice(0, 10), time: s.slice(11, 19) };
+}
+
+/** "HH:MM:SS" in UTC; "—" when missing or unparseable. */
+export function formatUtcTime(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  return utcParts(iso)?.time ?? '—';
+}
+
+/** "HH:MM:SS → HH:MM:SS UTC" within one UTC day; full dates across days. */
+export function formatUtcRange(
+  min: string | null | undefined,
+  max: string | null | undefined,
+): string {
+  if (!min || !max) return '—';
+  const a = utcParts(min);
+  const b = utcParts(max);
+  if (!a || !b) return '—';
+  return a.day === b.day
+    ? `${a.time} → ${b.time} UTC`
+    : `${a.day} ${a.time} → ${b.day} ${b.time} UTC`;
+}
+
+/** Human byte size for the ingest-jobs table ("8.4 KB"). */
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = n / 1024;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i += 1;
+  }
+  return `${value.toFixed(1)} ${units[i]}`;
+}
+
+/**
+ * Series display labels: "name (unit)", disambiguated with the run name when
+ * the same label appears more than once (channels from different runs can
+ * share a name). Always unique — dygraphs keys per-series options by label.
+ */
+export function seriesLabels(channels: PlotChannel[]): string[] {
+  const seen = new Set<string>();
+  return channels.map((c) => {
+    const base = c.unit ? `${c.name} (${c.unit})` : c.name;
+    let label = base;
+    if (seen.has(label)) label = `${base} — ${c.runName}`;
+    for (let n = 2; seen.has(label); n += 1) {
+      label = `${base} — ${c.runName} ${n}`;
+    }
+    seen.add(label);
+    return label;
+  });
+}
