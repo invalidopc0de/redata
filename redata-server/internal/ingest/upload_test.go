@@ -563,3 +563,21 @@ func TestUploadTooManyFields(t *testing.T) {
 		t.Fatalf("status = %d, want 400 (body %v)", status, body)
 	}
 }
+
+// TestUploadFieldBytesCap covers the total-bytes half of R-7's cap
+// (round-2 review gap): 17 fields of ~4 KiB each exceed the 64 KiB total
+// while staying under the 64-part count — the byte bound must hold on its
+// own.
+func TestUploadFieldBytesCap(t *testing.T) {
+	h := newUploadHarness(t, 1<<20)
+	runID := h.addRun()
+	value := strings.Repeat("x", 4000)
+	fields := make([][2]string, 0, 17)
+	for i := 0; i < 17; i++ {
+		fields = append(fields, [2]string{fmt.Sprintf("field%d", i), value})
+	}
+	status, body := h.upload(t, runID, fields, "chunk.parquet", parquetish(32), false)
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (body %v)", status, body)
+	}
+}

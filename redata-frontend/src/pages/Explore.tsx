@@ -136,6 +136,14 @@ function Explore() {
   const addChannel = useCallback(
     (channel: PlotChannel) => {
       if (plotChannels.some((c) => c.id === channel.id)) return; // idempotent
+      // One plot operation at a time (round 2, R2-1's race class): a query
+      // in flight owns the plot state — concurrent adds/removes would
+      // commit or roll back over each other's work. The loading spinner is
+      // the visual feedback; the announcement covers assistive tech.
+      if (seriesStatus === 'loading') {
+        announce('Plot is updating — try again shortly');
+        return;
+      }
       const next = [...plotChannels, channel];
       const range = plotRange(next, queriedRange);
       // Query first, commit plot state only on success (R-4, review round
@@ -151,11 +159,16 @@ function Explore() {
         },
       });
     },
-    [plotChannels, queriedRange, loadSeries],
+    [plotChannels, queriedRange, loadSeries, seriesStatus, announce],
   );
 
   const removeChannel = useCallback(
     (id: string) => {
+      // One plot operation at a time (round 2, R2-1): see addChannel.
+      if (seriesStatus === 'loading') {
+        announce('Plot is updating — try again shortly');
+        return;
+      }
       const target = plotChannels.find((c) => c.id === id);
       if (!target) return;
       const next = plotChannels.filter((c) => c.id !== id);
@@ -186,12 +199,18 @@ function Explore() {
         },
       });
     },
-    [plotChannels, queriedRange, loadSeries],
+    [plotChannels, queriedRange, loadSeries, seriesStatus, announce],
   );
 
   const reloadAtRange = useCallback(() => {
     const visible = plotRef.current?.getVisibleXRange();
     if (!visible || plotChannels.length === 0) return;
+    // One plot operation at a time (round 2, R2-1): a zoom re-query must
+    // not interleave with an in-flight add/remove.
+    if (seriesStatus === 'loading') {
+      announce('Plot is updating — try again shortly');
+      return;
+    }
     const range: Range = {
       from: toRFC3339(visible[0] / 1000),
       to: toRFC3339(visible[1] / 1000),
@@ -200,7 +219,7 @@ function Explore() {
     void loadSeries(plotChannels, range, {
       successMessage: 'Plot re-queried at the current range',
     });
-  }, [plotChannels, loadSeries]);
+  }, [plotChannels, loadSeries, seriesStatus, announce]);
 
   // --- Drag to plot (design D9: pointer events, not HTML5 DnD) ----------------
   const [dropActive, setDropActive] = useState(false);
@@ -439,11 +458,18 @@ function Explore() {
                   className="inline-flex items-center gap-0.5 border bg-muted py-0.5 pl-1.5 text-xs"
                 >
                   {chip.label}
+                  {/* Busy = disabled, matching the Reload button's
+                      affordance: one plot operation at a time (round-2
+                      R2-1). The chip stays visible (the chart is kept
+                      during a re-query) but cannot be removed mid-query —
+                      disabled also keeps it out of the tab order, so
+                      keyboard activation can't race either. */}
                   <Button
                     variant="ghost"
                     size="icon-sm"
                     aria-label={`Remove ${chip.label} from plot`}
                     onClick={() => removeChannel(chip.id)}
+                    disabled={seriesStatus === 'loading'}
                   >
                     <XIcon aria-hidden="true" className="size-3" />
                   </Button>

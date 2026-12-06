@@ -306,6 +306,12 @@ func TestRunJobInsertFailureStillDropsStaging(t *testing.T) {
 	if !strings.Contains(sql.joined(), "DROP TABLE IF EXISTS "+stagingTable) {
 		t.Errorf("staging table not dropped after failure:\n%s", sql.joined())
 	}
+	// R-2's ordering guarantee (round-1 fix): channel registration happens
+	// after the load, so a failed load leaves no channel stats behind —
+	// and a revived retry cannot double-count them.
+	if len(jobs.channels) != 0 {
+		t.Errorf("channels upserted = %d, want 0 after a failed load", len(jobs.channels))
+	}
 }
 
 func TestProcessJobMarksFailed(t *testing.T) {
