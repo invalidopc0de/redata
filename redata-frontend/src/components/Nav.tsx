@@ -1,12 +1,13 @@
 import { Link } from 'react-router';
 
-// Dense app bar: brand + primary navigation. Links keep the browser's native
-// focus-visible indication (Modern Web Guidance: prefer native focus rings);
-// the bar itself is a bordered card-tone strip at Mira density.
+// Dense app bar: brand + primary navigation, left-justified across the full
+// screen width (no centered max-width column). Links keep the browser's
+// native focus-visible indication (Modern Web Guidance: prefer native focus
+// rings); the bar itself is a bordered card-tone strip at Mira density.
 function Nav() {
   return (
     <header className="border-b bg-card">
-      <div className="mx-auto flex h-11 w-full max-w-[1020px] items-center gap-4 px-4">
+      <div className="flex h-11 w-full items-center gap-4 px-4">
         <Link to="/" className="font-bold tracking-tight">
           reData
         </Link>
@@ -22,12 +23,6 @@ function Nav() {
             className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             Explore
-          </Link>
-          <Link
-            to="/search"
-            className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            Search
           </Link>
         </nav>
       </div>

@@ -15,13 +15,10 @@ import {
 test('home passes axe WCAG 2.x AA', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+  // The run-name filter lives on this page now (the standalone /search
+  // page was merged into it), so this scan covers it too.
+  await page.getByRole('searchbox', { name: 'Filter runs by name' }).waitFor();
   await expectNoViolations(page, 'home');
-});
-
-test('search passes axe WCAG 2.x AA', async ({ page }) => {
-  await page.goto('/search');
-  await page.getByRole('searchbox').waitFor();
-  await expectNoViolations(page, 'search');
 });
 
 test('run info and the delete dialog pass axe WCAG 2.x AA', async ({

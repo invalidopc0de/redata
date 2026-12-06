@@ -1,6 +1,5 @@
 import { Provider } from 'urql';
 import { client } from './api/client';
-import Search from './pages/Search.tsx';
 import Home from './pages/Home.tsx';
 import { BrowserRouter, Route, Routes } from 'react-router';
 import RunInfo from './pages/RunInfo.tsx';
@@ -12,7 +11,6 @@ function App() {
       <BrowserRouter>
         <Routes>
           <Route index element={<Home />} />
-          <Route path={'search'} element={<Search />} />
           <Route path={'run/:runId'} element={<RunInfo />} />
           <Route path={'explore'} element={<Explore />} />
         </Routes>

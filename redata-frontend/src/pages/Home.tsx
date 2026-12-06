@@ -1,5 +1,10 @@
 import { useState, type FormEvent } from 'react';
-import { PlusIcon, TrayIcon, WarningOctagonIcon } from '@phosphor-icons/react';
+import {
+  MagnifyingGlassIcon,
+  PlusIcon,
+  TrayIcon,
+  WarningOctagonIcon,
+} from '@phosphor-icons/react';
 import { useMutation, useQuery } from 'urql';
 import { Link } from 'react-router';
 import Nav from '../components/Nav';
@@ -21,6 +26,11 @@ import {
   FieldDescription,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@/components/ui/input-group';
 import {
   Select,
   SelectContent,
@@ -48,9 +58,21 @@ import {
 } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
 
+// The server caps run lists at 500 (its default is 50); name filtering is
+// client-side until server-side search lands (a later roadmap-adjacent
+// item) — the same cap the old standalone Search page fetched under.
+const SEARCH_LIMIT = 500;
+
 function Home() {
-  const [runsState, refetchRuns] = useQuery({ query: runsQuery });
+  const [runsState, refetchRuns] = useQuery({
+    query: runsQuery,
+    variables: { limit: SEARCH_LIMIT },
+  });
   const [systemsState] = useQuery({ query: systemsQuery });
+
+  // Run-name filter — the merged-in Search page's box: a live,
+  // case-insensitive substring match over the loaded runs.
+  const [q, setQ] = useState('');
 
   const [newRunOpen, setNewRunOpen] = useState(false);
   useInertBackground(newRunOpen);
@@ -82,6 +104,10 @@ function Home() {
   };
 
   const runs = runsState.data?.runs ?? [];
+  const query = q.trim().toLowerCase();
+  const visibleRuns = query
+    ? runs.filter((run) => run.name.toLowerCase().includes(query))
+    : runs;
 
   return (
     <>
@@ -94,6 +120,28 @@ function Home() {
             New Run
           </Button>
         </div>
+
+        <InputGroup className="mb-3 max-w-120">
+          <InputGroupAddon>
+            <MagnifyingGlassIcon aria-hidden="true" />
+          </InputGroupAddon>
+          <InputGroupInput
+            type="search"
+            placeholder="Filter runs by name…"
+            aria-label="Filter runs by name"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </InputGroup>
+
+        {query && !runsState.fetching && !runsState.error && (
+          <p className="mb-2 text-muted-foreground">
+            {visibleRuns.length} of {runs.length} runs matching "{q.trim()}"
+            {runs.length >= SEARCH_LIMIT
+              ? ` (most recent ${SEARCH_LIMIT})`
+              : ''}
+          </p>
+        )}
 
         {runsState.fetching && <Spinner />}
         {runsState.error && (
@@ -123,6 +171,18 @@ function Home() {
                 </Button>
               </EmptyContent>
             </Empty>
+          ) : visibleRuns.length === 0 ? (
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <MagnifyingGlassIcon aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>No matching runs</EmptyTitle>
+                <EmptyDescription>
+                  Try a different name filter.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           ) : (
             <Table
               containerProps={{
@@ -139,7 +199,7 @@ function Home() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {runs.map((run) => (
+                {visibleRuns.map((run) => (
                   <TableRow key={run.id}>
                     <TableCell>
                       <Link

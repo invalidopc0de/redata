@@ -120,7 +120,9 @@ test('search filters runs by name', async ({ page }) => {
   const runName = uniqueName('e2e search');
   const runId = await createRun(page.request, runName);
   try {
-    await page.goto('/search');
+    // The filter box lives on the Runs page now — the standalone /search
+    // page was merged into it.
+    await page.goto('/');
 
     const filter = page.getByRole('searchbox', { name: 'Filter runs by name' });
     await expect(filter).toBeVisible();
