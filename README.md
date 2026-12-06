@@ -121,6 +121,18 @@ phase 1, then the Python client.
 - [ ] Blob data upload/download (grows into REQ-artifact.manage; logs/video
       special-cased later)
 
+**Auth & access (cross-cutting — planned; sequence vs. client v1 TBC)**
+
+- [ ] OpenID-based RBAC over the whole surface — GraphQL, REST upload, UI
+      (REQ-auth.rbac)
+- [ ] Human SSO login — OIDC in reData; SAML bridged at the IdP layer if the
+      company IdP requires it (REQ-auth.sso)
+- [ ] Service-user identities for devices (HITL racks, launch-site telemetry
+      recorders, ATP racks) — scoped, revocable, offline-retry-tolerant
+      (REQ-auth.service-identities)
+- [ ] Deployment-configurable enforcement — dev stays open, production
+      enforces; supersedes the current no-auth posture (REQ-auth.enforcement)
+
 Documentation
 =============
 

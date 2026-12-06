@@ -176,6 +176,10 @@ CDRs and regenerated at release time.
 | REQ-automation.webhooks | test (planned) | handler tests (event → delivery, retry semantics) + integration against a sink | requirement planned; check detailed at design time |
 | REQ-automation.turnkey-jobs | test (planned) | integration: job lifecycle against a k8s test namespace | requirement planned; check detailed at design time |
 | REQ-ts.derived-channel | test (planned) | pipeline/series tests (derived data through the same surface) + e2e plot of a derived channel | requirement planned; check detailed at design time |
+| REQ-auth.rbac | test (planned) | authorization tests per action class (admin/systems/runs/ingest/read) + e2e role flows | requirement planned; granularity (flat vs. per-system) TBC at design time |
+| REQ-auth.sso | test (planned) | OIDC flow against a test IdP + e2e login journey | requirement planned; IdP landscape + SAML bridging TBC |
+| REQ-auth.service-identities | test (planned) | device-principal auth tests incl. offline retry interacting with chunk-id idempotency | requirement planned; credential model TBC |
+| REQ-auth.enforcement | test (planned) | dev-open vs. prod-enforce config tests; client migration harness | requirement planned; sequencing vs. client v1 TBC |
 
 ### Interface
 
@@ -196,7 +200,7 @@ CDRs and regenerated at release time.
 
 | Requirement | Method | Test(s) / check | Notes / prerequisites |
 | ----------- | ------ | --------------- | --------------------- |
-| REQ-security.no-auth | demonstration | smoke suites run unauthenticated by design | — |
+| REQ-security.no-auth | demonstration | smoke suites run unauthenticated by design | holds until the auth slice lands (REQ-auth.* planned); after it, the smoke suites run with test credentials |
 | REQ-repo.conventions | inspection | every commit passes gitlint (types/body) + pre-commit hooks (local enforcement) | — |
 | REQ-startup.fail-fast | test + inspection | config validation tests (`TestLoadValidation`, `TestLoadRejectsBadPortEnv`, `TestValidateTimeseries`, `TestLoadInvalidYAML`); store.Open error paths wrapped → `cmd` exits non-zero; missing-DB startup observed failing fast during smoke debugging | DB-down *mid-flight* is inspection-only (its error mapping is unit-tested); no automated check |
 | REQ-testing.no-docker | test | `go test ./...` run repeatedly with integration tests skipped (no `REDATA_TEST_POSTGRES_URL`) | — |
