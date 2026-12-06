@@ -39,7 +39,7 @@ test('run lifecycle: create → inspect → properties → rename → delete', a
   await expect(page.getByText('No properties yet.')).toBeVisible();
 
   // --- US-props.manage: property upsert — same name twice stays one row ---
-  const propForm = page.locator('form.prop-form');
+  const propForm = page.getByRole('form', {name: 'Set a property'});
   await propForm.getByLabel('Name').fill('thrust');
   await propForm.getByLabel('Value').fill('10k');
   await propForm.getByRole('button', {name: 'Set'}).click();

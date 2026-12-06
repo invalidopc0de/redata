@@ -3,8 +3,8 @@ import AxeBuilder from '@axe-core/playwright';
 import {createRun, deleteRunById, uniqueName} from './helpers';
 
 // Automated accessibility audits (WCAG 2.2 AA target from the stories'
-// context). Blueprint ships most semantics; these scans catch regressions in
-// our composition (labels, contrast, regions, dialog roles).
+// context). shadcn/Radix ships most semantics; these scans catch regressions
+// in our composition (labels, contrast, regions, dialog roles).
 
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 

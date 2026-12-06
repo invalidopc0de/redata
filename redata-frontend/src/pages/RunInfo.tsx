@@ -1,20 +1,12 @@
 import {useState, type FormEvent} from 'react';
 import {
-    Button,
-    Callout,
-    Dialog,
-    DialogBody,
-    DialogFooter,
-    FormGroup,
-    H1,
-    H2,
-    HTMLTable,
-    InputGroup,
-    NonIdealState,
-    Spinner,
-    Text,
-} from '@blueprintjs/core';
-import {IconNames} from '@blueprintjs/icons';
+    ArrowLeftIcon,
+    MagnifyingGlassIcon,
+    PencilSimpleIcon,
+    PlusIcon,
+    TrashIcon,
+    WarningOctagonIcon,
+} from '@phosphor-icons/react';
 import {useMutation, useQuery} from 'urql';
 import {Link, useNavigate, useParams} from 'react-router';
 import Nav from '../components/Nav';
@@ -27,6 +19,46 @@ import {
     updateRunDocument,
     updateRunPropertyDocument,
 } from '../api/operations';
+import {Button} from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
+import {Field, FieldGroup, FieldLabel} from '@/components/ui/field';
+import {Input} from '@/components/ui/input';
+import {
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
+} from '@/components/ui/table';
+import {Alert, AlertDescription} from '@/components/ui/alert';
+import {
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyHeader,
+    EmptyMedia,
+    EmptyTitle,
+} from '@/components/ui/empty';
+import {Spinner} from '@/components/ui/spinner';
+import {Card, CardContent} from '@/components/ui/card';
 
 function RunInfo() {
     const {runId} = useParams();
@@ -137,78 +169,136 @@ function RunInfo() {
     return (
         <>
             <Nav/>
-            <main className="page-main">
-                <Link to="/" className="back-link">← All runs</Link>
+            <main className="mx-auto w-full max-w-[1020px] px-4 pt-6 pb-12">
+                <Link to="/"
+                      className="mb-3 inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">
+                    <ArrowLeftIcon aria-hidden="true"/>
+                    All runs
+                </Link>
 
                 {runState.fetching && <Spinner/>}
                 {runState.error && (
-                    <Callout intent="danger" icon={IconNames.ERROR} role="alert">
-                        {runState.error.message}
-                    </Callout>
+                    <Alert variant="destructive">
+                        <WarningOctagonIcon aria-hidden="true"/>
+                        <AlertDescription>{runState.error.message}</AlertDescription>
+                    </Alert>
                 )}
 
                 {!runState.fetching && !runState.error && !run && (
-                    <NonIdealState icon={IconNames.SEARCH} title="Run not found"
-                                   description="This run does not exist (or was deleted)."
-                                   action={<Button text="All runs" onClick={() => navigate('/')}/>}
-                    />
+                    <Empty>
+                        <EmptyHeader>
+                            <EmptyMedia variant="icon">
+                                <MagnifyingGlassIcon aria-hidden="true"/>
+                            </EmptyMedia>
+                            <EmptyTitle>Run not found</EmptyTitle>
+                            <EmptyDescription>
+                                This run does not exist (or was deleted).
+                            </EmptyDescription>
+                        </EmptyHeader>
+                        <EmptyContent>
+                            <Button variant="outline" onClick={() => navigate('/')}>
+                                All runs
+                            </Button>
+                        </EmptyContent>
+                    </Empty>
                 )}
 
                 {!runState.fetching && !runState.error && run && (
                     <>
-                        <div className="run-header">
+                        <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
                             <div>
-                                <H1>{run.name}</H1>
-                                <p className="dim">
+                                <h1 className="text-2xl font-semibold tracking-tight">{run.name}</h1>
+                                <p className="mt-0.5 text-muted-foreground">
                                     {run.system ? `System: ${run.system.name}` : 'No system'}
                                     {' · '}Created {new Date(run.createdAt).toLocaleString()}
                                     {' · '}Updated {new Date(run.updatedAt).toLocaleString()}
                                 </p>
                             </div>
-                            <div className="run-actions">
-                                <Button icon={IconNames.EDIT} text="Rename"
+                            <div className="flex flex-wrap gap-2">
+                                <Button variant="outline"
                                         onClick={() => {
                                             setRenameValue(run.name);
                                             setDialogError(null);
                                             setRenameOpen(true);
-                                        }}
-                                />
-                                <Button intent="danger" icon={IconNames.TRASH} text="Delete run"
-                                        onClick={() => {
-                                            setDialogError(null);
-                                            setDeleteOpen(true);
-                                        }}
-                                />
+                                        }}>
+                                    <PencilSimpleIcon aria-hidden="true" data-icon="inline-start"/>
+                                    Rename
+                                </Button>
+                                <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+                                    <AlertDialogTrigger asChild>
+                                        <Button variant="destructive"
+                                                onClick={() => setDialogError(null)}>
+                                            <TrashIcon aria-hidden="true" data-icon="inline-start"/>
+                                            Delete run
+                                        </Button>
+                                    </AlertDialogTrigger>
+                                    {/* Destructive confirmation: alertdialog
+                                        semantics; Radix autofocuses the first
+                                        focusable control (Cancel — the safe
+                                        action); Delete stays put (Modern Web
+                                        Guidance). Action prevents its default
+                                        close so the async failure path can
+                                        render inside the dialog. */}
+                                    <AlertDialogContent>
+                                        <AlertDialogHeader>
+                                            <AlertDialogTitle asChild>
+                                                <h1 className="font-heading text-sm font-medium">Delete run</h1>
+                                            </AlertDialogTitle>
+                                            <AlertDialogDescription>
+                                                Delete run <strong>{run?.name}</strong> and all of
+                                                its properties? This cannot be undone.
+                                            </AlertDialogDescription>
+                                        </AlertDialogHeader>
+                                        {dialogError && (
+                                            <Alert variant="destructive">
+                                                <WarningOctagonIcon aria-hidden="true"/>
+                                                <AlertDescription>{dialogError}</AlertDescription>
+                                            </Alert>
+                                        )}
+                                        <AlertDialogFooter>
+                                            <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                            <AlertDialogAction variant="destructive"
+                                                               disabled={submitting}
+                                                               onClick={(e) => {
+                                                                   e.preventDefault();
+                                                                   submitDeleteRun();
+                                                               }}>
+                                                {submitting && <Spinner data-icon="inline-start"/>}
+                                                Delete
+                                            </AlertDialogAction>
+                                        </AlertDialogFooter>
+                                    </AlertDialogContent>
+                                </AlertDialog>
                             </div>
                         </div>
 
                         {actionError && (
-                            <Callout intent="danger" icon={IconNames.ERROR} role="alert">
-                                {actionError}
-                            </Callout>
+                            <Alert variant="destructive">
+                                <WarningOctagonIcon aria-hidden="true"/>
+                                <AlertDescription>{actionError}</AlertDescription>
+                            </Alert>
                         )}
 
-                        <H2>Properties</H2>
+                        <h2 className="mt-6 mb-2 text-lg font-semibold tracking-tight">Properties</h2>
                         {run.properties.length === 0 ? (
-                            <p className="dim">No properties yet.</p>
+                            <p className="text-muted-foreground">No properties yet.</p>
                         ) : (
-                            <div role="region" aria-label="Run properties" tabIndex={0} className="table-scroll">
-                                <HTMLTable compact striped>
-                                    <thead>
-                                    <tr>
-                                        <th>Name</th>
-                                        <th>Value</th>
-                                        <th>Actions</th>
-                                    </tr>
-                                    </thead>
-                                    <tbody>
+                            <Table containerProps={{role: 'region', 'aria-label': 'Run properties', tabIndex: 0}}>
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead scope="col">Name</TableHead>
+                                        <TableHead scope="col">Value</TableHead>
+                                        <TableHead scope="col" className="text-right">Actions</TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody>
                                     {run.properties.map((property) => (
-                                        <tr key={property.id}>
-                                            <td>{property.name}</td>
-                                            <td>{property.value}</td>
-                                            <td>
-                                                <div className="row-actions">
-                                                    <Button minimal small icon={IconNames.EDIT}
+                                        <TableRow key={property.id}>
+                                            <TableCell>{property.name}</TableCell>
+                                            <TableCell>{property.value}</TableCell>
+                                            <TableCell>
+                                                <div className="flex justify-end gap-1">
+                                                    <Button variant="ghost" size="icon-sm"
                                                             aria-label={`Edit property ${property.name}`}
                                                             onClick={() => {
                                                                 setDialogError(null);
@@ -218,130 +308,135 @@ function RunInfo() {
                                                                     value: property.value,
                                                                 });
                                                                 setEditValue(property.value);
-                                                            }}
-                                                    />
-                                                    <Button minimal small intent="danger" icon={IconNames.TRASH}
+                                                            }}>
+                                                        <PencilSimpleIcon aria-hidden="true"/>
+                                                    </Button>
+                                                    <Button variant="ghost" size="icon-sm"
                                                             aria-label={`Delete property ${property.name}`}
-                                                            onClick={() => removeProperty(property.id)}
-                                                    />
+                                                            onClick={() => removeProperty(property.id)}>
+                                                        <TrashIcon aria-hidden="true"/>
+                                                    </Button>
                                                 </div>
-                                            </td>
-                                        </tr>
+                                            </TableCell>
+                                        </TableRow>
                                     ))}
-                                    </tbody>
-                                </HTMLTable>
-                            </div>
+                                </TableBody>
+                            </Table>
                         )}
 
-                        <form className="prop-form" onSubmit={submitAddProperty}>
-                            <Text><strong>Set a property</strong></Text>{' '}
-                            <Text className="dim">Setting an existing name updates its value.</Text>
-                            <div className="prop-form-row">
-                                <FormGroup label="Name" labelFor="prop-name">
-                                    <InputGroup id="prop-name" name="prop-name" required
-                                                value={propName}
-                                                onChange={(e) => setPropName(e.target.value)}
-                                    />
-                                </FormGroup>
-                                <FormGroup label="Value" labelFor="prop-value">
-                                    <InputGroup id="prop-value" name="prop-value"
-                                                value={propValue}
-                                                onChange={(e) => setPropValue(e.target.value)}
-                                    />
-                                </FormGroup>
-                                <Button intent="primary" type="submit" icon={IconNames.PLUS} text="Set"
-                                        loading={submitting}
-                                />
-                            </div>
-                        </form>
+                        <Card className="mt-5">
+                            <CardContent className="p-3">
+                                <form aria-labelledby="set-prop-heading" onSubmit={submitAddProperty}>
+                                    <p className="mb-3 text-xs/relaxed">
+                                        <strong id="set-prop-heading">Set a property</strong>{' '}
+                                        <span className="text-muted-foreground">
+                                            Setting an existing name updates its value.
+                                        </span>
+                                    </p>
+                                    <FieldGroup className="flex-row flex-wrap items-end gap-3">
+                                        <Field className="min-w-45 flex-1">
+                                            <FieldLabel htmlFor="prop-name">Name</FieldLabel>
+                                            <Input id="prop-name" name="prop-name" required
+                                                   value={propName}
+                                                   onChange={(e) => setPropName(e.target.value)}/>
+                                        </Field>
+                                        <Field className="min-w-45 flex-1">
+                                            <FieldLabel htmlFor="prop-value">Value</FieldLabel>
+                                            <Input id="prop-value" name="prop-value"
+                                                   value={propValue}
+                                                   onChange={(e) => setPropValue(e.target.value)}/>
+                                        </Field>
+                                        <Button type="submit" disabled={submitting}>
+                                            {submitting
+                                                ? <Spinner data-icon="inline-start"/>
+                                                : <PlusIcon aria-hidden="true" data-icon="inline-start"/>}
+                                            Set
+                                        </Button>
+                                    </FieldGroup>
+                                </form>
+                            </CardContent>
+                        </Card>
                     </>
                 )}
             </main>
 
-            <Dialog isOpen={renameOpen} onClose={() => setRenameOpen(false)}
-                    title="Rename run" titleTagName="h1" canOutsideClickClose={false}
-                    style={{minWidth: 420}}>
-                <form onSubmit={submitRename}>
-                    <DialogBody>
-                        {dialogError && (
-                            <Callout intent="danger" icon={IconNames.ERROR} role="alert">
-                                {dialogError}
-                            </Callout>
-                        )}
-                        <FormGroup label="Name" labelFor="rename-run-name">
-                            <InputGroup id="rename-run-name" name="name" required autoFocus
-                                        value={renameValue}
-                                        onChange={(e) => setRenameValue(e.target.value)}
-                            />
-                        </FormGroup>
-                    </DialogBody>
-                    <DialogFooter
-                        actions={
-                            <>
-                                <Button text="Cancel" onClick={() => setRenameOpen(false)}/>
-                                <Button intent="primary" type="submit" text="Save"
-                                        loading={submitting}/>
-                            </>
-                        }
-                    />
-                </form>
+            <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
+                <DialogContent className="sm:max-w-md"
+                               onInteractOutside={(e) => e.preventDefault()}>
+                    <DialogHeader>
+                        <DialogTitle asChild>
+                            <h1 className="font-heading text-sm font-medium">Rename run</h1>
+                        </DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={submitRename}>
+                        <FieldGroup className="gap-3">
+                            {dialogError && (
+                                <Alert variant="destructive">
+                                    <WarningOctagonIcon aria-hidden="true"/>
+                                    <AlertDescription>{dialogError}</AlertDescription>
+                                </Alert>
+                            )}
+                            <Field>
+                                <FieldLabel htmlFor="rename-run-name">Name</FieldLabel>
+                                <Input id="rename-run-name" name="name" required
+                                       value={renameValue}
+                                       onChange={(e) => setRenameValue(e.target.value)}/>
+                            </Field>
+                        </FieldGroup>
+                        <DialogFooter className="mt-3">
+                            <Button type="button" variant="outline"
+                                    onClick={() => setRenameOpen(false)}>
+                                Cancel
+                            </Button>
+                            <Button type="submit" disabled={submitting}>
+                                {submitting && <Spinner data-icon="inline-start"/>}
+                                Save
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
             </Dialog>
 
-            {/* Destructive confirmation: alertdialog semantics, focus starts on
-                the safe action (Cancel), Delete stays put (Modern Web Guidance). */}
-            <Dialog isOpen={deleteOpen} onClose={() => setDeleteOpen(false)}
-                    title="Delete run" titleTagName="h1" role="alertdialog"
-                    icon={IconNames.TRASH} style={{minWidth: 420}}>
-                <DialogBody>
-                    <p>
-                        Delete run <strong>{run?.name}</strong> and all of its properties?
-                        This cannot be undone.
-                    </p>
-                    {dialogError && (
-                        <Callout intent="danger" icon={IconNames.ERROR} role="alert">
-                            {dialogError}
-                        </Callout>
-                    )}
-                </DialogBody>
-                <DialogFooter
-                    actions={
-                        <>
-                            <Button text="Cancel" autoFocus
-                                    onClick={() => setDeleteOpen(false)}/>
-                            <Button intent="danger" text="Delete" onClick={submitDeleteRun}
-                                    loading={submitting}/>
-                        </>
-                    }
-                />
-            </Dialog>
-
-            <Dialog isOpen={editing !== null} onClose={() => setEditing(null)}
-                    title={editing ? `Edit property: ${editing.name}` : ''} titleTagName="h1"
-                    canOutsideClickClose={false} style={{minWidth: 420}}>
-                <form onSubmit={submitEditProperty}>
-                    <DialogBody>
-                        {dialogError && (
-                            <Callout intent="danger" icon={IconNames.ERROR} role="alert">
-                                {dialogError}
-                            </Callout>
-                        )}
-                        <FormGroup label="Value" labelFor="edit-property-value">
-                            <InputGroup id="edit-property-value" autoFocus
-                                        value={editValue}
-                                        onChange={(e) => setEditValue(e.target.value)}
-                            />
-                        </FormGroup>
-                    </DialogBody>
-                    <DialogFooter
-                        actions={
-                            <>
-                                <Button text="Cancel" onClick={() => setEditing(null)}/>
-                                <Button intent="primary" type="submit" text="Save"
-                                        loading={submitting}/>
-                            </>
-                        }
-                    />
-                </form>
+            <Dialog open={editing !== null}
+                    onOpenChange={(open) => {
+                        if (!open) setEditing(null);
+                    }}>
+                <DialogContent className="sm:max-w-md"
+                               onInteractOutside={(e) => e.preventDefault()}>
+                    <DialogHeader>
+                        <DialogTitle asChild>
+                            <h1 className="font-heading text-sm font-medium">
+                                Edit property: {editing?.name}
+                            </h1>
+                        </DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={submitEditProperty}>
+                        <FieldGroup className="gap-3">
+                            {dialogError && (
+                                <Alert variant="destructive">
+                                    <WarningOctagonIcon aria-hidden="true"/>
+                                    <AlertDescription>{dialogError}</AlertDescription>
+                                </Alert>
+                            )}
+                            <Field>
+                                <FieldLabel htmlFor="edit-property-value">Value</FieldLabel>
+                                <Input id="edit-property-value"
+                                       value={editValue}
+                                       onChange={(e) => setEditValue(e.target.value)}/>
+                            </Field>
+                        </FieldGroup>
+                        <DialogFooter className="mt-3">
+                            <Button type="button" variant="outline"
+                                    onClick={() => setEditing(null)}>
+                                Cancel
+                            </Button>
+                            <Button type="submit" disabled={submitting}>
+                                {submitting && <Spinner data-icon="inline-start"/>}
+                                Save
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
             </Dialog>
         </>
     );

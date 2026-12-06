@@ -1,21 +1,25 @@
-import {Navbar, NavbarGroup, NavbarHeading} from '@blueprintjs/core';
 import {Link} from 'react-router';
 
-// Dense app bar: brand + primary navigation. Blueprint's navbar is a light,
-// 50px bar; links get focus-visible outlines (see App.css) for keyboard use.
+// Dense app bar: brand + primary navigation. Links keep the browser's native
+// focus-visible indication (Modern Web Guidance: prefer native focus rings);
+// the bar itself is a bordered card-tone strip at Mira density.
 function Nav() {
     return (
-        <Navbar>
-            <NavbarGroup>
-                <NavbarHeading>
-                    <Link to="/" className="nav-brand">reData</Link>
-                </NavbarHeading>
-                <nav aria-label="Main" className="nav-links">
-                    <Link to="/">Runs</Link>
-                    <Link to="/search">Search</Link>
+        <header className="border-b bg-card">
+            <div className="mx-auto flex h-11 w-full max-w-[1020px] items-center gap-4 px-4">
+                <Link to="/" className="font-bold tracking-tight">reData</Link>
+                <nav aria-label="Main" className="flex gap-1">
+                    <Link to="/"
+                          className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+                        Runs
+                    </Link>
+                    <Link to="/search"
+                          className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+                        Search
+                    </Link>
                 </nav>
-            </NavbarGroup>
-        </Navbar>
+            </div>
+        </header>
     );
 }
 

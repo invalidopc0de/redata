@@ -1,7 +1,3 @@
-import '@blueprintjs/core/lib/css/blueprint.css';
-import '@blueprintjs/icons/lib/css/blueprint-icons.css';
-import './App.css'
-
 import {Provider} from 'urql';
 import {client} from './api/client';
 import Search from "./pages/Search.tsx";

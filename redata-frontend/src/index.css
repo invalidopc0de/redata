@@ -33,6 +33,7 @@
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --color-link: var(--link);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
@@ -62,6 +63,11 @@
   --popover-foreground: oklch(0.145 0 0);
   --primary: oklch(0.5 0.134 242.749);
   --primary-foreground: oklch(0.977 0.013 236.62);
+  /* --link: link text color. Sky's dark --primary is tuned for button
+     backgrounds (≈2.6:1 as text on the dark background), so in-content
+     links get their own accessible token (light: ≈6:1 on white; dark:
+     ≈7:1 on the dark background). */
+  --link: oklch(0.5 0.134 242.749);
   --secondary: oklch(0.967 0.001 286.375);
   --secondary-foreground: oklch(0.21 0.006 285.885);
   --muted: oklch(0.97 0 0);
@@ -97,6 +103,7 @@
   --popover-foreground: oklch(0.985 0 0);
   --primary: oklch(0.443 0.11 240.79);
   --primary-foreground: oklch(0.977 0.013 236.62);
+  --link: oklch(0.685 0.169 237.323);
   --secondary: oklch(0.274 0.006 286.033);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
@@ -131,5 +138,17 @@
   }
   html {
     @apply font-sans;
+  }
+}
+
+/* Respect reduced-motion system preference (accessibility checklist; also
+   relied on by the Playwright suite's reducedMotion: 'reduce'). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

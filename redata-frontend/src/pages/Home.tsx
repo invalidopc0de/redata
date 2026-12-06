@@ -1,24 +1,51 @@
 import {useState, type FormEvent} from 'react';
 import {
-    Button,
-    Callout,
-    Dialog,
-    DialogBody,
-    DialogFooter,
-    FormGroup,
-    HTMLSelect,
-    HTMLTable,
-    H1,
-    InputGroup,
-    NonIdealState,
-    Spinner,
-} from '@blueprintjs/core';
-import {IconNames} from '@blueprintjs/icons';
+    PlusIcon,
+    TrayIcon,
+    WarningOctagonIcon,
+} from '@phosphor-icons/react';
 import {useMutation, useQuery} from 'urql';
 import {Link} from 'react-router';
 import Nav from '../components/Nav';
 import {useInertBackground} from '../a11y/useInertBackground';
 import {createRunDocument, runsQuery, systemsQuery} from '../api/operations';
+import {Button} from '@/components/ui/button';
+import {
+    Dialog,
+    DialogClose,
+    DialogContent,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import {Field, FieldGroup, FieldLabel, FieldDescription} from '@/components/ui/field';
+import {Input} from '@/components/ui/input';
+import {
+    Select,
+    SelectContent,
+    SelectGroup,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
+import {
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
+} from '@/components/ui/table';
+import {Alert, AlertDescription} from '@/components/ui/alert';
+import {
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyHeader,
+    EmptyMedia,
+    EmptyTitle,
+} from '@/components/ui/empty';
+import {Spinner} from '@/components/ui/spinner';
 
 function Home() {
     const [runsState, refetchRuns] = useQuery({query: runsQuery});
@@ -58,86 +85,135 @@ function Home() {
     return (
         <>
             <Nav/>
-            <main className="page-main">
-                <div className="page-header-row">
-                    <H1>Runs</H1>
-                    <Button intent="primary" icon={IconNames.PLUS} text="New Run"
-                            onClick={() => setNewRunOpen(true)}/>
+            <main className="mx-auto w-full max-w-[1020px] px-4 pt-6 pb-12">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+                    <h1 className="text-2xl font-semibold tracking-tight">Runs</h1>
+                    <Button onClick={() => setNewRunOpen(true)}>
+                        <PlusIcon aria-hidden="true" data-icon="inline-start"/>
+                        New Run
+                    </Button>
                 </div>
 
                 {runsState.fetching && <Spinner/>}
                 {runsState.error && (
-                    <Callout intent="danger" icon={IconNames.ERROR} role="alert">
-                        {runsState.error.message}
-                    </Callout>
+                    <Alert variant="destructive">
+                        <WarningOctagonIcon aria-hidden="true"/>
+                        <AlertDescription>{runsState.error.message}</AlertDescription>
+                    </Alert>
                 )}
 
                 {!runsState.fetching && !runsState.error && (runs.length === 0 ? (
-                    <NonIdealState icon={IconNames.INBOX} title="No runs yet"
-                                   description="Create the first run to start recording test data."
-                                   action={<Button intent="primary" icon={IconNames.PLUS} text="New Run"
-                                                   onClick={() => setNewRunOpen(true)}/>}/>
+                    <Empty>
+                        <EmptyHeader>
+                            <EmptyMedia variant="icon">
+                                <TrayIcon aria-hidden="true"/>
+                            </EmptyMedia>
+                            <EmptyTitle>No runs yet</EmptyTitle>
+                            <EmptyDescription>
+                                Create the first run to start recording test data.
+                            </EmptyDescription>
+                        </EmptyHeader>
+                        <EmptyContent>
+                            <Button onClick={() => setNewRunOpen(true)}>
+                                <PlusIcon aria-hidden="true" data-icon="inline-start"/>
+                                New Run
+                            </Button>
+                        </EmptyContent>
+                    </Empty>
                 ) : (
-                    <div role="region" aria-label="Runs" tabIndex={0} className="table-scroll">
-                        <HTMLTable compact striped interactive>
-                            <thead>
-                            <tr>
-                                <th>Name</th>
-                                <th>System</th>
-                                <th>Created</th>
-                            </tr>
-                            </thead>
-                            <tbody>
+                    <Table containerProps={{role: 'region', 'aria-label': 'Runs', tabIndex: 0}}>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead scope="col">Name</TableHead>
+                                <TableHead scope="col">System</TableHead>
+                                <TableHead scope="col">Created</TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
                             {runs.map((run) => (
-                                <tr key={run.id}>
-                                    <td><Link to={`/run/${run.id}`}>{run.name}</Link></td>
-                                    <td>{run.system?.name ?? '—'}</td>
-                                    <td>{new Date(run.createdAt).toLocaleString()}</td>
-                                </tr>
+                                <TableRow key={run.id}>
+                                    <TableCell>
+                                        <Link to={`/run/${run.id}`}
+                                              className="text-link hover:underline">
+                                            {run.name}
+                                        </Link>
+                                    </TableCell>
+                                    <TableCell>{run.system?.name ?? '—'}</TableCell>
+                                    <TableCell>{new Date(run.createdAt).toLocaleString()}</TableCell>
+                                </TableRow>
                             ))}
-                            </tbody>
-                        </HTMLTable>
-                    </div>
+                        </TableBody>
+                    </Table>
                 ))}
             </main>
 
-            <Dialog isOpen={newRunOpen} onClose={() => setNewRunOpen(false)}
-                    title="New Run" titleTagName="h1"
-                    canOutsideClickClose={false} style={{minWidth: 420}}>
-                <form onSubmit={submitNewRun}>
-                    <DialogBody>
-                        <FormGroup label="Name" labelFor="new-run-name">
-                            <InputGroup id="new-run-name" name="name" required autoFocus
-                                        placeholder="static fire #1"
-                                        value={runName}
-                                        onChange={(e) => setRunName(e.target.value)}/>
-                        </FormGroup>
-                        <FormGroup label="System" labelFor="new-run-system"
-                                   helperText="Optional. Immutable after creation.">
-                            <HTMLSelect id="new-run-system" fill value={runSystemId}
-                                        onChange={(e) => setRunSystemId(e.target.value)}>
-                                <option value="">No system</option>
-                                {(systemsState.data?.systems ?? []).map((system) => (
-                                    <option key={system.id} value={system.id}>{system.name}</option>
-                                ))}
-                            </HTMLSelect>
-                        </FormGroup>
-                        {createError && (
-                            <Callout intent="danger" icon={IconNames.ERROR} role="alert">
-                                {createError}
-                            </Callout>
-                        )}
-                    </DialogBody>
-                    <DialogFooter
-                        actions={
-                            <>
-                                <Button text="Cancel" onClick={() => setNewRunOpen(false)}/>
-                                <Button intent="primary" type="submit" text="Create"
-                                        loading={submitting}/>
-                            </>
-                        }
-                    />
-                </form>
+            <Dialog open={newRunOpen} onOpenChange={setNewRunOpen}>
+                {/* Draft is preserved on error/dismiss; outside clicks never
+                    close the form (slice-1 behavior), Esc still does. */}
+                <DialogContent className="sm:max-w-md"
+                               onInteractOutside={(e) => e.preventDefault()}>
+                    <DialogHeader>
+                        <DialogTitle asChild>
+                            {/* h1: the modal is its own heading scope
+                                (Modern Web Guidance; slice-1 titleTagName="h1"). */}
+                            <h1 className="font-heading text-sm font-medium">New Run</h1>
+                        </DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={submitNewRun}>
+                        <FieldGroup className="gap-3">
+                            <Field>
+                                <FieldLabel htmlFor="new-run-name">Name</FieldLabel>
+                                <Input id="new-run-name" name="name" required
+                                       placeholder="static fire #1"
+                                       value={runName}
+                                       onChange={(e) => setRunName(e.target.value)}/>
+                            </Field>
+                            <Field>
+                                <FieldLabel htmlFor="new-run-system">System</FieldLabel>
+                                {/* Hint above the control so select popups never
+                                    cover it (Modern Web Guidance). */}
+                                <FieldDescription id="new-run-system-hint">
+                                    Optional. Immutable after creation.
+                                </FieldDescription>
+                                <Select value={runSystemId || 'none'}
+                                        onValueChange={(v) => setRunSystemId(v === 'none' ? '' : v)}>
+                                    <SelectTrigger id="new-run-system"
+                                                   aria-describedby="new-run-system-hint"
+                                                   className="w-full">
+                                        <SelectValue/>
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectGroup>
+                                            <SelectItem value="none">No system</SelectItem>
+                                            {(systemsState.data?.systems ?? []).map((system) => (
+                                                <SelectItem key={system.id} value={system.id}>
+                                                    {system.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectGroup>
+                                    </SelectContent>
+                                </Select>
+                            </Field>
+                            {createError && (
+                                <Alert variant="destructive">
+                                    <WarningOctagonIcon aria-hidden="true"/>
+                                    <AlertDescription>{createError}</AlertDescription>
+                                </Alert>
+                            )}
+                        </FieldGroup>
+                        <DialogFooter className="mt-3">
+                            <DialogClose asChild>
+                                <Button type="button" variant="outline">Cancel</Button>
+                            </DialogClose>
+                            <Button type="submit" disabled={submitting}>
+                                {submitting
+                                    ? <Spinner data-icon="inline-start"/>
+                                    : <PlusIcon aria-hidden="true" data-icon="inline-start"/>}
+                                Create
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
             </Dialog>
         </>
     );

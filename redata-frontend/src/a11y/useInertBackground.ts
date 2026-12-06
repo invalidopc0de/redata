@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 /**
  * Marks the app root `inert` while a modal dialog is open.
  *
- * Blueprint's Dialog portals to <body>, so the dialog itself stays
+ * Modal dialogs (shadcn/Radix) portal to <body>, so the dialog itself stays
  * interactive; the page behind becomes non-interactive, untabbable, and
  * hidden from assistive tech — matching native <dialog> modal semantics.
  * It also keeps automated audits from evaluating the intentionally
