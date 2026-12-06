@@ -1,6 +1,6 @@
 # Plot Snapshots (plot-link) — Design Proposal
 
-Status: In Review (PDR round 2 feedback incorporated 2026-12-06 — D4: the snapshot opens the Explore workspace as an exploration baseline, not a read-only artifact; re-presented for verdict)
+Status: Approved (PDR 2026-12-06 — rounds 1–2 feedback incorporated; implementation in progress on `feature/plot-link`)
 Author: mark + Claude
 Date: 2026-12-06
 Design folder: `docs/design/plot-link/` — this document and the frozen `pdr.md` / `cdr.md` review records.
@@ -660,5 +660,5 @@ REQ-db.migration-snapshots, REQ-api.graphql-snapshots.
 
 | Review | Record   | Date | Outcome |
 | ------ | -------- | ---- | ------- |
-| PDR    | `pdr.md` |      | rounds 1–2 feedback incorporated 2026-12-06 (D2 → frozen metadata + re-query; D7 → one-click + name later; D4 → the snapshot opens Explore as an exploration baseline); re-presented, verdict pending |
+| PDR    | `pdr.md` | 2026-12-06 | **Pass** — rounds 1–2 feedback incorporated (D2 → frozen metadata + re-query; D7 → one-click + name later; D4 → the snapshot opens Explore as an exploration baseline) |
 | CDR    | `cdr.md` |      |         |
