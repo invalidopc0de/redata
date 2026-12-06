@@ -4,6 +4,7 @@
 | ------- | ------ | ------ | ------- | ---------------------- | ------- |
 | run-management | `run-management/` | implemented | Run management (create/rename/delete/list) + run key/value properties + minimal systems, wired end to end: schema → Postgres (goose) → gqlgen resolvers → shadcn/ui UI (Mira/Sky, dark) | US-runs.*, US-props.manage; REQ-runs.*, REQ-props.manage, REQ-systems.minimal, REQ-frontend.wired | 2026-12-05 |
 | timeseries-ingest | `timeseries-ingest/` | implemented | Timeseries lakehouse: Parquet ingest (client-library streaming / REST upload / browser UI) through Trino + Iceberg + SeaweedFS via async jobs; GraphQL series queries with server-side downsampling; dygraphs Explore page; Python reference client hiding GraphQL | US-ts.*; REQ-ts.*, REQ-api.upload, REQ-engine.trino, REQ-storage.s3, REQ-data.parquet | 2026-12-06 |
+| plot-link | `plot-link/` | proposed | Plot snapshots — capture the current `/explore` plot (channels + range + frozen downsampled series) as an immutable server-side snapshot behind a short-code URL; the snapshot view replays it exactly (survives renames/deletes/re-ingest); RunInfo deep-link opens Explore with the run expanded | US-ts.snapshot, US-ts.snapshot-view, US-ts.runinfo-explore; REQ-ts.plot-link, REQ-ts.explore-deeplink, REQ-db.migration-snapshots, REQ-api.graphql-snapshots | 2026-12-06 |
 
 Status vocabulary: `proposed` (design written, PDR pending) → `approved`
 (PDR passed) → `implemented` (CDR passed) → `superseded` (point to its
