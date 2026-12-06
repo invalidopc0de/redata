@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -569,6 +570,58 @@ func (f *fakeIngestStore) MarkInterruptedJobs(_ context.Context) (int, error) {
 	panic("unused in resolver tests")
 }
 
+// fakeSnapshotStore implements store.PlotSnapshotStore in memory; codes are
+// deterministic so tests can address snapshots. lastCreate records the most
+// recent create input so tests can assert validation/clamping at the store
+// boundary.
+type fakeSnapshotStore struct {
+	snapshots  []store.PlotSnapshot
+	lastCreate store.PlotSnapshotCreate
+	err        error
+}
+
+func (f *fakeSnapshotStore) CreatePlotSnapshot(_ context.Context, in store.PlotSnapshotCreate) (store.PlotSnapshot, error) {
+	if f.err != nil {
+		return store.PlotSnapshot{}, f.err
+	}
+	f.lastCreate = in
+	snap := store.PlotSnapshot{
+		Code:      fmt.Sprintf("snap%04d", len(f.snapshots)+1),
+		CreatedAt: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC),
+		RangeFrom: in.RangeFrom,
+		RangeTo:   in.RangeTo,
+		Buckets:   in.Buckets,
+		Channels:  in.Channels,
+	}
+	f.snapshots = append(f.snapshots, snap)
+	return snap, nil
+}
+
+func (f *fakeSnapshotStore) GetPlotSnapshot(_ context.Context, code string) (store.PlotSnapshot, error) {
+	if f.err != nil {
+		return store.PlotSnapshot{}, f.err
+	}
+	for _, snap := range f.snapshots {
+		if snap.Code == code {
+			return snap, nil
+		}
+	}
+	return store.PlotSnapshot{}, store.ErrNotFound
+}
+
+func (f *fakeSnapshotStore) RenamePlotSnapshot(_ context.Context, code string, name *string) (store.PlotSnapshot, error) {
+	if f.err != nil {
+		return store.PlotSnapshot{}, f.err
+	}
+	for i := range f.snapshots {
+		if f.snapshots[i].Code == code {
+			f.snapshots[i].Name = name
+			return f.snapshots[i], nil
+		}
+	}
+	return store.PlotSnapshot{}, store.ErrNotFound
+}
+
 // fakeSeriesReader feeds the real series.Service canned rows.
 type fakeSeriesReader struct {
 	rows [][]any
@@ -584,6 +637,7 @@ func newTsTestResolver(channels *fakeChannelStore, ingest *fakeIngestStore, read
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
 	r.ChannelStore = channels
 	r.IngestStore = ingest
+	r.SnapshotStore = &fakeSnapshotStore{}
 	r.Plot = series.NewService(channels, reader, series.Config{Catalog: "iceberg", Namespace: "telemetry"})
 	return r
 }
@@ -777,5 +831,267 @@ func TestSeriesResolverUnconfigured(t *testing.T) {
 	_, err := r.Query().Series(context.Background(), model.SeriesInput{})
 	if err == nil || !strings.Contains(err.Error(), "not configured") {
 		t.Errorf("err = %v, want not-configured error", err)
+	}
+}
+
+// ---- plot snapshot resolver tests ----
+
+func TestCreatePlotSnapshotHappyPath(t *testing.T) {
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	_, ch := tsChannelFixture(r)
+	snaps := r.SnapshotStore.(*fakeSnapshotStore)
+
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+	got, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+		ChannelIds: []string{ch.ID.String()},
+		From:       from.Format(time.RFC3339),
+		To:         to.Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatalf("CreatePlotSnapshot: %v", err)
+	}
+	// Buckets default to the series constant when not supplied (D10).
+	if snaps.lastCreate.Buckets != series.DefaultBuckets {
+		t.Errorf("stored buckets = %d, want default %d", snaps.lastCreate.Buckets, series.DefaultBuckets)
+	}
+	if !snaps.lastCreate.RangeFrom.Equal(from) || !snaps.lastCreate.RangeTo.Equal(to) {
+		t.Errorf("stored range = [%v, %v], want [%v, %v]",
+			snaps.lastCreate.RangeFrom, snaps.lastCreate.RangeTo, from, to)
+	}
+	// The frozen rows carry the resolved run name (joined at resolve time).
+	if len(snaps.lastCreate.Channels) != 1 {
+		t.Fatalf("frozen channels = %+v, want 1", snaps.lastCreate.Channels)
+	}
+	if snaps.lastCreate.Channels[0].ID != ch.ID || snaps.lastCreate.Channels[0].RunName != "run" {
+		t.Errorf("frozen channel = %+v, want the fixture with its run name", snaps.lastCreate.Channels[0])
+	}
+
+	// The returned model carries the same definition.
+	if got.Code == "" {
+		t.Error("snapshot has no code")
+	}
+	if got.Name != nil {
+		t.Errorf("name = %q, want nil on capture", *got.Name)
+	}
+	if got.Buckets != series.DefaultBuckets {
+		t.Errorf("model buckets = %d, want %d", got.Buckets, series.DefaultBuckets)
+	}
+	if len(got.Channels) != 1 || got.Channels[0].ID != ch.ID.String() || got.Channels[0].RunName != "run" {
+		t.Errorf("model channels = %+v", got.Channels)
+	}
+	parsedFrom, err := time.Parse(time.RFC3339, got.From)
+	if err != nil || !parsedFrom.Equal(from) {
+		t.Errorf("from = %q, want %v", got.From, from)
+	}
+	parsedTo, err := time.Parse(time.RFC3339, got.To)
+	if err != nil || !parsedTo.Equal(to) {
+		t.Errorf("to = %q, want %v", got.To, to)
+	}
+	if _, err := time.Parse(time.RFC3339, got.CreatedAt); err != nil {
+		t.Errorf("createdAt %q not RFC3339: %v", got.CreatedAt, err)
+	}
+}
+
+func TestCreatePlotSnapshotBucketsClamp(t *testing.T) {
+	tests := []struct {
+		name    string
+		buckets *int32
+		want    int
+	}{
+		{"default when nil", nil, series.DefaultBuckets},
+		{"clamp below minimum", int32Ptr(0), 1},
+		{"clamp above maximum", int32Ptr(50000), series.MaxBuckets},
+		{"pass-through", int32Ptr(500), 500},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+			_, ch := tsChannelFixture(r)
+			snaps := r.SnapshotStore.(*fakeSnapshotStore)
+			from := time.Unix(0, 0).UTC()
+
+			_, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+				ChannelIds: []string{ch.ID.String()},
+				From:       from.Format(time.RFC3339),
+				To:         from.Add(time.Hour).Format(time.RFC3339),
+				Buckets:    tt.buckets,
+			})
+			if err != nil {
+				t.Fatalf("CreatePlotSnapshot: %v", err)
+			}
+			if snaps.lastCreate.Buckets != tt.want {
+				t.Errorf("stored buckets = %d, want %d", snaps.lastCreate.Buckets, tt.want)
+			}
+		})
+	}
+}
+
+func TestCreatePlotSnapshotValidation(t *testing.T) {
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	_, ch := tsChannelFixture(r)
+	snaps := r.SnapshotStore.(*fakeSnapshotStore)
+	from := time.Unix(0, 0).UTC()
+	fromStr := from.Format(time.RFC3339)
+	toStr := from.Add(time.Hour).Format(time.RFC3339)
+
+	overCap := make([]string, maxSnapshotChannels+1)
+	for i := range overCap {
+		overCap[i] = uuid.New().String()
+	}
+
+	tests := []struct {
+		name    string
+		input   model.PlotSnapshotInput
+		wantErr string
+	}{
+		{
+			name:    "empty ids",
+			input:   model.PlotSnapshotInput{From: fromStr, To: toStr},
+			wantErr: "must not be empty",
+		},
+		{
+			name:    "over the channel cap",
+			input:   model.PlotSnapshotInput{ChannelIds: overCap, From: fromStr, To: toStr},
+			wantErr: "at most 100",
+		},
+		{
+			name:    "from after to",
+			input:   model.PlotSnapshotInput{ChannelIds: []string{ch.ID.String()}, From: toStr, To: fromStr},
+			wantErr: "from must be before to",
+		},
+		{
+			name:    "from equals to",
+			input:   model.PlotSnapshotInput{ChannelIds: []string{ch.ID.String()}, From: fromStr, To: fromStr},
+			wantErr: "from must be before to",
+		},
+		{
+			name:    "invalid from",
+			input:   model.PlotSnapshotInput{ChannelIds: []string{ch.ID.String()}, From: "not-a-time", To: toStr},
+			wantErr: "RFC3339",
+		},
+		{
+			name:    "invalid channel id",
+			input:   model.PlotSnapshotInput{ChannelIds: []string{"banana"}, From: fromStr, To: toStr},
+			wantErr: "must be a UUID",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := r.Mutation().CreatePlotSnapshot(context.Background(), tt.input)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("err = %v, want an error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+	// Nothing is stored on any validation failure.
+	if len(snaps.snapshots) != 0 {
+		t.Errorf("validation failures stored %d snapshots, want 0", len(snaps.snapshots))
+	}
+}
+
+func TestCreatePlotSnapshotNamesUnknownChannels(t *testing.T) {
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	_, ch := tsChannelFixture(r)
+	snaps := r.SnapshotStore.(*fakeSnapshotStore)
+	missingA, missingB := uuid.New(), uuid.New()
+	from := time.Unix(0, 0).UTC()
+
+	_, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+		ChannelIds: []string{ch.ID.String(), missingA.String(), missingB.String()},
+		From:       from.Format(time.RFC3339),
+		To:         from.Add(time.Hour).Format(time.RFC3339),
+	})
+	if err == nil || !strings.Contains(err.Error(), "channel not found") {
+		t.Fatalf("err = %v, want channel-not-found error", err)
+	}
+	// Every missing id is named (the series query's rejection style), and
+	// the known channel is not.
+	for _, id := range []uuid.UUID{missingA, missingB} {
+		if !strings.Contains(err.Error(), id.String()) {
+			t.Errorf("error %q does not name missing id %v", err, id)
+		}
+	}
+	if strings.Contains(err.Error(), ch.ID.String()) {
+		t.Errorf("error %q names the known channel %v", err, ch.ID)
+	}
+	if len(snaps.snapshots) != 0 {
+		t.Error("snapshot stored despite unknown channels")
+	}
+}
+
+func TestPlotSnapshotUnknownIsNull(t *testing.T) {
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	got, err := r.Query().PlotSnapshot(context.Background(), "nosuchcode")
+	if err != nil || got != nil {
+		t.Errorf("PlotSnapshot(unknown) = (%v, %v), want (nil, nil)", got, err)
+	}
+}
+
+func TestRenamePlotSnapshot(t *testing.T) {
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	_, ch := tsChannelFixture(r)
+	from := time.Unix(0, 0).UTC()
+	created, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+		ChannelIds: []string{ch.ID.String()},
+		From:       from.Format(time.RFC3339),
+		To:         from.Add(time.Hour).Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatalf("CreatePlotSnapshot: %v", err)
+	}
+
+	// Setting the name (trimmed, per the name-mutation convention).
+	renamed, err := r.Mutation().RenamePlotSnapshot(context.Background(), created.Code, strPtr("  deck slide 3  "))
+	if err != nil {
+		t.Fatalf("RenamePlotSnapshot: %v", err)
+	}
+	if renamed.Name == nil || *renamed.Name != "deck slide 3" {
+		t.Errorf("name = %v, want trimmed %q", renamed.Name, "deck slide 3")
+	}
+
+	// A null name clears it.
+	cleared, err := r.Mutation().RenamePlotSnapshot(context.Background(), created.Code, nil)
+	if err != nil {
+		t.Fatalf("RenamePlotSnapshot(clear): %v", err)
+	}
+	if cleared.Name != nil {
+		t.Errorf("name = %q after clear, want nil", *cleared.Name)
+	}
+
+	// An unknown code is a null result, not an error (run-not-found
+	// convention).
+	got, err := r.Mutation().RenamePlotSnapshot(context.Background(), "nosuchcode", strPtr("x"))
+	if err != nil || got != nil {
+		t.Errorf("RenamePlotSnapshot(unknown) = (%v, %v), want (nil, nil)", got, err)
+	}
+
+	// Empty and over-long names are rejected; the stored snapshot is
+	// untouched by the rejected renames.
+	if _, err := r.Mutation().RenamePlotSnapshot(context.Background(), created.Code, strPtr("   ")); err == nil ||
+		!strings.Contains(err.Error(), "must not be empty") {
+		t.Errorf("empty name err = %v, want empty-name error", err)
+	}
+	long := strings.Repeat("x", maxSnapshotNameLen+1)
+	if _, err := r.Mutation().RenamePlotSnapshot(context.Background(), created.Code, &long); err == nil ||
+		!strings.Contains(err.Error(), "255") {
+		t.Errorf("over-long name err = %v, want length error", err)
+	}
+	again, err := r.Query().PlotSnapshot(context.Background(), created.Code)
+	if err != nil || again.Name != nil {
+		t.Errorf("snapshot after rejected renames = (%+v, %v), want name still nil", again, err)
+	}
+}
+
+func TestRenamePlotSnapshotInternalErrorDoesNotLeak(t *testing.T) {
+	boom := errors.New("dial tcp 10.0.0.5:5432: connect: connection refused (internal)")
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	r.SnapshotStore = &fakeSnapshotStore{err: boom}
+	_, err := r.Mutation().RenamePlotSnapshot(context.Background(), "abc", strPtr("x"))
+	if err == nil {
+		t.Fatal("err = nil, want generic internal error")
+	}
+	if strings.Contains(err.Error(), "10.0.0.5") || strings.Contains(err.Error(), "connection refused") {
+		t.Errorf("internal details leaked into client error: %v", err)
 	}
 }

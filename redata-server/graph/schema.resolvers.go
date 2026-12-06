@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/invalidopc0de/redata-server/graph/model"
@@ -140,6 +141,112 @@ func (r *mutationResolver) DeleteRunProperty(ctx context.Context, id string) (bo
 		return false, internalError("deleteRunProperty", err)
 	}
 	return true, nil
+}
+
+// CreatePlotSnapshot is the resolver for the createPlotSnapshot field:
+// capture the plot definition (design D3). Validates the input, resolves
+// the channel ids to frozen catalog rows (the lakehouse is never queried
+// at capture), and stores the definition under a fresh short code. Unknown
+// channel ids are named in the error; nothing is stored on any validation
+// failure.
+func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.PlotSnapshotInput) (*model.PlotSnapshot, error) {
+	if len(input.ChannelIds) == 0 {
+		return nil, errors.New("channelIds must not be empty")
+	}
+	if len(input.ChannelIds) > maxSnapshotChannels {
+		return nil, fmt.Errorf("too many channels: at most %d per snapshot", maxSnapshotChannels)
+	}
+	ids := make([]uuid.UUID, 0, len(input.ChannelIds))
+	for i, raw := range input.ChannelIds {
+		id, err := parseID(raw, fmt.Sprintf("channelIds[%d]", i))
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	from, err := parseTime(input.From, "from")
+	if err != nil {
+		return nil, err
+	}
+	to, err := parseTime(input.To, "to")
+	if err != nil {
+		return nil, err
+	}
+	if !from.Before(to) {
+		return nil, errors.New("from must be before to")
+	}
+	// Buckets default and clamp by the series rules (design D10); the
+	// clamped value is what gets stored, so the open-time re-query replays
+	// the captured resolution exactly.
+	buckets := series.DefaultBuckets
+	if input.Buckets != nil {
+		buckets = clampSnapshotBuckets(int(*input.Buckets))
+	}
+
+	resolved, missing, err := r.ChannelStore.GetTsChannelsByIDs(ctx, ids)
+	if err != nil {
+		return nil, internalError("createPlotSnapshot", err)
+	}
+	if len(missing) > 0 {
+		unknown := make([]string, 0, len(missing))
+		for _, id := range missing {
+			unknown = append(unknown, id.String())
+		}
+		return nil, fmt.Errorf("channel not found: %s", strings.Join(unknown, ", "))
+	}
+
+	channels := make([]store.PlotSnapshotChannel, 0, len(resolved))
+	for _, ch := range resolved {
+		channels = append(channels, store.PlotSnapshotChannel{
+			ID:           ch.ID,
+			Name:         ch.Name,
+			Unit:         ch.Unit,
+			SourceColumn: ch.SourceColumn,
+			RowCount:     ch.RowCount,
+			TsMin:        ch.TsMin,
+			TsMax:        ch.TsMax,
+			RunID:        ch.RunID,
+			RunName:      ch.RunName,
+		})
+	}
+	snap, err := r.SnapshotStore.CreatePlotSnapshot(ctx, store.PlotSnapshotCreate{
+		RangeFrom: from,
+		RangeTo:   to,
+		Buckets:   buckets,
+		Channels:  channels,
+	})
+	if err != nil {
+		return nil, internalError("createPlotSnapshot", err)
+	}
+	return toModelPlotSnapshot(snap), nil
+}
+
+// RenamePlotSnapshot is the resolver for the renamePlotSnapshot field: the
+// only mutation that touches an existing snapshot, and only its label
+// (design D7's immutability boundary). A null name clears it; an unknown
+// code is a null result, not an error (the run-not-found convention).
+func (r *mutationResolver) RenamePlotSnapshot(ctx context.Context, code string, name *string) (*model.PlotSnapshot, error) {
+	var storeName *string
+	if name != nil {
+		trimmed := strings.TrimSpace(*name)
+		if trimmed == "" {
+			return nil, errors.New("snapshot name must not be empty")
+		}
+		// varchar(255) counts characters, not bytes.
+		if utf8.RuneCountInString(trimmed) > maxSnapshotNameLen {
+			return nil, fmt.Errorf("snapshot name must not exceed %d characters", maxSnapshotNameLen)
+		}
+		storeName = &trimmed
+	}
+	snap, err := r.SnapshotStore.RenamePlotSnapshot(ctx, code, storeName)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// An unknown code is a null result, not a GraphQL error.
+			return nil, nil
+		}
+		return nil, internalError("renamePlotSnapshot", err)
+	}
+	return toModelPlotSnapshot(snap), nil
 }
 
 // Systems is the resolver for the systems field.
@@ -342,6 +449,21 @@ func (r *queryResolver) Series(ctx context.Context, input model.SeriesInput) ([]
 		})
 	}
 	return models, nil
+}
+
+// PlotSnapshot is the resolver for the plotSnapshot field. An unknown (or
+// malformed) code is a null result, not a GraphQL error — the
+// run-not-found convention the view's not-found state keys off.
+func (r *queryResolver) PlotSnapshot(ctx context.Context, code string) (*model.PlotSnapshot, error) {
+	snap, err := r.SnapshotStore.GetPlotSnapshot(ctx, code)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// An unknown code is a null result, not a GraphQL error.
+			return nil, nil
+		}
+		return nil, internalError("plotSnapshot", err)
+	}
+	return toModelPlotSnapshot(snap), nil
 }
 
 // Mutation returns MutationResolver implementation.

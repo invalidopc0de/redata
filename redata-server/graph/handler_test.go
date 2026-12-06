@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -252,6 +253,124 @@ func TestTimeseriesQueriesOverGraphQL(t *testing.T) {
 	msgs = srv(`query { runChannels(runId: "` + uuid.New().String() + `") { id } }`)
 	if len(msgs) == 0 || contains(msgs, "run not found") == false {
 		t.Errorf("runChannels(unknown) = %v, want 'run not found'", msgs)
+	}
+}
+
+func TestPlotSnapshotsOverGraphQL(t *testing.T) {
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	_, ch := tsChannelFixture(r)
+	snaps := r.SnapshotStore.(*fakeSnapshotStore)
+
+	from := "2026-01-01T00:00:00Z"
+	to := "2026-01-01T01:00:00Z"
+
+	// Capture: the frozen definition comes back under a fresh code.
+	data := execGraphQL(t, r, fmt.Sprintf(`mutation {
+		createPlotSnapshot(input: {channelIds: ["%s"], from: "%s", to: "%s", buckets: 10}) {
+			code name createdAt from to buckets
+			channels { id name unit sourceColumn rowCount tsMin tsMax runId runName }
+		}
+	}`, ch.ID.String(), from, to))
+	snap := data["createPlotSnapshot"].(map[string]any)
+	code := snap["code"].(string)
+	if code == "" {
+		t.Fatal("empty snapshot code")
+	}
+	if snap["name"] != nil {
+		t.Errorf("name = %v, want null on capture", snap["name"])
+	}
+	if int(snap["buckets"].(float64)) != 10 {
+		t.Errorf("buckets = %v, want 10", snap["buckets"])
+	}
+	if snap["from"] != from || snap["to"] != to {
+		t.Errorf("range = (%v, %v), want (%s, %s)", snap["from"], snap["to"], from, to)
+	}
+	channels := snap["channels"].([]any)
+	if len(channels) != 1 {
+		t.Fatalf("channels = %v, want 1", channels)
+	}
+	item := channels[0].(map[string]any)
+	if item["id"] != ch.ID.String() || item["name"] != "thrust" || item["runName"] != "run" {
+		t.Errorf("frozen channel = %v", item)
+	}
+	if item["unit"] != "lbf" || item["sourceColumn"] != "thrust [lbf]" {
+		t.Errorf("frozen channel metadata = %v", item)
+	}
+	if item["rowCount"].(float64) != 1234 {
+		t.Errorf("rowCount = %v, want 1234", item["rowCount"])
+	}
+	if item["tsMin"] != nil || item["tsMax"] != nil {
+		t.Errorf("tsMin/tsMax = (%v, %v), want nulls (not set on the fixture)", item["tsMin"], item["tsMax"])
+	}
+
+	// The get round-trip returns the same definition, field for field.
+	data = execGraphQL(t, r, fmt.Sprintf(`query { plotSnapshot(code: %q) {
+		code from to buckets
+		channels { id name unit sourceColumn rowCount tsMin tsMax runId runName }
+	} }`, code))
+	got := data["plotSnapshot"].(map[string]any)
+	if got["code"] != code || got["from"] != from || got["to"] != to ||
+		int(got["buckets"].(float64)) != 10 {
+		t.Errorf("plotSnapshot = %v, want the captured definition", got)
+	}
+	gotChannels := got["channels"].([]any)
+	if len(gotChannels) != 1 {
+		t.Fatalf("plotSnapshot channels = %v, want 1", gotChannels)
+	}
+	gotItem := gotChannels[0].(map[string]any)
+	for _, key := range []string{"id", "name", "unit", "sourceColumn", "rowCount", "tsMin", "tsMax", "runId", "runName"} {
+		if !reflect.DeepEqual(item[key], gotItem[key]) {
+			t.Errorf("channel field %q: create %v vs get %v", key, item[key], gotItem[key])
+		}
+	}
+
+	// Rename sets the name; a null name clears it.
+	data = execGraphQL(t, r, fmt.Sprintf(`mutation {
+		renamePlotSnapshot(code: %q, name: "deck slide 3") { code name }
+	}`, code))
+	if data["renamePlotSnapshot"].(map[string]any)["name"] != "deck slide 3" {
+		t.Errorf("rename = %v, want the new name", data["renamePlotSnapshot"])
+	}
+	data = execGraphQL(t, r, fmt.Sprintf(`mutation {
+		renamePlotSnapshot(code: %q, name: null) { code name }
+	}`, code))
+	if data["renamePlotSnapshot"].(map[string]any)["name"] != nil {
+		t.Errorf("clear = %v, want null name", data["renamePlotSnapshot"])
+	}
+
+	// Unknown codes are null results, not errors (query and rename).
+	data = execGraphQL(t, r, `query { plotSnapshot(code: "nosuchcode") { code } }`)
+	if data["plotSnapshot"] != nil {
+		t.Errorf("plotSnapshot(unknown) = %v, want null", data["plotSnapshot"])
+	}
+	data = execGraphQL(t, r, `mutation { renamePlotSnapshot(code: "nosuchcode", name: "x") { code } }`)
+	if data["renamePlotSnapshot"] != nil {
+		t.Errorf("renamePlotSnapshot(unknown) = %v, want null", data["renamePlotSnapshot"])
+	}
+
+	// Error paths: unknown channel ids are named; nothing is stored.
+	srv := newErrorRecorder(t, r)
+	missingID := uuid.New().String()
+	joined := strings.Join(srv(fmt.Sprintf(`mutation {
+		createPlotSnapshot(input: {channelIds: ["%s", "%s"], from: "%s", to: "%s"}) { code }
+	}`, ch.ID.String(), missingID, from, to)), "; ")
+	if !strings.Contains(joined, "channel not found") || !strings.Contains(joined, missingID) {
+		t.Errorf("unknown channel = %q, want the id named", joined)
+	}
+	joined = strings.Join(srv(fmt.Sprintf(`mutation {
+		createPlotSnapshot(input: {channelIds: [], from: "%s", to: "%s"}) { code }
+	}`, from, to)), "; ")
+	if !strings.Contains(joined, "must not be empty") {
+		t.Errorf("empty ids = %q, want empty-ids error", joined)
+	}
+	joined = strings.Join(srv(fmt.Sprintf(`mutation {
+		createPlotSnapshot(input: {channelIds: ["%s"], from: "%s", to: "%s"}) { code }
+	}`, ch.ID.String(), to, from)), "; ")
+	if !strings.Contains(joined, "from must be before to") {
+		t.Errorf("reversed range = %q, want range error", joined)
+	}
+	if len(snaps.snapshots) != 1 {
+		t.Errorf("failed captures stored %d snapshots, want only the successful one", len(snaps.snapshots))
 	}
 }
 

@@ -70,18 +70,43 @@ type ComplexityRoot struct {
 	}
 
 	Mutation struct {
-		CreateRun         func(childComplexity int, input model.NewRun) int
-		CreateSystem      func(childComplexity int, input model.NewSystem) int
-		DeleteRun         func(childComplexity int, id string) int
-		DeleteRunProperty func(childComplexity int, id string) int
-		SetRunProperty    func(childComplexity int, input model.NewRunProperty) int
-		UpdateRun         func(childComplexity int, input model.UpdateRun) int
-		UpdateRunProperty func(childComplexity int, input model.UpdateRunProperty) int
+		CreatePlotSnapshot func(childComplexity int, input model.PlotSnapshotInput) int
+		CreateRun          func(childComplexity int, input model.NewRun) int
+		CreateSystem       func(childComplexity int, input model.NewSystem) int
+		DeleteRun          func(childComplexity int, id string) int
+		DeleteRunProperty  func(childComplexity int, id string) int
+		RenamePlotSnapshot func(childComplexity int, code string, name *string) int
+		SetRunProperty     func(childComplexity int, input model.NewRunProperty) int
+		UpdateRun          func(childComplexity int, input model.UpdateRun) int
+		UpdateRunProperty  func(childComplexity int, input model.UpdateRunProperty) int
+	}
+
+	PlotSnapshot struct {
+		Buckets   func(childComplexity int) int
+		Channels  func(childComplexity int) int
+		Code      func(childComplexity int) int
+		CreatedAt func(childComplexity int) int
+		From      func(childComplexity int) int
+		Name      func(childComplexity int) int
+		To        func(childComplexity int) int
+	}
+
+	PlotSnapshotChannel struct {
+		ID           func(childComplexity int) int
+		Name         func(childComplexity int) int
+		RowCount     func(childComplexity int) int
+		RunID        func(childComplexity int) int
+		RunName      func(childComplexity int) int
+		SourceColumn func(childComplexity int) int
+		TsMax        func(childComplexity int) int
+		TsMin        func(childComplexity int) int
+		Unit         func(childComplexity int) int
 	}
 
 	Query struct {
 		IngestJob     func(childComplexity int, id string) int
 		IngestJobs    func(childComplexity int, runID string) int
+		PlotSnapshot  func(childComplexity int, code string) int
 		Run           func(childComplexity int, id string) int
 		RunChannels   func(childComplexity int, runID string) int
 		RunProperties func(childComplexity int, runID string) int
@@ -144,6 +169,8 @@ type MutationResolver interface {
 	SetRunProperty(ctx context.Context, input model.NewRunProperty) (*model.RunProperty, error)
 	UpdateRunProperty(ctx context.Context, input model.UpdateRunProperty) (*model.RunProperty, error)
 	DeleteRunProperty(ctx context.Context, id string) (bool, error)
+	CreatePlotSnapshot(ctx context.Context, input model.PlotSnapshotInput) (*model.PlotSnapshot, error)
+	RenamePlotSnapshot(ctx context.Context, code string, name *string) (*model.PlotSnapshot, error)
 }
 type QueryResolver interface {
 	Systems(ctx context.Context) ([]*model.System, error)
@@ -154,6 +181,7 @@ type QueryResolver interface {
 	IngestJobs(ctx context.Context, runID string) ([]*model.IngestJob, error)
 	IngestJob(ctx context.Context, id string) (*model.IngestJob, error)
 	Series(ctx context.Context, input model.SeriesInput) ([]*model.Series, error)
+	PlotSnapshot(ctx context.Context, code string) (*model.PlotSnapshot, error)
 }
 
 type executableSchema struct {
@@ -287,6 +315,18 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.IngestJob.UpdatedAt(childComplexity), true
 
+	case "Mutation.createPlotSnapshot":
+		if e.complexity.Mutation.CreatePlotSnapshot == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_createPlotSnapshot_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.CreatePlotSnapshot(childComplexity, args["input"].(model.PlotSnapshotInput)), true
+
 	case "Mutation.createRun":
 		if e.complexity.Mutation.CreateRun == nil {
 			break
@@ -335,6 +375,18 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.Mutation.DeleteRunProperty(childComplexity, args["id"].(string)), true
 
+	case "Mutation.renamePlotSnapshot":
+		if e.complexity.Mutation.RenamePlotSnapshot == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_renamePlotSnapshot_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.RenamePlotSnapshot(childComplexity, args["code"].(string), args["name"].(*string)), true
+
 	case "Mutation.setRunProperty":
 		if e.complexity.Mutation.SetRunProperty == nil {
 			break
@@ -371,6 +423,118 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.Mutation.UpdateRunProperty(childComplexity, args["input"].(model.UpdateRunProperty)), true
 
+	case "PlotSnapshot.buckets":
+		if e.complexity.PlotSnapshot.Buckets == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshot.Buckets(childComplexity), true
+
+	case "PlotSnapshot.channels":
+		if e.complexity.PlotSnapshot.Channels == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshot.Channels(childComplexity), true
+
+	case "PlotSnapshot.code":
+		if e.complexity.PlotSnapshot.Code == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshot.Code(childComplexity), true
+
+	case "PlotSnapshot.createdAt":
+		if e.complexity.PlotSnapshot.CreatedAt == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshot.CreatedAt(childComplexity), true
+
+	case "PlotSnapshot.from":
+		if e.complexity.PlotSnapshot.From == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshot.From(childComplexity), true
+
+	case "PlotSnapshot.name":
+		if e.complexity.PlotSnapshot.Name == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshot.Name(childComplexity), true
+
+	case "PlotSnapshot.to":
+		if e.complexity.PlotSnapshot.To == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshot.To(childComplexity), true
+
+	case "PlotSnapshotChannel.id":
+		if e.complexity.PlotSnapshotChannel.ID == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshotChannel.ID(childComplexity), true
+
+	case "PlotSnapshotChannel.name":
+		if e.complexity.PlotSnapshotChannel.Name == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshotChannel.Name(childComplexity), true
+
+	case "PlotSnapshotChannel.rowCount":
+		if e.complexity.PlotSnapshotChannel.RowCount == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshotChannel.RowCount(childComplexity), true
+
+	case "PlotSnapshotChannel.runId":
+		if e.complexity.PlotSnapshotChannel.RunID == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshotChannel.RunID(childComplexity), true
+
+	case "PlotSnapshotChannel.runName":
+		if e.complexity.PlotSnapshotChannel.RunName == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshotChannel.RunName(childComplexity), true
+
+	case "PlotSnapshotChannel.sourceColumn":
+		if e.complexity.PlotSnapshotChannel.SourceColumn == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshotChannel.SourceColumn(childComplexity), true
+
+	case "PlotSnapshotChannel.tsMax":
+		if e.complexity.PlotSnapshotChannel.TsMax == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshotChannel.TsMax(childComplexity), true
+
+	case "PlotSnapshotChannel.tsMin":
+		if e.complexity.PlotSnapshotChannel.TsMin == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshotChannel.TsMin(childComplexity), true
+
+	case "PlotSnapshotChannel.unit":
+		if e.complexity.PlotSnapshotChannel.Unit == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshotChannel.Unit(childComplexity), true
+
 	case "Query.ingestJob":
 		if e.complexity.Query.IngestJob == nil {
 			break
@@ -394,6 +558,18 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Query.IngestJobs(childComplexity, args["runId"].(string)), true
+
+	case "Query.plotSnapshot":
+		if e.complexity.Query.PlotSnapshot == nil {
+			break
+		}
+
+		args, err := ec.field_Query_plotSnapshot_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Query.PlotSnapshot(childComplexity, args["code"].(string)), true
 
 	case "Query.run":
 		if e.complexity.Query.Run == nil {
@@ -662,6 +838,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputNewRun,
 		ec.unmarshalInputNewRunProperty,
 		ec.unmarshalInputNewSystem,
+		ec.unmarshalInputPlotSnapshotInput,
 		ec.unmarshalInputSeriesInput,
 		ec.unmarshalInputUpdateRun,
 		ec.unmarshalInputUpdateRunProperty,
@@ -781,6 +958,29 @@ var parsedSchema = gqlparser.MustLoadSchema(sources...)
 
 // region    ***************************** args.gotpl *****************************
 
+func (ec *executionContext) field_Mutation_createPlotSnapshot_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Mutation_createPlotSnapshot_argsInput(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["input"] = arg0
+	return args, nil
+}
+func (ec *executionContext) field_Mutation_createPlotSnapshot_argsInput(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (model.PlotSnapshotInput, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("input"))
+	if tmp, ok := rawArgs["input"]; ok {
+		return ec.unmarshalNPlotSnapshotInput2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshotInput(ctx, tmp)
+	}
+
+	var zeroVal model.PlotSnapshotInput
+	return zeroVal, nil
+}
+
 func (ec *executionContext) field_Mutation_createRun_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -870,6 +1070,47 @@ func (ec *executionContext) field_Mutation_deleteRun_argsID(
 	}
 
 	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_renamePlotSnapshot_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Mutation_renamePlotSnapshot_argsCode(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["code"] = arg0
+	arg1, err := ec.field_Mutation_renamePlotSnapshot_argsName(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["name"] = arg1
+	return args, nil
+}
+func (ec *executionContext) field_Mutation_renamePlotSnapshot_argsCode(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("code"))
+	if tmp, ok := rawArgs["code"]; ok {
+		return ec.unmarshalNString2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_renamePlotSnapshot_argsName(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (*string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("name"))
+	if tmp, ok := rawArgs["name"]; ok {
+		return ec.unmarshalOString2ᚖstring(ctx, tmp)
+	}
+
+	var zeroVal *string
 	return zeroVal, nil
 }
 
@@ -1005,6 +1246,29 @@ func (ec *executionContext) field_Query_ingestJobs_argsRunID(
 	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("runId"))
 	if tmp, ok := rawArgs["runId"]; ok {
 		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_plotSnapshot_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Query_plotSnapshot_argsCode(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["code"] = arg0
+	return args, nil
+}
+func (ec *executionContext) field_Query_plotSnapshot_argsCode(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("code"))
+	if tmp, ok := rawArgs["code"]; ok {
+		return ec.unmarshalNString2string(ctx, tmp)
 	}
 
 	var zeroVal string
@@ -2386,6 +2650,854 @@ func (ec *executionContext) fieldContext_Mutation_deleteRunProperty(ctx context.
 	return fc, nil
 }
 
+func (ec *executionContext) _Mutation_createPlotSnapshot(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Mutation_createPlotSnapshot(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Mutation().CreatePlotSnapshot(rctx, fc.Args["input"].(model.PlotSnapshotInput))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(*model.PlotSnapshot)
+	fc.Result = res
+	return ec.marshalNPlotSnapshot2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshot(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Mutation_createPlotSnapshot(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "code":
+				return ec.fieldContext_PlotSnapshot_code(ctx, field)
+			case "name":
+				return ec.fieldContext_PlotSnapshot_name(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_PlotSnapshot_createdAt(ctx, field)
+			case "from":
+				return ec.fieldContext_PlotSnapshot_from(ctx, field)
+			case "to":
+				return ec.fieldContext_PlotSnapshot_to(ctx, field)
+			case "buckets":
+				return ec.fieldContext_PlotSnapshot_buckets(ctx, field)
+			case "channels":
+				return ec.fieldContext_PlotSnapshot_channels(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type PlotSnapshot", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_createPlotSnapshot_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_renamePlotSnapshot(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Mutation_renamePlotSnapshot(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Mutation().RenamePlotSnapshot(rctx, fc.Args["code"].(string), fc.Args["name"].(*string))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*model.PlotSnapshot)
+	fc.Result = res
+	return ec.marshalOPlotSnapshot2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshot(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Mutation_renamePlotSnapshot(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "code":
+				return ec.fieldContext_PlotSnapshot_code(ctx, field)
+			case "name":
+				return ec.fieldContext_PlotSnapshot_name(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_PlotSnapshot_createdAt(ctx, field)
+			case "from":
+				return ec.fieldContext_PlotSnapshot_from(ctx, field)
+			case "to":
+				return ec.fieldContext_PlotSnapshot_to(ctx, field)
+			case "buckets":
+				return ec.fieldContext_PlotSnapshot_buckets(ctx, field)
+			case "channels":
+				return ec.fieldContext_PlotSnapshot_channels(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type PlotSnapshot", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_renamePlotSnapshot_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshot_code(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshot) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshot_code(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Code, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshot_code(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshot",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshot_name(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshot) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshot_name(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Name, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshot_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshot",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshot_createdAt(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshot) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshot_createdAt(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.CreatedAt, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshot_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshot",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshot_from(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshot) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshot_from(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.From, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshot_from(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshot",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshot_to(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshot) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshot_to(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.To, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshot_to(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshot",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshot_buckets(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshot) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshot_buckets(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Buckets, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int32)
+	fc.Result = res
+	return ec.marshalNInt2int32(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshot_buckets(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshot",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshot_channels(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshot) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshot_channels(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Channels, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]*model.PlotSnapshotChannel)
+	fc.Result = res
+	return ec.marshalNPlotSnapshotChannel2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshotChannelᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshot_channels(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshot",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_PlotSnapshotChannel_id(ctx, field)
+			case "name":
+				return ec.fieldContext_PlotSnapshotChannel_name(ctx, field)
+			case "unit":
+				return ec.fieldContext_PlotSnapshotChannel_unit(ctx, field)
+			case "sourceColumn":
+				return ec.fieldContext_PlotSnapshotChannel_sourceColumn(ctx, field)
+			case "rowCount":
+				return ec.fieldContext_PlotSnapshotChannel_rowCount(ctx, field)
+			case "tsMin":
+				return ec.fieldContext_PlotSnapshotChannel_tsMin(ctx, field)
+			case "tsMax":
+				return ec.fieldContext_PlotSnapshotChannel_tsMax(ctx, field)
+			case "runId":
+				return ec.fieldContext_PlotSnapshotChannel_runId(ctx, field)
+			case "runName":
+				return ec.fieldContext_PlotSnapshotChannel_runName(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type PlotSnapshotChannel", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshotChannel_id(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshotChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshotChannel_id(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ID, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNID2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshotChannel_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshotChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshotChannel_name(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshotChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshotChannel_name(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Name, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshotChannel_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshotChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshotChannel_unit(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshotChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshotChannel_unit(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Unit, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshotChannel_unit(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshotChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshotChannel_sourceColumn(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshotChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshotChannel_sourceColumn(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.SourceColumn, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshotChannel_sourceColumn(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshotChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshotChannel_rowCount(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshotChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshotChannel_rowCount(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.RowCount, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*int)
+	fc.Result = res
+	return ec.marshalOInt642ᚖint(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshotChannel_rowCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshotChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int64 does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshotChannel_tsMin(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshotChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshotChannel_tsMin(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.TsMin, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshotChannel_tsMin(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshotChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshotChannel_tsMax(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshotChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshotChannel_tsMax(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.TsMax, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshotChannel_tsMax(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshotChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshotChannel_runId(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshotChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshotChannel_runId(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.RunID, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNID2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshotChannel_runId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshotChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshotChannel_runName(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshotChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshotChannel_runName(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.RunName, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshotChannel_runName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshotChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query_systems(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_Query_systems(ctx, field)
 	if err != nil {
@@ -2927,6 +4039,74 @@ func (ec *executionContext) fieldContext_Query_series(ctx context.Context, field
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_series_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_plotSnapshot(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Query_plotSnapshot(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Query().PlotSnapshot(rctx, fc.Args["code"].(string))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*model.PlotSnapshot)
+	fc.Result = res
+	return ec.marshalOPlotSnapshot2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshot(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Query_plotSnapshot(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "code":
+				return ec.fieldContext_PlotSnapshot_code(ctx, field)
+			case "name":
+				return ec.fieldContext_PlotSnapshot_name(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_PlotSnapshot_createdAt(ctx, field)
+			case "from":
+				return ec.fieldContext_PlotSnapshot_from(ctx, field)
+			case "to":
+				return ec.fieldContext_PlotSnapshot_to(ctx, field)
+			case "buckets":
+				return ec.fieldContext_PlotSnapshot_buckets(ctx, field)
+			case "channels":
+				return ec.fieldContext_PlotSnapshot_channels(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type PlotSnapshot", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_plotSnapshot_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -6368,6 +7548,54 @@ func (ec *executionContext) unmarshalInputNewSystem(ctx context.Context, obj any
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputPlotSnapshotInput(ctx context.Context, obj any) (model.PlotSnapshotInput, error) {
+	var it model.PlotSnapshotInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"channelIds", "from", "to", "buckets"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "channelIds":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("channelIds"))
+			data, err := ec.unmarshalNID2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ChannelIds = data
+		case "from":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("from"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.From = data
+		case "to":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("to"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.To = data
+		case "buckets":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("buckets"))
+			data, err := ec.unmarshalOInt2ᚖint32(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Buckets = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputSeriesInput(ctx context.Context, obj any) (model.SeriesInput, error) {
 	var it model.SeriesInput
 	asMap := map[string]any{}
@@ -6716,6 +7944,150 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "createPlotSnapshot":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_createPlotSnapshot(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "renamePlotSnapshot":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_renamePlotSnapshot(ctx, field)
+			})
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var plotSnapshotImplementors = []string{"PlotSnapshot"}
+
+func (ec *executionContext) _PlotSnapshot(ctx context.Context, sel ast.SelectionSet, obj *model.PlotSnapshot) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, plotSnapshotImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("PlotSnapshot")
+		case "code":
+			out.Values[i] = ec._PlotSnapshot_code(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._PlotSnapshot_name(ctx, field, obj)
+		case "createdAt":
+			out.Values[i] = ec._PlotSnapshot_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "from":
+			out.Values[i] = ec._PlotSnapshot_from(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "to":
+			out.Values[i] = ec._PlotSnapshot_to(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "buckets":
+			out.Values[i] = ec._PlotSnapshot_buckets(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "channels":
+			out.Values[i] = ec._PlotSnapshot_channels(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var plotSnapshotChannelImplementors = []string{"PlotSnapshotChannel"}
+
+func (ec *executionContext) _PlotSnapshotChannel(ctx context.Context, sel ast.SelectionSet, obj *model.PlotSnapshotChannel) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, plotSnapshotChannelImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("PlotSnapshotChannel")
+		case "id":
+			out.Values[i] = ec._PlotSnapshotChannel_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._PlotSnapshotChannel_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "unit":
+			out.Values[i] = ec._PlotSnapshotChannel_unit(ctx, field, obj)
+		case "sourceColumn":
+			out.Values[i] = ec._PlotSnapshotChannel_sourceColumn(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rowCount":
+			out.Values[i] = ec._PlotSnapshotChannel_rowCount(ctx, field, obj)
+		case "tsMin":
+			out.Values[i] = ec._PlotSnapshotChannel_tsMin(ctx, field, obj)
+		case "tsMax":
+			out.Values[i] = ec._PlotSnapshotChannel_tsMax(ctx, field, obj)
+		case "runId":
+			out.Values[i] = ec._PlotSnapshotChannel_runId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "runName":
+			out.Values[i] = ec._PlotSnapshotChannel_runName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -6919,6 +8291,25 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "plotSnapshot":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_plotSnapshot(ctx, field)
 				return res
 			}
 
@@ -7827,6 +9218,21 @@ func (ec *executionContext) marshalNIngestJobStatus2githubᚗcomᚋinvalidopc0de
 	return v
 }
 
+func (ec *executionContext) unmarshalNInt2int32(ctx context.Context, v any) (int32, error) {
+	res, err := graphql.UnmarshalInt32(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNInt2int32(ctx context.Context, sel ast.SelectionSet, v int32) graphql.Marshaler {
+	res := graphql.MarshalInt32(v)
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return res
+}
+
 func (ec *executionContext) unmarshalNInt642int(ctx context.Context, v any) (int, error) {
 	res, err := graphql.UnmarshalInt(v)
 	return res, graphql.ErrorOnPath(ctx, err)
@@ -7854,6 +9260,79 @@ func (ec *executionContext) unmarshalNNewRunProperty2githubᚗcomᚋinvalidopc0d
 
 func (ec *executionContext) unmarshalNNewSystem2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐNewSystem(ctx context.Context, v any) (model.NewSystem, error) {
 	res, err := ec.unmarshalInputNewSystem(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNPlotSnapshot2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshot(ctx context.Context, sel ast.SelectionSet, v model.PlotSnapshot) graphql.Marshaler {
+	return ec._PlotSnapshot(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNPlotSnapshot2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshot(ctx context.Context, sel ast.SelectionSet, v *model.PlotSnapshot) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._PlotSnapshot(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNPlotSnapshotChannel2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshotChannelᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.PlotSnapshotChannel) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNPlotSnapshotChannel2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshotChannel(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNPlotSnapshotChannel2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshotChannel(ctx context.Context, sel ast.SelectionSet, v *model.PlotSnapshotChannel) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._PlotSnapshotChannel(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNPlotSnapshotInput2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshotInput(ctx context.Context, v any) (model.PlotSnapshotInput, error) {
+	res, err := ec.unmarshalInputPlotSnapshotInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
@@ -8517,6 +9996,13 @@ func (ec *executionContext) marshalOInt642ᚖint(ctx context.Context, sel ast.Se
 	}
 	res := graphql.MarshalInt(*v)
 	return res
+}
+
+func (ec *executionContext) marshalOPlotSnapshot2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshot(ctx context.Context, sel ast.SelectionSet, v *model.PlotSnapshot) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._PlotSnapshot(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalORun2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRun(ctx context.Context, sel ast.SelectionSet, v *model.Run) graphql.Marshaler {

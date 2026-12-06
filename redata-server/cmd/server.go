@@ -78,6 +78,7 @@ func main() {
 			PropertyStore: db,
 			ChannelStore:  db,
 			IngestStore:   db,
+			SnapshotStore: db,
 			Plot:          seriesService,
 		},
 	}))

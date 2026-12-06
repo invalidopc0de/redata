@@ -21,6 +21,7 @@ type Resolver struct {
 	PropertyStore store.PropertyStore
 	ChannelStore  store.TsChannelStore
 	IngestStore   store.IngestStore
+	SnapshotStore store.PlotSnapshotStore
 
 	// Plot is nil when the server has no timeseries configuration; the
 	// series query then reports that plainly instead of failing obscurely.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/invalidopc0de/redata-server/graph/model"
+	"github.com/invalidopc0de/redata-server/internal/series"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
 
@@ -20,6 +21,27 @@ const (
 	defaultRunLimit = 50
 	maxRunLimit     = 500
 )
+
+// Plot-snapshot bounds (design D10): capture is a new durable surface on an
+// open server, so the channel cap is generous; the name cap matches the
+// schema's varchar(255).
+const (
+	maxSnapshotChannels = 100
+	maxSnapshotNameLen  = 255
+)
+
+// clampSnapshotBuckets applies the series package's bucket rules (design
+// D10): snapshots store the clamped value, so the open-time re-query is
+// identical to what was captured.
+func clampSnapshotBuckets(buckets int) int {
+	if buckets < 1 {
+		buckets = 1
+	}
+	if buckets > series.MaxBuckets {
+		buckets = series.MaxBuckets
+	}
+	return buckets
+}
 
 // internalError logs the underlying cause server-side and returns a generic
 // client-facing error, so internals never leak into GraphQL responses.
@@ -158,4 +180,54 @@ func toModelIngestJob(job store.IngestJob) (*model.IngestJob, error) {
 		m.SessionID = &sessionID
 	}
 	return m, nil
+}
+
+// toModelPlotSnapshot maps a store snapshot. Channels is always a non-nil
+// slice because the schema field is a non-null list; timestamps render as
+// RFC3339 (the schema's timestamp convention), normalized to UTC.
+func toModelPlotSnapshot(snap store.PlotSnapshot) *model.PlotSnapshot {
+	m := &model.PlotSnapshot{
+		Code:      snap.Code,
+		CreatedAt: snap.CreatedAt.UTC().Format(time.RFC3339),
+		From:      snap.RangeFrom.UTC().Format(time.RFC3339),
+		To:        snap.RangeTo.UTC().Format(time.RFC3339),
+		Buckets:   int32(snap.Buckets),
+		Channels:  make([]*model.PlotSnapshotChannel, 0, len(snap.Channels)),
+	}
+	if snap.Name != nil {
+		name := *snap.Name
+		m.Name = &name
+	}
+	for _, ch := range snap.Channels {
+		m.Channels = append(m.Channels, toModelPlotSnapshotChannel(ch))
+	}
+	return m
+}
+
+func toModelPlotSnapshotChannel(ch store.PlotSnapshotChannel) *model.PlotSnapshotChannel {
+	m := &model.PlotSnapshotChannel{
+		ID:           ch.ID.String(),
+		Name:         ch.Name,
+		SourceColumn: ch.SourceColumn,
+		RunID:        ch.RunID.String(),
+		RunName:      ch.RunName,
+	}
+	if ch.Unit != nil {
+		unit := *ch.Unit
+		m.Unit = &unit
+	}
+	if ch.RowCount != nil {
+		// The Int64 scalar binds to Go int (64-bit); row counts fit.
+		rowCount := int(*ch.RowCount)
+		m.RowCount = &rowCount
+	}
+	if ch.TsMin != nil {
+		tsMin := ch.TsMin.UTC().Format(time.RFC3339)
+		m.TsMin = &tsMin
+	}
+	if ch.TsMax != nil {
+		tsMax := ch.TsMax.UTC().Format(time.RFC3339)
+		m.TsMax = &tsMax
+	}
+	return m
 }

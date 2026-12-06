@@ -52,6 +52,35 @@ type NewSystem struct {
 	Name string `json:"name"`
 }
 
+type PlotSnapshot struct {
+	Code      string                 `json:"code"`
+	Name      *string                `json:"name,omitempty"`
+	CreatedAt string                 `json:"createdAt"`
+	From      string                 `json:"from"`
+	To        string                 `json:"to"`
+	Buckets   int32                  `json:"buckets"`
+	Channels  []*PlotSnapshotChannel `json:"channels"`
+}
+
+type PlotSnapshotChannel struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	Unit         *string `json:"unit,omitempty"`
+	SourceColumn string  `json:"sourceColumn"`
+	RowCount     *int    `json:"rowCount,omitempty"`
+	TsMin        *string `json:"tsMin,omitempty"`
+	TsMax        *string `json:"tsMax,omitempty"`
+	RunID        string  `json:"runId"`
+	RunName      string  `json:"runName"`
+}
+
+type PlotSnapshotInput struct {
+	ChannelIds []string `json:"channelIds"`
+	From       string   `json:"from"`
+	To         string   `json:"to"`
+	Buckets    *int32   `json:"buckets,omitempty"`
+}
+
 type Query struct {
 }
 

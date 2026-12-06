@@ -68,6 +68,16 @@ input SeriesInput {
   buckets: Int
 }
 
+# Snapshot capture input: the plotted channels in plot order plus the
+# queried range and resolution. No `name`: capture is one click (D7);
+# naming happens after capture via renamePlotSnapshot.
+input PlotSnapshotInput {
+  channelIds: [ID!]! # the plotted channels, in plot order; <= 100
+  from: String! # RFC3339 UTC - the queried range
+  to: String!
+  buckets: Int # optional; default 1200; clamped 1..10000 (series rules)
+}
+
 # One channel's server-side-downsampled series. Timestamps is the complete
 # bucket axis (Unix epoch seconds); Values is the same length with null
 # where a bucket holds no samples (dygraphs renders gaps natively).
@@ -75,6 +85,35 @@ type Series {
   channel: RunChannel!
   timestamps: [Float!]!
   values: [Float]!
+}
+
+# Frozen catalog rows - labels/units/run identity as captured. The view
+# labels chips from these (renames after capture don't leak in); the series
+# DATA is not stored and is re-queried on open via the existing `series`
+# query, so no frozen series wire type is needed.
+type PlotSnapshotChannel {
+  id: ID!
+  name: String!
+  unit: String
+  sourceColumn: String!
+  rowCount: Int64
+  tsMin: String
+  tsMax: String
+  runId: ID!
+  runName: String!
+}
+
+# A frozen plot definition behind a short code: the channels, range, and
+# bucket count captured together. Plot content is immutable; the name is
+# the single editable field (D7).
+type PlotSnapshot {
+  code: String!
+  name: String
+  createdAt: String!
+  from: String!
+  to: String!
+  buckets: Int!
+  channels: [PlotSnapshotChannel!]!
 }
 
 # Placeholders for future roadmap items (run tags, blobs). Nothing queries
@@ -128,6 +167,9 @@ type Query {
   ingestJobs(runId: ID!): [IngestJob!]!
   ingestJob(id: ID!): IngestJob
   series(input: SeriesInput!): [Series!]!
+  # The frozen definition by short code; null when unknown (run-not-found
+  # convention -> the view's not-found state).
+  plotSnapshot(code: String!): PlotSnapshot
 }
 
 type Mutation {
@@ -138,4 +180,11 @@ type Mutation {
   setRunProperty(input: NewRunProperty!): RunProperty!
   updateRunProperty(input: UpdateRunProperty!): RunProperty!
   deleteRunProperty(id: ID!): Boolean!
+  # Captures the plot definition: resolves ids, freezes the catalog rows,
+  # stores under a fresh short code. Never touches the lakehouse.
+  createPlotSnapshot(input: PlotSnapshotInput!): PlotSnapshot!
+  # The ONLY mutation that touches an existing snapshot, and only its label
+  # (D7's immutability boundary). Null name clears it; null result =
+  # unknown code (run-not-found convention).
+  renamePlotSnapshot(code: String!, name: String): PlotSnapshot
 }
