@@ -1,7 +1,7 @@
 # reData — User Stories
 
 Status: Baseline 2026-12-05 (merged from the slice-1 and timeseries story docs)
-Last updated: 2026-12-05
+Last updated: 2026-12-06
 
 This is the authoritative user-level record of who wants what and why. The
 system-level requirement text lives in [`requirements.md`](requirements.md) —
@@ -314,13 +314,14 @@ campaign from a partial name.
 - **Derived requirements:** REQ-runs.list, REQ-frontend.wired
 - **Status:** implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
 
-## Stories — timeseries ingest & visualization (in progress)
+## Stories — timeseries ingest & visualization (slice 2: implemented & CDR-approved)
 
 Backend (ingest pipeline, upload endpoint, GraphQL surface, Trino/Iceberg/
-SeaweedFS path) is implemented and live-verified; the frontend stories below
-are refined and **await the explicit approval gate** before `/explore` and
-the RunInfo Telemetry section are implemented (ui-design workflow). Design
-proposal + PDR record live under `docs/design/` (timeseries-ingest).
+SeaweedFS path) and the frontend (`/explore`, RunInfo Telemetry) are
+implemented and live-verified; the stories below codify the PDR-approved
+design, were implemented after the story-approval gate opened 2026-12-05,
+and passed the CDR on 2026-12-06. Design proposal + review records live
+under `docs/design/` (timeseries-ingest).
 
 ### US-ts.browse-channels: Browse a run's telemetry channels
 
@@ -355,8 +356,7 @@ that I can see what data exists before plotting it.
 - **Entry/exit:** navbar "Explore", RunInfo link; exits via inspector actions
   (US-ts.inspect), plot actions (US-ts.plot), or navbar.
 - **Derived requirements:** REQ-ts.browse-channels, REQ-ts.channel-metadata, REQ-ts.explore-page
-- **Status:** implemented — checks defined in `docs/test-plan.md`; CDR
-  pending (verification evidence freezes there at review)
+- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`)
 
 ### US-ts.inspect: Inspect the selected run or channel
 
@@ -395,8 +395,7 @@ navigating away from the plot.
 - **Entry/exit:** driven by tree selection (US-ts.browse-channels); exits via
   its link/button or the collapse toggle.
 - **Derived requirements:** REQ-ts.explore-page, REQ-ts.channel-metadata
-- **Status:** implemented — checks defined in `docs/test-plan.md`; CDR
-  pending (verification evidence freezes there at review)
+- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`)
 
 ### US-ts.plot: Plot channels by drag — and by keyboard
 
@@ -434,8 +433,7 @@ without one, and never fires by accident while I'm browsing.
   loading (spinner over panel) / error (callout) / success (canvas).
 - **Entry/exit:** tree/inspector actions; exits stay on Explore.
 - **Derived requirements:** REQ-ts.plot-query, REQ-ts.explore-page
-- **Status:** implemented — checks defined in `docs/test-plan.md`; CDR
-  pending (verification evidence freezes there at review)
+- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`)
 
 ### US-ts.series: Manage plotted series and re-query at a zoomed range
 
@@ -461,8 +459,7 @@ I'm looking at, so that deep zoom into a huge run stays usable.
   chart kept).
 - **Entry/exit:** Explore; exits via tree changes or navbar.
 - **Derived requirements:** REQ-ts.plot-query, REQ-scale.100m, REQ-ts.explore-page
-- **Status:** implemented — checks defined in `docs/test-plan.md`; CDR
-  pending (verification evidence freezes there at review)
+- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`)
 
 ### US-ts.upload: Upload a telemetry file to a run
 
@@ -498,9 +495,8 @@ lands in the lakehouse.
 - **Entry/exit:** RunInfo header or the Telemetry empty state; exits stay
   on RunInfo.
 - **Derived requirements:** REQ-ts.ingest-paths, REQ-api.upload, REQ-ts.idempotent-chunk, REQ-ts.runinfo-telemetry
-- **Status:** implemented — checks defined in `docs/test-plan.md`
-  (TEST-ts.runinfo-telemetry, TEST-ts.ingest.paths); CDR pending (verification
-  evidence freezes there at review)
+- **Status:** implemented & verified — CDR 2026-12-06 (TEST-ts.runinfo-telemetry,
+  TEST-ts.ingest.paths; review records under `docs/design/`)
 
 ### US-ts.jobs: Watch ingest jobs settle
 
@@ -527,8 +523,7 @@ queryable.
   per failed job.
 - **Entry/exit:** RunInfo; upload (US-ts.upload) feeds it.
 - **Derived requirements:** REQ-ts.async-job, REQ-ts.runinfo-telemetry
-- **Status:** implemented — checks defined in `docs/test-plan.md`; CDR
-  pending (verification evidence freezes there at review)
+- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`)
 
 ### US-ts.channels: Review ingested channels and jump to plotting
 
@@ -548,8 +543,7 @@ path to plotting them, so that review and exploration connect.
 - **States:** empty / loading / error (callout) / success.
 - **Entry/exit:** RunInfo ↔ Explore.
 - **Derived requirements:** REQ-ts.channel-metadata, REQ-ts.runinfo-telemetry
-- **Status:** implemented — checks defined in `docs/test-plan.md`; CDR
-  pending (verification evidence freezes there at review)
+- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`)
 
 ## Verification mapping
 
@@ -623,5 +617,6 @@ Outcomes are frozen in the slice CDR, not recorded here.
   separation. Per the ui-design skill, these stories required **explicit
   approval before implementation** — the gate was opened 2026-12-05 ("go
   ahead with the implementation"). The slice is implemented and verified
-  (Vitest unit layer + Playwright e2e, dev and production paths); the CDR is
-  pending.
+  (Vitest unit layer + Playwright e2e, dev and production paths); the CDR
+  passed 2026-12-06 (approved; verification addendum frozen in the slice
+  record).
