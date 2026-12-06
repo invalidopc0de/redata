@@ -132,8 +132,9 @@ the phase-2 objects)**
 - [ ] Human SSO login — OIDC only; SAML bridged at the IdP layer (Keycloak in
       front); Keycloak runs in skaffold as the test provider (REQ-auth.sso)
 - [ ] Service-user enrollment — Tailscale-style: registration token → device
-      ID → request → approval (or auto-approve); scoped, revocable,
-      offline-retry-tolerant (REQ-auth.service-identities)
+      ID → request → approval (or auto-approve; the device is assigned to
+      its system at first approval); scoped, revocable, offline-retry-tolerant
+      (REQ-auth.service-identities)
 - [ ] Admin dashboard — device approvals, revocation, audit log, and the
       global admin's server-wide settings (REQ-admin.dashboard)
 - [ ] Audit log of state-changing actions (REQ-security.audit-log)
