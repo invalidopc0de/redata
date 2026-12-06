@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SnapshotStrip } from './SnapshotStrip';
 import type { Snapshot } from '@/api/timeseries';
@@ -158,5 +158,64 @@ describe('SnapshotStrip', () => {
     expect(
       screen.getByRole('button', { name: 'Rename snapshot' }),
     ).toHaveFocus();
+  });
+
+  it('rename: a non-empty draft is sent trimmed', async () => {
+    const user = userEvent.setup();
+    const { onRename } = harness();
+    await user.click(screen.getByRole('button', { name: 'Rename snapshot' }));
+    const input = screen.getByRole('textbox', { name: 'Snapshot name' });
+    await user.clear(input);
+    await user.type(input, '  deck v3  ');
+    await user.keyboard('{Enter}');
+
+    // Whitespace is never part of a name.
+    expect(onRename).toHaveBeenCalledWith('deck v3');
+  });
+
+  it('rename: an empty draft submits null — the clear-name path (CR-2-4)', async () => {
+    const user = userEvent.setup();
+    const { onRename } = harness();
+    await user.click(screen.getByRole('button', { name: 'Rename snapshot' }));
+    const input = screen.getByRole('textbox', { name: 'Snapshot name' });
+    // The affordance is visible: the placeholder states what empty does
+    // (the resolver rejects an empty string — null is the only way back to
+    // "unnamed").
+    expect(input).toHaveAttribute('placeholder', 'Empty clears the name');
+    await user.clear(input);
+    await user.keyboard('{Enter}');
+
+    expect(onRename).toHaveBeenCalledWith(null);
+  });
+
+  it('rename: a blank draft also clears', async () => {
+    const user = userEvent.setup();
+    const { onRename } = harness();
+    await user.click(screen.getByRole('button', { name: 'Rename snapshot' }));
+    const input = screen.getByRole('textbox', { name: 'Snapshot name' });
+    await user.clear(input);
+    await user.type(input, '   ');
+    await user.keyboard('{Enter}');
+
+    expect(onRename).toHaveBeenCalledWith(null);
+  });
+
+  it('rename: Enter during IME composition does not submit (CR-2-6)', async () => {
+    const user = userEvent.setup();
+    const { onRename } = harness();
+    await user.click(screen.getByRole('button', { name: 'Rename snapshot' }));
+    const input = screen.getByRole('textbox', { name: 'Snapshot name' });
+
+    // A composition-confirming Enter (isComposing) is ignored — the
+    // pre-composition draft never submits, and the editor stays open.
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(onRename).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('textbox', { name: 'Snapshot name' }),
+    ).toBeInTheDocument();
+
+    // …while a plain Enter still saves.
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onRename).toHaveBeenCalledWith('deck baseline');
   });
 });

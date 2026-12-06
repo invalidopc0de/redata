@@ -124,6 +124,22 @@ const seriesFor = (channels: PlotChannel[]): SeriesResult[] =>
     values: [1],
   }));
 
+/**
+ * A just-captured code resolving to its frozen definition — what the seed
+ * lookup realistically answers right after capture (the capture stored it).
+ * Without it the default null answer would land the not-found state, whose
+ * announcement (CR-2-8) races the capture's in the single status region.
+ */
+const capturedSnapshot = (code: string): Snapshot => ({
+  code,
+  name: null,
+  createdAt: '2026-12-06T10:00:00.000Z',
+  from: '2026-12-01T00:00:00Z',
+  to: '2026-12-01T00:09:59Z',
+  buckets: 1200,
+  channels: [{ ...THRUST_ROW, runId: RUN_A.id, runName: RUN_A.name }],
+});
+
 function LocationProbe() {
   const location = useLocation();
   return (
@@ -305,6 +321,13 @@ describe('Explore snapshot capture (one click, D7)', () => {
       },
     );
 
+    // The captured code resolves to its frozen definition when the seeded
+    // session opens it (capturedSnapshot — the not-found landing would
+    // otherwise race the capture's announcement in the status region).
+    mocks.snapshotByCode = {
+      abc234def: { snapshot: capturedSnapshot('abc234def') },
+    };
+
     await user.click(snapshotButton());
     expect(snapshotButton()).toBeDisabled(); // busy during the mutation
 
@@ -390,6 +413,10 @@ describe('Explore snapshot capture (one click, D7)', () => {
       configurable: true,
       value: { writeText },
     });
+    // The captured code resolves to its frozen definition when the seeded
+    // session opens it (capturedSnapshot — the not-found landing would
+    // otherwise race the capture's announcement in the status region).
+    mocks.snapshotByCode = { zz99: { snapshot: capturedSnapshot('zz99') } };
     renderExplore();
     await expandRunA(user);
     await addThrust(user);
@@ -661,6 +688,49 @@ describe('Explore snapshot mode', () => {
       expect(statusRegion()).toHaveTextContent(
         'Snapshot renamed to review deck v2',
       ),
+    );
+  });
+
+  it('rename: an empty draft clears the name via null (CR-2-4)', async () => {
+    const user = userEvent.setup();
+    mocks.snapshot = FROZEN;
+    renderExplore('/explore/snapshot/frozen01');
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    mocks.clientMutation.mockImplementation(
+      (
+        _doc: { kind?: string },
+        vars: { code: string; name: string | null },
+      ) => ({
+        toPromise: () =>
+          Promise.resolve({
+            data: { renamePlotSnapshot: { code: vars.code, name: vars.name } },
+            error: undefined,
+          }),
+      }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Rename snapshot' }));
+    const input = screen.getByRole('textbox', { name: 'Snapshot name' });
+    await user.clear(input);
+    await user.keyboard('{Enter}');
+
+    // The mutation carries null — the resolver's clear semantics — and the
+    // strip + announcement fall back to "unnamed".
+    await waitFor(() =>
+      expect(mocks.clientMutation).toHaveBeenCalledWith(
+        { kind: 'renameSnapshot' },
+        { code: 'frozen01', name: null },
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('group', { name: 'Snapshot' })).toHaveTextContent(
+        'unnamed',
+      ),
+    );
+    await waitFor(() =>
+      expect(statusRegion()).toHaveTextContent('Snapshot renamed to unnamed'),
     );
   });
 });

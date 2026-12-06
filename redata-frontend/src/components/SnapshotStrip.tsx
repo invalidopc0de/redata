@@ -9,11 +9,14 @@ interface SnapshotStripProps {
   snapshot: Snapshot;
   /**
    * Saves the new name (the parent owns the renamePlotSnapshot mutation,
-   * its callout, and its announcement). Resolves when the mutation settles;
-   * the inline editor closes either way — a failed rename leaves the label
-   * untouched and the error visible.
+   * its callout, and its announcement). An empty or blank draft submits
+   * `null` — the backend's clear-name semantics (CR-2-4: the resolver
+   * rejects an empty string, so null is the only wire path back to
+   * "unnamed"; the input's placeholder states the affordance). Resolves
+   * when the mutation settles; the inline editor closes either way — a
+   * failed rename leaves the label untouched and the error visible.
    */
-  onRename: (name: string) => Promise<void>;
+  onRename: (name: string | null) => Promise<void>;
   /** Polite live-region announcements (the page owns the single status region). */
   announce: (text: string) => void;
 }
@@ -70,10 +73,14 @@ export function SnapshotStrip({
   };
 
   const submitRename = () => {
-    const name = draft;
+    // Empty (or blank) clears the name: null is the backend's clear
+    // semantics — an empty string is rejected by the resolver, which would
+    // dead-end a named snapshot that should be able to go back to unnamed
+    // (CR-2-4). A real name is sent trimmed.
+    const name = draft.trim();
     setEditing(false);
     pencilRef.current?.focus();
-    void onRename(name);
+    void onRename(name === '' ? null : name);
   };
 
   const copyLink = async () => {
@@ -101,9 +108,14 @@ export function SnapshotStrip({
         <Input
           ref={renameInputRef}
           aria-label="Snapshot name"
+          placeholder="Empty clears the name"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
+            // IME guard (CR-2-6): Enter confirming a composition candidate
+            // must not submit the pre-composition draft — let the IME
+            // finish first (a second Enter then saves).
+            if (event.nativeEvent.isComposing) return;
             if (event.key === 'Enter') {
               event.preventDefault();
               submitRename();

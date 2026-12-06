@@ -356,9 +356,11 @@ function Explore() {
   }, [code, searchParams, runsState, runs, expandedRuns, toggleExpand]);
 
   // Rename is the snapshot's single mutable field (D7). The mutation's null
-  // result is an unknown code (run-not-found convention), not an error.
+  // result is an unknown code (run-not-found convention), not an error. A
+  // null name clears the label (CR-2-4 — the resolver rejects an empty
+  // string; null is the wire's clear semantics).
   const renameSnapshot = useCallback(
-    async (name: string) => {
+    async (name: string | null) => {
       if (code === undefined) return;
       setActionError(null);
       try {
