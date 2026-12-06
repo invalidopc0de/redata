@@ -4,9 +4,10 @@
 > design: [`design.md`](design.md); living traceability matrix:
 > [`docs/test-plan.md`](../../test-plan.md).
 
-Date: (pending — CDR not yet held)
+Date: 2026-12-06 (presented; outcome pending Mark's response)
 Participants: Mark Saunders (approver), OpenCode agent
-Design reviewed: design.md @ (pending)
+Design reviewed: design.md @ `f405795` (decisions D1–D12, deviations 1–13,
+streams/time-domains future direction)
 
 ## Requirements since the PDR baseline
 
@@ -25,7 +26,40 @@ production paths):
 
 ## Presented
 
-(pending)
+Presented 2026-12-06 (OpenCode agent → Mark Saunders). Scope: slice 2 —
+Parquet telemetry ingest into the Trino+Iceberg+SeaweedFS lakehouse, the
+`/explore` UI, and the RunInfo Telemetry section.
+
+1. **Design + deviations.** design.md decisions D1–D12 implemented as designed;
+   13 implementation deviations recorded (table above), all live-verified —
+   none is a scope change; each is a discovered constraint or a11y/tooling
+   finding. The streams/time-domains product direction (REQ-stream.*,
+   REQ-ts.plot-axis) is recorded as future direction with its five design seams
+   (design.md → "Future direction"); no slice scheduled, this slice's schema
+   unchanged by it.
+2. **Code review record.** Two rounds, independent reviewer
+   (review.md): round 1 whole-slice — 0 blockers / 2 majors / 5 minors / 5 nits,
+   11 fixed across four commits; round 2 closure verification — **pass**, all 11
+   closed with evidence, one new minor (R2-1, a race the fixes surfaced) fixed
+   at the root the same day. Cumulative: 13 findings, 12 fixed, 1 deferred.
+3. **Verification.** Frozen addendum below: Go unit + real-Postgres integration
+   suites, 46 frontend unit tests, Playwright e2e 17/17 on the dev path
+   (vite → proxy) and the production path (Go-served `dist`), axe WCAG 2.x AA
+   scans, lint/tsc/prettier gates.
+4. **Decision 1 — R-8 deferral (acceptance requested).** Non-null
+   `RunChannel.run` / `IngestJob.run` relation fields are never populated
+   (querying `.run` errors). Disposition: defer, fixing both alongside the
+   slice-1 `RunProperty.run` precedent when the GraphQL schema grows for
+   streams/time-domains. No client queries these fields today. Round-2 reviewer
+   judged the deferral sound. **Needs Mark's acceptance.**
+5. **Decision 2 — no-auth posture (confirmation requested).** The slice ships
+   with no authentication/authorization: the API and UI are open on the network.
+   This matches the documented dev posture and the agreed sequence (auth slice
+   after the auth-aware client v1, before phase-2 objects). The product
+   direction is "across the company" (all vehicles/teams), which makes auth
+   eventually mandatory — confirming that the open posture is acceptable for
+   the dev/preview environments only, and that production deployment waits for
+   the auth slice. **Needs Mark's confirmation.**
 
 ## Outcome
 
@@ -35,12 +69,44 @@ production paths):
 
 (pending)
 
-## Verification addendum (filled in during Phase 6)
+## Verification addendum (frozen at CDR — 2026-12-06)
 
-(pending — this section is the slice's frozen verification record at review
-day; per [`docs/test-plan.md`](../../test-plan.md) → "Verification records",
-no results log is committed. Evidence gathered so far, to be frozen here at
-CDR: backend live-verification (smoke_timeseries.py, Go suites,
-timezone-skew fix) and frontend verification (43 Vitest unit tests; 16/16
-Playwright e2e on the dev and production paths incl. axe WCAG 2.x AA; k8s
-stack redeployed via `skaffold run` with the full pipeline live in-cluster))
+Per [`docs/test-plan.md`](../../test-plan.md) → "Verification records", no
+results log is committed; this section is the slice's frozen verification
+record at review day. Final tree: `feature/timeseries-ingest` @ `f2888f1`
+(backend base `e541ddc`, frontend base `2a7cd1d`).
+
+**Backend (redata-server/):**
+
+- `go build ./...`, `go vet ./...`, `go test ./...` green (unit).
+- Store/pipeline integration suites green against real Postgres 14
+  (`redata_test` db via port-forward; the live cluster db was not touched —
+  the tests truncate app tables): cumulative channel-stats upsert,
+  cross-run chunk conflict (409), job failure paths.
+- Live-verification of the ingest pipeline against the compose stack and the
+  k8s/skaffold stack (smoke script, timezone-skew fix, upload → Trino/Iceberg →
+  query round-trip).
+
+**Frontend (redata-frontend/):**
+
+- 46/46 Vitest unit tests (transforms, ChannelTree, Splitter, ExploreInspector,
+  UploadTelemetryDialog, TelemetrySection polling).
+- Playwright e2e **17/17 on the dev path** (vite → proxy) and **17/17 on the
+  production path** (Go-served `dist`) on the final tree — the production run
+  followed a `skaffold run` rebuild/redeploy. Includes the plot failure-recovery
+  test (failed add/remove leave no dead ends) and axe WCAG 2.x AA scans on
+  `/explore` and RunInfo telemetry.
+- Gates: eslint 0 errors (2 known upstream registry warnings), `tsc -b` clean,
+  `prettier --check` clean.
+
+**Code review:** two rounds, independent reviewer — round 1 whole-slice
+(0 blockers / 2 majors / 5 minors / 5 nits; 11 fixed), round 2 closure
+verification (**pass**; R2-1 fixed at the root). Full register and closure
+evidence: [`review.md`](review.md).
+
+**Known residual gaps (carried, disclosed):**
+
+- R-1's decimal cast is SQL-shape/unit tested only — no decimal fixture exists
+  against live Trino. If decimal channels become common, add a fixture.
+- gqlgen Int64 marshaling, Python client (not written — out of scope), and
+  worker-pool concurrency windows reasoned about, not exercised.
