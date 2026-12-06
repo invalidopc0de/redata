@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from 'urql';
+import { useNavigate } from 'react-router';
 import {
   ArrowClockwiseIcon,
+  CameraIcon,
   MagnifyingGlassMinusIcon,
   WarningOctagonIcon,
   XIcon,
 } from '@phosphor-icons/react';
-import { runsQuery, runChannelsQuery } from '@/api/operations';
+import {
+  runsQuery,
+  runChannelsQuery,
+  createPlotSnapshotDocument,
+} from '@/api/operations';
 import { client } from '@/api/client';
 import {
   DEFAULT_BUCKETS,
@@ -85,12 +91,19 @@ function Explore() {
   // --- Plot state ------------------------------------------------------------
   const [plotChannels, setPlotChannels] = useState<PlotChannel[]>([]);
   const [queriedRange, setQueriedRange] = useState<Range | null>(null);
+  // The bucket count the current series was queried at (caption + capture
+  // freeze this triple; the UI always queries the series default today, but
+  // a snapshot seeded from a captured definition replays its own buckets).
+  const [queriedBuckets, setQueriedBuckets] = useState(DEFAULT_BUCKETS);
   const [series, setSeries] = useState<SeriesResult[] | null>(null);
   const [seriesStatus, setSeriesStatus] = useState<SeriesStatus>('idle');
   const [seriesError, setSeriesError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const [capturing, setCapturing] = useState(false);
+  const [captureError, setCaptureError] = useState<string | null>(null);
   const plotRef = useRef<TimeseriesPlotHandle>(null);
   const plotPanelRef = useRef<HTMLElement>(null);
+  const navigate = useNavigate();
 
   // Clear-then-set so repeated identical messages still announce (live
   // regions only fire on DOM changes); the small delay avoids colliding
@@ -106,18 +119,24 @@ function Explore() {
       range: Range,
       opts?: {
         successMessage?: string;
+        /** Bucket count for the query — committed with the series (capture freezes the triple). */
+        buckets?: number;
         /** Commit plot state — invoked ONLY after the query succeeds. */
         onCommit?: () => void;
         /** Restore the prior plot state — invoked when the query fails. */
         onFailure?: () => void;
       },
     ) => {
+      const buckets = opts?.buckets ?? DEFAULT_BUCKETS;
       setSeriesStatus('loading');
       setSeriesError(null);
       try {
-        const data = await fetchSeries(channels, range);
+        const data = await fetchSeries(channels, range, buckets);
         setSeries(data);
         setSeriesStatus('ok');
+        // The committed (channels, range, buckets) triple stays consistent:
+        // buckets move with the successful load, like the range commit.
+        setQueriedBuckets(buckets);
         opts?.onCommit?.();
         if (opts?.successMessage) announce(opts.successMessage);
       } catch (err) {
@@ -220,6 +239,74 @@ function Explore() {
       successMessage: 'Plot re-queried at the current range',
     });
   }, [plotChannels, loadSeries, seriesStatus, announce]);
+
+  // --- Snapshot capture (plot-link, D7 one-click) ------------------------------
+  // Enabled only on a settled, non-empty plot — the one-plot-operation-at-a-
+  // time rule (busy = disabled) extends to capture. One click freezes the
+  // (channels, range, buckets) triple under a fresh short code, copies the
+  // link (best-effort — the click gesture satisfies the browser's
+  // user-activation requirement), and navigates to it; failure is a callout
+  // with nothing stored, and the same click retries.
+  const capturePlot = useCallback(async () => {
+    if (
+      capturing ||
+      plotChannels.length === 0 ||
+      seriesStatus !== 'ok' ||
+      !queriedRange
+    ) {
+      return;
+    }
+    setCapturing(true);
+    setCaptureError(null);
+    try {
+      const result = await client
+        .mutation(createPlotSnapshotDocument, {
+          input: {
+            channelIds: plotChannels.map((c) => c.id),
+            from: queriedRange.from,
+            to: queriedRange.to,
+            buckets: queriedBuckets,
+          },
+        })
+        .toPromise();
+      if (result.error) throw new Error(result.error.message);
+      const code = result.data?.createPlotSnapshot.code;
+      if (!code) throw new Error('Snapshot capture returned no code');
+      const url = `${window.location.origin}/explore/snapshot/${code}`;
+      let copied = false;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(url);
+          copied = true;
+        }
+      } catch {
+        // Clipboard refused (permissions, non-secure origin) — the
+        // provenance strip's Copy-link field is the fallback.
+      }
+      announce(
+        copied
+          ? 'Snapshot created — link copied'
+          : 'Snapshot created — copy the link from the snapshot strip',
+      );
+      // Push: Back returns to the live session (plot state is ephemeral by
+      // design under the snapshot-only model).
+      navigate(`/explore/snapshot/${code}`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setCaptureError(message);
+      announce(message);
+    } finally {
+      setCapturing(false);
+    }
+  }, [
+    capturing,
+    plotChannels,
+    seriesStatus,
+    queriedRange,
+    queriedBuckets,
+    announce,
+    navigate,
+  ]);
 
   // --- Drag to plot (design D9: pointer events, not HTML5 DnD) ----------------
   const [dropActive, setDropActive] = useState(false);
@@ -351,7 +438,7 @@ function Explore() {
           queriedRange
             ? formatUtcRange(queriedRange.from, queriedRange.to)
             : '',
-          `${DEFAULT_BUCKETS} buckets`,
+          `${queriedBuckets} buckets`,
         ]
           .filter(Boolean)
           .join(' · ');
@@ -447,7 +534,31 @@ function Explore() {
               )}
               Reload at this range
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void capturePlot()}
+              disabled={
+                capturing || plotChannels.length === 0 || seriesStatus !== 'ok'
+              }
+            >
+              {capturing ? (
+                <Spinner data-icon="inline-start" aria-hidden="true" />
+              ) : (
+                <CameraIcon aria-hidden="true" data-icon="inline-start" />
+              )}
+              Snapshot
+            </Button>
           </div>
+
+          {captureError && (
+            <Alert variant="destructive" className="mx-2 mt-2 shrink-0">
+              <WarningOctagonIcon aria-hidden="true" />
+              <AlertDescription>
+                Snapshot not captured: {captureError}
+              </AlertDescription>
+            </Alert>
+          )}
 
           {chips.length > 0 && (
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1">
