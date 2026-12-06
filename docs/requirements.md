@@ -1,8 +1,6 @@
 # reData — Requirements
 
-Status: Baseline 2026-12-05 (restructured from the two slice design docs; IDs
-migrated per the appendix — old `FR-`/`IR-`/`NFR-` numbers are frozen in the
-review records and map here)
+Status: Baseline 2026-12-05 (restructured from the two slice design docs)
 Last updated: 2026-12-05
 
 This is the single authoritative location for system-level requirements. The
@@ -82,14 +80,14 @@ Each must be measurable; the metric/target column carries the number.
 
 | ID | Requirement | Metric & target | Source / rationale | Status |
 | ---- | ----------- | --------------- | ------------------ | ------ |
-| REQ-security.no-auth | The system shall require no authentication at this stage (trusted internal network). | n/a (scope decision) | slice-1 NFR-1 + timeseries NFR-4 (deduped); deferred-slice decision | implemented |
-| REQ-repo.conventions | The system shall follow repo conventions: Conventional Commits validated by gitlint (types `fix,feat,chore,build,docs` + commit body), pre-commit hooks, vendored dependencies (`go mod vendor`), fast-forward-only merges. | every commit passes gitlint + hooks | slice-1 NFR-2 + timeseries NFR-5 (deduped); `.gitlint`, `.pre-commit-config.yaml`, user git preferences | implemented |
-| REQ-startup.fail-fast | The system shall fail fast at startup: bad config, unreachable DB, or failed migration exits the process with a clear log line; config validation is fail-fast. | process exits non-zero with a clear message on bad config/DB/migration | slice-1 NFR-3 + timeseries NFR-3 config-validation (deduped); standard practice; avoids k8s crash-loops | implemented |
-| REQ-testing.no-docker | The system shall pass `go test ./...` without Docker; DB integration tests are env-gated (`REDATA_TEST_POSTGRES_URL`) so they run in verification but skip cleanly elsewhere. | unit suite green with integration tests skipped | slice-1 NFR-4; local Docker daemon not always running | implemented |
+| REQ-security.no-auth | The system shall require no authentication at this stage (trusted internal network). | n/a (scope decision) | shared across slices (deduped); deferred-slice decision | implemented |
+| REQ-repo.conventions | The system shall follow repo conventions: Conventional Commits validated by gitlint (types `fix,feat,chore,build,docs` + commit body), pre-commit hooks, vendored dependencies (`go mod vendor`), fast-forward-only merges. | every commit passes gitlint + hooks | shared across slices (deduped); `.gitlint`, `.pre-commit-config.yaml`, user git preferences | implemented |
+| REQ-startup.fail-fast | The system shall fail fast at startup: bad config, unreachable DB, or failed migration exits the process with a clear log line; config validation is fail-fast. | process exits non-zero with a clear message on bad config/DB/migration | shared across slices (deduped); standard practice; avoids k8s crash-loops | implemented |
+| REQ-testing.no-docker | The system shall pass `go test ./...` without Docker; DB integration tests are env-gated (`REDATA_TEST_POSTGRES_URL`) so they run in verification but skip cleanly elsewhere. | unit suite green with integration tests skipped | slice 1; local Docker daemon not always running | implemented |
 | REQ-perf.bounded-memory | The system shall stream upload and schema discovery with bounded memory (no whole-file buffering; Parquet footer via ranged reads). | bounded memory regardless of upload size (cap `ingest.max_upload_bytes`, default 8 GiB) | US-ts.ingest-paths; multi-GB files at target scale | implemented |
 | REQ-scale.100m | The system shall scale to ≥100M samples/run; plot queries return ≤ the requested buckets per series. | ≥100M samples/run (design target); dev-verified 1M rows/INSERT ≈1.3s; plot ≤ buckets/series | US-ts.plot-query; user's scale answer; production scale is extrapolation until a larger fixture is run | in progress (1M dev-verified; 100M extrapolated) |
-| REQ-data.ms-precision | The system shall store and query timestamps at millisecond precision; files with µs/ns timestamps are accepted and truncated. | ms precision; µs/ns truncated, not rejected | timeseries NFR-6; spike precision quirk; telemetry ≤1 kHz makes µs/ns pointless | implemented |
-| REQ-ingest.worker-pool | The system shall run a bounded, configurable ingest worker pool; a server restart marks in-flight jobs FAILED with a clear "interrupted" error (re-ingest is not idempotent in v1, so silent resume would risk duplicates). | `ingest.workers` (default 2); restart → interrupted jobs FAILED | timeseries NFR-7; design decision D8 | implemented |
+| REQ-data.ms-precision | The system shall store and query timestamps at millisecond precision; files with µs/ns timestamps are accepted and truncated. | ms precision; µs/ns truncated, not rejected | timeseries design; spike precision quirk; telemetry ≤1 kHz makes µs/ns pointless | implemented |
+| REQ-ingest.worker-pool | The system shall run a bounded, configurable ingest worker pool; a server restart marks in-flight jobs FAILED with a clear "interrupted" error (re-ingest is not idempotent in v1, so silent resume would risk duplicates). | `ingest.workers` (default 2); restart → interrupted jobs FAILED | timeseries design decision D8 | implemented |
 
 ## Out of scope
 
@@ -143,39 +141,4 @@ expectations.
 
 | Date | Requirement | Change | Reason | Approved by |
 | ---- | ----------- | ------ | ------ | ----------- |
-| 2026-12-05 | (all) | Restructured from `run-management-design.md` + `timeseries-design.md` into this authoritative doc; IDs migrated from `FR-`/`IR-`/`NFR-` to `REQ-<feature>.<concern>` per the appendix; shared reqs (no-auth, repo-conventions, fail-fast, docs-contract) deduped. | software-development skill layout + descriptive-tag ID convention | Mark Saunders |
-
-## Appendix — ID migration map
-
-Old IDs are frozen in the slice review records (`docs/design/run-management/cdr.md`,
-`docs/design/timeseries-ingest/pdr.md`) and map to these authoritative IDs. Old
-numbers were per-slice and collided across slices (both started at `FR-1`); the
-`REQ-<feature>.<concern>` tags are unique and self-describing.
-
-| Old ID (slice) | New ID | Old ID (slice) | New ID |
-| -------------- | ------ | -------------- | ------ |
-| FR-1 (run-mgmt) | REQ-runs.create | FR-1 (timeseries) | REQ-ts.ingest-paths |
-| FR-2 (run-mgmt) | REQ-runs.rename | FR-2 (timeseries) | REQ-ts.async-job |
-| FR-3 (run-mgmt) | REQ-runs.delete | FR-3 (timeseries) | REQ-ts.channel-metadata |
-| FR-4 (run-mgmt) | REQ-runs.list | FR-4 (timeseries) | REQ-ts.table-per-run |
-| FR-5 (run-mgmt) | REQ-props.manage | FR-5 (timeseries) | REQ-ts.browse-channels |
-| FR-6 (run-mgmt) | REQ-systems.minimal | FR-6 (timeseries) | REQ-ts.plot-query |
-| FR-7 (run-mgmt) | REQ-frontend.wired | FR-7 (timeseries) | REQ-ts.explore-page |
-| FR-8 (run-mgmt) | REQ-env.dev | FR-8 (timeseries) | REQ-ts.runinfo-telemetry |
-| FR-9 (run-mgmt) | REQ-docs.contract | FR-9 (timeseries) | REQ-ts.seaweedfs |
-| IR-1 (run-mgmt) | REQ-api.graphql | FR-10 (timeseries) | REQ-docs.contract (deduped) |
-| IR-2 (run-mgmt) | REQ-db.schema | FR-11 (timeseries) | REQ-ts.python-client |
-| IR-3 (run-mgmt) | REQ-config.file-env | FR-12 (timeseries) | REQ-ts.idempotent-chunk |
-| IR-4 (run-mgmt) | REQ-api.http | IR-1 (timeseries) | REQ-api.graphql-timeseries |
-| NFR-1 (run-mgmt) | REQ-security.no-auth | IR-2 (timeseries) | REQ-api.upload |
-| NFR-2 (run-mgmt) | REQ-repo.conventions | IR-3 (timeseries) | REQ-db.migration-ts |
-| NFR-3 (run-mgmt) | REQ-startup.fail-fast | IR-4 (timeseries) | REQ-engine.trino |
-| NFR-4 (run-mgmt) | REQ-testing.no-docker | IR-5 (timeseries) | REQ-storage.s3 |
-| | | IR-6 (timeseries) | REQ-data.parquet |
-| | | NFR-1 (timeseries) | REQ-perf.bounded-memory |
-| | | NFR-2 (timeseries) | REQ-scale.100m |
-| | | NFR-3 (timeseries) | REQ-startup.fail-fast (deduped) |
-| | | NFR-4 (timeseries) | REQ-security.no-auth (deduped) |
-| | | NFR-5 (timeseries) | REQ-repo.conventions (deduped) |
-| | | NFR-6 (timeseries) | REQ-data.ms-precision |
-| | | NFR-7 (timeseries) | REQ-ingest.worker-pool |
+| 2026-12-05 | (all) | Restructured from the two slice design docs into this authoritative doc; requirement IDs use `REQ-<feature>.<concern>` tags; shared reqs (no-auth, repo-conventions, fail-fast, docs-contract) deduped. | software-development skill layout + descriptive-tag ID convention | Mark Saunders |

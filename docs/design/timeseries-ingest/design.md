@@ -36,8 +36,7 @@ analysis-friendly data.
 
 Requirement text lives in [`docs/requirements.md`](../../requirements.md) —
 the authoritative record, now consolidated across slices. This slice's
-requirements, by category (the pre-restructure FR-/IR-/NFR- numbers appear
-only in the frozen PDR record and map via the requirements.md appendix):
+requirements, by category:
 
 - **Functional:** REQ-ts.ingest-paths, REQ-ts.async-job,
   REQ-ts.channel-metadata, REQ-ts.table-per-run, REQ-ts.browse-channels,
@@ -733,6 +732,5 @@ recorded in its results log. The CDR (and its frozen matrix) is pending —
 - [`cdr.md`](cdr.md) — CDR: **pending** (backend implemented + live-verified;
   frontend awaits story approval)
 
-Records are frozen as of their review dates; the PDR record's
-pre-restructure FR-/IR- IDs map to the current REQ- IDs in
-[`docs/requirements.md`](../../requirements.md)'s appendix.
+Records are frozen as of their review dates; current IDs live in
+[`docs/requirements.md`](../../requirements.md).

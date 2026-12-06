@@ -1,8 +1,6 @@
 # Timeseries Ingest & Visualization — Critical Design Review
 
-> **Frozen once held** (review records survive as of review day). IDs here
-> use the current REQ- scheme; the PDR record's pre-restructure FR-/IR- IDs
-> map via [`docs/requirements.md`](../../requirements.md) appendix. Living
+> **Frozen once held** (review records survive as of review day). Living
 > design: [`design.md`](design.md); living traceability matrix:
 > [`docs/test-plan.md`](../../test-plan.md).
 

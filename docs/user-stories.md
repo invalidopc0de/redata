@@ -1,7 +1,6 @@
 # reData — User Stories
 
-Status: Baseline 2026-12-05 (merged from the slice-1 and timeseries story docs;
-IDs migrated per the appendix)
+Status: Baseline 2026-12-05 (merged from the slice-1 and timeseries story docs)
 Last updated: 2026-12-05
 
 This is the authoritative user-level record of who wants what and why. The
@@ -12,8 +11,7 @@ stories cite the `REQ-…` IDs they derive from; design docs, the test plan
 **ID convention:** every story carries a stable `US-<feature>.<concern>` ID —
 the same tag scheme as requirements (`REQ-…`) and acceptance tests
 (`TEST-…`): meaningful, stable under add/delete/move, collision-free when
-independently-numbered sets merge (the old per-slice `US-1…US-13` numbering
-collided by construction; the migration map is in the appendix).
+independently-numbered sets merge.
 
 ## Context
 
@@ -604,21 +602,3 @@ paths) and the Go suites; details in `docs/test-plan.md`.
   separation. Per the ui-design skill, these stories require **explicit
   approval before implementation**; the e2e contract above is revised first
   if stories change.
-
-## Appendix — story ID migration map
-
-Old per-slice numbers are historical; the e2e spec comments and pre-
-restructure docs used them. Mapping:
-
-| Old ID | New ID | Old ID | New ID |
-| ------ | ------ | ------ | ------ |
-| US-1 (slice 1) | US-runs.browse | US-8 (timeseries) | US-ts.inspect |
-| US-2 (slice 1) | US-runs.create | US-9 (timeseries) | US-ts.plot |
-| US-3 (slice 1) | US-runs.inspect | US-10 (timeseries) | US-ts.series |
-| US-4 (slice 1) | US-props.manage | US-11 (timeseries) | US-ts.upload |
-| US-5 (slice 1) | US-runs.modify | US-12 (timeseries) | US-ts.jobs |
-| US-6 (slice 1) | US-runs.search | US-13 (timeseries) | US-ts.channels |
-| US-7 (timeseries) | US-ts.browse-channels | | |
-
-Requirement IDs migrated the same way — see the appendix in
-[`requirements.md`](requirements.md).

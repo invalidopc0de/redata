@@ -24,8 +24,7 @@ roadmap (blobs, timeseries, plotting, badges) builds on this foundation.
 
 Requirement text lives in [`docs/requirements.md`](../../requirements.md) —
 the authoritative record, now consolidated across slices. This slice's
-requirements, by category (the pre-restructure FR-/IR-/NFR- numbers appear
-only in the frozen review records and map via the requirements.md appendix):
+requirements, by category:
 
 - **Functional:** REQ-runs.create, REQ-runs.rename, REQ-runs.delete,
   REQ-runs.list, REQ-props.manage, REQ-systems.minimal, REQ-frontend.wired,
@@ -516,9 +515,9 @@ eager-loading/no-N+1 invariant.
 ## Requirements traceability
 
 The living traceability matrix (REQ-/TEST- IDs, both slices) lives in
-[`docs/test-plan.md`](../../test-plan.md). The matrix as presented at CDR
-(frozen, pre-restructure FR-/IR-/NFR- IDs) is preserved in
-[`cdr.md`](cdr.md).
+[`docs/test-plan.md`](../../test-plan.md); the CDR record
+([`cdr.md`](cdr.md)) carries the verification addendum and the CDR-time
+matrix.
 
 ## Review record
 
@@ -528,6 +527,5 @@ Frozen review records live next to this document:
 - [`cdr.md`](cdr.md) — CDR 2026-12-05: **Pass**; verification complete
   2026-12-05 (addendum + frozen traceability table inside)
 
-They are frozen as of their review dates — including the pre-restructure
-FR-/IR-/NFR- IDs, which map to the current REQ- IDs in
-[`docs/requirements.md`](../../requirements.md)'s appendix.
+They are frozen as of their review dates; the CDR traceability table uses
+the current REQ- IDs.

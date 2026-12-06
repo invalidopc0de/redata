@@ -14,9 +14,7 @@ Authoritative project docs live one level up:
 [`../user-stories.md`](../user-stories.md) (US- IDs + acceptance criteria),
 [`../test-plan.md`](../test-plan.md) (TEST- IDs, traceability matrix,
 results log). Each feature folder holds the living `design.md` plus frozen
-`pdr.md` / `cdr.md` review records — frozen records keep their original
-per-slice FR-/IR-/NFR- IDs, which map to the current REQ- IDs via the
-requirements.md appendix. For timeseries-ingest the folder also holds
+`pdr.md` / `cdr.md` review records (historical snapshots as of their review dates). For timeseries-ingest the folder also holds
 `mockups/` (wiremd design-review artifacts: source + rendered HTML).
 
 Last reviewed: 2026-12-05

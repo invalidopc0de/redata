@@ -1,10 +1,8 @@
 # Timeseries Ingest & Visualization — Preliminary Design Review
 
 > **Frozen record** (review records survive as of review day; only action
-> closures may be appended). IDs below use the pre-restructure FR-/IR-
-> scheme as presented; they map to the current REQ- IDs in
-> [`docs/requirements.md`](../../requirements.md) (appendix). Living design:
-> [`design.md`](design.md).
+> closures may be appended). Living design: [`design.md`](design.md); current
+> IDs: [`docs/requirements.md`](../../requirements.md).
 
 Date: 2026-12-05
 Participants: Mark Saunders (approver), OpenCode agent
@@ -13,11 +11,10 @@ plus delta)
 
 ## Requirements baseline presented
 
-- Stories: US-7…US-13 (timeseries-user-stories.md as it stood then; now
-  [`docs/user-stories.md`](../../user-stories.md) — US-ts.*, migration map
-  in its appendix)
-- Requirements: FR-1…FR-12, IR-1…IR-6, NFR-1…NFR-7 (now REQ- IDs — mapping
-  in `docs/requirements.md`)
+- Stories: the timeseries UI stories as captured then (US-ts.* in
+  [`docs/user-stories.md`](../../user-stories.md))
+- Requirements: the timeseries baseline — 12 functional, 6 interface, 7
+  non-functional (current IDs in [`docs/requirements.md`](../../requirements.md))
 - Changes requested during this review: the first presentation was challenged
   on ingest transport; the revised baseline added the client-side decisions
   below (see Questions and feedback).
@@ -40,7 +37,7 @@ plus delta)
 
 | # | Question / feedback | Resolution |
 | - | ------------------- | ---------- |
-| 1 | Ingest transport: why not gRPC streaming? | Revised after requirements rounds: D10 (client-edge buffered Parquet flushes over plain HTTP), D11 (idempotent client-minted chunk_id), D12 (Python reference client hiding GraphQL) added; FR-1/8/10/11/12, IR-2/3, dataflow, spikes, tests, contracts updated (commit `3324862`); delta re-presented |
+| 1 | Ingest transport: why not gRPC streaming? | Revised after requirements rounds: D10 (client-edge buffered Parquet flushes over plain HTTP), D11 (idempotent client-minted chunk_id), D12 (Python reference client hiding GraphQL) added; requirements REQ-ts.ingest-paths, REQ-ts.runinfo-telemetry, REQ-docs.contract, REQ-ts.python-client, REQ-ts.idempotent-chunk, REQ-api.upload, REQ-db.migration-ts plus dataflow, spikes, tests, and contracts updated (commit `3324862`); delta re-presented |
 
 ## Outcome
 

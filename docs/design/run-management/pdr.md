@@ -1,10 +1,8 @@
 # Run Management & Properties (Core Slice) — Preliminary Design Review
 
 > **Frozen record** (review records survive as of review day; only action
-> closures may be appended). IDs below use the pre-restructure FR-/IR-/NFR-
-> scheme as presented; they map to the current REQ- IDs in
-> [`docs/requirements.md`](../../requirements.md) (appendix). Living design:
-> [`design.md`](design.md).
+> closures may be appended). Living design: [`design.md`](design.md); current
+> IDs: [`docs/requirements.md`](../../requirements.md).
 
 Date: 2026-12-04
 Participants: Mark Saunders (approver), OpenCode agent
@@ -12,11 +10,10 @@ Design reviewed: design.md @ 2026-12-04 (branch `feature/runs-and-properties`)
 
 ## Requirements baseline presented
 
-- Stories: US-1…US-6 (frontend-user-stories.md as it stood then; now
-  [`docs/user-stories.md`](../../user-stories.md) — US-runs.* /
-  US-props.manage, migration map in its appendix)
-- Requirements: FR-1…FR-9, IR-1…IR-4, NFR-1…NFR-4 (now REQ- IDs — mapping
-  in `docs/requirements.md`)
+- Stories: the six slice-1 frontend stories as captured then (now US-runs.* /
+  US-props.manage in [`docs/user-stories.md`](../../user-stories.md))
+- Requirements: the slice-1 baseline — 9 functional, 4 interface, 4
+  non-functional (current IDs in [`docs/requirements.md`](../../requirements.md))
 - Changes requested during this review: none
 
 ## Presented
