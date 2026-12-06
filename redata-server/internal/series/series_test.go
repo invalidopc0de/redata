@@ -162,6 +162,39 @@ func TestBuildSQLLiteralSafety(t *testing.T) {
 
 // ---- Assemble ----
 
+// TestAssembleSubSecondRange covers R-5 (review round 1): sub-second
+// from/to must produce a grid at the same precision as the SQL literals.
+func TestAssembleSubSecondRange(t *testing.T) {
+	runID := uuid.New()
+	ch := channel(runID, "thrust", "thrust")
+	refs := []ChannelRef{{Channel: ch}}
+
+	// Sub-second from/to: a 10.5s span with 1 bucket (width 10). A row at
+	// +10.2s is inside the SQL predicate (ts < +10.5) and lands in bucket
+	// +10; truncating `to` to whole seconds for the grid count (old
+	// behavior) made the grid one bucket wide and the row's bucket fell
+	// outside it — a spurious "series bucket falls outside the requested
+	// grid" error.
+	from := base.Add(500 * time.Millisecond)
+	to := base.Add(10500 * time.Millisecond)
+	anchor := float64(base.Unix()) // base is epoch-aligned
+	rows := [][]any{
+		{ch.ID.String(), anchor + 10, 5.5},
+	}
+
+	results, err := Assemble(refs, rows, from, to, 1)
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	res := results[0]
+	if len(res.Values) != 2 {
+		t.Fatalf("grid size = %d, want 2", len(res.Values))
+	}
+	if res.Values[1] == nil || *res.Values[1] != 5.5 {
+		t.Errorf("bucket 1 = %v, want 5.5", res.Values[1])
+	}
+}
+
 func TestAssembleDenseGrid(t *testing.T) {
 	runID := uuid.New()
 	ch := channel(runID, "thrust", "thrust")
@@ -375,17 +408,34 @@ func TestServiceQueryClampsBuckets(t *testing.T) {
 	svc := NewService(&fakeChannels{channels: map[uuid.UUID]store.TsChannel{ch.ID: ch}},
 		reader, Config{Catalog: "iceberg", Namespace: "telemetry"})
 
-	// buckets out of range fall back to the default (1200); 3600s / 1200 = 3.
+	// Out-of-range buckets clamp to the documented 1..10000 bound (design
+	// D5 / schema comment) rather than resetting to the default.
 	if _, err := svc.Query(context.Background(), []uuid.UUID{ch.ID}, base, base.Add(time.Hour), 0); err != nil {
 		t.Fatalf("Query(0): %v", err)
 	}
-	if !strings.Contains(reader.sql, "/ 3) * 3") {
-		t.Errorf("buckets=0 did not clamp to default width 3:\n%s", reader.sql)
+	if !strings.Contains(reader.sql, "/ 3600) * 3600") {
+		t.Errorf("buckets=0 did not clamp to 1 (bucket width 3600):\n%s", reader.sql)
 	}
 	if _, err := svc.Query(context.Background(), []uuid.UUID{ch.ID}, base, base.Add(time.Hour), 999999); err != nil {
 		t.Fatalf("Query(huge): %v", err)
 	}
-	if !strings.Contains(reader.sql, "/ 3) * 3") {
-		t.Errorf("huge buckets did not clamp to default width 3:\n%s", reader.sql)
+	if !strings.Contains(reader.sql, "/ 1) * 1") {
+		t.Errorf("huge buckets did not clamp to MaxBuckets (bucket width 1):\n%s", reader.sql)
+	}
+}
+
+// TestServiceQueryCastsValues covers R-1 (review round 1): value columns
+// must be cast to double in the generated SQL.
+func TestServiceQueryCastsValues(t *testing.T) {
+	ch := channel(uuid.New(), "thrust", "thrust")
+	reader := &fakeReader{}
+	svc := NewService(&fakeChannels{channels: map[uuid.UUID]store.TsChannel{ch.ID: ch}},
+		reader, Config{Catalog: "iceberg", Namespace: "telemetry"})
+
+	if _, err := svc.Query(context.Background(), []uuid.UUID{ch.ID}, base, base.Add(time.Hour), 10); err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	if !strings.Contains(reader.sql, `cast("thrust" AS double) AS val`) {
+		t.Errorf("value column not cast to double:\n%s", reader.sql)
 	}
 }

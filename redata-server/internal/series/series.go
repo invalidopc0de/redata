@@ -106,8 +106,15 @@ func (s *Service) Query(ctx context.Context, channelIDs []uuid.UUID, from, to ti
 	if !from.Before(to) {
 		return nil, invalidf("from must be before to")
 	}
-	if buckets < 1 || buckets > MaxBuckets {
-		buckets = DefaultBuckets
+	// Clamp to the documented range (design D5 / schema: "clamped
+	// server-side to 1..10000") rather than resetting to the default: a
+	// client asking for 50000 buckets wants "as much resolution as
+	// possible", not the default.
+	if buckets < 1 {
+		buckets = 1
+	}
+	if buckets > MaxBuckets {
+		buckets = MaxBuckets
 	}
 
 	refs, err := s.resolve(ctx, channelIDs)
@@ -161,7 +168,12 @@ func BucketSeconds(from, to time.Time, buckets int) int {
 
 // BuildSQL assembles the single query for a plot: one UNION ALL branch per
 // channel over its run's Iceberg table, bucketed epoch-seconds AVG per
-// channel. See package docs for the literal-safety rules.
+// channel. Value columns are cast to double: trino-go-client decodes Trino
+// "decimal" as a string (and integer columns as int64), while Assemble only
+// accepts float64/null — without the cast, plotting a decimal channel fails
+// with an internal error. The cast also unifies the UNION ALL branch types
+// when one query mixes decimal, integer, and double channels. See package
+// docs for the literal-safety rules.
 func BuildSQL(cfg Config, refs []ChannelRef, from, to time.Time, buckets int) string {
 	bucketSec := BucketSeconds(from, to, buckets)
 	fromLit := timestampLiteral(from)
@@ -171,7 +183,7 @@ func BuildSQL(cfg Config, refs []ChannelRef, from, to time.Time, buckets int) st
 	for _, ref := range refs {
 		table := fmt.Sprintf("%s.%s.%s", cfg.Catalog, cfg.Namespace, ingest.RunTableName(ref.Channel.RunID))
 		branches = append(branches, fmt.Sprintf(
-			"SELECT %s AS channel_id, floor(to_unixtime(with_timezone(ts, 'UTC')) / %d) * %d AS bucket, %s AS val "+
+			"SELECT %s AS channel_id, floor(to_unixtime(with_timezone(ts, 'UTC')) / %d) * %d AS bucket, cast(%s AS double) AS val "+
 				"FROM %s WHERE ts >= TIMESTAMP '%s' AND ts < TIMESTAMP '%s'",
 			uuidLiteral(ref.Channel.ID), bucketSec, bucketSec,
 			quoteIdent(ref.Channel.IcebergColumn), table, fromLit, toLit))
@@ -188,9 +200,16 @@ func BuildSQL(cfg Config, refs []ChannelRef, from, to time.Time, buckets int) st
 // than silently dropped.
 func Assemble(refs []ChannelRef, rows [][]any, from, to time.Time, buckets int) ([]Result, error) {
 	bucketSec := BucketSeconds(from, to, buckets)
-	anchor := math.Floor(float64(from.Unix())/float64(bucketSec)) * float64(bucketSec)
+	// Full-precision epoch seconds (ms — the data's precision ceiling and
+	// the literals' rendering): truncating `to` to whole seconds here while
+	// the SQL predicate uses the full-precision literal lets a row just
+	// below `to` land in a bucket the grid says cannot exist, surfacing as
+	// a spurious "bucket falls outside the requested grid" error.
+	fromSec := float64(from.UnixMilli()) / 1000
+	toSec := float64(to.UnixMilli()) / 1000
+	anchor := math.Floor(fromSec/float64(bucketSec)) * float64(bucketSec)
 	// Buckets starting before `to`; the +1 guard covers an empty result.
-	count := int(math.Ceil((float64(to.Unix()) - anchor) / float64(bucketSec)))
+	count := int(math.Ceil((toSec - anchor) / float64(bucketSec)))
 	if count < 1 {
 		count = 1
 	}
