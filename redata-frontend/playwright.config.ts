@@ -4,7 +4,7 @@ import {defineConfig, devices} from '@playwright/test';
 // and the API together, so one process is all that's needed. Start one
 // first (see docs/site/docs/development.md), then:
 //
-//   REDATA_E2E_BASE_URL=http://localhost:18080 yarn test:e2e
+//   REDATA_E2E_BASE_URL=http://localhost:18080 bun run test:e2e
 //
 // The default matches the server's standard port.
 const baseURL = process.env.REDATA_E2E_BASE_URL ?? 'http://localhost:8080';

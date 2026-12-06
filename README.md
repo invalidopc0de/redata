@@ -67,7 +67,7 @@ yarn start   # http://localhost:3000/redata/
 
 Keeping it honest: any change to behavior updates the docs in the same
 branch. After changing the GraphQL schema, regenerate the derived
-artifacts: `yarn codegen` in `redata-frontend/` and `yarn sync-schema` in
+artifacts: `bun run codegen` in `redata-frontend/` and `yarn sync-schema` in
 `docs/site/`.
 
 

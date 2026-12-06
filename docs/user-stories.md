@@ -550,7 +550,7 @@ US-runs.create → US-runs.inspect → US-props.manage → US-runs.modify throug
 the UI with accessible queries, entering via US-runs.browse; search +
 not-found tests drive US-runs.search and the US-runs.inspect error path; axe
 scans cover the WCAG target; console-error watchers cover silent failures).
-Run with `yarn test:e2e` against a running instance (see
+Run with `bun run test:e2e` against a running instance (see
 `docs/site/docs/development.md`).
 
 **Timeseries (planned contract — built with the frontend):** Playwright

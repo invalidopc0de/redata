@@ -1,19 +1,15 @@
 # syntax=docker/dockerfile:1
 
-FROM node:26-bookworm AS frontend-build
+FROM oven/bun:1 AS frontend-build
 WORKDIR /app
 
-# Recent node images no longer ship yarn; install the classic 1.x line
-# that matches local development.
-RUN npm install -g yarn@1.22.22
+COPY redata-frontend/package.json redata-frontend/bun.lock ./
 
-COPY redata-frontend/package.json redata-frontend/yarn.lock ./
-
-RUN yarn install --frozen-lockfile
+RUN bun install --frozen-lockfile
 
 COPY redata-frontend ./
 
-RUN yarn run build
+RUN bun run build
 
 FROM golang:1.26-bookworm AS server-build
 WORKDIR /src

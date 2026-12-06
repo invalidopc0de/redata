@@ -82,7 +82,7 @@ Per requirement (Wiegers p. 411), recorded in the matrix's Method column:
   tracked follow-up (risk areas). The frontend e2e will use a committed
   small fixture Parquet.
 - **Frontend**: Playwright + axe-core (`redata-frontend/e2e/`), run with
-  `yarn test:e2e` against a running instance (see
+  `bun run test:e2e` against a running instance (see
   `docs/site/docs/development.md`).
 - **Docs site**: `docs/site` — `yarn build` fails on broken links
   (`onBrokenLinks`/`onBrokenMarkdownLinks: throw`); `yarn sync-schema`

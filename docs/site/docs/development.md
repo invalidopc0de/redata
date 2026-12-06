@@ -5,13 +5,12 @@ sidebar_position: 3
 # Development
 
 How to run reData locally. Every workflow on this page has been executed and
-verified on the development machine (macOS, Apple Silicon); the steps are
-tool-agnostic apart from the noted platform bits.
+verified on the development machine (macOS, Apple Silicon).
 
 ## Prerequisites
 
 - **Go 1.26+** (the module requires 1.26)
-- **Node 26+** and **yarn 1.x** (frontend and docs site)
+- **bun 1.4+** (frontend) and **Node 26+ / yarn 1.x** (docs site)
 - **Docker** (local PostgreSQL and image builds)
 
 ## Run the server locally
@@ -45,7 +44,7 @@ tool-agnostic apart from the noted platform bits.
    the server at it:
 
    ```bash
-   cd redata-frontend && yarn install && yarn build
+   cd redata-frontend && bun install && bun run build
    cd ../redata-server
    REDATA_STATIC_DIR="$PWD/../redata-frontend/dist" \
    REDATA_POSTGRES_HOST=localhost REDATA_POSTGRES_PORT=55432 \
@@ -80,8 +79,8 @@ slices and the server does not use them today.
 
 ```bash
 cd redata-frontend
-yarn install
-yarn dev
+bun install
+bun run dev
 ```
 
 Vite serves on `http://localhost:5173` and proxies `/query` to
@@ -116,7 +115,7 @@ REDATA_TEST_POSTGRES_URL='postgres://redata:redata@localhost:55432/redata?sslmod
   go test ./internal/store/ -v -count=1
 
 # Frontend: strict typecheck + production build + lint
-cd redata-frontend && yarn lint && yarn build
+cd redata-frontend && bun run lint && bun run build
 
 # Docs site (syncs the schema page automatically on start/build)
 cd ../docs && yarn start    # or: yarn build
@@ -126,7 +125,7 @@ After changing `redata-server/graph/schemas/schema.graphqls`, regenerate the
 downstream artifacts and commit them:
 
 ```bash
-cd redata-frontend && yarn codegen   # typed GraphQL client
+cd redata-frontend && bun run codegen   # typed GraphQL client
 cd ../docs && yarn sync-schema       # generated schema page
 ```
 
@@ -155,8 +154,8 @@ destructive dialog. Any console error fails the journey tests.
 
 ```bash
 cd redata-frontend
-yarn playwright install chromium   # once per machine
-REDATA_E2E_BASE_URL=http://localhost:8080 yarn test:e2e
+bunx playwright install chromium   # once per machine
+REDATA_E2E_BASE_URL=http://localhost:8080 bun run test:e2e
 ```
 
 The base URL defaults to `http://localhost:8080`. Tests create and delete
