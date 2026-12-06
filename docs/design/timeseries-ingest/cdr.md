@@ -4,7 +4,7 @@
 > design: [`design.md`](design.md); living traceability matrix:
 > [`docs/test-plan.md`](../../test-plan.md).
 
-Date: 2026-12-06 (presented; outcome pending Mark's response)
+Date: 2026-12-06 (held; approved)
 Participants: Mark Saunders (approver), OpenCode agent
 Design reviewed: design.md @ `f405795` (decisions D1–D12, deviations 1–13,
 streams/time-domains future direction)
@@ -63,11 +63,35 @@ Parquet telemetry ingest into the Trino+Iceberg+SeaweedFS lakehouse, the
 
 ## Outcome
 
-(pending)
+**Approved** (2026-12-06). The slice meets its design and requirements; review
+and verification are complete (register: [`review.md`](review.md); frozen
+evidence: addendum below). Two decisions recorded:
+
+1. **R-8 deferral — accepted.** The non-null `RunChannel.run` / `IngestJob.run`
+   relation fields stay unpopulated in this slice. Fixing them alone would diverge
+   from the slice-1 `RunProperty.run` precedent the disposition wants resolved
+   together, and the GraphQL schema grows for streams/time-domains (REQ-stream.*)
+   anyway — the fix batches with that schema work. No client queries these fields
+   today. Tracked as a deferred finding in `review.md`.
+2. **No-auth posture — confirmed dev-only.** The slice ships open (no
+   authn/authz); acceptable for dev/preview only. **Standing constraint: no
+   production deployment before the auth slice** (REQ-auth.enforcement). The
+   product direction is "across the company", so auth is mandatory before any
+   production use; REQ-security.no-auth holds only on the trusted internal
+   network.
 
 ## Actions
 
-(pending)
+- [x] R-8 deferral recorded + accepted — batch the fix with the streams schema
+      work (`review.md`).
+- [x] Slice-2 requirement statuses in `docs/requirements.md` flipped to
+      implemented (the CDR gate the "proposed until CDR/merge" rule held on has
+      passed).
+- [ ] **Standing constraint:** hold production deployment until the auth slice
+      (REQ-auth.enforcement) — recorded in the requirements change log.
+- [ ] Merge `feature/timeseries-ingest` → `develop` (fast-forward; `develop` @
+      `e541ddc` is an ancestor) at the maintainer's discretion; `master` stays
+      behind until a release.
 
 ## Verification addendum (frozen at CDR — 2026-12-06)
 
