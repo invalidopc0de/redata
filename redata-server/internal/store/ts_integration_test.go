@@ -46,8 +46,9 @@ func TestTsChannelUpsertAndList(t *testing.T) {
 		t.Errorf("ts range = [%v, %v], want [%v, %v]", ch.TsMin, ch.TsMax, tsMin, tsMax)
 	}
 
-	// A second channel (ordering) and an update of the first (same id,
-	// last-writer-wins stats, unit cleared when the upsert has none).
+	// A second channel (ordering) and a second upsert of the first (same
+	// id; stats accumulate — row_count sums, ts range unions; unit is
+	// last-writer-wins, cleared when the upsert has none).
 	if _, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
 		RunID: run.ID, Name: "ego", SourceColumn: "ego", IcebergColumn: "ego",
 	}); err != nil {
@@ -68,11 +69,14 @@ func TestTsChannelUpsertAndList(t *testing.T) {
 	if updated.Unit != nil {
 		t.Errorf("unit = %q, want nil after upsert without unit", *updated.Unit)
 	}
-	if updated.RowCount == nil || *updated.RowCount != 20000 {
-		t.Errorf("row_count = %v, want 20000", updated.RowCount)
+	if updated.RowCount == nil || *updated.RowCount != 30000 {
+		t.Errorf("row_count = %v, want 30000 (10000 + 20000 accumulated)", updated.RowCount)
 	}
 	if updated.TsMax == nil || !updated.TsMax.Equal(newMax) {
-		t.Errorf("ts_max = %v, want %v", updated.TsMax, newMax)
+		t.Errorf("ts_max = %v, want %v (union)", updated.TsMax, newMax)
+	}
+	if updated.TsMin == nil || !updated.TsMin.Equal(tsMin) {
+		t.Errorf("ts_min = %v, want %v (union unchanged)", updated.TsMin, tsMin)
 	}
 
 	channels, err := p.ListTsChannels(ctx, run.ID)
@@ -468,5 +472,46 @@ func TestGetTsChannel(t *testing.T) {
 
 	if _, err := p.GetTsChannel(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
 		t.Errorf("GetTsChannel(unknown) = %v, want ErrNotFound", err)
+	}
+}
+
+// TestIngestJobChunkConflictAcrossRuns covers R-3 (review round 1):
+// chunk_id is globally unique, so the same chunkId submitted against a
+// different run is a conflict, not a dedup hit — returning run A's job to
+// run B's client would silently drop run B's data.
+func TestIngestJobChunkConflictAcrossRuns(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	runA, err := p.CreateRun(ctx, "conflict run a", nil)
+	if err != nil {
+		t.Fatalf("CreateRun(A): %v", err)
+	}
+	runB, err := p.CreateRun(ctx, "conflict run b", nil)
+	if err != nil {
+		t.Fatalf("CreateRun(B): %v", err)
+	}
+
+	chunkID := uuid.New()
+	first, created, err := p.CreateIngestJob(ctx, IngestJobCreate{
+		RunID: runA.ID, Filename: "chunk.parquet", SizeBytes: 10, ChunkID: &chunkID,
+	})
+	if err != nil || !created {
+		t.Fatalf("CreateIngestJob(A) = (%v, %v); want (true, nil)", created, err)
+	}
+
+	_, _, err = p.CreateIngestJob(ctx, IngestJobCreate{
+		RunID: runB.ID, Filename: "chunk.parquet", SizeBytes: 10, ChunkID: &chunkID,
+	})
+	if !errors.Is(err, ErrChunkConflict) {
+		t.Fatalf("cross-run chunkId: err = %v, want ErrChunkConflict", err)
+	}
+
+	// Same-run dedup is untouched: the existing job comes back, not created.
+	again, created, err := p.CreateIngestJob(ctx, IngestJobCreate{
+		RunID: runA.ID, Filename: "chunk.parquet", SizeBytes: 10, ChunkID: &chunkID,
+	})
+	if err != nil || created || again.ID != first.ID {
+		t.Fatalf("same-run dedup: job=%+v created=%v err=%v", again, created, err)
 	}
 }

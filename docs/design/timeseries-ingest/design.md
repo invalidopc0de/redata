@@ -347,10 +347,9 @@ follows the same shape).
    → open the staged object and read the **parquet footer only** through a
    range-backed `io.ReadSeekAt` over minio-go (parquet-go schema/row-count/
    column-stats) → resolve the time column (D6) → validate value columns are
-   numeric (reject with the offending names) → sanitize column names (below) →
-   conflict-check sanitized duplicates within the run (reject) → upsert channel
-   rows (existing `name` reuses the channel; `row_count`/`ts_min`/`ts_max`
-   updated from footer stats) → ensure the Iceberg table exists
+   numeric (reject with the offending names; column names over 255 chars are
+   rejected at discovery — the varchar limit) → sanitize column names (below) →
+   conflict-check sanitized duplicates within the run (reject) → ensure the Iceberg table exists
    (`CREATE SCHEMA IF NOT EXISTS` guarded + `CREATE TABLE IF NOT EXISTS
    iceberg.telemetry.run_<hex> (ts timestamp(3), <col> double, ...)` —
    double for all numeric parquet types in v1? **No**: map parquet types
@@ -360,7 +359,11 @@ follows the same shape).
    with the discovered schema (time column `timestamp(3)` per spike) →
    `INSERT INTO iceberg.telemetry.run_<hex> SELECT <cols> FROM
    staging.ingest.job_<hex>` → `DROP TABLE staging.ingest.job_<hex>` (metastore
-   hygiene; S3 bytes retained) → mark `complete` (+ channel_count).
+   hygiene; S3 bytes retained) → upsert channel rows (existing `name` reuses
+   the channel; stats accumulate across chunks — `row_count` sums,
+   `ts_min`/`ts_max` union; registration happens *after* the successful load,
+   so a failed job leaves no stats and a revived retry cannot double-count) →
+   mark `complete` (+ channel_count).
 3. **Failure path:** any error → job `failed` with the error text surfaced
    verbatim to the UI (truncated at a sane length); partial Iceberg writes are
    invisible (snapshot isolation — a failed INSERT commits nothing); the staged

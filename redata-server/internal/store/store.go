@@ -22,6 +22,11 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrAlreadyExists means a unique constraint was violated.
 	ErrAlreadyExists = errors.New("already exists")
+	// ErrChunkConflict: the chunk_id is globally unique and the existing
+	// job belongs to a different run — re-submitting that chunkId against
+	// this run is a client error, not a dedup hit (returning the other
+	// run's job would silently drop this run's data).
+	ErrChunkConflict = errors.New("chunk id already used by another run")
 )
 
 // System is a hardware system under test that runs belong to.

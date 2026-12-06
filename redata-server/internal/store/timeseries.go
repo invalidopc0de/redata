@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 )
@@ -42,10 +43,13 @@ func scanIngestJob(scan func(dest ...any) error) (IngestJob, error) {
 }
 
 // UpsertTsChannel inserts or updates (on run_id + name) a channel's metadata
-// from an ingested file's footer statistics. A repeated upload of the same
-// channel name updates the row in place (last writer wins on the stats),
-// matching the property-upsert precedent. ErrNotFound if the run does not
-// exist (foreign key).
+// from an ingested file's footer statistics. Stats accumulate across uploads —
+// row_count sums, the ts range unions (Postgres LEAST/GREATEST skip NULLs, so
+// a first-side NULL simply takes the new value) — so a run's channels table
+// describes ALL of the run's landed data: multi-chunk store-and-forward runs
+// show cumulative totals, not the last chunk's. Metadata (unit, source/iceberg
+// column) is last-writer-wins. ErrNotFound if the run does not exist (foreign
+// key).
 func (p *Postgres) UpsertTsChannel(ctx context.Context, in TsChannelUpsert) (TsChannel, error) {
 	row := p.pool.QueryRow(ctx,
 		`INSERT INTO redata_ts_channels
@@ -55,9 +59,9 @@ func (p *Postgres) UpsertTsChannel(ctx context.Context, in TsChannelUpsert) (TsC
 		  unit = EXCLUDED.unit,
 		  source_column = EXCLUDED.source_column,
 		  iceberg_column = EXCLUDED.iceberg_column,
-		  row_count = EXCLUDED.row_count,
-		  ts_min = EXCLUDED.ts_min,
-		  ts_max = EXCLUDED.ts_max,
+		  row_count = COALESCE(redata_ts_channels.row_count, 0) + COALESCE(EXCLUDED.row_count, 0),
+		  ts_min = LEAST(redata_ts_channels.ts_min, EXCLUDED.ts_min),
+		  ts_max = GREATEST(redata_ts_channels.ts_max, EXCLUDED.ts_max),
 		  updated_at = now()
 		 RETURNING `+tsChannelColumns,
 		in.RunID, in.Name, in.Unit, in.SourceColumn, in.IcebergColumn,
@@ -126,6 +130,12 @@ func (p *Postgres) CreateIngestJob(ctx context.Context, in IngestJobCreate) (Ing
 	// ErrAlreadyExists rather than the pg error code.
 	if in.ChunkID != nil && errors.Is(err, ErrAlreadyExists) {
 		if existing, gerr := p.GetIngestJobByChunkID(ctx, *in.ChunkID); gerr == nil {
+			// chunk_id is globally unique: an id belonging to another run
+			// is a client error, not a dedup hit — returning the other
+			// run's job would silently drop this run's data.
+			if existing.RunID != in.RunID {
+				return IngestJob{}, false, fmt.Errorf("chunk_id %s belongs to run %s: %w", existing.ID, existing.RunID, ErrChunkConflict)
+			}
 			if existing.Status == IngestStatusFailed {
 				if revived, uerr := p.UpdateIngestJobStatus(ctx, existing.ID, IngestJobUpdate{
 					Status: IngestStatusReceived,

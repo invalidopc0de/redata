@@ -173,29 +173,7 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 		return err
 	}
 
-	// 3. Register channels (upsert on (run_id, name): a repeated channel
-	//    name updates the row, matching the property-upsert precedent).
-	rowCount := schema.RowCount
-	for _, ch := range schema.Channels {
-		var unit *string
-		if ch.Unit != "" {
-			unit = &ch.Unit
-		}
-		if _, err := s.jobs.UpsertTsChannel(ctx, store.TsChannelUpsert{
-			RunID:         job.RunID,
-			Name:          ch.Name,
-			Unit:          unit,
-			SourceColumn:  ch.SourceColumn,
-			IcebergColumn: ch.IcebergColumn,
-			RowCount:      &rowCount,
-			TsMin:         schema.TsMin,
-			TsMax:         schema.TsMax,
-		}); err != nil {
-			return fmt.Errorf("registering channel %q: %w", ch.Name, err)
-		}
-	}
-
-	// 4. Ensure the Iceberg namespace and the run's table. An existing
+	// 3. Ensure the Iceberg namespace and the run's table. An existing
 	//    table is checked against the file's schema — v1 fixes a run's
 	//    schema at its first upload (design: session schema rule).
 	table := RunTableName(job.RunID)
@@ -214,7 +192,7 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 		return fmt.Errorf("creating run table: %w", err)
 	}
 
-	// 5. Stage the uploaded file as a hive external table. Column names are
+	// 4. Stage the uploaded file as a hive external table. Column names are
 	//    the exact parquet names, quoted (they may contain case, spaces, or
 	//    brackets); the time column is declared timestamp(3) per the
 	//    spike's precision rule (REQ-data.ms-precision). Dropped on every exit path after
@@ -231,10 +209,35 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 			fmt.Sprintf("DROP TABLE IF EXISTS %s.ingest.%s", s.cfg.StagingCatalog, stagingTable))
 	}()
 
-	// 6. Load. Iceberg commits atomically; a failed INSERT leaves nothing
+	// 5. Load. Iceberg commits atomically; a failed INSERT leaves nothing
 	//    visible (snapshot isolation).
 	if err := s.sql.Exec(ctx, insertSQL(s.cfg, table, stagingTable, schema)); err != nil {
 		return fmt.Errorf("loading data: %w", err)
+	}
+
+	// 6. Register channels (upsert on (run_id, name); stats accumulate
+	//    across chunks — row_count sums, the ts range unions). After the
+	//    load, not before: a job that fails before its data lands must
+	//    leave no channel stats behind, and a revived retry must not
+	//    double-count.
+	rowCount := schema.RowCount
+	for _, ch := range schema.Channels {
+		var unit *string
+		if ch.Unit != "" {
+			unit = &ch.Unit
+		}
+		if _, err := s.jobs.UpsertTsChannel(ctx, store.TsChannelUpsert{
+			RunID:         job.RunID,
+			Name:          ch.Name,
+			Unit:          unit,
+			SourceColumn:  ch.SourceColumn,
+			IcebergColumn: ch.IcebergColumn,
+			RowCount:      &rowCount,
+			TsMin:         schema.TsMin,
+			TsMax:         schema.TsMax,
+		}); err != nil {
+			return fmt.Errorf("registering channel %q: %w", ch.Name, err)
+		}
 	}
 
 	// 7. Complete.

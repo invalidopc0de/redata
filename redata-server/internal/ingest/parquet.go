@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/parquet-go/parquet-go"
@@ -161,6 +162,14 @@ func valueChannels(leaves []parquet.Field, timeIdx int) ([]ChannelSpec, error) {
 		sqlType, err := sqlTypeOf(l.Type())
 		if err != nil {
 			return nil, fmt.Errorf("column %q: %w", l.Name(), err)
+		}
+		// The channel metadata columns are varchar(255); an over-long
+		// parquet column name would otherwise fail the channel upsert with
+		// a raw Postgres "value too long" error mid-job. Reject at discovery
+		// with a clear message instead. (SanitizeColumn never lengthens and
+		// splitUnit only shortens, so the source name bounds name/unit/iceberg.)
+		if n := utf8.RuneCountInString(l.Name()); n > 255 {
+			return nil, fmt.Errorf("column at index %d: name exceeds the 255-character channel limit (%d characters); shorten it in the source file", i, n)
 		}
 		name, unit := splitUnit(l.Name())
 		if src, dup := byName[name]; dup {

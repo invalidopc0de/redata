@@ -25,6 +25,14 @@ const parquetMagic = "PAR1"
 // cap just keeps a hostile part from being buffered whole).
 const maxFieldBytes = 4096
 
+// Bounds on the non-file multipart fields: the per-part cap keeps one part
+// small, but part count and total bytes are what bound the fields map's
+// memory (REQ-perf.bounded-memory).
+const (
+	maxFieldParts      = 64
+	maxTotalFieldBytes = 64 << 10
+)
+
 // maxFilenameRunes matches the varchar(255) filename column.
 const maxFilenameRunes = 255
 
@@ -110,7 +118,11 @@ func (h *UploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, store.ErrNotFound) {
 			writeJSONError(w, http.StatusNotFound, "run not found")
 		} else {
-			writeJSONError(w, http.StatusInternalServerError, "checking run: "+err.Error())
+			// R-6 (review round 1): internal error detail goes to the log,
+			// not the client — the GraphQL surface's discipline (log +
+			// generic message) applies here too.
+			log.Printf("redata-server: checking run %v: %v", runID, err)
+			writeJSONError(w, http.StatusInternalServerError, "run lookup failed")
 		}
 		return
 	}
@@ -119,7 +131,7 @@ func (h *UploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	up, dup, err := h.readUpload(r)
+	up, dup, err := h.readUpload(r, runID)
 	if dup != nil {
 		// Early dedup: the chunk was already accepted (and not failed).
 		writeUploadResponse(w, http.StatusOK, *dup)
@@ -127,10 +139,13 @@ func (h *UploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		var limitErr *uploadLimitError
-		if errors.As(err, &limitErr) {
+		switch {
+		case errors.As(err, &limitErr):
 			writeJSONError(w, http.StatusRequestEntityTooLarge,
 				fmt.Sprintf("upload exceeds %d bytes", h.maxUploadBytes))
-		} else {
+		case errors.Is(err, store.ErrChunkConflict):
+			writeJSONError(w, http.StatusConflict, "chunkId already used by a different run")
+		default:
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 		}
 		return
@@ -147,10 +162,14 @@ func (h *UploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		SessionID:  up.sessionID,
 	})
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
 			writeJSONError(w, http.StatusNotFound, "run not found")
-		} else {
-			writeJSONError(w, http.StatusInternalServerError, "creating ingest job: "+err.Error())
+		case errors.Is(err, store.ErrChunkConflict):
+			writeJSONError(w, http.StatusConflict, "chunkId already used by a different run")
+		default:
+			log.Printf("redata-server: creating ingest job for run %v: %v", runID, err)
+			writeJSONError(w, http.StatusInternalServerError, "could not create ingest job")
 		}
 		return
 	}
@@ -166,7 +185,8 @@ func (h *UploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// retry (same chunkId) starts clean.
 	f, err := os.Open(up.tempPath)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "reopening upload: "+err.Error())
+		log.Printf("redata-server: reopening upload for job %v: %v", job.ID, err)
+		writeJSONError(w, http.StatusInternalServerError, "could not reopen upload")
 		return
 	}
 	defer f.Close()
@@ -212,7 +232,7 @@ type spilledUpload struct {
 // arrive (a known chunkId seen before the file part short-circuits the
 // whole upload with the existing job), and the file part is copied to a
 // temp file under the size cap with a magic check.
-func (h *UploadHandler) readUpload(r *http.Request) (up *spilledUpload, dup *store.IngestJob, err error) {
+func (h *UploadHandler) readUpload(r *http.Request, runID uuid.UUID) (up *spilledUpload, dup *store.IngestJob, err error) {
 	mr, err := r.MultipartReader()
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading multipart body: %w", err)
@@ -228,9 +248,11 @@ func (h *UploadHandler) readUpload(r *http.Request) (up *spilledUpload, dup *sto
 
 	counter := &countingWriter{w: tmp, max: h.maxUploadBytes}
 	var (
-		sawFile  bool
-		filename string
-		fields   = map[string]string{}
+		sawFile    bool
+		filename   string
+		fields     = map[string]string{}
+		fieldParts int
+		fieldBytes int
 	)
 	for {
 		part, err := mr.NextPart()
@@ -267,6 +289,16 @@ func (h *UploadHandler) readUpload(r *http.Request) (up *spilledUpload, dup *sto
 			cleanup()
 			return nil, nil, fmt.Errorf("reading field %q: %w", part.FormName(), readErr)
 		}
+		// Bound the fields map: the per-part cap keeps one part small, but
+		// uniquely-named parts are unbounded in count — REQ-perf.bounded-
+		// memory is absolute. Legitimate clients send a handful of small
+		// fields (chunkId, sessionId, timeColumn).
+		fieldParts++
+		fieldBytes += len(data)
+		if fieldParts > maxFieldParts || fieldBytes > maxTotalFieldBytes {
+			cleanup()
+			return nil, nil, fmt.Errorf("too many form fields: at most %d parts and %d bytes total", maxFieldParts, maxTotalFieldBytes)
+		}
 		value := strings.TrimSpace(string(data))
 		fields[part.FormName()] = value
 
@@ -282,6 +314,13 @@ func (h *UploadHandler) readUpload(r *http.Request) (up *spilledUpload, dup *sto
 			}
 			if existing, gerr := h.jobs.GetIngestJobByChunkID(r.Context(), chunkID); gerr == nil &&
 				existing.Status != store.IngestStatusFailed {
+				// A chunkId belonging to another run is a client error,
+				// not a dedup hit — returning the other run's job would
+				// silently drop this run's data.
+				if existing.RunID != runID {
+					cleanup()
+					return nil, nil, fmt.Errorf("chunkId %s belongs to run %s: %w", chunkID, existing.RunID, store.ErrChunkConflict)
+				}
 				cleanup()
 				return nil, &existing, nil
 			}

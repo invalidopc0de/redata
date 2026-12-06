@@ -213,3 +213,25 @@ func TestDiscoverNotParquet(t *testing.T) {
 		t.Errorf("err = %v, want not-a-parquet rejection", err)
 	}
 }
+
+// longNameRow carries a 256-character value-column name.
+type longNameRow struct {
+	Timestamp time.Time `parquet:"timestamp"`
+	Value     float64   `parquet:"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"`
+}
+
+// TestDiscoverRejectsOverlongColumnNames covers R-10 (review round 1):
+// nothing downstream length-checks parquet column names, and the channel
+// metadata columns are varchar(255) — an over-long name would fail the
+// channel upsert with a raw Postgres "value too long" error mid-job.
+// Discovery must reject it with a clear message instead.
+func TestDiscoverRejectsOverlongColumnNames(t *testing.T) {
+	data := writeParquetFixture(t, longNameRow{})
+	_, err := discoverFixture(t, data, "")
+	if err == nil {
+		t.Fatal("discovery accepted a 256-character column name")
+	}
+	if !strings.Contains(err.Error(), "255") {
+		t.Errorf("error = %v, want it to name the 255-character limit", err)
+	}
+}

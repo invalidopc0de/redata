@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -517,5 +518,48 @@ func TestUnavailableHandler(t *testing.T) {
 	_ = json.NewDecoder(resp.Body).Decode(&decoded)
 	if !strings.Contains(decoded["error"].(string), "trino.url missing") {
 		t.Errorf("error = %v, want the config reason", decoded["error"])
+	}
+}
+
+// TestUploadCrossRunChunkConflict covers R-3 (review round 1): a chunkId
+// belonging to a different run is a client error (409), not a dedup hit —
+// returning the other run's job would silently drop this run's data.
+func TestUploadCrossRunChunkConflict(t *testing.T) {
+	h := newUploadHarness(t, 1<<20)
+	runID := h.addRun()
+	otherRun := h.addRun()
+	chunkID := uuid.New()
+	h.jobs.seed(store.IngestJob{
+		ID: uuid.New(), RunID: otherRun, ChunkID: &chunkID,
+		Status: store.IngestStatusComplete,
+	})
+
+	status, body := h.upload(t, runID, [][2]string{{"chunkId", chunkID.String()}},
+		"chunk.parquet", parquetish(32), false)
+
+	if status != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 (body %v)", status, body)
+	}
+	if len(h.sink.uploads) != 0 {
+		t.Error("staged bytes despite the chunkId conflict")
+	}
+	if len(h.queue.drained()) != 0 {
+		t.Error("enqueued despite the chunkId conflict")
+	}
+}
+
+// TestUploadTooManyFields covers R-7 (review round 1): field parts are
+// capped in count and total bytes — the fields map must stay bounded
+// (REQ-perf.bounded-memory).
+func TestUploadTooManyFields(t *testing.T) {
+	h := newUploadHarness(t, 1<<20)
+	runID := h.addRun()
+	fields := make([][2]string, 0, maxFieldParts+1)
+	for i := 0; i <= maxFieldParts; i++ {
+		fields = append(fields, [2]string{fmt.Sprintf("field%d", i), "x"})
+	}
+	status, body := h.upload(t, runID, fields, "chunk.parquet", parquetish(32), false)
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (body %v)", status, body)
 	}
 }
