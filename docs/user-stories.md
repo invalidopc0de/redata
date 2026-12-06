@@ -563,7 +563,16 @@ Motivating workflows (Mark, PDR round 1, 2026-12-06):
    reviewing the presentation later can find the live plot.
 2. **Quick flag** — someone reviewing data finds something strange and takes
    a snapshot to send over a Slack/Teams message **real quick**: one-click
-   capture with the link ready to paste.
+   capture with the link ready to paste. The point of sharing the *link* over
+   a screenshot: the receiver gets the data set up exactly like the sender's,
+   **and is free to explore from there**.
+
+PDR round 2 (Mark, 2026-12-06) set the receiving end: a snapshot **opens in
+the Explore workspace** — "the purpose of the snapshot is to setup the data
+the same as the original user, but the receiving user should be free to
+explore the data themselves… The snapshots become more of a way to 'reset' or
+create a baseline for exploring data." The URL is a shareable **baseline**,
+not a read-only artifact.
 
 Design proposal lives under `docs/design/plot-link/`; checks are planned (not
 runnable yet) in `docs/test-plan.md`.
@@ -587,74 +596,82 @@ slide or a Slack message in seconds.
     labels, queried range, bucket count) under a short code; the lakehouse is
     not queried at capture time.
   - Given capture succeeds, then the snapshot URL is copied to the clipboard
-    (best-effort — the view's Copy-link button is the fallback), a polite
-    live-region announcement fires ("Snapshot created — link copied"), and the
-    app navigates to the snapshot view (`/explore/snapshot/<code>`) — the
+    (best-effort — the provenance strip's Copy-link button is the fallback),
+    a polite live-region announcement fires ("Snapshot created — link
+    copied"), and the app navigates to the snapshot link
+    (`/explore/snapshot/<code>` — Explore seeded as the baseline) — the
     address bar becomes the shareable link.
   - Given a server error (unknown channel id, over the channel cap, backend
     failure), an alert-role callout renders on the plot pane with the
     announcement; nothing is stored; the plot and URL are unchanged; the same
     click retries.
+  - Given the session was opened from a snapshot baseline
+    (US-ts.snapshot-explore), capture creates a **new** snapshot of the
+    current state under a new code — the baseline itself is never modified.
   - A snapshot's plot content (channels, range, buckets) can never be
     modified afterwards; its optional name is the single editable field
-    (US-ts.snapshot-view).
+    (US-ts.snapshot-explore).
   - Keyboard parity is a hard constraint (inherited): the button is
     Tab-reachable and Enter/Space operable (WCAG 2.2 AA).
 - **States:** idle / capturing (busy, disabled) / error (plot-pane callout) /
   success (copied + navigate).
-- **Entry/exit:** Explore toolbar; exits to the snapshot view
-  (US-ts.snapshot-view).
+- **Entry/exit:** Explore toolbar; exits to the seeded Explore session
+  (US-ts.snapshot-explore).
 - **Derived requirements:** REQ-ts.plot-link, REQ-api.graphql-snapshots,
   REQ-db.migration-snapshots
-- **Status:** proposed — design `docs/design/plot-link/design.md`; PDR round
-  1 feedback incorporated (one-click capture), verdict pending; checks planned
-  in `docs/test-plan.md`
+- **Status:** proposed — design `docs/design/plot-link/design.md`; PDR
+  rounds 1–2 feedback incorporated (one-click capture; capture-in-snapshot-
+  mode branches), verdict pending; checks planned in `docs/test-plan.md`
 
-### US-ts.snapshot-view: Open a shared snapshot link
+### US-ts.snapshot-explore: Open a shared snapshot as an exploration baseline
 
 As a reviewer — or the engineer who captured it — I want opening a snapshot
-link to show the plot as captured (same channels and labels, same range, same
-resolution), so that a slide or a Slack message stays findable and trustworthy
-months later.
+link to set up Explore with the same data as the original user, so that I can
+explore from a known baseline instead of rebuilding the plot (the whole point
+of sharing the link over a screenshot).
 
 - **Priority:** 1 (must ship)
-- **Screen(s):** Snapshot view (`/explore/snapshot/:code`).
+- **Screen(s):** Explore (`/explore/snapshot/:code`) — the ordinary
+  three-panel workspace in snapshot-seed mode.
 - **Acceptance criteria:**
-  - Given a valid code, the view fetches the frozen definition and re-queries
-    the series with the captured parameters (the existing `series` query —
-    same channels, range, and buckets), then renders: a provenance banner
-    ("Snapshot" + the name or an unhinted label + capture date, UTC + channel
-    count + range), the series chips (**labels as captured** — renames after
-    capture do not leak in; read-only, no remove buttons), the canvas series,
-    and the caption.
-  - Given the data has changed since capture (re-ingest, appends), the plot
+  - Given a valid code, when Explore mounts it fetches the frozen definition
+    and seeds the plot — channels with **labels as captured** (renames after
+    capture do not leak in), the queried range, the captured buckets — through
+    the normal load-and-commit path, then renders: chips, canvas series,
+    caption, and a **provenance strip** ("Snapshot" · name or unhinted ·
+    capture date, UTC · channel count · Copy link · rename pencil).
+  - The seeded session is **fully live**: the recipient adds/removes
+    channels, zooms, and re-queries freely — all local; no edit ever writes
+    back to the snapshot.
+  - Given the data changed since capture (re-ingest, appends), the plot
     reflects the lakehouse at open time — the snapshot cites the query, it is
     not an archive (PDR round 1's accepted trade).
-  - Given a captured channel's run has been deleted, the view keeps the
-    provenance banner and shows the server's message as a loud callout
-    (naming the problem) — it never renders a silently different or partial
-    plot.
-  - Given an unknown or malformed code, a "Snapshot not found" state (the
-    Run-not-found pattern) with an "Open Explore" action is shown — never a
-    blank page.
+  - Given a captured channel's run has been deleted, the plot pane shows the
+    server's message as a loud callout and the workspace remains normally
+    usable — the baseline never loads as if it had.
+  - Given an unknown or malformed code, a "Snapshot not found — exploring
+    live data" callout is shown and the session is a normal Explore — never
+    a dead end.
   - Given the rename affordance (pencil, aria-labeled), then an inline input
     edits the snapshot's name (focus first, Enter saves, Esc cancels); the
-    banner updates and the change is announced politely. The name is the
+    strip updates and the change is announced politely. The name is the
     snapshot's only mutable field.
-  - The view is an artifact, not a workspace: **Open in Explore** starts a
-    live session pre-loaded with the same channels + range (edits there are
-    local and never write back), and **Copy link** copies the URL (visible
-    fallback on non-secure origins; result announced).
-  - Screen readers: the page's h1 names the snapshot; chips form a labeled
-    list; axe scans cover the found, not-found, and error states.
-- **States:** loading (definition, then series) / found / not-found /
-  series-error (banner + callout).
-- **Entry/exit:** shared links (slides, Slack/Teams, browser); exits via the
-  actions, browser Back/Forward, or the navbar.
+  - Given Capture from this (possibly modified) session, then a **new**
+    snapshot is created under a new code (US-ts.snapshot) — the baseline is
+    untouched; the address bar becomes the new link.
+  - Refreshing the URL re-seeds from the code (the URL is the durable
+    artifact); the `?run=` hint applies to the bare `/explore` route only.
+  - Screen readers: the provenance strip is labeled; callouts use the
+    alert/alertdialog roles as established; axe scans cover snapshot mode +
+    the not-found notice.
+- **States:** seeding (loading) / baseline live / not-found notice /
+  series-error callout (the workspace stays usable in the last two).
+- **Entry/exit:** shared links (slides, Slack/Teams, browser); exits via
+  tree/inspector/toolbar/navbar as Explore does.
 - **Derived requirements:** REQ-ts.plot-link
-- **Status:** proposed — design `docs/design/plot-link/design.md`; PDR round
-  1 feedback incorporated (re-query semantics, rename-later), verdict
-  pending; checks planned in `docs/test-plan.md`
+- **Status:** proposed — renamed from US-ts.snapshot-view in PDR round 2 (D4
+  revision); design `docs/design/plot-link/design.md`; verdict pending;
+  checks planned in `docs/test-plan.md`
 
 ### US-ts.runinfo-explore: Jump from a run to its channels in Explore
 
@@ -733,11 +750,11 @@ channels → exact bucket averages → gap nulls → chunk-id dedup → error
 paths) and the Go suites; checks and procedures live in `docs/test-plan.md`.
 Outcomes are frozen in the slice CDR, not recorded here.
 
-**Plot-link (planned):** US-ts.snapshot / US-ts.snapshot-view /
+**Plot-link (planned):** US-ts.snapshot / US-ts.snapshot-explore /
 US-ts.runinfo-explore checks are *planned* in `docs/test-plan.md` (Go
-store/resolver/handler tests incl. deletion-resistance, smoke round-trip,
-e2e wire-level round-trip + axe); none can run until the slice is
-implemented.
+store/resolver/handler tests, smoke round-trip incl. the deleted-source loud
+failure, e2e baseline round-trip + freedom/branch checks + axe); none can run
+until the slice is implemented.
 
 ## Process notes
 

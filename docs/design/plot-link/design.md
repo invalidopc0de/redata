@@ -1,6 +1,6 @@
 # Plot Snapshots (plot-link) — Design Proposal
 
-Status: In Review (PDR round 1 feedback incorporated 2026-12-06 — frozen-payload fidelity rejected in favor of frozen metadata + re-query; one-click capture; re-presented for verdict)
+Status: In Review (PDR round 2 feedback incorporated 2026-12-06 — D4: the snapshot opens the Explore workspace as an exploration baseline, not a read-only artifact; re-presented for verdict)
 Author: mark + Claude
 Date: 2026-12-06
 Design folder: `docs/design/plot-link/` — this document and the frozen `pdr.md` / `cdr.md` review records.
@@ -24,7 +24,10 @@ The motivating workflows (Mark, PDR round 1, 2026-12-06):
    plot.
 2. **Quick flag.** Someone reviewing data finds something strange and wants
    to take a snapshot and send it over a Slack/Teams message **real quick**
-   to a co-worker — zero-friction capture, link ready to paste.
+   to a co-worker — zero-friction capture, link ready to paste. The point of
+   sharing the *link* over a screenshot: the receiver gets the data set up
+   exactly like the sender's, **and is free to explore from there** (Mark,
+   PDR round 2).
 
 The scope round (Mark, 2026-12-06) fixed the shape of the fix:
 
@@ -50,20 +53,26 @@ revision:
 - **One-click capture** is the default (the Slack/Teams story is the forcing
   function); naming happens **after** capture — the name is the single
   mutable field, plot content stays immutable.
+- PDR round 2 (Mark, 2026-12-06) set the receiving end: a snapshot **opens
+  in the Explore workspace** — "the purpose of the snapshot is to setup the
+  data the same as the original user, but the receiving user should be free
+  to explore the data themselves… The snapshots become more of a way to
+  'reset' or create a baseline for exploring data." The URL is a shareable
+  **baseline**, not a read-only artifact.
 
 Done looks like: an engineer plots channels, clicks **Snapshot** (link lands
 in the clipboard), and pastes the URL into a slide or a Slack message; a
-reviewer opens it later and sees the same channels (with the labels as
-captured), the same range, and the same resolution, plotted from current
-lakehouse data — and if the source run has since been deleted, the snapshot
-says so loudly instead of showing a silently different plot.
+reviewer opens it and lands in Explore with the same channels (labels as
+captured), range, and resolution set up — then explores freely from that
+baseline; and if the source run has since been deleted, the failure is loud
+and the session remains normally usable.
 
 ## Requirements (see `docs/user-stories.md` and `docs/requirements.md`)
 
 | Story / requirement IDs implemented | Notes |
 | ----------------------------------- | ----- |
-| US-ts.snapshot, US-ts.snapshot-view, US-ts.runinfo-explore | stories added 2026-12-06; motivating workflows (design-review deck, quick Slack/Teams share) recorded in the stories section intro |
-| REQ-ts.plot-link (revised twice: scope round, then PDR round 1) | functional; frozen-metadata snapshots + re-query-on-open; name editable, plot content immutable |
+| US-ts.snapshot, US-ts.snapshot-explore, US-ts.runinfo-explore | stories added 2026-12-06; motivating workflows (design-review deck, quick Slack/Teams share) recorded in the stories section intro; US-ts.snapshot-explore renamed from US-ts.snapshot-view in PDR round 2 (D4 revision — the snapshot opens Explore, there is no separate view) |
+| REQ-ts.plot-link (revised: scope round, PDR round 1, PDR round 2) | functional; frozen-metadata snapshots; the link seeds an Explore baseline; name editable, plot content immutable |
 | REQ-ts.explore-deeplink | functional; RunInfo `?run=` entry hint |
 | REQ-db.migration-snapshots, REQ-api.graphql-snapshots | interface requirements (schema + GraphQL delta); REQ-api text revised in PDR round 1 (no series in the payload) |
 
@@ -85,9 +94,10 @@ candidate for the design-review workflow — unscheduled), annotations (phase
 - **Series query** (`internal/series/series.go` + the frontend `fetchSeries`
   helper): accepts channel ids across runs, clamps buckets (default 1200,
   range 1..10000), validates inputs (unknown ids → invalid error naming the
-  problem), returns a dense grid with nulls for empty buckets. **The snapshot
-  view re-queries through this exact path** — the open flow reuses the live
-  plot's data machinery wholesale (including its error semantics).
+  problem), returns a dense grid with nulls for empty buckets. **The seeded
+  Explore session re-queries through this exact path** (D4) — the open flow
+  reuses the live plot's data machinery wholesale (including its error
+  semantics).
 - **Channel catalog**: `redata_ts_channels` (uuid PK, FK to runs with
   cascade, unique per run+name) — the resolve-by-ids source for capture.
   Channels are only deleted via run deletion (channel deletion is out of
@@ -119,7 +129,11 @@ candidate for the design-review workflow — unscheduled), annotations (phase
   server-side, addressed by a short key at `/dashboard/snapshot/<key>`;
   optional name at publish; optional expiration; unknown/expired keys 404.
   - **Adopt:** server-side snapshot storage; short key; name; not-found
-    state.
+    handling.
+  - **Adapt — interactive receive:** a Grafana snapshot opens a full
+    dashboard view the recipient can interact with, not a dead page. PDR
+    round 2 aligns reData with that model: the snapshot URL seeds the Explore
+    workspace and the recipient explores freely from the baseline (D4).
   - **Adapt — data handling:** Grafana freezes the series data into the
     stored payload. PDR round 1 deliberately diverges: reData stores the
     plot *definition* (metadata + range + buckets) and re-queries the data on
@@ -190,27 +204,47 @@ fresh short code. **No series query at capture** (D2=B): capture is fast and
 works even if the lakehouse is down. The client never sends data or labels —
 the freeze is server-authoritative.
 
-### D4: Snapshot view — pure artifact view (unchanged; no objection raised)
+### D4: The snapshot opens Explore as an exploration baseline (chosen; PDR round 2)
 
-The snapshot URL renders a dedicated view: provenance banner + the plot
-(re-queried per D2) + **Open in Explore** + **Copy link** + the rename
-affordance (D7). Deliberately *not* the three-panel Explore workspace:
-Mark's "no way to change the plot after it's been snapshot" reads most
-safely as the cited artifact being immutable and uneditable in place (the
-name excepted). **Open in Explore** hands the frozen channels + range to a
-live session (react-router `location.state` — no URL encoding, no server
-side effects); edits there are local and never write back. Alternative
-considered: the Explore shell in a "snapshot mode" — rejected because local
-edits would desync the address bar from the screen (the exact staleness
-confusion this slice exists to remove).
+PDR round 2 (Mark): "it's okay if this opens in the Explore window — the
+purpose of the snapshot is to setup the data the same as the original user,
+but the receiving user should be free to explore the data themselves (and
+that's frequently the whole reason for sharing the line over a screenshot).
+The snapshots become more of a way to 'reset' or create a baseline for
+exploring data."
 
-### D5: Route — `/explore/snapshot/:code` (unchanged; no objection raised)
+So the snapshot URL renders the **Explore workspace seeded from the frozen
+definition**: on mount, Explore fetches `plotSnapshot(code)`, seeds
+`plotChannels`/`queriedRange`/buckets from it, and runs the normal
+load-and-commit path — the recipient lands on the original user's plot
+(labels as captured) with the full workspace live: tree, inspector, add /
+remove, zoom, re-query all work. The session is independent — edits are
+local and **never write back** to the snapshot. A slim provenance strip in
+the plot pane (visible only in snapshot mode) names the baseline: name (or
+unhinted), capture date, channel count, **Copy link**, and the **rename**
+affordance (D7). Capturing from a modified baseline session creates a
+**new** snapshot under a new code — branching from a baseline, never
+editing it; the new capture's link replaces the address bar.
+
+This also resolves the round-1 draft's objection to workspace seeding: the
+address bar names the *baseline you started from*, and diverging from it is
+the feature, not a staleness bug. The prior-art check supports the model —
+Grafana snapshots open a full interactive dashboard view, not a dead page.
+Rejected alternative: the pure artifact view (round-1 draft: banner + frozen
+plot + Open in Explore) — rejected because it walls off the data the share
+exists to hand over; the receiver's freedom to explore *is* the point of
+sharing a link over a screenshot.
+
+### D5: Route — `/explore/snapshot/:code` (unchanged; renders Explore seeded)
 
 Self-describing in shared documents (the URL itself says what it is), groups
 the feature under its workspace, and matches the existing flat resource
-routes (`/run/:runId`). Alternatives: top-level `/snapshot/:code` (shorter,
-more ambiguous) and `/explore?code=` (weaker as a durable citation shape).
-Code charset is URL-safe by construction (D8).
+routes (`/run/:runId`). The route renders the Explore page in snapshot-seed
+mode (D4) — no separate view component. Alternatives: top-level
+`/snapshot/:code` (shorter, more ambiguous) and `/explore?code=` (weaker as
+a durable citation shape). Code charset is URL-safe by construction (D8).
+The `?run=` hint (D6) applies to the bare `/explore` route only; a snapshot
+code already carries its run context.
 
 ### D6: RunInfo deep-link — `/explore?run=<runId>` auto-expand (unchanged; no objection raised)
 
@@ -236,14 +270,18 @@ dialog, no fields.
   to capture) fires the mutation directly; the button shows busy during it
   (one-plot-operation-at-a-time). On success: the **link is copied to the
   clipboard** (the click gesture satisfies the browser requirement; a
-  non-secure-origin fallback leaves the Copy-link button on the view), a
-  polite announcement fires ("Snapshot created — link copied"), and the app
-  navigates to the snapshot view — the address bar becomes the shareable
+  non-secure-origin fallback leaves the Copy-link button on the provenance
+  strip), a polite announcement fires ("Snapshot created — link copied"),
+  and the app navigates to the snapshot link (`/explore/snapshot/<code>` —
+  Explore seeded as the baseline, D4); the address bar becomes the shareable
   link. On failure: an alert callout on the plot pane + announcement;
   nothing is stored; retry is the same click.
-- **Naming happens after capture**: the snapshot view's banner carries a
+- **Capture works in snapshot mode**: from a baseline session (possibly
+  modified), the same button captures the *current* state as a **new**
+  snapshot under a new code — branching from a baseline, never editing it.
+- **Naming happens after capture**: the provenance strip (D4) carries the
   rename affordance (pencil; aria-labeled) → inline input (focus first,
-  Enter saves, Esc cancels) → `renamePlotSnapshot` mutation → banner updates
+  Enter saves, Esc cancels) → `renamePlotSnapshot` mutation → strip updates
   + announcement. With no auth at this stage anyone holding the link can
   rename; the auth slice gates it (noted, not designed here).
 - **The immutability boundary, stated precisely**: a snapshot's *plot
@@ -387,17 +425,22 @@ the view renders it as a loud, attributed callout (D2).
 
 ### Server flow (open / replay)
 
-1. `plotSnapshot(code)` → the frozen definition (or `null` → not-found).
-2. The view re-queries the data through the **existing** `series` query with
-   the captured parameters: `fetchSeries(frozen channels → PlotChannel[],
+1. `plotSnapshot(code)` → the frozen definition (or `null` → not-found
+   notice; the session continues as normal Explore).
+2. Explore seeds `plotChannels`/`queriedRange`/buckets from the definition
+   and re-queries the data through the **existing** `series` query with the
+   captured parameters: `fetchSeries(frozen channels → PlotChannel[],
    {from, to}, buckets)` — the same frontend helper the live plot uses, so
-   validation, clamping, dense-grid assembly, and error semantics come
-   along unchanged.
+   validation, clamping, dense-grid assembly, and error semantics come along
+   unchanged. The frozen rows carry every `PlotChannel` field, so seeding
+   needs no extra resolution.
 3. Chips/labels render from the **frozen** rows (joined by channel id); the
-   canvas renders the re-queried series. If the `series` query fails (e.g.
-   a frozen channel's run was deleted — channels die only with their runs),
-   the view keeps the provenance banner and shows the server's message as a
-   loud callout: the snapshot refuses to render a silently different plot.
+   canvas renders the re-queried series; the session is then fully live —
+   the recipient explores freely (add/remove/zoom/re-query), and none of it
+   writes back. If the `series` query fails (e.g. a frozen channel's run was
+   deleted — channels die only with their runs), the plot pane shows the
+   server's message as a loud callout and the workspace remains normally
+   usable: the baseline never renders as if it had loaded when it didn't.
 
 ### Frontend
 
@@ -412,32 +455,30 @@ the view renders it as a loud, attributed callout (D2).
   session; live plot state is ephemeral by design under the snapshot-only
   model). On failure: plot-pane alert callout + announcement; nothing
   stored; the same click retries.
-- **Snapshot view** (`pages/SnapshotView.tsx`, route `explore/snapshot/:code`):
-  one-shot imperative fetch of `plotSnapshot(code)`, then `fetchSeries` with
-  the captured parameters; renders Nav + provenance banner (Badge "Snapshot"
-  · name-or-unhinted · captured UTC · channel count · range · rename
-  affordance) + chips (frozen labels; read-only — no remove buttons) +
-  `TimeseriesPlot` fed by the re-queried series + caption. Actions: **Open
-  in Explore** (handoff via `location.state`: the frozen channels carry
-  every `PlotChannel` field, so the live session seeds and re-queries with
-  them) and **Copy link** (async clipboard; non-secure-origin fallback
-  shows the URL in a selectable read-only field; result announced). Unknown
-  code → "Snapshot not found" NonIdealState + "Open Explore" (run-not-found
-  pattern). Series failure → banner + loud attributed callout (D2).
-- **Rename affordance**: pencil button in the banner (aria-label "Rename
-  snapshot") → inline input replacing the label (focus first, Enter saves
-  via `renamePlotSnapshot`, Esc cancels) → banner updates + polite
+- **Explore in snapshot mode** (route `explore/snapshot/:code` renders the
+  Explore page with a code): on mount, one-shot imperative fetch of
+  `plotSnapshot(code)`; on success, seed `plotChannels`/`queriedRange` from
+  the frozen definition and run the normal load-and-commit path with the
+  captured buckets; a slim **provenance strip** appears above the plot
+  (Badge "Snapshot" · name-or-unhinted · captured UTC · channel count ·
+  **Copy link** · **rename** pencil). The workspace is otherwise the ordinary
+  Explore page — tree, inspector, plotting, zoom all live; edits never write
+  back. Unknown code → the notice "Snapshot not found — exploring live data"
+  (alert callout; the session is a normal Explore, never a dead end). Series
+  failure → the existing plot-pane callout with the server's message (D2's
+  loud failure); the strip stays, the workspace stays usable.
+- **Rename affordance**: pencil button in the provenance strip (aria-label
+  "Rename snapshot") → inline input replacing the label (focus first, Enter
+  saves via `renamePlotSnapshot`, Esc cancels) → strip updates + polite
   announcement. Keyboard-complete (WCAG 2.2 AA inherited).
-- **Explore `?run=` handling**: read the search param once per mount; when
-  it matches a loaded run, auto-expand it (existing lazy-fetch path);
-  unknown id → ignore silently. Nothing is plotted from it.
-- **Explore `location.state` handoff**: when present, seed
-  `plotChannels`/`queriedRange` from it and run the normal load-and-commit
-  path.
+- **Explore `?run=` handling** (bare `/explore` route only): read the search
+  param once per mount; when it matches a loaded run, auto-expand it
+  (existing lazy-fetch path); unknown id → ignore silently. Nothing is
+  plotted from it.
 - **Related fix**: `reloadAtRange` moves its `queriedRange` commit into the
   success path (rollback on failure), so the committed
   (channels, range, series) triple is always consistent — capture freezes
-  that triple and the snapshot view re-queries with exactly it.
+  that triple and the seeded session's first query uses exactly it.
 - Codegen (`bun run codegen`) picks up the new operations; `yarn sync-schema`
   refreshes the docs-site schema page.
 
@@ -448,11 +489,11 @@ the view renders it as a loud, attributed callout (D2).
 | Capture: unknown channel id | GraphQL error naming the ids; plot-pane callout + announcement; nothing stored; plot + URL unchanged; same click retries |
 | Capture: validation (empty/oversized ids, range) | same — callout, nothing stored |
 | Capture: store failure | GraphQL error; nothing stored; retry available |
-| Open: unknown/malformed code | `null` → "Snapshot not found" state + Open Explore |
-| Open: series failure (deleted run / lakehouse down) | provenance banner kept + loud callout with the server's message (names the missing channels where the server does); no silent partial plot |
+| Open: unknown/malformed code | `null` → "Snapshot not found — exploring live data" callout; the session is a normal, fully usable Explore |
+| Open: series failure (deleted run / lakehouse down) | existing plot-pane callout with the server's message (names the missing channels where the server does); strip stays; workspace usable; no silent partial plot |
 | Rename: unknown code | `null` → callout "snapshot not found" |
 | `?run=` unknown id | ignored; Explore loads normally |
-| Handoff refresh | `location.state` lost → plain Explore (accepted; the snapshot URL remains the durable artifact) |
+| Refresh on a snapshot URL | the URL *is* the durable baseline — reload re-seeds from the code (nothing ephemeral to lose) |
 
 ## Interface contracts
 
@@ -462,7 +503,7 @@ the view renders it as a loud, attributed callout (D2).
 | REQ-api.graphql-snapshots | exposes | `createPlotSnapshot(input)` / `renamePlotSnapshot(code, name)` / `plotSnapshot(code)` + `PlotSnapshotInput`, `PlotSnapshot`, `PlotSnapshotChannel` (schema above) | proposed (PDR round 1 revision) |
 | store: resolve channels by ids | internal | `GetTsChannelsByIDs(ids)` → rows + run names; missing ids reported | proposed |
 | existing `series` query + `fetchSeries` | depends | the open-time re-query path (parameters, clamps, error semantics) — reused as-is | implemented (slice 2) |
-| frontend route `/explore/snapshot/:code` | exposes | snapshot view (found / not-found / series-error states) | proposed |
+| frontend route `/explore/snapshot/:code` | exposes | Explore in snapshot-seed mode (seeded baseline + provenance strip; degrades to normal Explore on unknown code / series failure) | proposed (PDR round 2 revision) |
 | frontend entry hint `/explore?run=:id` | exposes | auto-expand entry hint (D6) | proposed |
 
 ## Data flow
@@ -486,36 +527,38 @@ mutation -> resolve: "validate (non-empty, ≤100 ids, from<to; clamp buckets)"
 resolve -> errCap: "any id missing"
 resolve -> mutation: "frozen catalog rows + run names"
 mutation -> table: "INSERT frozen definition (code; collision → regenerate, retry)"
-table -> live: "PlotSnapshot{code} → copy link → navigate to snapshot view"
+table -> live: "PlotSnapshot{code} → copy link → navigate to snapshot link (Explore seeded)"
 ```
 
-Open / replay (data comes from the lakehouse, at open time):
+Open / replay (the recipient gets a baseline, then explores freely):
 
 ```d2
 direction: right
 
-reviewer: "Reviewer (any browser, later)"
+reviewer: "Recipient (any browser, later)"
 route: "/explore/snapshot/:code"
-view: "Snapshot view"
+explore: "Explore (snapshot-seed mode)"
 query: "Query plotSnapshot(code)"
 table: "redata_plot_snapshots"
-notfound: "Snapshot not found state"
-seriesQ: "Existing series query (fetchSeries)"
+notice: "Snapshot-not-found callout — session continues as normal Explore"
+seriesQ: "Existing series query (fetchSeries, captured params)"
 trino: "Trino / Iceberg"
+strip: "Provenance strip (name · captured · Copy link · rename)"
 seriesErr: "Loud callout: server message (e.g. deleted run names the missing channels)"
-exploreLive: "Live Explore session (Open in Explore handoff)"
+branch: "Free exploration — add/remove/zoom/re-query (local; never writes back) · re-capture → new code"
 
 reviewer -> route: "opens the shared link (slide / Slack)"
-route -> view: "mount"
-view -> query: "plotSnapshot(code)"
+route -> explore: "mount"
+explore -> query: "plotSnapshot(code)"
 query -> table: "lookup by code"
-table -> notfound: "unknown code → null"
-table -> view: "frozen definition (channels + labels + range + buckets)"
-view -> seriesQ: "re-query with the captured parameters"
+table -> notice: "unknown code → null"
+table -> explore: "frozen definition (channels + labels + range + buckets)"
+explore -> seriesQ: "seed → re-query with the captured parameters"
 seriesQ -> trino: "bucketed query"
-seriesQ -> view: "series → canvas (chips labeled from the frozen rows)"
-seriesQ -> seriesErr: "failure (deleted run / lakehouse down) — banner kept, no silent partial plot"
-view -> exploreLive: "Open in Explore (location.state: frozen channels + range; live re-query, never writes back)"
+seriesQ -> explore: "series → plot (chips labeled from the frozen rows)"
+seriesQ -> seriesErr: "failure (deleted run / lakehouse down) — workspace stays usable"
+explore -> strip: "baseline provenance"
+explore -> branch: "recipient explores from the baseline"
 ```
 
 ### Flow description
@@ -525,23 +568,27 @@ view -> exploreLive: "Open in Explore (location.state: frozen channels + range; 
    frozen catalog rows (missing ids abort with nothing stored), and INSERTs
    the definition under a fresh short code — the lakehouse is never touched
    → the link is copied to the clipboard and the app navigates to the
-   snapshot view; the address bar is now the shareable link.
-2. **Open / replay:** any browser opens the code → `plotSnapshot(code)`
-   returns the frozen definition → the view re-queries the `series` query
-   with the captured parameters → chips render with the **captured labels**
-   (renames after capture don't leak in) over the **current lakehouse data**
-   at the captured range/resolution. Unknown codes hit the not-found state;
-   a deleted source run fails loudly through the series error path — the
-   snapshot never renders a silently different plot.
-3. **Name later:** the banner's rename affordance edits the single mutable
+   snapshot link (Explore seeded as the baseline, D4); the address bar is
+   now the shareable link.
+2. **Open / replay:** any browser opens the code → Explore mounts in
+   snapshot-seed mode → `plotSnapshot(code)` returns the frozen definition →
+   the session seeds and re-queries the `series` query with the captured
+   parameters → chips render with the **captured labels** (renames after
+   capture don't leak in) over the **current lakehouse data** at the captured
+   range/resolution, with the provenance strip naming the baseline. The
+   recipient then explores freely — add/remove/zoom/re-query, all local,
+   nothing writes back. Unknown codes leave a "snapshot not found" callout
+   over a normal Explore session; a deleted source run fails loudly through
+   the series error path — the baseline never loads as if it had.
+3. **Name later:** the strip's rename affordance edits the single mutable
    field (`renamePlotSnapshot`); plot content is untouched.
-4. **Continue working:** Open in Explore hands the frozen channels + range to
-   a live session via router state (no URL encoding); the live session
-   re-queries current data and never writes back to the snapshot.
+4. **Branch from a baseline:** capturing from a modified session creates a
+   **new** snapshot under a new code (the address bar becomes the new
+   link) — baselines are reset points, never edited in place.
 5. **Error/edge paths:** every capture failure is a callout with nothing
    stored (retry is safe — a failed capture creates no row); the `?run=`
-   hint ignores unknown runs; a handoff refresh degrades to a plain Explore
-   session.
+   hint ignores unknown runs; refreshing a snapshot URL re-seeds from the
+   code (the URL is the durable artifact).
 
 ## Spikes and unknowns
 
@@ -552,8 +599,8 @@ view -> exploreLive: "Open in Explore (location.state: frozen channels + range; 
 | Code collisions | no (analysis) | 32^10 ≈ 2^50 space; retry on PK insert | D8; collision-retry test planned |
 | First JSONB column in the schema | no | Postgres-native; nothing queries inside the payload; validates on write; holds catalog metadata only (convention intact) | D2 — noted in the migration comment |
 | Frozen-label rendering | no | `fetchSeries` returns per-channel series; the view joins by channel id to the frozen rows for labels — no plot-component changes (`TimeseriesPlot` is reused as-is) | replay is render + existing query; e2e asserts request parameters + labels |
-| Clipboard on one-click capture | no | the click gesture satisfies the browser's user-activation requirement for async clipboard; non-secure origins (http on a LAN IP) need the fallback | D7 auto-copy with the view's Copy-link fallback |
-| Handoff via `location.state` | no | survives SPA navigation, lost on refresh/direct link | accepted (D4); the snapshot URL stays the durable artifact |
+| Clipboard on one-click capture | no | the click gesture satisfies the browser's user-activation requirement for async clipboard; non-secure origins (http on a LAN IP) need the fallback | D7 auto-copy with the strip's Copy-link fallback |
+| Seeding Explore from frozen rows | no | the frozen rows carry every `PlotChannel` field (id/name/unit/sourceColumn/rowCount/tsMin/tsMax/runId/runName) — seeding reuses the existing load-and-commit path; no extra resolution, no `location.state` handoff needed | D4's seed is a thin wrapper over existing machinery; refresh re-seeds from the code |
 
 No spike is needed: every mechanism (series service + clamps, `fetchSeries`
 error semantics, busy/disabled patterns, not-found pattern, goose migrations,
@@ -572,19 +619,24 @@ dygraphs rendering) already exists and is tested in slices 1–2.
   **delete the run → `plotSnapshot` still returns the definition while the
   series query rejects the missing ids** (the live proof of D2's loud
   failure).
-- **Frontend e2e (Playwright):** the round-trip — plot fixture channels →
-  one-click Snapshot → assert the URL + clipboard content → open the
-  snapshot URL in a fresh context → **request capture asserts the `series`
-  query carries exactly the captured channelIds/from/to/buckets** → chips
-  show the frozen labels; not-found state; rename journey (pencil → input →
-  Enter → banner updates; Esc cancels); deleted-source callout (delete the
-  fixture run via the API, open the snapshot, assert the loud failure);
-  `?run=` auto-expand (and unknown-id ignore); axe scans (found + not-found
-  + error states).
-- **Vitest:** snapshot-view states (loading/found/not-found/series-error),
-  one-click capture button enablement + busy rule, rename inline-edit
-  behavior, `?run=` parse/expand-once effect, handoff seeding, and the
-  `reloadAtRange` rollback fix.
+- **Frontend e2e (Playwright):** the baseline round-trip — plot fixture
+  channels → one-click Snapshot → assert the URL + clipboard content → open
+  the snapshot URL in a fresh context → **request capture asserts the
+  `series` query carries exactly the captured channelIds/from/to/buckets** →
+  chips show the frozen labels + the provenance strip renders; **freedom
+  check**: from the seeded session add another channel and remove one (the
+  session is live; the snapshot row is untouched — verified server-side);
+  **branch check**: capture from the modified session → a new code, the
+  baseline unchanged; unknown code → normal Explore + callout;
+  deleted-source callout (delete the fixture run via the API, open the
+  snapshot, assert the loud failure + a usable workspace); rename journey
+  (pencil → input → Enter → strip updates; Esc cancels); `?run=` auto-expand
+  (and unknown-id ignore); axe scans (snapshot mode + not-found notice).
+- **Vitest:** Explore snapshot-mode seeding effect (frozen rows →
+  plotChannels/queriedRange/buckets → load path), one-click capture button
+  enablement + busy rule (including capture-in-snapshot-mode → new code),
+  provenance-strip states + rename inline-edit behavior, `?run=`
+  parse/expand-once effect, and the `reloadAtRange` rollback fix.
 - **Docs contract:** `yarn sync-schema` after the schema delta; a docs-site
   page only when the feature is implemented and verified (REQ-docs.contract).
 
@@ -608,5 +660,5 @@ REQ-db.migration-snapshots, REQ-api.graphql-snapshots.
 
 | Review | Record   | Date | Outcome |
 | ------ | -------- | ---- | ------- |
-| PDR    | `pdr.md` |      | round 1 feedback incorporated 2026-12-06 (D2 → frozen metadata + re-query; D7 → one-click + name later); re-presented, verdict pending |
+| PDR    | `pdr.md` |      | rounds 1–2 feedback incorporated 2026-12-06 (D2 → frozen metadata + re-query; D7 → one-click + name later; D4 → the snapshot opens Explore as an exploration baseline); re-presented, verdict pending |
 | CDR    | `cdr.md` |      |         |
