@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { StrictMode } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import Explore from './Explore';
-import type { PlotChannel, SeriesResult } from '@/api/timeseries';
+import type { PlotChannel, SeriesResult, Snapshot } from '@/api/timeseries';
 
 // Explore is a page, not a leaf component: the harness mocks its data edges
 // the same way TelemetrySection.test.tsx mocks urql — the urql hook, the
@@ -22,6 +23,10 @@ const mocks = vi.hoisted(() => ({
   clientMutation: vi.fn(),
   fetchSeries: vi.fn(),
   visibleRange: null as [number, number] | null,
+  // The plotSnapshot lookup's answer: null = unknown code; snapshotError =
+  // a failed lookup (distinct from unknown).
+  snapshot: null as unknown,
+  snapshotError: undefined as Error | undefined,
 }));
 
 vi.mock('urql', () => ({
@@ -112,8 +117,25 @@ function renderExplore(initialPath = '/explore') {
     <MemoryRouter initialEntries={[initialPath]}>
       <LocationProbe />
       <Routes>
-        <Route path="/explore" element={<Explore />} />
-        <Route path="/explore/snapshot/:code" element={<Explore />} />
+        {/* StrictMode: the app mounts it, and the seed effect's ref-guard
+            idiom must survive the double-effect (a cancelled lookup strands
+            the snapshot mode in "loading" forever). */}
+        <Route
+          path="/explore"
+          element={
+            <StrictMode>
+              <Explore />
+            </StrictMode>
+          }
+        />
+        <Route
+          path="/explore/snapshot/:code"
+          element={
+            <StrictMode>
+              <Explore />
+            </StrictMode>
+          }
+        />
         <Route path="*" element={<div data-testid="unmatched-route" />} />
       </Routes>
     </MemoryRouter>,
@@ -150,20 +172,29 @@ function stubClipboard() {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.visibleRange = null;
+  mocks.snapshot = null;
+  mocks.snapshotError = undefined;
   mocks.runsState = {
     data: { runs: [RUN_A, RUN_B] },
     error: undefined,
     fetching: false,
   };
   mocks.clientQuery.mockImplementation(
-    (_doc: { kind?: string }, vars: { runId?: string }) => ({
-      toPromise: () =>
-        Promise.resolve({
+    (doc: { kind?: string }, vars: { runId?: string }) => ({
+      toPromise: () => {
+        if (doc?.kind === 'snapshot') {
+          return Promise.resolve({
+            data: { plotSnapshot: mocks.snapshot },
+            error: mocks.snapshotError,
+          });
+        }
+        return Promise.resolve({
           data: {
             runChannels: vars.runId === RUN_A.id ? [THRUST_ROW, EGO_ROW] : [],
           },
           error: undefined,
-        }),
+        });
+      },
     }),
   );
   mocks.fetchSeries.mockImplementation(async (channels: PlotChannel[]) =>
@@ -317,6 +348,197 @@ describe('Explore snapshot capture (one click, D7)', () => {
     await user.click(snapshotButton());
     await waitFor(() =>
       expect(locationText()).toBe('/explore/snapshot/retry123'),
+    );
+  });
+});
+
+// --- Snapshot mode (seeding, D4) ------------------------------------------------
+
+const FROZEN: Snapshot = {
+  code: 'frozen01',
+  name: 'deck baseline',
+  createdAt: '2026-12-05T08:00:00.000Z',
+  from: '2026-12-01T00:00:00Z',
+  to: '2026-12-01T00:09:59Z',
+  buckets: 300,
+  channels: [
+    {
+      id: 'ch-thrust',
+      name: 'thrust',
+      unit: 'lbf',
+      sourceColumn: 'thrust [lbf]',
+      rowCount: 600,
+      tsMin: '2026-12-01T00:00:00Z',
+      tsMax: '2026-12-01T00:09:59Z',
+      runId: RUN_A.id,
+      runName: RUN_A.name,
+    },
+    {
+      id: 'ch-ego',
+      name: 'ego',
+      unit: null,
+      sourceColumn: 'ego',
+      rowCount: 600,
+      tsMin: '2026-12-01T00:00:00Z',
+      tsMax: '2026-12-01T00:09:59Z',
+      runId: RUN_A.id,
+      runName: RUN_A.name,
+    },
+  ],
+};
+
+describe('Explore snapshot mode', () => {
+  it('seeds the plot from the frozen definition and re-queries with the captured buckets', async () => {
+    mocks.snapshot = FROZEN;
+    renderExplore('/explore/snapshot/frozen01');
+
+    // The lookup ran once for the code…
+    await waitFor(() =>
+      expect(mocks.clientQuery).toHaveBeenCalledWith(
+        { kind: 'snapshot' },
+        { code: 'frozen01' },
+      ),
+    );
+    // …and the series re-query carries exactly the frozen parameters.
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalled());
+    expect(mocks.fetchSeries).toHaveBeenCalledWith(
+      [
+        { ...THRUST_ROW, runId: RUN_A.id, runName: RUN_A.name },
+        { ...EGO_ROW, runId: RUN_A.id, runName: RUN_A.name },
+      ],
+      { from: '2026-12-01T00:00:00Z', to: '2026-12-01T00:09:59Z' },
+      300,
+    );
+
+    // Chips label from the frozen rows; the caption reports the frozen buckets.
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    expect(
+      screen.getByRole('button', { name: 'Remove ego from plot' }),
+    ).toBeVisible();
+    const caption = screen
+      .getByRole('region', { name: 'Plot' })
+      .querySelector('figcaption');
+    expect(caption?.textContent).toContain('300 buckets');
+    expect(caption?.textContent).toContain('00:00:00 → 00:09:59 UTC');
+
+    // The provenance strip names the baseline.
+    const strip = screen.getByRole('group', { name: 'Snapshot' });
+    expect(strip).toHaveTextContent('deck baseline');
+    expect(strip).toHaveTextContent('captured 2026-12-05 08:00:00 UTC');
+    expect(strip).toHaveTextContent('2 channels');
+  });
+
+  it('unknown code: not-found callout, session continues as a normal Explore', async () => {
+    mocks.snapshot = null; // the server's null for an unknown code
+    renderExplore('/explore/snapshot/nope9999');
+
+    expect(
+      await screen.findByText('Snapshot not found — exploring live data'),
+    ).toBeInTheDocument();
+    // Not a dead end: the tree is live and nothing was queried for a plot.
+    expect(
+      screen.getByRole('tree', { name: 'Runs and telemetry channels' }),
+    ).toBeInTheDocument();
+    expect(mocks.fetchSeries).not.toHaveBeenCalled();
+  });
+
+  it('series failure on seed: loud callout, strip stays, plot rolls back to empty', async () => {
+    mocks.snapshot = FROZEN;
+    mocks.fetchSeries.mockRejectedValue(
+      new Error('channel not found: ch-thrust'),
+    );
+    renderExplore('/explore/snapshot/frozen01');
+
+    // The server's message reaches the plot-pane callout (D2's loud failure).
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'channel not found: ch-thrust',
+    );
+    // The strip stays (the citation exists even though the data doesn't).
+    expect(screen.getByRole('group', { name: 'Snapshot' })).toBeInTheDocument();
+    // The seeded channels roll back — no stranded, unremovable chips.
+    expect(
+      screen.getByText('Drag a channel here, or select one and press +'),
+    ).toBeInTheDocument();
+  });
+
+  it('capture from a seeded session branches to a NEW code (baseline untouched)', async () => {
+    const user = userEvent.setup();
+    stubClipboard();
+    mocks.snapshot = FROZEN;
+    renderExplore('/explore/snapshot/frozen01');
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    // A fresh capture mints a new code; the address bar becomes the new link.
+    mocks.clientMutation.mockImplementation(() => ({
+      toPromise: () =>
+        Promise.resolve({
+          data: { createPlotSnapshot: { code: 'branch01' } },
+          error: undefined,
+        }),
+    }));
+    await user.click(snapshotButton());
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/branch01'),
+    );
+    // The mutation carried the seeded (frozen) triple.
+    expect(mocks.clientMutation).toHaveBeenCalledWith(
+      { kind: 'createSnapshot' },
+      {
+        input: {
+          channelIds: ['ch-thrust', 'ch-ego'],
+          from: '2026-12-01T00:00:00Z',
+          to: '2026-12-01T00:09:59Z',
+          buckets: 300,
+        },
+      },
+    );
+  });
+
+  it('rename journey: pencil → input → Enter saves via renamePlotSnapshot', async () => {
+    const user = userEvent.setup();
+    mocks.snapshot = FROZEN;
+    renderExplore('/explore/snapshot/frozen01');
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    mocks.clientMutation.mockImplementation(
+      (_doc: { kind?: string }, vars: { code: string; name: string }) => ({
+        toPromise: () =>
+          Promise.resolve({
+            data: {
+              renamePlotSnapshot: { code: vars.code, name: vars.name },
+            },
+            error: undefined,
+          }),
+      }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Rename snapshot' }));
+    const input = screen.getByRole('textbox', { name: 'Snapshot name' });
+    expect(input).toHaveFocus();
+    await user.clear(input);
+    await user.type(input, 'review deck v2');
+    await user.keyboard('{Enter}');
+
+    await waitFor(() =>
+      expect(mocks.clientMutation).toHaveBeenCalledWith(
+        { kind: 'renameSnapshot' },
+        { code: 'frozen01', name: 'review deck v2' },
+      ),
+    );
+    // The strip updates and the change is announced politely.
+    await waitFor(() =>
+      expect(screen.getByRole('group', { name: 'Snapshot' })).toHaveTextContent(
+        'review deck v2',
+      ),
+    );
+    await waitFor(() =>
+      expect(statusRegion()).toHaveTextContent(
+        'Snapshot renamed to review deck v2',
+      ),
     );
   });
 });

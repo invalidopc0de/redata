@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatBytes,
+  formatUtcDateTime,
   formatUtcRange,
   formatUtcTime,
   plotRange,
   seriesLabels,
+  toPlotChannels,
   toRFC3339,
   type PlotChannel,
+  type SnapshotChannel,
 } from './timeseries';
 
 const ch = (id: string, over: Partial<PlotChannel> = {}): PlotChannel => ({
@@ -139,5 +142,72 @@ describe('toRFC3339', () => {
   it('converts epoch seconds', () => {
     expect(toRFC3339(0)).toBe('1970-01-01T00:00:00.000Z');
     expect(toRFC3339(1796083200)).toBe('2026-12-01T00:00:00.000Z');
+  });
+});
+
+describe('toPlotChannels', () => {
+  // The snapshot-seed mapping (plot-link D4): frozen catalog rows carry
+  // every field the plot's channel shape requires — a direct field copy, no
+  // resolution and no invented data (the channel selections never included
+  // createdAt).
+  const frozenRow = (over: Partial<SnapshotChannel> = {}): SnapshotChannel => ({
+    id: 'ch-thrust',
+    name: 'thrust',
+    unit: 'lbf',
+    sourceColumn: 'thrust [lbf]',
+    rowCount: 600,
+    tsMin: '2026-12-01T00:00:00Z',
+    tsMax: '2026-12-01T00:09:59Z',
+    runId: 'run-1',
+    runName: 'Static Fire #7',
+    ...over,
+  });
+
+  it('maps frozen rows field-for-field onto the plot channel shape', () => {
+    expect(toPlotChannels([frozenRow()])).toEqual([
+      {
+        id: 'ch-thrust',
+        name: 'thrust',
+        unit: 'lbf',
+        sourceColumn: 'thrust [lbf]',
+        rowCount: 600,
+        tsMin: '2026-12-01T00:00:00Z',
+        tsMax: '2026-12-01T00:09:59Z',
+        runId: 'run-1',
+        runName: 'Static Fire #7',
+      },
+    ]);
+  });
+
+  it('keeps the captured labels (renames after capture must not leak in)', () => {
+    // The frozen row's name is what the session labels chips from — even
+    // when the live catalog since renamed the channel.
+    const [mapped] = toPlotChannels([frozenRow({ name: 'captured-name' })]);
+    expect(mapped.name).toBe('captured-name');
+    expect(seriesLabels([mapped])).toEqual(['captured-name (lbf)']);
+  });
+
+  it('preserves nullable catalog fields', () => {
+    const [mapped] = toPlotChannels([
+      frozenRow({ unit: null, rowCount: null, tsMin: null, tsMax: null }),
+    ]);
+    expect(mapped.unit).toBeNull();
+    expect(mapped.rowCount).toBeNull();
+    expect(mapped.tsMin).toBeNull();
+    expect(mapped.tsMax).toBeNull();
+  });
+});
+
+describe('formatUtcDateTime', () => {
+  it('renders the snapshot captured stamp in UTC', () => {
+    expect(formatUtcDateTime('2026-12-06T10:20:30.123Z')).toBe(
+      '2026-12-06 10:20:30 UTC',
+    );
+  });
+
+  it('falls back to an em dash for missing or unparseable input', () => {
+    expect(formatUtcDateTime(null)).toBe('—');
+    expect(formatUtcDateTime(undefined)).toBe('—');
+    expect(formatUtcDateTime('not a date')).toBe('—');
   });
 });

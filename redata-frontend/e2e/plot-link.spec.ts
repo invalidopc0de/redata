@@ -1,0 +1,500 @@
+import {
+  test,
+  expect,
+  type APIRequestContext,
+  type Page,
+} from '@playwright/test';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  createRun,
+  deleteRunById,
+  expectNoViolations,
+  gql,
+  uniqueName,
+  watchConsoleErrors,
+} from './helpers';
+
+// Covers the plot-link slice of docs/user-stories.md:
+//   US-ts.snapshot        (one-click capture — the round-trip below)
+//   US-ts.snapshot-explore (Explore in snapshot mode: seeding, freedom,
+//                          branching, not-found, deleted source, rename)
+// plus the axe scans the stories require (snapshot mode + not-found notice).
+//
+// The upload/poll helpers mirror timeseries.spec.ts (same fixture Parquet,
+// same job-settling contract); the fixture's two channels (thrust [lbf],
+// ego) at 2026-12-01T00:00:00Z → 00:09:59Z drive every check.
+//
+// Prerequisite: a running reData instance with the snapshot GraphQL surface —
+// skaffold dev (:18090) or the compose stack.
+
+test.describe.configure({ timeout: 180_000 });
+
+const FIXTURE_DIR = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  'fixtures',
+);
+const FIXTURE_BYTES = fs.readFileSync(
+  path.join(FIXTURE_DIR, 'telemetry-fixture.parquet'),
+);
+
+/** The series query input as the wire carries it (the frozen triple). */
+interface SeriesInput {
+  channelIds: string[];
+  from: string;
+  to: string;
+  buckets: number;
+}
+
+/** Capture every series query's input, in issue order. */
+function captureSeriesInputs(page: Page): SeriesInput[] {
+  const inputs: SeriesInput[] = [];
+  page.on('request', (req) => {
+    const body = req.postData();
+    if (!body?.includes('series(input')) return;
+    try {
+      const parsed = JSON.parse(body) as {
+        variables?: { input?: SeriesInput };
+      };
+      const input = parsed.variables?.input;
+      if (input?.from && input?.to) inputs.push(input);
+    } catch {
+      // Not a parseable GraphQL body — ignore.
+    }
+  });
+  return inputs;
+}
+
+async function uploadViaApi(
+  request: APIRequestContext,
+  runId: string,
+  name: string,
+  bytes: Buffer,
+): Promise<void> {
+  const res = await request.post(`/api/v1/runs/${runId}/timeseries`, {
+    multipart: {
+      file: { name, mimeType: 'application/vnd.apache.parquet', buffer: bytes },
+    },
+  });
+  expect(
+    res.ok(),
+    `upload failed: HTTP ${res.status()} ${await res.text()}`,
+  ).toBeTruthy();
+}
+
+async function jobState(
+  request: APIRequestContext,
+  runId: string,
+): Promise<string> {
+  const data = await gql<{
+    ingestJobs: { status: string; error: string | null }[];
+  }>(
+    request,
+    'query($runId: ID!) { ingestJobs(runId: $runId) { status error } }',
+    { runId },
+  );
+  const jobs = data.ingestJobs;
+  if (jobs.length === 0) return 'waiting';
+  if (jobs.some((j) => j.status === 'RECEIVED' || j.status === 'INGESTING')) {
+    return 'ingesting';
+  }
+  const failed = jobs.find((j) => j.status === 'FAILED');
+  if (failed) return `failed: ${failed.error ?? 'unknown error'}`;
+  return 'complete';
+}
+
+async function uploadAndWaitComplete(
+  request: APIRequestContext,
+  runId: string,
+  name = 'telemetry-fixture.parquet',
+): Promise<void> {
+  await uploadViaApi(request, runId, name, FIXTURE_BYTES);
+  await expect
+    .poll(() => jobState(request, runId), {
+      timeout: 120_000,
+      intervals: [2000],
+    })
+    .toBe('complete');
+}
+
+/** Open /explore and wait for the tree. */
+async function gotoExplore(page: Page) {
+  await page.goto('/explore');
+  await expect(
+    page.getByRole('tree', { name: 'Runs and telemetry channels' }),
+  ).toBeVisible();
+}
+
+async function expandRun(page: Page, runName: string) {
+  await page
+    .getByRole('treeitem', { name: runName })
+    .getByRole('button', { name: `Expand ${runName}` })
+    .click();
+}
+
+/**
+ * The plot toolbar's capture button — scoped to the plot region and matched
+ * exactly: a run name containing "Snapshot" would otherwise collide with the
+ * tree's expand/collapse buttons (strict mode).
+ */
+function snapshotToolButton(page: Page) {
+  return page
+    .getByRole('region', { name: 'Plot' })
+    .getByRole('button', { name: 'Snapshot', exact: true });
+}
+
+/** The channel ids of a run's ingested fixture (name → id). */
+async function channelIdsByName(
+  request: APIRequestContext,
+  runId: string,
+): Promise<Record<string, string>> {
+  const data = await gql<{ runChannels: { id: string; name: string }[] }>(
+    request,
+    'query($runId: ID!) { runChannels(runId: $runId) { id name } }',
+    { runId },
+  );
+  return Object.fromEntries(data.runChannels.map((c) => [c.name, c.id]));
+}
+
+const SNAPSHOT_URL_RE = /\/explore\/snapshot\/[a-z0-9]+/;
+
+test.describe('plot snapshots', () => {
+  // Shared setup: two runs with the fixture ingested (same shape as the
+  // explore suite — uploads take a few seconds each, so once per file).
+  let runA: { id: string; name: string };
+  let runB: { id: string; name: string };
+  const baseURL = process.env.REDATA_E2E_BASE_URL ?? 'http://localhost:8080';
+
+  test.beforeAll(async ({ playwright }) => {
+    const api = await playwright.request.newContext({ baseURL });
+    try {
+      const nameA = uniqueName('e2e plotlink A');
+      const nameB = uniqueName('e2e plotlink B');
+      const idA = await createRun(api, nameA);
+      const idB = await createRun(api, nameB);
+      await uploadAndWaitComplete(api, idA);
+      await uploadAndWaitComplete(api, idB);
+      runA = { id: idA, name: nameA };
+      runB = { id: idB, name: nameB };
+    } finally {
+      await api.dispose();
+    }
+  });
+
+  test.afterAll(async ({ playwright }) => {
+    const api = await playwright.request.newContext({ baseURL });
+    try {
+      if (runA) await deleteRunById(api, runA.id);
+      if (runB) await deleteRunById(api, runB.id);
+    } finally {
+      await api.dispose();
+    }
+  });
+
+  test('baseline round-trip: capture → link → frozen re-query; freedom + branch', async ({
+    browser,
+  }) => {
+    // Clipboard assertions need the granted permission on the app's origin.
+    const context = await browser.newContext();
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
+      origin: baseURL,
+    });
+    const page = await context.newPage();
+    const consoleErrors = watchConsoleErrors(page);
+    const seriesInputs = captureSeriesInputs(page);
+
+    // Plot the fixture's two channels from run A (the committed triple:
+    // both ids in plot order, the union range, the default buckets).
+    await gotoExplore(page);
+    await expandRun(page, runA.name);
+    const ids = await channelIdsByName(page.request, runA.id);
+    await page
+      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+      .getByRole('button', { name: 'Add thrust to plot' })
+      .click();
+    await expect(
+      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeVisible();
+    await page
+      .getByRole('treeitem', { name: /ego 600 rows/ })
+      .getByRole('button', { name: 'Add ego to plot' })
+      .click();
+    await expect(
+      page.getByRole('button', { name: 'Remove ego from plot', exact: true }),
+    ).toBeVisible();
+
+    // The truth of what capture freezes: the last series query before the
+    // click (the add path commits range/buckets only on success).
+    const captured = seriesInputs[seriesInputs.length - 1];
+    expect(captured.channelIds).toEqual([ids.thrust, ids.ego]);
+    expect(captured.buckets).toBe(1200);
+    expect(Date.parse(captured.from)).toBeLessThan(Date.parse(captured.to));
+
+    // One click: the URL becomes the shareable link and lands in the
+    // clipboard (the click gesture satisfies the browser requirement).
+    await snapshotToolButton(page).click();
+    await expect(page).toHaveURL(SNAPSHOT_URL_RE);
+    const snapshotUrl = page.url();
+    const code = snapshotUrl.slice('/explore/snapshot/'.length);
+    expect(
+      await page.evaluate(() => navigator.clipboard.readText()),
+      'the snapshot link is copied to the clipboard',
+    ).toBe(snapshotUrl);
+
+    // The capturing session itself becomes the seeded baseline: strip + chips.
+    const strip = page.getByRole('group', { name: 'Snapshot' });
+    await expect(strip).toBeVisible();
+    await expect(strip).toContainText('unnamed');
+    await expect(strip).toContainText('2 channels');
+    await expect(
+      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeVisible();
+
+    // A recipient's fresh context opens the shared link: the seeded session
+    // re-queries through the series path with EXACTLY the frozen triple.
+    const recipientContext = await browser.newContext();
+    const recipient = await recipientContext.newPage();
+    const seededInputs = captureSeriesInputs(recipient);
+    await recipient.goto(snapshotUrl);
+    await expect(
+      recipient.getByRole('button', {
+        name: 'Remove thrust (lbf) from plot',
+      }),
+    ).toBeVisible({ timeout: 60_000 });
+    await expect(
+      recipient.getByRole('button', {
+        name: 'Remove ego from plot',
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      recipient.getByRole('group', { name: 'Snapshot' }),
+    ).toContainText('2 channels');
+    const seeded = seededInputs[seededInputs.length - 1];
+    expect(seeded.channelIds).toEqual(captured.channelIds);
+    // The range round-trips through Postgres timestamptz + RFC3339 (no
+    // millis), so compare instants, not wire strings.
+    expect(Date.parse(seeded.from)).toBe(Date.parse(captured.from));
+    expect(Date.parse(seeded.to)).toBe(Date.parse(captured.to));
+    expect(seeded.buckets).toBe(captured.buckets);
+
+    // Freedom check: the seeded session is a live baseline — add a cross-run
+    // channel and remove one; none of it writes back to the snapshot.
+    await expandRun(recipient, runB.name);
+    await recipient
+      .locator(`#group-${runB.id}`)
+      .getByRole('button', { name: 'Add thrust to plot' })
+      .click();
+    await expect(
+      recipient.getByRole('button', {
+        name: new RegExp(`Remove thrust \\(lbf\\) — ${runB.name} from plot`),
+      }),
+    ).toBeVisible();
+    await recipient
+      .getByRole('button', { name: 'Remove ego from plot', exact: true })
+      .click();
+    await expect(
+      recipient.getByRole('button', {
+        name: 'Remove ego from plot',
+        exact: true,
+      }),
+    ).toHaveCount(0);
+
+    // The original definition is untouched: re-opening the code in another
+    // fresh context replays the captured triple, not the modified session's.
+    const verifyContext = await browser.newContext();
+    const verify = await verifyContext.newPage();
+    const reopenedInputs = captureSeriesInputs(verify);
+    await verify.goto(snapshotUrl);
+    await expect(
+      verify.getByRole('button', { name: 'Remove ego from plot', exact: true }),
+    ).toBeVisible({ timeout: 60_000 });
+    const reopened = reopenedInputs[reopenedInputs.length - 1];
+    expect(reopened.channelIds).toEqual(captured.channelIds);
+    expect(Date.parse(reopened.from)).toBe(Date.parse(captured.from));
+    expect(Date.parse(reopened.to)).toBe(Date.parse(captured.to));
+    expect(reopened.buckets).toBe(captured.buckets);
+
+    // Branch check: capturing the modified session mints a NEW code —
+    // baselines are reset points, never edited in place (D4). Wait for the
+    // URL to change (the recipient already sits on a snapshot URL).
+    await snapshotToolButton(recipient).click();
+    await expect(recipient).not.toHaveURL(snapshotUrl, { timeout: 30_000 });
+    await expect(recipient).toHaveURL(SNAPSHOT_URL_RE);
+    const branchUrl = recipient.url();
+    expect(branchUrl.slice('/explore/snapshot/'.length)).not.toBe(code);
+    await expect(
+      recipient.getByRole('group', { name: 'Snapshot' }),
+    ).toBeVisible();
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+    await context.close();
+    await recipientContext.close();
+    await verifyContext.close();
+  });
+
+  test('unknown code: not-found callout over a normal, usable Explore', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await page.goto('/explore/snapshot/zzzzzzzzzz');
+    await expect(page.getByRole('alert')).toContainText(
+      'Snapshot not found — exploring live data',
+    );
+    // Never a dead end: the tree is live and plotting still works.
+    const tree = page.getByRole('tree', {
+      name: 'Runs and telemetry channels',
+    });
+    await expect(tree).toBeVisible();
+    await expandRun(page, runA.name);
+    await tree
+      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+      .focus();
+    await page.keyboard.press('Enter');
+    await expect(
+      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeVisible();
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
+  test('deleted source: loud callout with the server message; workspace usable', async ({
+    page,
+  }) => {
+    // No console watcher: the deleted-source series failure logs network
+    // noise by design (same exemption as the failed add/remove test in
+    // timeseries.spec.ts) — the callout IS the contract here.
+    const runName = uniqueName('e2e plotlink deleted');
+    const runId = await createRun(page.request, runName);
+    let runDeleted = false;
+    try {
+      await uploadAndWaitComplete(page.request, runId);
+      await gotoExplore(page);
+      await expandRun(page, runName);
+      await page
+        .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+        .getByRole('button', { name: 'Add thrust to plot' })
+        .click();
+      await expect(
+        page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+      ).toBeVisible();
+      await snapshotToolButton(page).click();
+      await expect(page).toHaveURL(SNAPSHOT_URL_RE);
+      const snapshotUrl = page.url();
+
+      // Delete the source run out from under the snapshot (no FK by design —
+      // the citation survives; the data fails loudly, D2).
+      await deleteRunById(page.request, runId);
+      runDeleted = true;
+
+      await page.goto(snapshotUrl);
+      const plot = page.getByRole('region', { name: 'Plot' });
+      // The server's message names the missing channel.
+      await expect(plot.getByRole('alert')).toContainText('channel not found', {
+        timeout: 60_000,
+      });
+      // The strip stays and the workspace returns to a normal, usable state.
+      await expect(page.getByRole('group', { name: 'Snapshot' })).toBeVisible();
+      await expect(
+        plot.getByText('Drag a channel here, or select one and press +'),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('tree', { name: 'Runs and telemetry channels' }),
+      ).toBeVisible();
+    } finally {
+      if (!runDeleted) await deleteRunById(page.request, runId);
+    }
+  });
+
+  test('rename journey: pencil → input → Enter persists across reload; Esc cancels', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page);
+    await expandRun(page, runA.name);
+    await page
+      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+      .getByRole('button', { name: 'Add thrust to plot' })
+      .click();
+    await expect(
+      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeVisible();
+    await snapshotToolButton(page).click();
+    await expect(page).toHaveURL(SNAPSHOT_URL_RE);
+
+    const strip = page.getByRole('group', { name: 'Snapshot' });
+    await expect(strip).toContainText('unnamed');
+
+    // Esc cancels: the editor closes, focus returns to the pencil, nothing saved.
+    await strip.getByRole('button', { name: 'Rename snapshot' }).click();
+    const input = page.getByRole('textbox', { name: 'Snapshot name' });
+    await expect(input).toBeFocused();
+    await input.fill('throwaway');
+    await page.keyboard.press('Escape');
+    await expect(input).toHaveCount(0);
+    await expect(strip).toContainText('unnamed');
+    await expect(
+      strip.getByRole('button', { name: 'Rename snapshot' }),
+    ).toBeFocused();
+
+    // Enter saves via renamePlotSnapshot; the strip updates…
+    await strip.getByRole('button', { name: 'Rename snapshot' }).click();
+    const editor = page.getByRole('textbox', { name: 'Snapshot name' });
+    await expect(editor).toBeFocused();
+    await editor.fill('review deck v2');
+    await page.keyboard.press('Enter');
+    await expect(strip).toContainText('review deck v2');
+
+    // …and persists across a reload (the name is the mutable field; the
+    // plot content re-seeds from the code as captured).
+    await page.reload();
+    await expect(page.getByRole('group', { name: 'Snapshot' })).toContainText(
+      'review deck v2',
+    );
+    await expect(
+      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeVisible({ timeout: 60_000 });
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
+  test('snapshot mode + not-found notice pass axe WCAG 2.x AA', async ({
+    page,
+  }) => {
+    // The not-found notice over a normal Explore session.
+    await page.goto('/explore/snapshot/zzzzzzzzzz');
+    await expect(page.getByRole('alert')).toContainText('Snapshot not found');
+    await expectNoViolations(page, 'snapshot not-found notice');
+
+    // Snapshot mode: a seeded baseline with the strip, plot, and chips.
+    await gotoExplore(page);
+    await expandRun(page, runA.name);
+    await page
+      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+      .getByRole('button', { name: 'Add thrust to plot' })
+      .click();
+    await expect(
+      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeVisible();
+    await snapshotToolButton(page).click();
+    await expect(page.getByRole('group', { name: 'Snapshot' })).toBeVisible();
+    await expect(page.locator('canvas').first()).toBeVisible();
+    await expectNoViolations(page, 'snapshot mode');
+
+    // The rename editor's open state (inline input replacing the label).
+    await page.getByRole('button', { name: 'Rename snapshot' }).click();
+    await expect(
+      page.getByRole('textbox', { name: 'Snapshot name' }),
+    ).toBeFocused();
+    await expectNoViolations(page, 'snapshot rename editor');
+  });
+});

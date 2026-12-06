@@ -28,6 +28,7 @@ function App() {
           <Route path={'search'} element={<LegacySearchRedirect />} />
           <Route path={'run/:runId'} element={<RunInfo />} />
           <Route path={'explore'} element={<Explore />} />
+          <Route path={'explore/snapshot/:code'} element={<Explore />} />
         </Routes>
       </BrowserRouter>
     </Provider>

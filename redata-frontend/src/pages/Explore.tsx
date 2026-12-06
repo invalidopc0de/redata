@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from 'urql';
-import { useNavigate } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import {
   ArrowClockwiseIcon,
   CameraIcon,
@@ -12,6 +12,8 @@ import {
   runsQuery,
   runChannelsQuery,
   createPlotSnapshotDocument,
+  plotSnapshotQuery,
+  renamePlotSnapshotDocument,
 } from '@/api/operations';
 import { client } from '@/api/client';
 import {
@@ -20,10 +22,12 @@ import {
   formatUtcRange,
   plotRange,
   seriesLabels,
+  toPlotChannels,
   toRFC3339,
   type PlotChannel,
   type Range,
   type SeriesResult,
+  type Snapshot,
 } from '@/api/timeseries';
 import Nav from '@/components/Nav';
 import {
@@ -33,6 +37,7 @@ import {
   type TreeSelection,
 } from '@/components/ChannelTree';
 import { ExploreInspector, InspectorRail } from '@/components/ExploreInspector';
+import { SnapshotStrip } from '@/components/SnapshotStrip';
 import { Splitter } from '@/components/Splitter';
 import { usePersistedWidth } from '@/lib/usePersistedWidth';
 import TimeseriesPlot, {
@@ -44,6 +49,14 @@ import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
 type SeriesStatus = 'idle' | 'loading' | 'ok' | 'error';
+
+/** The per-code result of the snapshot lookup (plot-link seeding). */
+type SnapshotOutcome =
+  | { kind: 'loading' }
+  | { kind: 'found'; snapshot: Snapshot }
+  /** Unknown or malformed code — the session continues as a normal Explore. */
+  | { kind: 'not-found' }
+  | { kind: 'error'; message: string };
 
 /**
  * Explore (`/explore`): channel tree · plot · inspector (the approved
@@ -105,6 +118,26 @@ function Explore() {
   const plotPanelRef = useRef<HTMLElement>(null);
   const navigate = useNavigate();
 
+  // --- Snapshot mode (plot-link, D4/D5) ----------------------------------------
+  // The route carries the frozen definition's short code (`/explore/snapshot/
+  // :code`); bare /explore has none. The outcome is keyed by code so Back/
+  // Forward between routes shows the stored result, not a refetch.
+  const { code } = useParams<{ code: string }>();
+  const [snapshotOutcome, setSnapshotOutcome] = useState<{
+    code: string;
+    outcome: SnapshotOutcome;
+  } | null>(null);
+  // Rename/capture-adjacent action failure (callout on the plot pane).
+  const [actionError, setActionError] = useState<string | null>(null);
+  // One lookup per code (same ref-guard idiom as the channel lazy-fetch).
+  const snapshotFetchedRef = useRef<Set<string>>(new Set());
+  const snapshot: SnapshotOutcome | null =
+    code === undefined
+      ? null
+      : snapshotOutcome?.code === code
+        ? snapshotOutcome.outcome
+        : { kind: 'loading' };
+
   // Clear-then-set so repeated identical messages still announce (live
   // regions only fire on DOM changes); the small delay avoids colliding
   // with in-flight focus/announcement speech (Modern Web Guidance).
@@ -150,6 +183,105 @@ function Explore() {
       }
     },
     [announce],
+  );
+
+  // Seed a snapshot-seeded session: one imperative lookup per code, then the
+  // normal load-and-commit path with the FROZEN parameters (D2/D4 — the open
+  // re-queries through the exact series path, error semantics included).
+  // Optimistic commit with rollback, the removeChannel pattern: leaving a
+  // failed seed committed would strand channels the user cannot remove (no
+  // chips derive from a series that never loaded), and a dead end is exactly
+  // what the not-found/failure states must never become.
+  //
+  // No cancellation on cleanup (the toggleExpand precedent): StrictMode's
+  // double-effect must not cancel the one lookup the ref guard allows — the
+  // ref makes re-runs no-ops, and a setState after a real unmount is a no-op.
+  useEffect(() => {
+    if (code === undefined || snapshotFetchedRef.current.has(code)) return;
+    snapshotFetchedRef.current.add(code);
+    const prevChannels = plotChannels;
+    const prevRange = queriedRange;
+    void client
+      .query(plotSnapshotQuery, { code })
+      .toPromise()
+      .then((result) => {
+        if (result.error) {
+          setSnapshotOutcome({
+            code,
+            outcome: { kind: 'error', message: result.error.message },
+          });
+          return;
+        }
+        const snap = result.data?.plotSnapshot;
+        if (!snap) {
+          // Unknown code: "Snapshot not found — exploring live data"; the
+          // session is a normal, fully usable Explore.
+          setSnapshotOutcome({ code, outcome: { kind: 'not-found' } });
+          return;
+        }
+        setSnapshotOutcome({
+          code,
+          outcome: { kind: 'found', snapshot: snap },
+        });
+        const channels = toPlotChannels(snap.channels);
+        const range: Range = { from: snap.from, to: snap.to };
+        setPlotChannels(channels);
+        setQueriedRange(range);
+        void loadSeries(channels, range, {
+          buckets: snap.buckets,
+          onFailure: () => {
+            // The loud-failure path (a frozen channel's run was deleted):
+            // the series callout names the problem; the strip stays and the
+            // workspace returns to a normal, empty Explore.
+            setPlotChannels(prevChannels);
+            setQueriedRange(prevRange);
+          },
+        });
+      });
+    // The ref guard makes re-runs no-ops; the plot-state deps keep the
+    // rollback closure honest (and exhaustive-deps happy).
+  }, [code, loadSeries, plotChannels, queriedRange]);
+
+  // Rename is the snapshot's single mutable field (D7). The mutation's null
+  // result is an unknown code (run-not-found convention), not an error.
+  const renameSnapshot = useCallback(
+    async (name: string) => {
+      if (code === undefined) return;
+      setActionError(null);
+      try {
+        const result = await client
+          .mutation(renamePlotSnapshotDocument, { code, name })
+          .toPromise();
+        if (result.error) throw new Error(result.error.message);
+        const renamed = result.data?.renamePlotSnapshot;
+        if (!renamed) {
+          const message = 'Snapshot not found';
+          setActionError(message);
+          announce(message);
+          return;
+        }
+        setSnapshotOutcome((prev) =>
+          prev && prev.code === code && prev.outcome.kind === 'found'
+            ? {
+                code,
+                outcome: {
+                  kind: 'found',
+                  snapshot: {
+                    ...prev.outcome.snapshot,
+                    name: renamed.name,
+                  },
+                },
+              }
+            : prev,
+        );
+        announce(`Snapshot renamed to ${renamed.name ?? 'unnamed'}`);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setActionError(message);
+        announce(message);
+      }
+    },
+    [code, announce],
   );
 
   const addChannel = useCallback(
@@ -551,6 +683,26 @@ function Explore() {
             </Button>
           </div>
 
+          {snapshot?.kind === 'not-found' && (
+            <Alert className="mx-2 mt-2 shrink-0">
+              <WarningOctagonIcon aria-hidden="true" />
+              <AlertDescription>
+                Snapshot not found — exploring live data
+              </AlertDescription>
+            </Alert>
+          )}
+          {snapshot?.kind === 'error' && (
+            <Alert variant="destructive" className="mx-2 mt-2 shrink-0">
+              <WarningOctagonIcon aria-hidden="true" />
+              <AlertDescription>{snapshot.message}</AlertDescription>
+            </Alert>
+          )}
+          {actionError && (
+            <Alert variant="destructive" className="mx-2 mt-2 shrink-0">
+              <WarningOctagonIcon aria-hidden="true" />
+              <AlertDescription>{actionError}</AlertDescription>
+            </Alert>
+          )}
           {captureError && (
             <Alert variant="destructive" className="mx-2 mt-2 shrink-0">
               <WarningOctagonIcon aria-hidden="true" />
@@ -558,6 +710,13 @@ function Explore() {
                 Snapshot not captured: {captureError}
               </AlertDescription>
             </Alert>
+          )}
+          {snapshot?.kind === 'found' && (
+            <SnapshotStrip
+              snapshot={snapshot.snapshot}
+              onRename={renameSnapshot}
+              announce={announce}
+            />
           )}
 
           {chips.length > 0 && (

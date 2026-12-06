@@ -4,7 +4,7 @@
 // helpers used by the inspector, the plot caption, and the RunInfo tables.
 import { client } from './client';
 import { seriesQuery } from './operations';
-import type { RunChannelsQuery } from './generated/graphql';
+import type { PlotSnapshotQuery, RunChannelsQuery } from './generated/graphql';
 
 /** One catalog row from `runChannels` (the tree/inspector channel shape). */
 export type ChannelRow = RunChannelsQuery['runChannels'][number];
@@ -18,6 +18,12 @@ export interface PlotChannel extends ChannelRow {
   runId: string;
   runName: string;
 }
+
+/** A frozen plot definition (the GraphQL `PlotSnapshot`, non-null). */
+export type Snapshot = NonNullable<PlotSnapshotQuery['plotSnapshot']>;
+
+/** One frozen channel row of a snapshot (`PlotSnapshotChannel`). */
+export type SnapshotChannel = Snapshot['channels'][number];
 
 /** One channel's server-side-downsampled series (the GraphQL `Series`). */
 export interface SeriesResult {
@@ -73,6 +79,27 @@ export function toRFC3339(epochSeconds: number): string {
 }
 
 /**
+ * Seed mapping: a snapshot's frozen catalog rows → the plot's channel shape.
+ * The frozen rows carry every field PlotChannel requires (the channel
+ * selections never included createdAt), so this is a direct field copy — no
+ * resolution, no invented data. Labels come from the frozen rows, so renames
+ * after capture don't leak into a seeded session (design D2/D4).
+ */
+export function toPlotChannels(rows: SnapshotChannel[]): PlotChannel[] {
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    unit: r.unit,
+    sourceColumn: r.sourceColumn,
+    rowCount: r.rowCount,
+    tsMin: r.tsMin,
+    tsMax: r.tsMax,
+    runId: r.runId,
+    runName: r.runName,
+  }));
+}
+
+/**
  * The range for a (re)query: the union of the plotted channels' catalog
  * bounds with the current range — adding a channel widens the view to cover
  * its data, a zoom re-query keeps its own range. Channels without bounds are
@@ -124,6 +151,13 @@ export function formatUtcRange(
   return a.day === b.day
     ? `${a.time} → ${b.time} UTC`
     : `${a.day} ${a.time} → ${b.day} ${b.time} UTC`;
+}
+
+/** "YYYY-MM-DD HH:MM:SS UTC" — the snapshot's captured stamp; "—" if unparseable. */
+export function formatUtcDateTime(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const p = utcParts(iso);
+  return p ? `${p.day} ${p.time} UTC` : '—';
 }
 
 /** Human byte size for the ingest-jobs table ("8.4 KB"). */
