@@ -695,6 +695,46 @@ Passing means: all suites green on the committed tree; every requirement row
 in the traceability matrix (`docs/test-plan.md`) passes or carries an
 explicit rationale.
 
+## Future direction: streams + time domains
+
+Recorded 2026-12-06 as product direction (`REQ-stream.model`,
+`REQ-stream.time-domains`, `REQ-ts.plot-axis` in `docs/requirements.md`);
+**no slice is scheduled** and this slice's schema/design is unchanged by it.
+What the direction does bind today is the compat constraint: current and
+planned work must not design out the ability to handle multiple timestamps
+per sample.
+
+A future streams slice would evolve these seams of this design — recorded so
+the analysis is not lost when the slice opens:
+
+1. **Single time axis.** The run table's one `ts timestamp(3)` column, D6's
+   single logical time column, the channel metadata's one tsMin/tsMax per
+   channel, and the series query's one from/to axis all assume one time
+   domain. Time domains (commonly sample/vehicle + ground record; the set is
+   generic per Mark) evolve here: additional typed timestamp columns or a
+   side time-index, with the domain set declared rather than hardcoded. The
+   series query grows an axis parameter (default: sample/primary where
+   present).
+2. **Wide file = implicit aligned group.** A wide Parquet file's row *is* a
+   stream sample today (one timestamp + co-occurring values) — the model
+   just doesn't know it. Streams make the grouping explicit: one packet = one
+   sample; a device may produce multiple streams at different rates; a
+   channel belongs to exactly one stream; a stream may be ingested via
+   multiple sources (redundancy lives at the source level — which interacts
+   with REQ-ts.table-per-run's name-reuse rule: two sources recording the
+   same channel name within one run currently share one channel row).
+3. **Plot-axis UX.** `REQ-ts.plot-axis`: the user picks which time domain a
+   series plots against and can inspect a data point's other recorded
+   timestamps — the dygraphs wrapper's tooltip/inspector surface is where
+   that lands.
+4. **Client sessions.** The client's `session_id` (REQ-ts.idempotent-chunk)
+   already groups flushes from one source — a session is a proto-stream. The
+   streams slice should subsume or generalize it rather than adding a
+   parallel concept.
+5. **Calculated channels.** `REQ-ts.derived-channel` needs sample alignment
+   to be well-defined; streams are that foundation — the two are designed
+   together (noted on the REQ).
+
 ## Implementation deviations
 
 <!-- Filled in during/after Phase 4. -->
