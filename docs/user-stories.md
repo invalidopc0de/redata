@@ -547,86 +547,113 @@ path to plotting them, so that review and exploration connect.
 
 ## Stories — plot snapshots (planned; design in progress)
 
-The plot-link slice (REQ-ts.plot-link, revised in the 2026-12-06 scope round):
-capture the current plot as an **immutable server-side snapshot** referenced by
-a short code, so links in review documents and official documentation reproduce
-the exact plot — years later, regardless of what changed in reData since. The
-URL stays plain while working (snapshot-only model — Mark, 2026-12-06); plot
-state is never encoded directly into it. Design proposal lives under
-`docs/design/plot-link/`; checks are planned (not runnable yet) in
-`docs/test-plan.md`.
+The plot-link slice (REQ-ts.plot-link, revised in the 2026-12-06 scope round
+and PDR round 1): capture the current plot's **definition** (channels + range
++ buckets, with frozen labels) as a server-side snapshot referenced by a
+short code; opening the link re-queries the same data and renders the plot as
+captured. The URL stays plain while working (snapshot-only model — Mark,
+2026-12-06); plot state is never encoded directly into it, and Postgres holds
+metadata only (PDR round 1: "enough metadata to requery the same data").
 
-### US-ts.snapshot: Capture the plot you are looking at
+Motivating workflows (Mark, PDR round 1, 2026-12-06):
 
-As a test engineer, I want to capture my current plot as a server-side
-snapshot with a short link, so that I can cite the exact plot in a review
-document and it reproduces identically for years.
+1. **Design-review deck** — an engineer builds a PowerPoint design review: a
+   screenshot pasted onto the slide (a screenshot/export feature is flagged as
+   a future candidate, unscheduled) **plus the snapshot URL**, so people
+   reviewing the presentation later can find the live plot.
+2. **Quick flag** — someone reviewing data finds something strange and takes
+   a snapshot to send over a Slack/Teams message **real quick**: one-click
+   capture with the link ready to paste.
+
+Design proposal lives under `docs/design/plot-link/`; checks are planned (not
+runnable yet) in `docs/test-plan.md`.
+
+### US-ts.snapshot: Capture the plot you are looking at — one click
+
+As a test engineer, I want to capture my current plot with a single click and
+get a short link ready to paste, so that I can drop it into a design-review
+slide or a Slack message in seconds.
 
 - **Priority:** 1 (must ship)
-- **Screen(s):** Explore — plot toolbar ("Snapshot" button); the capture
-  dialog (optional name; Capture / Cancel).
+- **Screen(s):** Explore — plot toolbar ("Snapshot" button).
 - **Acceptance criteria:**
   - Given one or more channels are plotted and the plot is **settled** (the
     last operation succeeded — the toolbar's busy/disabled rule), the
-    "Snapshot" button is enabled; activating it opens the "Snapshot this
-    plot" dialog — focus starts on the optional name field (Enter captures,
-    Esc/Cancel closes without capturing), with a helper stating the snapshot
-    cannot be changed after capture (immutability).
-  - Given Capture, the server freezes the current plot — the plotted channels
-    (resolved metadata), the queried time range, the bucket count, and their
-    downsampled series data — and returns a short code; on success the dialog
-    closes, a polite live-region announcement fires, and the app navigates to
-    the snapshot view (`/explore/snapshot/<code>`) — the address bar becomes
-    the shareable link.
+    "Snapshot" button is enabled; given nothing is plotted or an operation is
+    in flight, it is disabled.
+  - Given a click on the enabled button, then the capture runs (button busy;
+    one-plot-operation-at-a-time extends to capture) with **no dialog and no
+    fields** — the server freezes the plot definition (channels with resolved
+    labels, queried range, bucket count) under a short code; the lakehouse is
+    not queried at capture time.
+  - Given capture succeeds, then the snapshot URL is copied to the clipboard
+    (best-effort — the view's Copy-link button is the fallback), a polite
+    live-region announcement fires ("Snapshot created — link copied"), and the
+    app navigates to the snapshot view (`/explore/snapshot/<code>`) — the
+    address bar becomes the shareable link.
   - Given a server error (unknown channel id, over the channel cap, backend
-    failure), an alert-role callout renders INSIDE the dialog, the dialog stays
-    open, and the plot and URL are unchanged.
-  - Given nothing is plotted, or a plot operation is in flight, the button is
-    disabled (one-plot-operation-at-a-time extends to capture).
-  - No path in the product modifies or deletes an existing snapshot; later
-    live edits never touch a captured one.
-  - Keyboard parity is a hard constraint (inherited): button, dialog, and all
-    controls are Tab-reachable and Enter/Esc operable (WCAG 2.2 AA).
-- **States:** idle / dialog (name optional) / capturing (busy, controls
-  disabled) / in-dialog error (callout) / success (navigate to snapshot view).
+    failure), an alert-role callout renders on the plot pane with the
+    announcement; nothing is stored; the plot and URL are unchanged; the same
+    click retries.
+  - A snapshot's plot content (channels, range, buckets) can never be
+    modified afterwards; its optional name is the single editable field
+    (US-ts.snapshot-view).
+  - Keyboard parity is a hard constraint (inherited): the button is
+    Tab-reachable and Enter/Space operable (WCAG 2.2 AA).
+- **States:** idle / capturing (busy, disabled) / error (plot-pane callout) /
+  success (copied + navigate).
 - **Entry/exit:** Explore toolbar; exits to the snapshot view
   (US-ts.snapshot-view).
 - **Derived requirements:** REQ-ts.plot-link, REQ-api.graphql-snapshots,
   REQ-db.migration-snapshots
-- **Status:** proposed — design `docs/design/plot-link/design.md`; PDR
-  pending; checks planned in `docs/test-plan.md`
+- **Status:** proposed — design `docs/design/plot-link/design.md`; PDR round
+  1 feedback incorporated (one-click capture), verdict pending; checks planned
+  in `docs/test-plan.md`
 
 ### US-ts.snapshot-view: Open a shared snapshot link
 
 As a reviewer — or the engineer who captured it — I want opening a snapshot
-link to show exactly the plot that was reviewed, so that the citation in a
-review document stays trustworthy regardless of what changed in reData since.
+link to show the plot as captured (same channels and labels, same range, same
+resolution), so that a slide or a Slack message stays findable and trustworthy
+months later.
 
 - **Priority:** 1 (must ship)
 - **Screen(s):** Snapshot view (`/explore/snapshot/:code`).
 - **Acceptance criteria:**
-  - Given a valid code, the view renders the frozen plot: a provenance banner
-    ("Snapshot" + the optional name + capture date, UTC), the series chips
-    (names/units as captured; read-only — no remove buttons), the canvas
-    series, and the caption (channels · range · buckets).
-  - Rendering uses ONLY the stored snapshot payload — no series query runs —
-    so the view is identical even if the run/channel was renamed, deleted, or
-    gained data after capture (the snapshot survives its sources).
+  - Given a valid code, the view fetches the frozen definition and re-queries
+    the series with the captured parameters (the existing `series` query —
+    same channels, range, and buckets), then renders: a provenance banner
+    ("Snapshot" + the name or an unhinted label + capture date, UTC + channel
+    count + range), the series chips (**labels as captured** — renames after
+    capture do not leak in; read-only, no remove buttons), the canvas series,
+    and the caption.
+  - Given the data has changed since capture (re-ingest, appends), the plot
+    reflects the lakehouse at open time — the snapshot cites the query, it is
+    not an archive (PDR round 1's accepted trade).
+  - Given a captured channel's run has been deleted, the view keeps the
+    provenance banner and shows the server's message as a loud callout
+    (naming the problem) — it never renders a silently different or partial
+    plot.
   - Given an unknown or malformed code, a "Snapshot not found" state (the
     Run-not-found pattern) with an "Open Explore" action is shown — never a
     blank page.
-  - The view is an artifact, not a workspace: it offers **Open in Explore**
-    (starts a live Explore session pre-loaded with the same channels + range —
-    edits there are local and never write back to the snapshot) and **Copy
-    link** (clipboard API, with a visible fallback when the origin is not a
-    secure context; the copy result is announced politely).
+  - Given the rename affordance (pencil, aria-labeled), then an inline input
+    edits the snapshot's name (focus first, Enter saves, Esc cancels); the
+    banner updates and the change is announced politely. The name is the
+    snapshot's only mutable field.
+  - The view is an artifact, not a workspace: **Open in Explore** starts a
+    live session pre-loaded with the same channels + range (edits there are
+    local and never write back), and **Copy link** copies the URL (visible
+    fallback on non-secure origins; result announced).
   - Screen readers: the page's h1 names the snapshot; chips form a labeled
-    list; axe scans cover the found and not-found states.
-- **States:** loading (spinner) / found / not-found / error (callout).
-- **Entry/exit:** shared links (browser, review docs); exits via the two
+    list; axe scans cover the found, not-found, and error states.
+- **States:** loading (definition, then series) / found / not-found /
+  series-error (banner + callout).
+- **Entry/exit:** shared links (slides, Slack/Teams, browser); exits via the
   actions, browser Back/Forward, or the navbar.
 - **Derived requirements:** REQ-ts.plot-link
-- **Status:** proposed — design `docs/design/plot-link/design.md`; PDR
+- **Status:** proposed — design `docs/design/plot-link/design.md`; PDR round
+  1 feedback incorporated (re-query semantics, rename-later), verdict
   pending; checks planned in `docs/test-plan.md`
 
 ### US-ts.runinfo-explore: Jump from a run to its channels in Explore
@@ -650,8 +677,8 @@ is one click with the run's context intact.
 - **States:** default / auto-expanded run.
 - **Entry/exit:** RunInfo Telemetry → Explore; exits as Explore does.
 - **Derived requirements:** REQ-ts.explore-deeplink
-- **Status:** proposed — design `docs/design/plot-link/design.md`; PDR
-  pending; checks planned in `docs/test-plan.md`
+- **Status:** proposed — design `docs/design/plot-link/design.md`; PDR round
+  1 raised no objection (verdict pending); checks planned in `docs/test-plan.md`
 
 ## Verification mapping
 
