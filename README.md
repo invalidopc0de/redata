@@ -79,13 +79,47 @@ Style
 Roadmap
 =======
 
+Ordered by the three review phases above; each item becomes its own slice
+(stories → PDR → design) before implementation. Requirement IDs cite
+`docs/requirements.md`; ordering per Mark Saunders, 2026-12-05: finish
+phase 1, then the Python client.
+
+**Phase 1 — exploratory review** (the workflow in use today)
+
 - [x] Run management (create/update/delete)
 - [x] Run key/value properties
-- [ ] Blob data upload/download
-- [ ] Timeseries CSV upload
 - [x] Timeseries Parquet upload
-- [x] Timeseries data plotting
-- [ ] Automated tool support (Run badges)
+- [x] Timeseries data plotting (`/explore`, slice 2)
+- [ ] Deep-linkable plot state — a review-doc link reproduces a specific
+      plot (REQ-ts.plot-link; next slice)
+- [ ] Logs handled specially + video (after raw-file artifacts exist)
+
+**Phase 2 — automated review** ("CI for data")
+
+- [ ] Python client v1 — live-push recording + query API; the phase-2/3
+      foundation, recorder *and* analysis-driver (REQ-ts.python-client)
+- [ ] Raw file artifacts per run — upload/store/list/download
+      (REQ-artifact.manage; grows the "Blob data" item below)
+- [ ] Run review statuses — pass/fail + details recorded with the run
+      (REQ-review.status; "Automated tool support (Run badges)")
+- [ ] Webhooks on run lifecycle events — integrate with existing CI
+      (REQ-automation.webhooks)
+- [ ] Turnkey kubernetes-native analysis jobs — the no-existing-CI option
+      (REQ-automation.turnkey-jobs)
+- [ ] Derived channels — computed from existing data, same channel surface
+      (REQ-ts.derived-channel)
+
+**Phase 3 — long-term trends**
+
+- [x] Cross-run `series` queries + property-filtered run lists (the
+      primitives; reData needs nothing special beyond these)
+- [ ] Client-side trend-analysis tooling (rides on the Python client)
+
+**Cross-phase ingest/storage**
+
+- [ ] Timeseries CSV upload (stays open; Parquet-only for now)
+- [ ] Blob data upload/download (grows into REQ-artifact.manage; logs/video
+      special-cased later)
 
 Documentation
 =============

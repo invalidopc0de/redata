@@ -170,6 +170,12 @@ CDRs and regenerated at release time.
 | REQ-ts.seaweedfs | test + demonstration | TEST-ts.seaweedfs — compose stack (SeaweedFS :8333 + Trino + Iceberg) exercised live by smoke_timeseries.py; ingest/s3_test.go `TestEnsureBucketsIdempotent` (gated on `REDATA_TEST_S3_*`); k8s/skaffold stack (`skaffold run`, namespace `redata`) — run the full ingest pipeline in-cluster (upload → COMPLETE → channels → bucketed series) | — |
 | REQ-ts.python-client | test (planned) | client integration tests (httpx + pyarrow against the live stack: session flush, retry dedup, recorded-file upload, query API) | check defined; cannot run until the client is implemented (not started) |
 | REQ-ts.idempotent-chunk | test | TEST-ts.chunk-dedup — store ts `TestIngestJobChunkDedup`, `TestIngestJobChunkReviveAfterFailure`; upload `TestUploadEarlyChunkDedup`, `TestUploadDedupWhenFieldsFollowFile`; smoke_timeseries.py dedup resubmit → 200 + existing job | — |
+| REQ-ts.plot-link | test (planned) | e2e: a shared `/explore` URL reproduces the plotted channels + range (Playwright round-trip) | requirement planned (slice-3 candidate); check detailed at design time |
+| REQ-artifact.manage | test (planned) | Go handler tests (upload/list/download, size caps) + e2e upload → download round-trip | requirement planned; check detailed at design time |
+| REQ-review.status | test (planned) | GraphQL mutation/query tests + UI e2e (the status appears with the run) | requirement planned; check detailed at design time |
+| REQ-automation.webhooks | test (planned) | handler tests (event → delivery, retry semantics) + integration against a sink | requirement planned; check detailed at design time |
+| REQ-automation.turnkey-jobs | test (planned) | integration: job lifecycle against a k8s test namespace | requirement planned; check detailed at design time |
+| REQ-ts.derived-channel | test (planned) | pipeline/series tests (derived data through the same surface) + e2e plot of a derived channel | requirement planned; check detailed at design time |
 
 ### Interface
 
@@ -198,6 +204,7 @@ CDRs and regenerated at release time.
 | REQ-scale.100m | analysis + demonstration | 1M rows/INSERT ≈1.3s dev-verified; plot queries return ≤ requested buckets/series (series tests + smoke); 100M is extrapolation | ≥100M out of scope; the 1M point is the extrapolation anchor; a larger fixture run is a tracked follow-up |
 | REQ-data.ms-precision | test | parquet tests + pipeline `timestamp(3)` staging + series ms bucketing; smoke exact averages at ms precision | — |
 | REQ-ingest.worker-pool | test | pipeline `TestServicePoolProcessesJobs`; store ts `TestMarkInterruptedJobs` (restart → interrupted jobs FAILED); config `TestTimeseriesDefaults`, `TestValidateTimeseries` (workers) | — |
+| REQ-arch.config-agnostic | inspection | schema + client API surface contain no source-of-truth entity; external truth is an opaque input | constraint on planned work; verified by inspection at each slice's CDR |
 
 ## Per-test detail
 

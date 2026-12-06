@@ -1,6 +1,7 @@
 # reData — Requirements
 
-Status: Baseline 2026-12-05 (restructured from the two slice design docs)
+Status: Baseline 2026-12-05 (restructured from the two slice design docs);
+roadmap revision 2026-12-05 (three-phase model — see change log)
 Last updated: 2026-12-05
 
 This is the single authoritative location for system-level requirements. The
@@ -14,10 +15,32 @@ reviews cite these IDs instead of restating them.
 reData is a self-hosted service for storing and retrieving hardware test data
 (rocket-engine test campaigns, HITL rigs, flight data). It records runs and
 their metadata, ingests high-volume telemetry (timeseries) from test stands and
-launch sites, and lets engineers explore and plot that data. Two features are
-in play: **run management + properties** (slice 1, complete and verified) and
-**timeseries ingest + visualization** (in progress). Everything later on the
-roadmap (blobs, badges) builds on this foundation.
+launch sites, and lets engineers explore and plot that data.
+
+Hardware test data moves through **three review phases**, and the product must
+support all three — concurrently, across different vehicles and teams (the
+public version lives in the README):
+
+1. **Exploratory review** — early in a campaign the shape of the data is
+   unknown; engineers plot it and annotate manually to see "what the system
+   did," distilling findings into review documents with links to reData
+   plots. Served by run management + properties (slice 1) and the timeseries
+   explore UI (slice 2).
+2. **Automated review** — manual checks become routine; engineers develop
+   their checks of channels against a source of truth (vehicle configuration,
+   mission parameters — which reData deliberately does **not** store; see
+   REQ-arch.config-agnostic). reData then behaves like a CI tool for data: a
+   run completes, analysis kicks off (webhooks into existing tooling, or
+   turnkey k8s-native jobs), and results — file artifacts/reports, derived
+   channels, run review statuses with pass/fail criteria — are recorded back
+   with the run. The Python client is this phase's foundation.
+3. **Long-term trends** — the data-analyst stage: cross-run queries (typically
+   selected by properties) for variance and trend analysis. Requires nothing
+   special beyond a solid API + client; the cross-run `series` query and
+   property-filtered run lists already provide the primitives.
+
+Slice state lives in the Status column below and in the CDR records, not in
+this vision text; the README roadmap orders the planned work by phase.
 
 ## Stakeholders
 
@@ -52,8 +75,14 @@ ship, 3 = nice to have. Source cites the originating story (US id from
 | REQ-ts.explore-page | The system shall provide an Explore page (`/explore`) with a channel tree, a dygraphs plot, and a selection-driven inspector; a channel is added to the plot by an explicit action (drag, `+`, inspector button, or Enter on a focused channel) with a keyboard-accessible path; series can be removed; the plot supports zoom and re-query at the zoomed range. | 1 | US-ts.plot, US-ts.inspect, US-ts.series; WCAG 2.2 AA inherited from slice 1 | proposed (frontend not started) |
 | REQ-ts.runinfo-telemetry | The system shall add a Telemetry section to RunInfo: an upload control (dialog), live job status, and an ingested-channel list; the UI mints a `chunkId` per submit so an accidental double-submit deduplicates instead of double-ingesting. | 1 | US-ts.upload, US-ts.jobs, US-ts.channels; continuity with slice-1 UI | proposed (frontend not started; backend upload + dedupe implemented) |
 | REQ-ts.seaweedfs | The system shall deploy SeaweedFS in place of MinIO everywhere (k8s manifests, root docker-compose for the full local stack); server config gains typed `trino`, `s3`, and `ingest` sections. | 1 | US-ts.ingest-paths; MinIO's Docker Hub repos deleted (Sep 2026), quay.io 401s anonymously; user chose SeaweedFS | in progress (compose done; k8s manifests pending) |
-| REQ-ts.python-client | The system shall provide a Python reference client (`clients/python`, package `redata`): live-push sessions (buffer → Parquet flush → upload with idempotent `chunk_id`, bounded retries), recorded-file upload, and a GraphQL-hiding query API (runs, channels, series with sane defaults; optional pandas output). Core deps httpx + pyarrow; pandas an optional extra; pip-installable from git; PyPI publication deferred. | 1 | US-ts.upload, US-ts.plot; "mechanical/ops people won't know how to query GraphQL" — the query abstraction is first-class | proposed (not started) |
+| REQ-ts.python-client | The system shall provide a Python reference client (`clients/python`, package `redata`): live-push sessions (buffer → Parquet flush → upload with idempotent `chunk_id`, bounded retries), recorded-file upload, and a GraphQL-hiding query API (runs, channels, series with sane defaults; optional pandas output). Core deps httpx + pyarrow; pandas an optional extra; pip-installable from git; PyPI publication deferred. | 1 | US-ts.upload, US-ts.plot; "mechanical/ops people won't know how to query GraphQL" — the query abstraction is first-class; three-phase model (Mark, 2026-12-05): the client is the phase-2 foundation (recorder *and* analysis-driver) and the phase-3 tool | proposed (not started; ordered next after phase 1 is finished) |
 | REQ-ts.idempotent-chunk | The system shall make chunk ingest idempotent: every flush carries a client-generated `chunk_id`; the server accepts a repeat of an already-seen `chunk_id` as the same job (no duplicate data), making store-and-forward retries across intermittent stand/launch-site connectivity safe. | 1 | US-ts.upload; design analysis of the HITL/launch-site use case (network blips must not duplicate or lose chunks) | implemented |
+| REQ-ts.plot-link | The system shall encode plot state (plotted channels + time range) in a shareable URL so a link to `/explore` reproduces a specific plot — the "links to plots" workflow of exploratory review. | 1 | three-phase model, phase 1 (Mark, 2026-12-05); slice-2 gap: review-doc links cannot reproduce a plot today | proposed (slice-3 candidate; whether annotations ride along is clarified at story time) |
+| REQ-artifact.manage | The system shall accept raw file artifacts per run (upload, store, list, download) — the carrier for analysis reports and, later, logs/video (special-cased when scoped). | 2 | three-phase model, answers 2+5 (Mark, 2026-12-05): "API support for uploading/storing artifacts (which we already need)"; "to start, just allow raw files" | proposed (not started) |
+| REQ-review.status | The system shall let analysis results attach a review status to a run (pass/fail plus details — the checks run and their criteria), recorded along with the run. | 2 | three-phase model, phase 2: "pass/fail criteria ... recorded along with the run"; README "Run badges" | proposed (not started) |
+| REQ-automation.webhooks | The system shall emit webhooks on run lifecycle events (e.g. ingest complete) so external tooling can kick off analyses. | 2 | three-phase model, answer 2 (Mark, 2026-12-05): "integrate with their existing tooling" | proposed (not started) |
+| REQ-automation.turnkey-jobs | The system shall offer a turnkey option for running analyses: kubernetes-native jobs kicked off by reData (alongside the webhook path), so users choose turnkey or their own CI. | 3 | three-phase model, answer 2 (Mark, 2026-12-05): "turnkey solution" | proposed (not started) |
+| REQ-ts.derived-channel | The system shall support derived channels: channels whose data is computed from existing channel data, exposed through the same channel/series surface as ingested channels (no separate object type). | 3 | three-phase model, answer 3 (Mark, 2026-12-05): "another channel, same as other telemetry channels but just based on existing data" | proposed (not started) |
 
 ## Interface requirements
 
@@ -88,6 +117,7 @@ Each must be measurable; the metric/target column carries the number.
 | REQ-scale.100m | The system shall scale to ≥100M samples/run; plot queries return ≤ the requested buckets per series. | ≥100M samples/run (design target); dev-verified 1M rows/INSERT ≈1.3s; plot ≤ buckets/series | US-ts.plot-query; user's scale answer; production scale is extrapolation until a larger fixture is run | in progress (1M dev-verified; 100M extrapolated) |
 | REQ-data.ms-precision | The system shall store and query timestamps at millisecond precision; files with µs/ns timestamps are accepted and truncated. | ms precision; µs/ns truncated, not rejected | timeseries design; spike precision quirk; telemetry ≤1 kHz makes µs/ns pointless | implemented |
 | REQ-ingest.worker-pool | The system shall run a bounded, configurable ingest worker pool; a server restart marks in-flight jobs FAILED with a clear "interrupted" error (re-ingest is not idempotent in v1, so silent resume would risk duplicates). | `ingest.workers` (default 2); restart → interrupted jobs FAILED | timeseries design decision D8 | implemented |
+| REQ-arch.config-agnostic | The system shall remain agnostic to the source of truth for vehicle configuration / mission parameters: it shall not require or provide a built-in configuration store; analysis tooling brings its own truth and records results back. | no source-of-truth entity in the schema; client/analysis APIs treat external truth as an opaque input | three-phase model, answer 4 (Mark, 2026-12-05): "reData doesn't store it. Every company has a different solution for this, which is why reData will try to be agnostic to it" | held (vacuously — no config store exists; binds the planned phase-2 work) |
 
 ## Out of scope
 
@@ -95,13 +125,22 @@ Consolidated from both slices; these prevent scope creep and set CDR
 expectations.
 
 - CSV ingest (README roadmap item stays open; user chose "Parquet only").
-- Blob upload/download (roadmap item 3) and run badges (item 7); `RunTag`/`Blob`
-  GraphQL resolvers remain inert placeholders.
+- Saved/shareable plot *layouts* and presets as a feature; PNG/SVG export;
+  per-series y-axis assignment (single autoscaled axis); downsampling variants
+  beyond AVG-per-bucket; Iceberg table partitioning/sorting. (Shareable plot
+  *state* via deep links moved to the roadmap as REQ-ts.plot-link.)
+- Source-of-truth storage (vehicle configuration, mission parameters):
+  reData stays agnostic by design — every company's solution differs;
+  integrations bring their own truth and record results back
+  (REQ-arch.config-agnostic).
+- Special log handling (parsing/indexing/search) and video: deferred until
+  raw-file artifacts (REQ-artifact.manage) exist; until then raw files are
+  the carrier for both.
+- Blob upload/download and run badges (old README roadmap items 3/7) moved to
+  the roadmap as REQ-artifact.manage / REQ-review.status; the inert
+  `RunTag`/`Blob` GraphQL resolvers remain until that work lands.
 - System update/delete; relinking a run to a different system after creation.
 - Server-side search / full-text filtering; pagination beyond limit/offset.
-- Saved/shareable plot layouts; plot presets; PNG/SVG export; per-series y-axis
-  assignment (single autoscaled axis); downsampling variants beyond AVG-per-bucket;
-  Iceberg table partitioning/sorting.
 - Channel deletion and data deletion/compaction (Iceberg row-level deletes and
   `ALTER TABLE EXECUTE optimize` exist in Trino 484 but are deferred; raw staging
   files are retained, cleanup policy undefined).
@@ -142,3 +181,4 @@ expectations.
 | Date | Requirement | Change | Reason | Approved by |
 | ---- | ----------- | ------ | ------ | ----------- |
 | 2026-12-05 | (all) | Restructured from the two slice design docs into this authoritative doc; requirement IDs use `REQ-<feature>.<concern>` tags; shared reqs (no-auth, repo-conventions, fail-fast, docs-contract) deduped. | software-development skill layout + descriptive-tag ID convention | Mark Saunders |
+| 2026-12-05 | (all) | Three-phase data-review model added to the vision; planned REQs from the roadmap answers added (REQ-ts.plot-link, REQ-artifact.manage, REQ-review.status, REQ-automation.webhooks, REQ-automation.turnkey-jobs, REQ-ts.derived-channel) plus the source-of-truth agnosticism constraint (REQ-arch.config-agnostic); out-of-scope revised (plot deep links, artifacts, statuses, logs/video moved to the roadmap); README roadmap re-cut by phase; REQ-ts.python-client ordered next after phase 1. | Three-phase product model + roadmap answers from Mark Saunders (2026-12-05): finish phase 1 first, then the Python client; analysis runs via webhooks or turnkey k8s jobs; derived channels share the channel abstraction; reData never stores the source of truth; raw files first for blobs. | Mark Saunders (direction; text pending his review) |
