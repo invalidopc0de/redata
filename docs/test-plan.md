@@ -1,22 +1,27 @@
 # reData — Test Plan
 
-Status: Active (slice 1 complete & verified; timeseries backend verified; timeseries frontend pending story approval)
-Last updated: 2026-12-05
+Status: Active — covers slices 1–2 (run management & properties; timeseries
+ingest). Last updated: 2026-12-05.
 
-The authoritative test plan: it verifies every requirement in
-[`requirements.md`](requirements.md), carries the traceability matrix that
-PDR/CDR and verification consume, and logs results. Stories' conditions of
-satisfaction live in [`user-stories.md`](user-stories.md); design-time testing
-rationale lives in the feature design docs (`docs/design/<feature>/design.md`).
+The executable test plan: an engineer who did not write the code should be
+able to bring up the environment described below, run every check, and confirm
+each requirement in [`requirements.md`](requirements.md) is met. The
+traceability matrix maps every REQ to its checks; PDR/CDR and verification
+consume it. **This plan records no outcomes, and no outcomes log is
+committed**: slice-level verification evidence is frozen in each slice's CDR
+(`docs/design/<feature>/cdr.md`), and the full-plan report is a
+regenerated release-time artifact (see "Verification records" below).
+Stories' conditions of satisfaction live in [`user-stories.md`](user-stories.md);
+design-time testing rationale lives in the feature design docs
+(`docs/design/<feature>/design.md`).
 
 ## Scope and objectives
 
-Covers the two implemented slices — **run management & properties** (slice 1,
-complete) and **timeseries ingest** (backend complete; visualization frontend
-pending story approval) — plus the deployment artifacts around them (Docker
-image, docs site contract). The goal: minimize the risk that a serious defect
-ships in the self-hosted core, at the lowest reasonable cost for a
-single-maintainer project.
+Covers the two implemented slices — **run management & properties** (slice 1)
+and **timeseries ingest** (slice 2) — plus the deployment artifacts around
+them (Docker image, docs site contract). The goal: minimize the risk that a
+serious defect ships in the self-hosted core, at the lowest reasonable cost
+for a single-maintainer project.
 
 Deliberately out of scope: production-scale (≥100M samples) performance
 fixtures (extrapolation noted in the matrix), production hardening (auth/TLS/
@@ -39,8 +44,9 @@ drift.
 | Integration (DB) | store layer against real PostgreSQL 14: migrations, constraints (unique/FK/cascade), upsert, paging, chunk dedup, interrupted-job recovery | black box, env-gated (`REDATA_TEST_POSTGRES_URL`) | every table and constraint exercised |
 | Integration (S3, gated) | SeaweedFS bucket operations | black box, env-gated (`REDATA_TEST_S3_*`) | ensure-buckets idempotency |
 | System / live e2e | full stack (server + Postgres + SeaweedFS + Trino/Iceberg) through GraphQL and REST | black box | `scripts/smoke.py` (24 checks), `scripts/smoke_timeseries.py` (upload → job → channels → exact downsample → gaps → dedup → errors) |
+| Frontend unit | component logic, a11y-adjacent behavior, and pure transforms in jsdom | Vitest + Testing Library (white box, hand-rolled fakes) | series transforms (`src/api/timeseries.ts`) + every interactive component (tree, splitter, inspector, upload dialog); complements — does not replace — the browser e2e |
 | Frontend e2e | real UI through accessible queries (role/label/name) | black box + axe WCAG 2.x AA | every story's acceptance criteria; console-error watchers |
-| Acceptance | stories' conditions of satisfaction end to end | Playwright journeys | every approved story; timeseries frontend contract defined in `user-stories.md` |
+| Acceptance | stories' conditions of satisfaction end to end | Playwright journeys | every approved story; the timeseries frontend contract is defined in `user-stories.md` |
 
 Acceptance coverage includes (Wiegers p. 410): expected behavior under normal
 conditions; handling of anticipated error conditions; and quality expectations
@@ -48,13 +54,15 @@ conditions; handling of anticipated error conditions; and quality expectations
 
 ## Coverage and done criteria
 
-- Every requirement in `requirements.md` maps to ≥ 1 check below; a row that
-  cannot pass yet names its rationale and the prerequisite (e.g. frontend
-  pending story approval).
-- A slice's testing is **done** when: all its matrix rows pass (or carry an
-  accepted rationale), the Playwright suite is green including axe AA scans,
-  the smoke suites pass against the live stack, and strict
-  `tsc`/`vite`/`eslint` are clean.
+- Every requirement in `requirements.md` maps to ≥ 1 check below; a check that
+  cannot run yet names its prerequisite (e.g. REQ-ts.python-client: the client
+  is not written).
+- A slice's testing is **done** when: a verification run against the live
+  stack has every matrix row passing (or carrying an accepted rationale) —
+  the evidence is frozen in the slice's CDR; the Playwright suite is green
+  including axe AA scans on **both** the dev and the production path; the
+  smoke suites pass; and strict `tsc`/`vite build`/`eslint`/`prettier
+  --check` are clean.
 - No resolver panics remain on the implemented surface; no orphan tests.
 
 ## Verification methods
@@ -70,34 +78,52 @@ Per requirement (Wiegers p. 411), recorded in the matrix's Method column:
 
 ## Test environment and tooling
 
-- **Go**: `go test ./...` (deps vendored, no network). Integration tests
-  activate with `REDATA_TEST_POSTGRES_URL` (PostgreSQL 14 — compose stack or
-  the legacy test container); S3-gated tests activate with
-  `REDATA_TEST_S3_ENDPOINT/ACCESS_KEY/SECRET_KEY` (SeaweedFS dev).
-- **Live stack**: docker-compose (SeaweedFS :8333, Trino :8889, Postgres
-  :5432, redata :18080) or local `go run` (:18090) for the smoke scripts.
+How to bring up each environment, and what runs against it:
+
+- **Go suites**: `go test ./...` from `redata-server/` (deps vendored, no
+  network). Integration tests activate with `REDATA_TEST_POSTGRES_URL`
+  (PostgreSQL 14 — the compose stack or the k8s dev environment); S3-gated
+  tests activate with `REDATA_TEST_S3_ENDPOINT/ACCESS_KEY/SECRET_KEY`
+  (SeaweedFS dev).
+- **Live stack (smoke scripts)**: docker-compose (SeaweedFS :8333, Trino
+  :8889, Postgres :5432, redata :18080) or a local `go run` (:18090).
+- **Standing frontend-e2e environment**: the k8s stack deployed with
+  `skaffold run` (namespace `redata`: Postgres, SeaweedFS, Trino, redata)
+  plus `kubectl -n redata port-forward svc/redata 18090:8080`. Run the suite
+  against **both** paths per slice: the vite dev server (API proxied via
+  `REDATA_DEV_PROXY`) and the Go server serving the built `dist`
+  (production path, single origin).
 - **Fixtures**: `smoke_timeseries.py` consumes a 600-row wide Parquet
   (`thrust[i] = i`, `temp[i] = 20 + i%10`, `timestamp` column) — currently
   generated ad hoc at `/tmp/fixture600.parquet`; committing a generator is a
-  tracked follow-up (risk areas). The frontend e2e will use a committed
-  small fixture Parquet.
-- **Frontend**: Playwright + axe-core (`redata-frontend/e2e/`), run with
-  `bun run test:e2e` against a running instance (see
-  `docs/site/docs/development.md`).
+  tracked follow-up (risk areas). The frontend e2e fixtures are committed
+  (`redata-frontend/e2e/fixtures/`) with their generators in `generators/`
+  (regeneration procedure and provenance documented in
+  `generators/README.md`).
+- **Frontend gates** (from `redata-frontend/`, bun): Playwright + axe-core
+  e2e (`bun run test:e2e`, see `docs/site/docs/development.md`); Vitest +
+  Testing Library unit layer (`bun run test:unit`, jsdom) — catches
+  logic/markup-class defects earlier but is explicitly not a replacement for
+  the browser-level contract; lint (`bun run lint`: typescript-eslint +
+  react-hooks + react-refresh + jsx-a11y) and format
+  (`bun run format:check`: prettier). jsx-a11y suppressions for the canonical
+  ARIA tree/splitter patterns are recorded in `eslint.config.js`.
 - **Docs site**: `docs/site` — `yarn build` fails on broken links
   (`onBrokenLinks`/`onBrokenMarkdownLinks: throw`); `yarn sync-schema`
-  regenerates the GraphQL schema page from `schema.graphqls`.
+  regenerates the GraphQL schema page from `schema.graphqls` (run it after
+  any schema change, before the docs-contract check is meaningful).
 
 ## Automation policy
 
 - **Automated** (run repeatedly; maintained with the code): Go unit + gated
-  integration suites; Playwright e2e + axe; both smoke scripts (stdlib-only,
-  reproducible); docs site build (link checking).
-- **Manual/exploratory**: the pointer-drag plot path (timing-sensitive;
-  design decision D9 chose pointer events over HTML5 DnD — the keyboard path
-  is the automated contract, drag is exercised manually and documented in the
-  CDR, with best-effort dispatched-pointer-event automation); exploratory
-  review of new UI states.
+  integration suites; frontend unit (Vitest) + Playwright e2e + axe; both
+  smoke scripts (stdlib-only, reproducible); docs site build (link
+  checking); frontend lint + format gates.
+- **Manual/exploratory**: real-mouse feel of the pointer-drag plot path (the
+  drop-on-plot path is automated in e2e through Playwright's real mouse
+  pipeline; design decision D9 chose pointer events over HTML5 DnD, and the
+  keyboard path remains the hard contract); exploratory review of new UI
+  states.
 
 ## Risk areas
 
@@ -106,8 +132,8 @@ Per requirement (Wiegers p. 411), recorded in the matrix's Method column:
 | Trino/Iceberg at scale | ≥100M samples/run untested; 1M rows/INSERT ≈1.3s is the only measured point | matrix notes extrapolation; a larger fixture run is a tracked follow-up; plot queries bounded by bucket count |
 | Session-timezone skew | naive timestamps bucketed in the Trino *session* zone skewed +8h on a PST coordinator (found in live verification) | UTC-pinned bucketing (`with_timezone(ts,'UTC')`, deviation 1); smoke asserts *exact* bucket averages |
 | gqlgen regeneration | `schema.resolvers.go` is rewritten; non-resolver code there is commented out | resolver helpers live in `graph/convert.go` (deviation 6); regeneration covered by build |
-| Frontend drag timing | pointer-drag automation is flaky by nature | keyboard path is the contract (parity is a hard requirement, D9); drag manual + best-effort |
-| Fixture durability | smoke fixture lives in `/tmp` (ephemeral) | commit a fixture generator (follow-up); frontend e2e gets a committed fixture |
+| Frontend drag timing | pointer-drag automation is flaky by nature | keyboard path is the contract (parity is a hard requirement, D9); drop-on-plot is automated via Playwright's real mouse pipeline; real-mouse feel stays manual |
+| Fixture durability | smoke fixture lives in `/tmp` (ephemeral) | frontend e2e fixtures + generators committed (regeneration procedure in `generators/README.md`); committing a smoke fixture generator remains a tracked follow-up |
 | SeaweedFS dev mode | open (no auth), single-node defaults | production hardening out of scope; gated S3 test documents the dev contract |
 | Upload idempotency boundaries | exact-duplicate *content* without a shared chunkId duplicates data | documented limitation (requirements.md out-of-scope); both client and UI mint a chunkId per submit |
 
@@ -116,61 +142,62 @@ Per requirement (Wiegers p. 411), recorded in the matrix's Method column:
 Every requirement maps to ≥ 1 check; every check traces to ≥ 1 requirement.
 `TEST-` tags name the acceptance-level check (concrete test names in
 parentheses, with their files); a check covering both a story and a
-requirement cites both in `user-stories.md`'s verification mapping. Status:
-pass / partial / untested.
+requirement cites both in `user-stories.md`'s verification mapping. The
+matrix records **coverage**, not outcomes — outcomes are frozen in the slice
+CDRs and regenerated at release time.
 
 ### Functional
 
-| Requirement | Method | Test(s) / check | Status | Rationale if not fully tested |
-| ----------- | ------ | --------------- | ------ | ----------------------------- |
-| REQ-runs.create | test | TEST-runs.create — `store.TestRunLifecycle`, `TestRunWithSystem`, `TestRunUnknownSystem` (store/postgres_integration_test.go); `graph.TestCreateRunHappyPath`, `TestCreateRunUnknownSystem`, `TestCreateRunInvalidSystemID` (graph/resolver_test.go); `handler.TestFullRunLifecycleOverGraphQL`; smoke.py "createRun"; e2e lifecycle | pass | — |
-| REQ-runs.rename | test | TEST-runs.rename — `store.TestRunLifecycle` (update step); `graph.TestUpdateRunNotFound`; smoke.py "updateRun"; e2e rename step | pass | — |
-| REQ-runs.delete | test | TEST-runs.delete — `store.TestDeleteRunCascadesProperties`; `graph.TestDeleteRun`; smoke.py "deleteRun", "properties cascade-deleted with run"; e2e delete step | pass | — |
-| REQ-runs.list | test | TEST-runs.list — `store.TestListRunsOrderAndPaging`, `TestListRunsPreloadsProperties`; `graph.TestRunsClampLimitAndOffset`, `TestRunsEmptyListIsNotNull`, `TestRunQueryMissingIsNull`, `TestRunQueryInvalidID`; smoke.py "runs list", "oversized limit clamped" | pass | — |
-| REQ-props.manage | test | TEST-props.manage — `store.TestPropertyUpsert`, `TestPropertyUpdateAndDelete`, `TestPropertyUnknownRun`, `TestGetRunPreloadsProperties`; `graph.TestSetRunProperty`, `TestSetRunPropertyUnknownRun`, `TestUpdateRunPropertyNotFound`, `TestDeleteRunProperty`, `TestRunPropertiesEmptyForUnknownRun`; handler lifecycle; smoke.py upsert/update/delete; e2e property steps | pass | — |
-| REQ-systems.minimal | test | TEST-systems.minimal — `store.TestSystemCreateAndList`, `TestSystemDuplicateName`; `graph.TestCreateSystemDuplicate`, `TestCreateSystemRejectsEmptyName`; smoke.py "createSystem", "duplicate system", "systems list" | pass | — |
-| REQ-frontend.wired | test | TEST-frontend.wired — e2e run-management.spec.ts (lifecycle journey, search filter, not-found state) + accessibility.spec.ts (3 axe WCAG 2.x AA scans); strict `tsc -b` + `vite build` + `eslint` | pass | — |
-| REQ-env.dev | demonstration | TEST-env.dev.image — `docker build`; `docker run` (non-root, env-only config) passes the full smoke.py suite incl. static serving; local `go run` workflow; k8s/skaffold recorded in the review record | pass | — |
-| REQ-docs.contract | test + inspection | TEST-docs.contract.build — `docs/site` `yarn build` (broken links throw); `yarn sync-schema` regenerates the schema page from `schema.graphqls`; policy: `docs/site/docs/docs-policy.md` | pass | timeseries surface pending — the contract grows with the slice (docs site update is tracked slice work) |
-| REQ-ts.ingest-paths | test + demonstration | TEST-ts.ingest.paths — ingest/upload_test.go (`TestUploadAccepted`, `TestUploadErrorPaths`, `TestUploadFilenameSanitized`, `TestUploadStagingFailureRollsBack`, `TestUploadDedupWhenFieldsFollowFile`); `server.TestUploadRouteMounted`; pipeline happy path; smoke_timeseries.py upload → COMPLETE | partial | server pipeline + REST upload verified live; client-library path pending (REQ-ts.python-client), browser upload UI pending (story approval) |
-| REQ-ts.async-job | test | TEST-ts.jobs — ingest/pipeline_test.go (`TestRunJobHappyPath`, `TestRunJobSchemaMismatch`, `TestRunJobInsertFailureStillDropsStaging`, `TestRunJobExistingTableWithWidenedTimestampPasses`, `TestProcessJobMarksFailed`, `TestProcessJobRecoversFromPanic`, `TestProcessJobSkipsNonReceived`, `TestMarkFailedTruncates`, `TestTypesCompatible`); store ts `TestIngestJobLifecycle`, `TestIngestJobDelete`; graph `TestIngestJobsMapsEveryStatus`, `TestIngestJobUnknownIsNull`; smoke_timeseries.py job polling | pass | — |
-| REQ-ts.channel-metadata | test | TEST-ts.channels-meta — store ts `TestTsChannelUpsertAndList`, `TestTsChannelCascadeDelete`, `TestTsChannelUpsertUnknownRun`, `TestGetTsChannel`; `graph.TestRunChannelsListsAndErrors`; ingest/sanitize_test.go (`TestSanitizeColumn`, `TestSplitUnit`); smoke_timeseries.py runChannels (names, rowCount, tsMin/tsMax) | pass | — |
-| REQ-ts.table-per-run | test | TEST-ts.table-per-run — pipeline `TestRunJobExistingTableWithWidenedTimestampPasses` (append into an existing run table); store ts `TestTsChannelUpsertAndList` (channel-name reuse within a run) | pass | live compose e2e exercised single-upload-per-run + dedup resubmit; multi-upload append covered at the pipeline unit level |
-| REQ-ts.browse-channels | test | TEST-ts.browse — `graph.TestRunChannelsListsAndErrors`; store `TestTsChannelUpsertAndList`; smoke_timeseries.py runChannels | pass | UI tree pending (frontend) |
-| REQ-ts.plot-query | test | TEST-ts.plot-query — series/series_test.go (`TestBuildSQLStructure`, `TestBuildSQLLiteralSafety`, `TestBucketSeconds`, `TestAssembleDenseGrid`, `TestAssembleMultipleChannelsInterleaved`, `TestAssembleRejectsBadRows`, `TestServiceQueryClampsBuckets`, `TestServiceQueryDedupsAndOrders`, `TestServiceQueryPropagatesReaderError`, `TestServiceQueryValidatesInput`); graph `TestSeriesResolverHappyPath`, `TestSeriesResolverPassesThroughInvalid`, `TestSeriesResolverUnconfigured`; handler `TestTimeseriesQueriesOverGraphQL`; smoke_timeseries.py exact bucket averages (UTC-pinned), gap nulls, unknown-channel rejection | pass | — |
-| REQ-ts.explore-page | test (planned) | TEST-ts.explore — Playwright `timeseries.spec.ts` per the user-stories.md verification mapping (tree, inspector, keyboard plot path, splitters, axe) | untested | frontend not implemented (awaiting story approval); e2e contract defined |
-| REQ-ts.runinfo-telemetry | test (planned) | TEST-ts.runinfo-telemetry — RunInfo upload dialog → jobs poll-then-stop → channels table → "Explore these channels" e2e | untested | frontend not implemented; backend pieces verified under REQ-ts.ingest-paths / REQ-ts.async-job / REQ-ts.idempotent-chunk |
-| REQ-ts.seaweedfs | test + demonstration | TEST-ts.seaweedfs — compose stack (SeaweedFS :8333 + Trino + Iceberg) exercised live by smoke_timeseries.py; ingest/s3_test.go `TestEnsureBucketsIdempotent` (gated on `REDATA_TEST_S3_*`) | partial | compose verified; k8s manifests (`seaweedfs.yaml`, trino/redata updates) pending |
-| REQ-ts.python-client | test (planned) | client integration tests (httpx + pyarrow against the live stack: session flush, retry dedup, recorded-file upload, query API) | untested | not started |
-| REQ-ts.idempotent-chunk | test | TEST-ts.chunk-dedup — store ts `TestIngestJobChunkDedup`, `TestIngestJobChunkReviveAfterFailure`; upload `TestUploadEarlyChunkDedup`, `TestUploadDedupWhenFieldsFollowFile`; smoke_timeseries.py dedup resubmit → 200 + existing job | pass | — |
+| Requirement | Method | Test(s) / check | Notes / prerequisites |
+| ----------- | ------ | --------------- | --------------------- |
+| REQ-runs.create | test | TEST-runs.create — `store.TestRunLifecycle`, `TestRunWithSystem`, `TestRunUnknownSystem` (store/postgres_integration_test.go); `graph.TestCreateRunHappyPath`, `TestCreateRunUnknownSystem`, `TestCreateRunInvalidSystemID` (graph/resolver_test.go); `handler.TestFullRunLifecycleOverGraphQL`; smoke.py "createRun"; e2e lifecycle | — |
+| REQ-runs.rename | test | TEST-runs.rename — `store.TestRunLifecycle` (update step); `graph.TestUpdateRunNotFound`; smoke.py "updateRun"; e2e rename step | — |
+| REQ-runs.delete | test | TEST-runs.delete — `store.TestDeleteRunCascadesProperties`; `graph.TestDeleteRun`; smoke.py "deleteRun", "properties cascade-deleted with run"; e2e delete step | — |
+| REQ-runs.list | test | TEST-runs.list — `store.TestListRunsOrderAndPaging`, `TestListRunsPreloadsProperties`; `graph.TestRunsClampLimitAndOffset`, `TestRunsEmptyListIsNotNull`, `TestRunQueryMissingIsNull`, `TestRunQueryInvalidID`; smoke.py "runs list", "oversized limit clamped" | — |
+| REQ-props.manage | test | TEST-props.manage — `store.TestPropertyUpsert`, `TestPropertyUpdateAndDelete`, `TestPropertyUnknownRun`, `TestGetRunPreloadsProperties`; `graph.TestSetRunProperty`, `TestSetRunPropertyUnknownRun`, `TestUpdateRunPropertyNotFound`, `TestDeleteRunProperty`, `TestRunPropertiesEmptyForUnknownRun`; handler lifecycle; smoke.py upsert/update/delete; e2e property steps | — |
+| REQ-systems.minimal | test | TEST-systems.minimal — `store.TestSystemCreateAndList`, `TestSystemDuplicateName`; `graph.TestCreateSystemDuplicate`, `TestCreateSystemRejectsEmptyName`; smoke.py "createSystem", "duplicate system", "systems list" | — |
+| REQ-frontend.wired | test | TEST-frontend.wired — e2e run-management.spec.ts (lifecycle journey, search filter, not-found state) + accessibility.spec.ts (3 axe WCAG 2.x AA scans); strict `tsc -b` + `vite build` + `eslint` + `prettier --check` | — |
+| REQ-env.dev | demonstration | TEST-env.dev.image — `docker build`; `docker run` (non-root, env-only config) passes the full smoke.py suite incl. static serving; local `go run` workflow; k8s/skaffold environment (`skaffold run` + port-forward :18090) | k8s/skaffold setup recorded in the slice review record |
+| REQ-docs.contract | test + inspection | TEST-docs.contract.build — `docs/site` `yarn build` (broken links throw); `yarn sync-schema` regenerates the schema page from `schema.graphqls`; policy: `docs/site/docs/docs-policy.md` | the contract grows with each slice: run `yarn sync-schema` after any schema change |
+| REQ-ts.ingest-paths | test + demonstration | TEST-ts.ingest.paths — ingest/upload_test.go (`TestUploadAccepted`, `TestUploadErrorPaths`, `TestUploadFilenameSanitized`, `TestUploadStagingFailureRollsBack`, `TestUploadDedupWhenFieldsFollowFile`); `server.TestUploadRouteMounted`; pipeline happy path; smoke_timeseries.py upload → COMPLETE; e2e RunInfo upload dialog (browser path) | client-library path blocked on REQ-ts.python-client (client not written); server/REST and browser upload paths covered here |
+| REQ-ts.async-job | test | TEST-ts.jobs — ingest/pipeline_test.go (`TestRunJobHappyPath`, `TestRunJobSchemaMismatch`, `TestRunJobInsertFailureStillDropsStaging`, `TestRunJobExistingTableWithWidenedTimestampPasses`, `TestProcessJobMarksFailed`, `TestProcessJobRecoversFromPanic`, `TestProcessJobSkipsNonReceived`, `TestMarkFailedTruncates`, `TestTypesCompatible`); store ts `TestIngestJobLifecycle`, `TestIngestJobDelete`; graph `TestIngestJobsMapsEveryStatus`, `TestIngestJobUnknownIsNull`; smoke_timeseries.py job polling | — |
+| REQ-ts.channel-metadata | test | TEST-ts.channels-meta — store ts `TestTsChannelUpsertAndList`, `TestTsChannelCascadeDelete`, `TestTsChannelUpsertUnknownRun`, `TestGetTsChannel`; `graph.TestRunChannelsListsAndErrors`; ingest/sanitize_test.go (`TestSanitizeColumn`, `TestSplitUnit`); smoke_timeseries.py runChannels (names, rowCount, tsMin/tsMax) | — |
+| REQ-ts.table-per-run | test | TEST-ts.table-per-run — pipeline `TestRunJobExistingTableWithWidenedTimestampPasses` (append into an existing run table); store ts `TestTsChannelUpsertAndList` (channel-name reuse within a run) | multi-upload append covered at the pipeline unit level only; no live multi-upload check defined |
+| REQ-ts.browse-channels | test | TEST-ts.browse — `graph.TestRunChannelsListsAndErrors`; store `TestTsChannelUpsertAndList`; smoke_timeseries.py runChannels; e2e timeseries.spec.ts tree tests (lazy channel fetch, filter, selection-never-plots) | — |
+| REQ-ts.plot-query | test | TEST-ts.plot-query — series/series_test.go (`TestBuildSQLStructure`, `TestBuildSQLLiteralSafety`, `TestBucketSeconds`, `TestAssembleDenseGrid`, `TestAssembleMultipleChannelsInterleaved`, `TestAssembleRejectsBadRows`, `TestServiceQueryClampsBuckets`, `TestServiceQueryDedupsAndOrders`, `TestServiceQueryPropagatesReaderError`, `TestServiceQueryValidatesInput`); graph `TestSeriesResolverHappyPath`, `TestSeriesResolverPassesThroughInvalid`, `TestSeriesResolverUnconfigured`; handler `TestTimeseriesQueriesOverGraphQL`; smoke_timeseries.py exact bucket averages (UTC-pinned), gap nulls, unknown-channel rejection | — |
+| REQ-ts.explore-page | test | TEST-ts.explore — Playwright `timeseries.spec.ts` (16 tests: tree lazy-load/filter/accident-guard, keyboard plot path, `+`/inspector adds, cross-run, drag drop path, series zoom re-query + chip remove, splitter keyboard/drag/persistence, inspector collapse, axe WCAG 2.x AA) + Vitest unit layer (`ChannelTree`, `Splitter`, `ExploreInspector`, `timeseries` transforms); run on both the dev path (vite → proxy) and the production path (Go-served `dist`) | — |
+| REQ-ts.runinfo-telemetry | test | TEST-ts.runinfo-telemetry — Playwright timeseries.spec.ts RunInfo tests (upload dialog focus/native validation/in-dialog error keeps file; fixture upload → job settles → channels table → "Explore these channels" navigation; FAILED job error + retry hint) + Vitest `UploadTelemetryDialog` unit tests | — |
+| REQ-ts.seaweedfs | test + demonstration | TEST-ts.seaweedfs — compose stack (SeaweedFS :8333 + Trino + Iceberg) exercised live by smoke_timeseries.py; ingest/s3_test.go `TestEnsureBucketsIdempotent` (gated on `REDATA_TEST_S3_*`); k8s/skaffold stack (`skaffold run`, namespace `redata`) — run the full ingest pipeline in-cluster (upload → COMPLETE → channels → bucketed series) | — |
+| REQ-ts.python-client | test (planned) | client integration tests (httpx + pyarrow against the live stack: session flush, retry dedup, recorded-file upload, query API) | check defined; cannot run until the client is implemented (not started) |
+| REQ-ts.idempotent-chunk | test | TEST-ts.chunk-dedup — store ts `TestIngestJobChunkDedup`, `TestIngestJobChunkReviveAfterFailure`; upload `TestUploadEarlyChunkDedup`, `TestUploadDedupWhenFieldsFollowFile`; smoke_timeseries.py dedup resubmit → 200 + existing job | — |
 
 ### Interface
 
-| Requirement | Method | Test(s) / check | Status | Rationale if not fully tested |
-| ----------- | ------ | --------------- | ------ | ----------------------------- |
-| REQ-api.graphql | test | TEST-api.graphql — handler lifecycle + error tests; smoke.py; generated docs page matches `schema.graphqls` (sync script) | pass | — |
-| REQ-db.schema | test | TEST-db.schema — integration tests apply goose migrations on a real postgres:14 and exercise every table/constraint (unique, FK, cascade) | pass | — |
-| REQ-config.file-env | test | TEST-config.file-env — config_test.go (`TestLoadParsesFile`, `TestLoadEnvOverridesFile`, `TestLoadAppliesDefaults`, `TestLoadInvalidYAML`, `TestLoadMissingFile`, `TestLoadValidation`, `TestLoadRejectsBadPortEnv`, `TestDSN`, `TestLoadUsesRedataConfigEnv`, `TestLoadWithoutDefaultFile*`) | pass | — |
-| REQ-api.http | test | TEST-api.http — server_test.go (`TestRoutesGraphQLAndPlayground`, `TestStaticServingWithSPAFallback`, `TestSPAFallbackPicksUpIndexChanged`, `TestPathTraversalFallsBackInsideStaticDir`, `TestStaticWithoutIndexServesFilesOnly`, `TestPlaygroundFallbackWithoutStaticDir`, `TestUploadRouteMounted`); smoke static checks | pass | — |
-| REQ-api.graphql-timeseries | test | TEST-api.graphql-timeseries — graph `TestTimeseriesQueriesOverGraphQL` (handler), `TestRunChannelsListsAndErrors`, `TestIngestJobsMapsEveryStatus`, `TestIngestJobUnknownIsNull`, `TestSeriesResolver*`, `TestInternalErrorsDoNotLeak` | pass | — |
-| REQ-api.upload | test | TEST-api.upload — ingest/upload_test.go (`TestUploadAccepted`, `TestUploadErrorPaths`, `TestUploadEarlyChunkDedup`, `TestUploadDedupWhenFieldsFollowFile`, `TestUploadFilenameSanitized`, `TestUploadStagingFailureRollsBack`, `TestUnavailableHandler`, `TestSafeFilename`); `server.TestUploadRouteMounted`; smoke_timeseries.py 202 + error paths | pass | — |
-| REQ-db.migration-ts | test | TEST-db.migration-ts — store/ts_integration_test.go (9 tests) apply migration 00002 on a real postgres and exercise chunk_id UNIQUE, session_id, cascade | pass | — |
-| REQ-engine.trino | test + demonstration | TEST-engine.trino — trino `TestBuildDSN`; pipeline tests (fake SQL exec); live: compose Trino + Iceberg exercised by smoke_timeseries.py (schema discovery, warehouse loads, series queries) | pass | unit level uses fakes; integration evidence is the live stack |
-| REQ-storage.s3 | test | TEST-storage.s3 — s3_test.go `TestEnsureBucketsIdempotent`, `TestSplitEndpoint` (gated on `REDATA_TEST_S3_*` against SeaweedFS); live: staging + warehouse buckets exercised by smoke | pass | gated test requires the SeaweedFS env; verified in that environment |
-| REQ-data.parquet | test | TEST-data.parquet — ingest/parquet_test.go (9 tests: wide discovery, time-column detection + override, not-first column, second timestamp rejected, non-numeric rejected, sanitize collision, single column, not-Parquet, no timestamp column) | pass | — |
+| Requirement | Method | Test(s) / check | Notes / prerequisites |
+| ----------- | ------ | --------------- | --------------------- |
+| REQ-api.graphql | test | TEST-api.graphql — handler lifecycle + error tests; smoke.py; generated docs page matches `schema.graphqls` (sync script) | — |
+| REQ-db.schema | test | TEST-db.schema — integration tests apply goose migrations on a real postgres:14 and exercise every table/constraint (unique, FK, cascade) | — |
+| REQ-config.file-env | test | TEST-config.file-env — config_test.go (`TestLoadParsesFile`, `TestLoadEnvOverridesFile`, `TestLoadAppliesDefaults`, `TestLoadInvalidYAML`, `TestLoadMissingFile`, `TestLoadValidation`, `TestLoadRejectsBadPortEnv`, `TestDSN`, `TestLoadUsesRedataConfigEnv`, `TestLoadWithoutDefaultFile*`) | — |
+| REQ-api.http | test | TEST-api.http — server_test.go (`TestRoutesGraphQLAndPlayground`, `TestStaticServingWithSPAFallback`, `TestSPAFallbackPicksUpIndexChanged`, `TestPathTraversalFallsBackInsideStaticDir`, `TestStaticWithoutIndexServesFilesOnly`, `TestPlaygroundFallbackWithoutStaticDir`, `TestUploadRouteMounted`); smoke static checks | — |
+| REQ-api.graphql-timeseries | test | TEST-api.graphql-timeseries — graph `TestTimeseriesQueriesOverGraphQL` (handler), `TestRunChannelsListsAndErrors`, `TestIngestJobsMapsEveryStatus`, `TestIngestJobUnknownIsNull`, `TestSeriesResolver*`, `TestInternalErrorsDoNotLeak` | — |
+| REQ-api.upload | test | TEST-api.upload — ingest/upload_test.go (`TestUploadAccepted`, `TestUploadErrorPaths`, `TestUploadEarlyChunkDedup`, `TestUploadDedupWhenFieldsFollowFile`, `TestUploadFilenameSanitized`, `TestUploadStagingFailureRollsBack`, `TestUnavailableHandler`, `TestSafeFilename`); `server.TestUploadRouteMounted`; smoke_timeseries.py 202 + error paths | — |
+| REQ-db.migration-ts | test | TEST-db.migration-ts — store/ts_integration_test.go (9 tests) apply migration 00002 on a real postgres and exercise chunk_id UNIQUE, session_id, cascade | — |
+| REQ-engine.trino | test + demonstration | TEST-engine.trino — trino `TestBuildDSN`; pipeline tests (fake SQL exec); live: compose Trino + Iceberg exercised by smoke_timeseries.py (schema discovery, warehouse loads, series queries) | unit level uses fakes; the integration evidence is the live stack (compose or k8s) |
+| REQ-storage.s3 | test | TEST-storage.s3 — s3_test.go `TestEnsureBucketsIdempotent`, `TestSplitEndpoint` (gated on `REDATA_TEST_S3_*` against SeaweedFS); live: staging + warehouse buckets exercised by smoke | gated test requires the SeaweedFS env; without it the check is skipped |
+| REQ-data.parquet | test | TEST-data.parquet — ingest/parquet_test.go (9 tests: wide discovery, time-column detection + override, not-first column, second timestamp rejected, non-numeric rejected, sanitize collision, single column, not-Parquet, no timestamp column) | — |
 
 ### Non-functional
 
-| Requirement | Method | Test(s) / check | Status | Rationale if not fully tested |
-| ----------- | ------ | --------------- | ------ | ----------------------------- |
-| REQ-security.no-auth | demonstration | smoke suites run unauthenticated by design | pass | — |
-| REQ-repo.conventions | inspection | every commit passes gitlint (types/body) + pre-commit hooks (local enforcement) | pass | — |
-| REQ-startup.fail-fast | test + inspection | config validation tests (`TestLoadValidation`, `TestLoadRejectsBadPortEnv`, `TestValidateTimeseries`, `TestLoadInvalidYAML`); store.Open error paths wrapped → `cmd` exits non-zero; missing-DB startup observed failing fast during smoke debugging | pass | DB-down *mid-flight* verified by inspection only (its error mapping is unit-tested) |
-| REQ-testing.no-docker | test | `go test ./...` run repeatedly with integration tests skipped (no `REDATA_TEST_POSTGRES_URL`) | pass | — |
-| REQ-perf.bounded-memory | inspection + analysis | streaming upload (temp-file spool under the cap), ranged Parquet footer reads; `ingest.max_upload_bytes` cap (default 8 GiB) | pass | no multi-GB fixture run; bounded memory is by construction (code review) |
-| REQ-scale.100m | analysis + demonstration | 1M rows/INSERT ≈1.3s dev-verified; plot queries return ≤ requested buckets/series (series tests + smoke); 100M is extrapolation | partial | ≥100M untested; larger fixture run is a tracked follow-up |
-| REQ-data.ms-precision | test | parquet tests + pipeline `timestamp(3)` staging + series ms bucketing; smoke exact averages at ms precision | pass | — |
-| REQ-ingest.worker-pool | test | pipeline `TestServicePoolProcessesJobs`; store ts `TestMarkInterruptedJobs` (restart → interrupted jobs FAILED); config `TestTimeseriesDefaults`, `TestValidateTimeseries` (workers) | pass | — |
+| Requirement | Method | Test(s) / check | Notes / prerequisites |
+| ----------- | ------ | --------------- | --------------------- |
+| REQ-security.no-auth | demonstration | smoke suites run unauthenticated by design | — |
+| REQ-repo.conventions | inspection | every commit passes gitlint (types/body) + pre-commit hooks (local enforcement) | — |
+| REQ-startup.fail-fast | test + inspection | config validation tests (`TestLoadValidation`, `TestLoadRejectsBadPortEnv`, `TestValidateTimeseries`, `TestLoadInvalidYAML`); store.Open error paths wrapped → `cmd` exits non-zero; missing-DB startup observed failing fast during smoke debugging | DB-down *mid-flight* is inspection-only (its error mapping is unit-tested); no automated check |
+| REQ-testing.no-docker | test | `go test ./...` run repeatedly with integration tests skipped (no `REDATA_TEST_POSTGRES_URL`) | — |
+| REQ-perf.bounded-memory | inspection + analysis | streaming upload (temp-file spool under the cap), ranged Parquet footer reads; `ingest.max_upload_bytes` cap (default 8 GiB) | no multi-GB fixture run; bounded memory is by construction (code review) |
+| REQ-scale.100m | analysis + demonstration | 1M rows/INSERT ≈1.3s dev-verified; plot queries return ≤ requested buckets/series (series tests + smoke); 100M is extrapolation | ≥100M out of scope; the 1M point is the extrapolation anchor; a larger fixture run is a tracked follow-up |
+| REQ-data.ms-precision | test | parquet tests + pipeline `timestamp(3)` staging + series ms bucketing; smoke exact averages at ms precision | — |
+| REQ-ingest.worker-pool | test | pipeline `TestServicePoolProcessesJobs`; store ts `TestMarkInterruptedJobs` (restart → interrupted jobs FAILED); config `TestTimeseriesDefaults`, `TestValidateTimeseries` (workers) | — |
 
 ## Per-test detail
 
@@ -180,15 +207,25 @@ Scripted/manual checks that are not unit tests:
 | ---- | ----------- | ----------------- | --------------- |
 | smoke.py (24 checks) | REQ-runs.*, REQ-props.manage, REQ-systems.minimal, REQ-api.http, REQ-security.no-auth | start server (container or local); `python3 scripts/smoke.py` against it | all 24 checks pass (createRun → property CRUD → systems → list/clamp → delete cascade; runs unauthenticated) |
 | smoke_timeseries.py | REQ-ts.ingest-paths, REQ-ts.async-job, REQ-ts.channel-metadata, REQ-ts.plot-query, REQ-ts.idempotent-chunk | compose stack or local `go run` :18090 + 600-row fixture Parquet; `python3 scripts/smoke_timeseries.py` | create run → upload 202 → job COMPLETE (2 channels, timeColumn) → runChannels stats → exact bucket averages (thrust 60k+29.5; temp 24.5) → gap range all-null → unknown channel rejected → "ALL E2E CHECKS PASSED" |
+| Frontend e2e — dev path | REQ-frontend.wired, REQ-ts.explore-page, REQ-ts.runinfo-telemetry | `bun run dev` (API proxied via `REDATA_DEV_PROXY`); `REDATA_E2E_BASE_URL=http://localhost:5173 bun run test:e2e` | every test passes; axe scans report zero violations; console-error watchers report none |
+| Frontend e2e — production path | REQ-frontend.wired, REQ-ts.explore-page, REQ-ts.runinfo-telemetry | `bun run build`; serve `dist` from the Go server (or the skaffold k8s stack + `kubectl -n redata port-forward svc/redata 18090:8080`); `REDATA_E2E_BASE_URL=http://localhost:18090 bun run test:e2e` | same as the dev path — the built bundle, served single-origin, behaves identically |
+| Vitest unit layer (frontend) | REQ-ts.explore-page, REQ-ts.runinfo-telemetry (component contracts) | `bun run test:unit` (jsdom; 43 tests: series transforms, ChannelTree, Splitter, ExploreInspector, UploadTelemetryDialog) | all tests pass; this layer complements — does not replace — the browser e2e. jsdom lacks click→submit activation, so dialog unit tests dispatch the form's submit event directly (the real button-click path is covered by e2e) |
+| Pointer-drag plot path (frontend) | REQ-ts.explore-page | automated in timeseries.spec.ts through Playwright's real mouse pipeline (grip → ≥4px drag → plot panel); asserts drop-target highlight (`data-dropping`) and the chip on drop | series plotted on drop over the panel; the drop-elsewhere negative case is not asserted (the select-never-plots accident guard covers the accidental-add class); documented in the slice CDR |
+| Lint/format gates (frontend) | REQ-frontend.wired (tooling extension) | `bun run lint` (eslint: typescript-eslint, react-hooks, react-refresh, jsx-a11y) + `bun run format:check` (prettier) | 0 errors; the 2 upstream registry warnings (badge/button `*Variants` exports) are known and intentionally left as shipped; jsx-a11y suppressions for the canonical ARIA tree/splitter patterns are recorded in `eslint.config.js` |
 | docs site build | REQ-docs.contract | `cd docs/site && yarn build` | build succeeds; broken internal links throw |
 | sync-schema | REQ-docs.contract, REQ-api.graphql | `yarn sync-schema` (also prestart/prebuild) | `docs/site/docs/api/schema.md` matches `schema.graphqls` |
-| Pointer-drag plot path (frontend, pending) | REQ-ts.explore-page | manual: drag a channel grip onto the plot; best-effort: dispatched pointer events | series plotted on drop over the panel; nothing plotted on drop elsewhere; documented in the slice CDR |
-| axe WCAG 2.x AA scans | REQ-frontend.wired (and future REQ-ts.explore-page) | automated in Playwright (home, search, run info + delete dialog; later `/explore` states + RunInfo Telemetry) | zero violations |
+| axe WCAG 2.x AA scans | REQ-frontend.wired, REQ-ts.explore-page | automated in Playwright (home, search, run info + delete dialog; `/explore` idle + plotted states; RunInfo Telemetry) | zero violations |
 
-## Results log
+## Verification records
 
-| Date | Run | Scope | Result | Notes / defects filed |
-| ---- | --- | ----- | ------ | --------------------- |
-| 2026-12-05 | Slice-1 verification | 51 Go tests (unit + 12 integration vs postgres:14); 24-check smoke.py; 6/6 Playwright e2e (journeys + axe WCAG 2.x AA); strict tsc/vite/eslint; docs site build; Docker image built + run-verified | pass | CDR 2026-12-05; frozen record: `docs/design/run-management/cdr.md` |
-| 2026-12-05 | Timeseries backend live verification | smoke_timeseries.py against the stack (upload → COMPLETE → channels → exact bucket averages → gap nulls → dedup 200 → error paths); full Go suite incl. ts integration + gated SeaweedFS test | pass | caught Trino session-timezone bucket skew (+8h on a PST coordinator) → UTC-pinned bucketing (deviation 1); exact averages re-verified after the fix |
-| 2026-12-05 | Docs-restructure verification | `docs/site` `yarn build` + `sync-schema`; `go build ./...`; full `go test ./...` with DB integration + gated SeaweedFS tests enabled | pass | 119 top-level Go tests green (193 incl. subtests), 0 skipped / 0 failed — the 21 DB integration tests (postgres:14) and the SeaweedFS bucket test ran against the live test env; site moved to `docs/site/`; IDs migrated to REQ-/US-/TEST-; design docs split into feature folders |
+Outcomes are not committed. Two places hold them:
+
+- **Slice level (committed, frozen):** the slice's CDR
+  (`docs/design/<feature>/cdr.md`) records the verification evidence as of
+  its review day — that is the authoritative "this slice was verified"
+  record, and review records survive frozen as of their review dates.
+- **Release level (regenerated, not committed):** whenever a release is cut,
+  execute every check in this plan against the release candidate and write
+  the resulting report to `docs/verification-log.md` (gitignored). The
+  report is a byproduct of the release run — regenerated each time, never
+  hand-maintained, never committed.

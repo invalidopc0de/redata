@@ -12,8 +12,9 @@ replacement).
 Authoritative project docs live one level up:
 [`../requirements.md`](../requirements.md) (requirement text, REQ- IDs),
 [`../user-stories.md`](../user-stories.md) (US- IDs + acceptance criteria),
-[`../test-plan.md`](../test-plan.md) (TEST- IDs, traceability matrix,
-results log). Each feature folder holds the living `design.md` plus frozen
+[`../test-plan.md`](../test-plan.md) (TEST- IDs, traceability matrix; no
+results are committed — slice evidence freezes in `cdr.md`, the release report
+is regenerated). Each feature folder holds the living `design.md` plus frozen
 `pdr.md` / `cdr.md` review records (historical snapshots as of their review dates). For timeseries-ingest the folder also holds
 `mockups/` (wiremd design-review artifacts: source + rendered HTML).
 

@@ -720,13 +720,61 @@ explicit rationale.
    `graph/schema.resolvers.go`: gqlgen rewrites the latter and comments out
    non-resolver code; keeping helpers in a separate file survives
    regeneration.
+7. **The GraphQL client forces POST** (`redata-frontend/src/api/client.ts`):
+   urql v6 defaults queries to GraphQL-over-GET within the URL limit
+   (`preferGetMethod: 'within-url-limit'`). The client sets
+   `preferGetMethod: false` so query variables stay out of server/proxy
+   access logs and e2e request captures are deterministic (the spec parses
+   `postData()`).
+8. **Channel tree structure: row-only treeitems + sibling `role="group"`**
+   (`ChannelTree.tsx`). The design specified the WAI-ARIA treeview pattern
+   but not the node structure; implementation found that a treeitem whose
+   box spans its expanded children breaks click-center hit-testing on run
+   rows, and axe's `label-content-name-mismatch` fires when the treeitem's
+   visible label and accessible name diverge. Each treeitem is now row-only;
+   the child container is a sibling `role="group"` attached with `aria-owns`
+   (preserving the parent/child hierarchy for assistive tech).
+9. **Accessible-name composition convention** (cross-cutting). Two defects
+   the unit layer caught, fixed in the components: (a) separator spaces in
+   labeled content must be **direct text nodes** of the referenced span —
+   accessible-name computation trims leading whitespace at span boundaries,
+   so a nested span starting with a space silently collapsed
+   "thrust (lbf) 600 rows" to "thrust(lbf) 600 rows"; (b) shadcn's `Spinner`
+   carries `role="status" aria-label="Loading"`, so inside a labeled button
+   the button's name became "LoadingUpload" — spinners are now `aria-hidden`
+   wherever adjacent text already conveys the state (upload button, INGESTING
+   badge, loading rows, reload button).
+10. **SeaweedFS volume cap removed** (`k8s/seaweedfs.yaml`,
+    `docker-compose.yml`): the design-era `-volume.max=10` is exhausted by
+    the staging + warehouse + `_meta` volume collections, after which S3
+    bucket assignments fail hard. The flag is gone from both environments.
+11. **Dockerfile changed** (the design said "unchanged"): the server stage is
+    `golang:1.27-bookworm` (go.mod requires ≥ 1.27); the frontend stage builds
+    with bun and bakes `dist` to `/www/static` (`REDATA_STATIC_DIR`).
+12. **dygraphs v2 findings** (`TimeseriesPlot.tsx`): the design's "zoom
+    enabled" maps to no v2 option — drag-select zoom is built in and always
+    on (there is no `zoomEnabled` flag). v2.2.2 also renders **two** canvases
+    natively (overlay + plot area; e2e locators use `.first()`), exposes axis
+    labels/legend as CSS-styleable DOM (`dygraph.css` + dark overrides in
+    `index.css`), and `labelsUTC` pins axis rendering to UTC — consistent
+    with deviation 1's UTC-pinned bucketing.
+13. **Static a11y lint added with three documented suppressions**
+    (`eslint.config.js`): `eslint-plugin-jsx-a11y` joins the lint gate; its
+    `interactive-supports-focus` / `click-events-have-key-events` /
+    `no-noninteractive-*` rules false-positive on the canonical ARIA
+    treeview (focus on treeitems, ancestor keydown handler) and the
+    focusable `role="separator"` resize handle, and on one registry addon's
+    click-to-focus convenience. Suppressing them per-file with rationale
+    keeps the rules active everywhere else; axe-core — the runtime gate the
+    e2e suite enforces — accepts all three patterns as written.
 
 ## Requirements traceability
 
 The living traceability matrix (REQ-/TEST- IDs) lives in
-[`docs/test-plan.md`](../../test-plan.md); backend verification evidence is
-recorded in its results log. The CDR (and its frozen matrix) is pending —
-[`cdr.md`](cdr.md).
+[`docs/test-plan.md`](../../test-plan.md) — executable checks only, no
+results. Verification evidence freezes in the CDR at review; release-level
+reports are regenerated per the test plan's "Verification records". The CDR
+(and its frozen matrix) is pending — [`cdr.md`](cdr.md).
 
 ## Review record
 
@@ -734,7 +782,8 @@ recorded in its results log. The CDR (and its frozen matrix) is pending —
   challenged on ingest transport; revised with decisions D10/D11/D12, delta
   passed)
 - [`cdr.md`](cdr.md) — CDR: **pending** (backend implemented + live-verified;
-  frontend awaits story approval)
+  frontend implemented + verified — Vitest unit layer and Playwright e2e
+  green on the dev and production paths; deviations 7–13 recorded above)
 
 Records are frozen as of their review dates; current IDs live in
 [`docs/requirements.md`](../../requirements.md).

@@ -355,7 +355,8 @@ that I can see what data exists before plotting it.
 - **Entry/exit:** navbar "Explore", RunInfo link; exits via inspector actions
   (US-ts.inspect), plot actions (US-ts.plot), or navbar.
 - **Derived requirements:** REQ-ts.browse-channels, REQ-ts.channel-metadata, REQ-ts.explore-page
-- **Status:** refined — awaiting approval before implementation
+- **Status:** implemented — checks defined in `docs/test-plan.md`; CDR
+  pending (verification evidence freezes there at review)
 
 ### US-ts.inspect: Inspect the selected run or channel
 
@@ -394,7 +395,8 @@ navigating away from the plot.
 - **Entry/exit:** driven by tree selection (US-ts.browse-channels); exits via
   its link/button or the collapse toggle.
 - **Derived requirements:** REQ-ts.explore-page, REQ-ts.channel-metadata
-- **Status:** refined — awaiting approval before implementation
+- **Status:** implemented — checks defined in `docs/test-plan.md`; CDR
+  pending (verification evidence freezes there at review)
 
 ### US-ts.plot: Plot channels by drag — and by keyboard
 
@@ -432,7 +434,8 @@ without one, and never fires by accident while I'm browsing.
   loading (spinner over panel) / error (callout) / success (canvas).
 - **Entry/exit:** tree/inspector actions; exits stay on Explore.
 - **Derived requirements:** REQ-ts.plot-query, REQ-ts.explore-page
-- **Status:** refined — awaiting approval before implementation
+- **Status:** implemented — checks defined in `docs/test-plan.md`; CDR
+  pending (verification evidence freezes there at review)
 
 ### US-ts.series: Manage plotted series and re-query at a zoomed range
 
@@ -458,7 +461,8 @@ I'm looking at, so that deep zoom into a huge run stays usable.
   chart kept).
 - **Entry/exit:** Explore; exits via tree changes or navbar.
 - **Derived requirements:** REQ-ts.plot-query, REQ-scale.100m, REQ-ts.explore-page
-- **Status:** refined — awaiting approval before implementation
+- **Status:** implemented — checks defined in `docs/test-plan.md`; CDR
+  pending (verification evidence freezes there at review)
 
 ### US-ts.upload: Upload a telemetry file to a run
 
@@ -494,8 +498,9 @@ lands in the lakehouse.
 - **Entry/exit:** RunInfo header or the Telemetry empty state; exits stay
   on RunInfo.
 - **Derived requirements:** REQ-ts.ingest-paths, REQ-api.upload, REQ-ts.idempotent-chunk, REQ-ts.runinfo-telemetry
-- **Status:** refined — awaiting approval before implementation (backend
-  upload endpoint + chunk dedup implemented; UI pending)
+- **Status:** implemented — checks defined in `docs/test-plan.md`
+  (TEST-ts.runinfo-telemetry, TEST-ts.ingest.paths); CDR pending (verification
+  evidence freezes there at review)
 
 ### US-ts.jobs: Watch ingest jobs settle
 
@@ -522,7 +527,8 @@ queryable.
   per failed job.
 - **Entry/exit:** RunInfo; upload (US-ts.upload) feeds it.
 - **Derived requirements:** REQ-ts.async-job, REQ-ts.runinfo-telemetry
-- **Status:** refined — awaiting approval before implementation
+- **Status:** implemented — checks defined in `docs/test-plan.md`; CDR
+  pending (verification evidence freezes there at review)
 
 ### US-ts.channels: Review ingested channels and jump to plotting
 
@@ -542,7 +548,8 @@ path to plotting them, so that review and exploration connect.
 - **States:** empty / loading / error (callout) / success.
 - **Entry/exit:** RunInfo ↔ Explore.
 - **Derived requirements:** REQ-ts.channel-metadata, REQ-ts.runinfo-telemetry
-- **Status:** refined — awaiting approval before implementation
+- **Status:** implemented — checks defined in `docs/test-plan.md`; CDR
+  pending (verification evidence freezes there at review)
 
 ## Verification mapping
 
@@ -555,9 +562,12 @@ scans cover the WCAG target; console-error watchers cover silent failures).
 Run with `bun run test:e2e` against a running instance (see
 `docs/site/docs/development.md`).
 
-**Timeseries (planned contract — built with the frontend):** Playwright
-suite in `redata-frontend/e2e/` (slice-1 harness), driven by a committed
-small fixture Parquet:
+**Timeseries (implemented — contract built and green):** Playwright
+suite in `redata-frontend/e2e/` (slice-1 harness), driven by committed
+fixture Parquets (`e2e/fixtures/`, generators in `generators/`), plus a
+Vitest + Testing Library unit layer (`bun run test:unit`) that catches
+logic/markup-class defects earlier — a complement to, not a replacement for,
+the browser contract:
 
 - `timeseries.spec.ts`:
   - **US-ts.inspect** is the primary automated surface: select a run →
@@ -568,8 +578,9 @@ small fixture Parquet:
     channel node, press Enter, assert a series chip + canvas series appear;
     assert the node's `+` and the inspector button produce the same result;
     cross-run add asserted via two runs' channels.
-  - **US-ts.series**: chip remove; "Reload at this range" asserted via a
-    network stub capturing the re-queried from/to.
+  - **US-ts.series**: chip remove; "Reload at this range" asserted via
+    request capture of the re-queried from/to (the spec parses the GraphQL
+    POST bodies of every `series` query).
   - **US-ts.upload / US-ts.jobs / US-ts.channels** (RunInfo): open the
     upload dialog from the header button → upload fixture → job completes →
     channel table; jobs poll-then-stop; "Explore these channels" navigates.
@@ -578,17 +589,20 @@ small fixture Parquet:
     persists across reload; mouse-drag resize exercised best-effort.
   - axe WCAG 2.2 AA scans of `/explore` (idle, tree-open, run-selected,
     channel-selected, plotted, inspector-collapsed) and RunInfo Telemetry.
-- Pointer-drag path: exercised manually and documented in the slice's CDR;
-  best-effort automation via dispatched pointer events (design decision D9
-  chose pointer events over HTML5 DnD; timing-sensitive, so the keyboard
-  path is the contract).
+- Pointer-drag path: automated in `timeseries.spec.ts` through Playwright's
+  real mouse pipeline (drag grip → ≥4px → plot panel; asserts the drop-target
+  highlight and the chip on drop). The keyboard path remains the hard
+  contract (design decision D9 chose pointer events over HTML5 DnD); the
+  drop-elsewhere negative case is not asserted — the select-never-plots
+  accident guard covers the accidental-add class.
 - Python client integration tests cover the non-UI ingest/query paths end
   to end (client not yet written; REQ-ts.python-client).
 
-Backend verification already performed: `scripts/smoke_timeseries.py`
+Backend paths are verified by `scripts/smoke_timeseries.py`
 (stdlib-only live e2e against the compose stack — upload → job COMPLETE →
 channels → exact bucket averages → gap nulls → chunk-id dedup → error
-paths) and the Go suites; details in `docs/test-plan.md`.
+paths) and the Go suites; checks and procedures live in `docs/test-plan.md`.
+Outcomes are frozen in the slice CDR, not recorded here.
 
 ## Process notes
 
@@ -606,6 +620,8 @@ paths) and the Go suites; details in `docs/test-plan.md`.
   REQ-ts.browse-channels / REQ-ts.plot-query behavior, refined during story
   review into the three-panel selection-driven inspector
   (US-ts.browse-channels / US-ts.inspect / US-ts.plot) with the select-vs-add
-  separation. Per the ui-design skill, these stories require **explicit
-  approval before implementation**; the e2e contract above is revised first
-  if stories change.
+  separation. Per the ui-design skill, these stories required **explicit
+  approval before implementation** — the gate was opened 2026-12-05 ("go
+  ahead with the implementation"). The slice is implemented and verified
+  (Vitest unit layer + Playwright e2e, dev and production paths); the CDR is
+  pending.

@@ -106,21 +106,26 @@ keyboard-first (visible focus, Enter/Esc in dialogs and forms).
 ## Deployment
 
 - **Docker image** (`Dockerfile`): multi-stage — `oven/bun:1` builds the
-  frontend, `golang:1.26` builds the server (`CGO_ENABLED=0`, vendored
+  frontend, `golang:1.27` builds the server (`CGO_ENABLED=0`, vendored
   deps), and a `debian:bookworm-slim` runtime runs it as a non-root user
   (uid 10001) with the frontend baked into `/www/static`
   (`REDATA_STATIC_DIR`). Configuration comes from the environment or a
   mounted config file; the image itself carries no secrets.
 - **Kubernetes dev environment** (`k8s/` + `skaffold.yaml`): namespace
-  `redata`, Postgres, the reData deployment (config ConfigMap mounted at
-  `/etc/redata`), plus Trino and MinIO manifests that exist for the future
-  timeseries/blob slices — the server does not talk to them today. The
-  README documents the minikube/skaffold workflow.
+  `redata` runs the full stack — Postgres (metadata + Trino's Iceberg
+  JDBC-catalog tables), SeaweedFS (S3: staged uploads + Iceberg warehouse),
+  Trino pinned to the live-verified 484 (Iceberg + hive-staging catalogs),
+  and the reData deployment (config ConfigMap mounted at `/etc/redata`).
+  The timeseries pipeline runs end to end in-cluster. `skaffold run`
+  port-forwards the server to http://localhost:18090. The README documents
+  the minikube/skaffold workflow; `deploy/` + `docker-compose.yml` hold the
+  equivalent Compose stack used for backend live-verification.
 
 ## Where data goes (and doesn't)
 
 | Data | Store | Notes |
 | --- | --- | --- |
-| Systems, runs, run properties | PostgreSQL | The only persistent state today |
+| Systems, runs, run properties | PostgreSQL | Application schema (goose migrations in the binary) |
 | Run ↔ system association | PostgreSQL (FK) | Set at run creation, immutable |
-| Everything else (blobs, timeseries) | — | Not implemented; config sections for Trino/S3 exist but are unused |
+| Timeseries samples + channel catalog | Iceberg on SeaweedFS (S3) + PostgreSQL | Parquet uploads staged on S3, ingested by Trino; channel/job metadata in Postgres |
+| Blobs | — | Not implemented; the schema's Blob types are roadmap placeholders |
