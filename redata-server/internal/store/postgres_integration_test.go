@@ -36,7 +36,7 @@ func openTestStore(t *testing.T) *Postgres {
 	// Tests share one database; start each test from empty app tables so
 	// they stay independent of ordering.
 	if _, err := p.pool.Exec(ctx,
-		`TRUNCATE redata_ts_channels, redata_ts_ingests, redata_run_properties, redata_runs, redata_systems CASCADE`); err != nil {
+		`TRUNCATE redata_plot_snapshots, redata_ts_channels, redata_ts_ingests, redata_run_properties, redata_runs, redata_systems CASCADE`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
 	return p

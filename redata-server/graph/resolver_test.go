@@ -465,8 +465,9 @@ func int32Ptr(v int32) *int32 { return &v }
 // ---- timeseries fakes ----
 
 type fakeChannelStore struct {
-	byRun map[uuid.UUID][]store.TsChannel
-	err   error
+	byRun    map[uuid.UUID][]store.TsChannel
+	runNames map[uuid.UUID]string
+	err      error
 }
 
 func (f *fakeChannelStore) GetTsChannel(_ context.Context, id uuid.UUID) (store.TsChannel, error) {
@@ -481,6 +482,36 @@ func (f *fakeChannelStore) GetTsChannel(_ context.Context, id uuid.UUID) (store.
 		}
 	}
 	return store.TsChannel{}, store.ErrNotFound
+}
+
+// GetTsChannelsByIDs mirrors the real store: input order preserved,
+// duplicates collapsed, missing ids reported in input order.
+func (f *fakeChannelStore) GetTsChannelsByIDs(_ context.Context, ids []uuid.UUID) ([]store.TsChannelWithRun, []uuid.UUID, error) {
+	if f.err != nil {
+		return nil, nil, f.err
+	}
+	found := make(map[uuid.UUID]store.TsChannel)
+	for _, channels := range f.byRun {
+		for _, ch := range channels {
+			found[ch.ID] = ch
+		}
+	}
+	channels := make([]store.TsChannelWithRun, 0, len(ids))
+	var missing []uuid.UUID
+	seen := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		ch, ok := found[id]
+		if !ok {
+			missing = append(missing, id)
+			continue
+		}
+		channels = append(channels, store.TsChannelWithRun{TsChannel: ch, RunName: f.runNames[ch.RunID]})
+	}
+	return channels, missing, nil
 }
 
 func (f *fakeChannelStore) UpsertTsChannel(_ context.Context, _ store.TsChannelUpsert) (store.TsChannel, error) {
@@ -580,6 +611,7 @@ func tsChannelFixture(r *Resolver) (uuid.UUID, store.TsChannel) {
 	ch.RowCount = &rowCount
 	cs := r.ChannelStore.(*fakeChannelStore)
 	cs.byRun = map[uuid.UUID][]store.TsChannel{runID: {ch}}
+	cs.runNames = map[uuid.UUID]string{runID: "run"}
 	return runID, ch
 }
 

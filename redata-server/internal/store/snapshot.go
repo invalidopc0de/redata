@@ -1,0 +1,234 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Snapshot link-code parameters (design D8): a short, unguessable,
+// URL-safe code addressing the snapshot. 10 characters from the
+// unambiguous lowercase-alphanumeric alphabet below (~2^49 space —
+// collisions are a non-event at review-document scale, and a primary-key
+// collision just regenerates the code).
+const (
+	codeLength = 10
+	// codeAlphabet excludes the confusable glyphs i, l, o, 0, 1 (design
+	// D8), so a code read aloud or OCR'd from a slide stays unambiguous.
+	codeAlphabet         = "abcdefghjkmnpqrstuvwxyz23456789"
+	snapshotCodeAttempts = 5
+)
+
+// codeMaxBound is the largest multiple of len(codeAlphabet) below 256:
+// random bytes at or above it are rejected so every alphabet position is
+// equally likely (no modulo bias).
+var codeMaxBound = 256 - (256 % len(codeAlphabet))
+
+// newSnapshotCode generates one short link code with crypto/rand. A code
+// is a citation address, not an access control (D8: unguessable ≠ secret).
+func newSnapshotCode() (string, error) {
+	out := make([]byte, 0, codeLength)
+	buf := make([]byte, 64)
+	for len(out) < codeLength {
+		if _, err := rand.Read(buf); err != nil {
+			return "", fmt.Errorf("generating snapshot code: %w", err)
+		}
+		for _, b := range buf {
+			if int(b) < codeMaxBound {
+				out = append(out, codeAlphabet[int(b)%len(codeAlphabet)])
+			}
+			if len(out) == codeLength {
+				break
+			}
+		}
+	}
+	return string(out), nil
+}
+
+// insertPlotSnapshotWithRetry inserts via insert, regenerating the code on
+// a primary-key collision (bounded retries, design D8). Non-collision
+// errors surface immediately; an exhausted retry budget surfaces the last
+// collision.
+func insertPlotSnapshotWithRetry(insert func(code string) error) error {
+	var lastErr error
+	for attempt := 0; attempt < snapshotCodeAttempts; attempt++ {
+		code, err := newSnapshotCode()
+		if err != nil {
+			return err
+		}
+		if lastErr = insert(code); lastErr == nil {
+			return nil
+		}
+		if !errors.Is(lastErr, ErrAlreadyExists) {
+			return lastErr
+		}
+	}
+	return fmt.Errorf("could not allocate a unique snapshot code after %d attempts: %w",
+		snapshotCodeAttempts, lastErr)
+}
+
+// plotSnapshotColumns is the shared projection for snapshot reads; the
+// order matches scanPlotSnapshot.
+const plotSnapshotColumns = `code, name, created_at, range_from, range_to, buckets, channels`
+
+func scanPlotSnapshot(scan func(dest ...any) error) (PlotSnapshot, error) {
+	var (
+		snap    PlotSnapshot
+		payload []byte
+	)
+	if err := scan(&snap.Code, &snap.Name, &snap.CreatedAt, &snap.RangeFrom,
+		&snap.RangeTo, &snap.Buckets, &payload); err != nil {
+		return PlotSnapshot{}, mapErr(err)
+	}
+	channels, err := unmarshalSnapshotChannels(payload)
+	if err != nil {
+		return PlotSnapshot{}, err
+	}
+	snap.Channels = channels
+	return snap, nil
+}
+
+// CreatePlotSnapshot inserts the frozen definition under a fresh
+// server-generated code, regenerating and retrying on a primary-key
+// collision (bounded, design D8). The lakehouse is never touched: capture
+// stores catalog metadata only.
+func (p *Postgres) CreatePlotSnapshot(ctx context.Context, in PlotSnapshotCreate) (PlotSnapshot, error) {
+	payload, err := marshalSnapshotChannels(in.Channels)
+	if err != nil {
+		return PlotSnapshot{}, err
+	}
+	var snap PlotSnapshot
+	err = insertPlotSnapshotWithRetry(func(code string) error {
+		row := p.pool.QueryRow(ctx,
+			`INSERT INTO redata_plot_snapshots
+			 (code, range_from, range_to, buckets, channels)
+			 VALUES ($1, $2, $3, $4, $5)
+			 RETURNING `+plotSnapshotColumns,
+			code, in.RangeFrom, in.RangeTo, in.Buckets, payload)
+		s, serr := scanPlotSnapshot(row.Scan)
+		if serr != nil {
+			return serr
+		}
+		snap = s
+		return nil
+	})
+	if err != nil {
+		return PlotSnapshot{}, err
+	}
+	return snap, nil
+}
+
+// GetPlotSnapshot returns the snapshot for a code. ErrNotFound if the code
+// is unknown.
+func (p *Postgres) GetPlotSnapshot(ctx context.Context, code string) (PlotSnapshot, error) {
+	row := p.pool.QueryRow(ctx,
+		`SELECT `+plotSnapshotColumns+` FROM redata_plot_snapshots WHERE code = $1`, code)
+	return scanPlotSnapshot(row.Scan)
+}
+
+// RenamePlotSnapshot sets (non-nil name) or clears (nil) the snapshot's
+// name — the only update path on a snapshot; the plot content (channels,
+// range, buckets) is immutable (design D7). ErrNotFound if the code is
+// unknown.
+func (p *Postgres) RenamePlotSnapshot(ctx context.Context, code string, name *string) (PlotSnapshot, error) {
+	row := p.pool.QueryRow(ctx,
+		`UPDATE redata_plot_snapshots SET name = $2 WHERE code = $1
+		 RETURNING `+plotSnapshotColumns,
+		code, name)
+	return scanPlotSnapshot(row.Scan)
+}
+
+// snapshotChannelWire is the JSONB payload shape: the frozen catalog rows
+// with camelCase keys mirroring the GraphQL PlotSnapshotChannel fields and
+// timestamps as RFC3339 UTC strings (the API's tsMin/tsMax rendering).
+type snapshotChannelWire struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	Unit         *string `json:"unit"`
+	SourceColumn string  `json:"sourceColumn"`
+	RowCount     *int64  `json:"rowCount"`
+	TsMin        *string `json:"tsMin"`
+	TsMax        *string `json:"tsMax"`
+	RunID        string  `json:"runId"`
+	RunName      string  `json:"runName"`
+}
+
+func marshalSnapshotChannels(channels []PlotSnapshotChannel) ([]byte, error) {
+	wire := make([]snapshotChannelWire, 0, len(channels))
+	for _, ch := range channels {
+		w := snapshotChannelWire{
+			ID:           ch.ID.String(),
+			Name:         ch.Name,
+			Unit:         ch.Unit,
+			SourceColumn: ch.SourceColumn,
+			RowCount:     ch.RowCount,
+			RunID:        ch.RunID.String(),
+			RunName:      ch.RunName,
+		}
+		if ch.TsMin != nil {
+			tsMin := ch.TsMin.UTC().Format(time.RFC3339)
+			w.TsMin = &tsMin
+		}
+		if ch.TsMax != nil {
+			tsMax := ch.TsMax.UTC().Format(time.RFC3339)
+			w.TsMax = &tsMax
+		}
+		wire = append(wire, w)
+	}
+	payload, err := json.Marshal(wire)
+	if err != nil {
+		return nil, fmt.Errorf("encoding snapshot channels: %w", err)
+	}
+	return payload, nil
+}
+
+// unmarshalSnapshotChannels decodes the frozen payload. A malformed payload
+// is a server-side invariant break (the row was written by this code), not
+// a client error.
+func unmarshalSnapshotChannels(payload []byte) ([]PlotSnapshotChannel, error) {
+	var wire []snapshotChannelWire
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		return nil, fmt.Errorf("decoding snapshot channels: %w", err)
+	}
+	channels := make([]PlotSnapshotChannel, 0, len(wire))
+	for _, w := range wire {
+		id, err := uuid.Parse(w.ID)
+		if err != nil {
+			return nil, fmt.Errorf("decoding snapshot channels: channel id %q: %w", w.ID, err)
+		}
+		runID, err := uuid.Parse(w.RunID)
+		if err != nil {
+			return nil, fmt.Errorf("decoding snapshot channels: run id %q: %w", w.RunID, err)
+		}
+		ch := PlotSnapshotChannel{
+			ID:           id,
+			Name:         w.Name,
+			Unit:         w.Unit,
+			SourceColumn: w.SourceColumn,
+			RowCount:     w.RowCount,
+			RunID:        runID,
+			RunName:      w.RunName,
+		}
+		if w.TsMin != nil {
+			tsMin, err := time.Parse(time.RFC3339, *w.TsMin)
+			if err != nil {
+				return nil, fmt.Errorf("decoding snapshot channels: tsMin %q: %w", *w.TsMin, err)
+			}
+			ch.TsMin = &tsMin
+		}
+		if w.TsMax != nil {
+			tsMax, err := time.Parse(time.RFC3339, *w.TsMax)
+			if err != nil {
+				return nil, fmt.Errorf("decoding snapshot channels: tsMax %q: %w", *w.TsMax, err)
+			}
+			ch.TsMax = &tsMax
+		}
+		channels = append(channels, ch)
+	}
+	return channels, nil
+}

@@ -124,6 +124,15 @@ type TsChannelUpsert struct {
 	TsMax         *time.Time
 }
 
+// TsChannelWithRun is a channel catalog row joined with its run's name —
+// the shape plot capture resolves ids into before freezing the definition
+// (the run name is denormalized into the snapshot payload so a citation
+// names the run its channels came from).
+type TsChannelWithRun struct {
+	TsChannel
+	RunName string
+}
+
 // IngestJobStatus is an ingest job's lifecycle state:
 // received → ingesting → complete | failed (terminal).
 type IngestJobStatus string
@@ -185,6 +194,14 @@ type TsChannelStore interface {
 	// GetTsChannel returns one channel by id. ErrNotFound if missing (the
 	// series query resolves plot channel ids through this).
 	GetTsChannel(ctx context.Context, id uuid.UUID) (TsChannel, error)
+	// GetTsChannelsByIDs resolves channel ids to catalog rows with their
+	// run names — the lookup plot capture freezes into a snapshot. Found
+	// channels come back in the input ids' order (duplicates collapsed);
+	// ids matching no channel are reported in missing (input order,
+	// deduplicated) instead of failing the whole lookup, so the caller can
+	// name every missing id in one error. Internal to capture: no GraphQL
+	// surface exposes it (design D2).
+	GetTsChannelsByIDs(ctx context.Context, ids []uuid.UUID) (channels []TsChannelWithRun, missing []uuid.UUID, err error)
 }
 
 // IngestStore persists ingest jobs.
@@ -218,11 +235,70 @@ type IngestStore interface {
 	MarkInterruptedJobs(ctx context.Context) (int, error)
 }
 
+// PlotSnapshotChannel is one frozen catalog row: a plotted channel's
+// metadata as captured — labels, units, and run identity at capture time,
+// so renames after capture do not leak into a citation. Mirrors the
+// GraphQL PlotSnapshotChannel fields (the JSONB payload uses the same
+// camelCase shape with RFC3339 UTC timestamps).
+type PlotSnapshotChannel struct {
+	ID           uuid.UUID
+	Name         string
+	Unit         *string
+	SourceColumn string
+	RowCount     *int64
+	TsMin        *time.Time
+	TsMax        *time.Time
+	RunID        uuid.UUID
+	RunName      string
+}
+
+// PlotSnapshotCreate is the input for CreatePlotSnapshot: the frozen plot
+// definition. The code and CreatedAt are server-generated.
+type PlotSnapshotCreate struct {
+	RangeFrom time.Time
+	RangeTo   time.Time
+	Buckets   int
+	Channels  []PlotSnapshotChannel
+}
+
+// PlotSnapshot is a frozen plot definition behind a short code. Name is
+// the single mutable field (design D7); the plot content — channels, range,
+// buckets — is immutable.
+type PlotSnapshot struct {
+	Code      string
+	Name      *string
+	CreatedAt time.Time
+	RangeFrom time.Time
+	RangeTo   time.Time
+	Buckets   int
+	Channels  []PlotSnapshotChannel
+}
+
+// PlotSnapshotStore persists plot snapshots. Deliberately there is no
+// delete and no content update: snapshots are write-once citations read by
+// code (design D9), and RenamePlotSnapshot is the only update path — it
+// touches the label and nothing else (D7's immutability boundary).
+type PlotSnapshotStore interface {
+	// CreatePlotSnapshot inserts a definition under a fresh server-generated
+	// code; on a primary-key collision the code is regenerated and the
+	// insert retried (bounded, design D8).
+	CreatePlotSnapshot(ctx context.Context, in PlotSnapshotCreate) (PlotSnapshot, error)
+	// GetPlotSnapshot returns the snapshot for a code. ErrNotFound if the
+	// code is unknown (the resolver turns that into a null result — the
+	// run-not-found convention).
+	GetPlotSnapshot(ctx context.Context, code string) (PlotSnapshot, error)
+	// RenamePlotSnapshot sets (non-nil name) or clears (nil) the snapshot's
+	// name — the only mutation that touches an existing snapshot.
+	// ErrNotFound if the code is unknown.
+	RenamePlotSnapshot(ctx context.Context, code string, name *string) (PlotSnapshot, error)
+}
+
 // Compile-time checks that the PostgreSQL store satisfies the interfaces.
 var (
-	_ SystemStore    = (*Postgres)(nil)
-	_ RunStore       = (*Postgres)(nil)
-	_ PropertyStore  = (*Postgres)(nil)
-	_ TsChannelStore = (*Postgres)(nil)
-	_ IngestStore    = (*Postgres)(nil)
+	_ SystemStore       = (*Postgres)(nil)
+	_ RunStore          = (*Postgres)(nil)
+	_ PropertyStore     = (*Postgres)(nil)
+	_ TsChannelStore    = (*Postgres)(nil)
+	_ IngestStore       = (*Postgres)(nil)
+	_ PlotSnapshotStore = (*Postgres)(nil)
 )

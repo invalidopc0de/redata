@@ -103,6 +103,61 @@ func (p *Postgres) GetTsChannel(ctx context.Context, id uuid.UUID) (TsChannel, e
 	return scanTsChannel(row.Scan)
 }
 
+// scanTsChannelWithRun scans one row of the GetTsChannelsByIDs projection:
+// the channel columns plus the run's name.
+func scanTsChannelWithRun(scan func(dest ...any) error) (TsChannelWithRun, error) {
+	var chw TsChannelWithRun
+	if err := scan(&chw.ID, &chw.RunID, &chw.Name, &chw.Unit, &chw.SourceColumn,
+		&chw.IcebergColumn, &chw.RowCount, &chw.TsMin, &chw.TsMax,
+		&chw.CreatedAt, &chw.UpdatedAt, &chw.RunName); err != nil {
+		return TsChannelWithRun{}, mapErr(err)
+	}
+	return chw, nil
+}
+
+// GetTsChannelsByIDs resolves channel ids to catalog rows with their run
+// names (plot capture freezes these). One query joins the channel catalog
+// with the runs; found channels come back in the input ids' order, and ids
+// matching no channel are reported in missing (input order, deduplicated)
+// so the caller can name every missing id in one error.
+func (p *Postgres) GetTsChannelsByIDs(ctx context.Context, ids []uuid.UUID) ([]TsChannelWithRun, []uuid.UUID, error) {
+	rows, err := p.pool.Query(ctx,
+		`SELECT c.channel_id, c.run_id, c.name, c.unit, c.source_column,
+		        c.iceberg_column, c.row_count, c.ts_min, c.ts_max, c.created_at, c.updated_at, r.name
+		 FROM redata_ts_channels c
+		 JOIN redata_runs r ON r.run_id = c.run_id
+		 WHERE c.channel_id = ANY($1)
+		 ORDER BY array_position($1, c.channel_id)`, ids)
+	if err != nil {
+		return nil, nil, mapErr(err)
+	}
+	defer rows.Close()
+
+	channels := make([]TsChannelWithRun, 0, len(ids))
+	found := make(map[uuid.UUID]bool, len(ids))
+	for rows.Next() {
+		chw, err := scanTsChannelWithRun(rows.Scan)
+		if err != nil {
+			return nil, nil, err
+		}
+		found[chw.ID] = true
+		channels = append(channels, chw)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, mapErr(err)
+	}
+
+	var missing []uuid.UUID
+	seen := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		if !found[id] && !seen[id] {
+			seen[id] = true
+			missing = append(missing, id)
+		}
+	}
+	return channels, missing, nil
+}
+
 // CreateIngestJob inserts a job in status received. A unique violation on
 // chunk_id means a concurrent or retried flush already created the job: the
 // existing one is returned with created=false so the upload handler can
