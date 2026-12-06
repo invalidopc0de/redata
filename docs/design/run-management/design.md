@@ -1,9 +1,10 @@
 # Run Management & Properties (Core Slice) — Design Proposal
 
-Status: Approved (PDR 2026-12-04)
+Status: Approved (PDR 2026-12-04; CDR 2026-12-05)
 Author: Mark Saunders
 Date: 2026-12-04
 Branch: `feature/runs-and-properties` (off `feature/go-server`)
+Design folder: `docs/design/run-management/` — this document plus the frozen review records `pdr.md` / `cdr.md`.
 
 ## Problem
 
@@ -21,80 +22,25 @@ roadmap (blobs, timeseries, plotting, badges) builds on this foundation.
 
 ## Requirements
 
-### Functional
+Requirement text lives in [`docs/requirements.md`](../../requirements.md) —
+the authoritative record, now consolidated across slices. This slice's
+requirements, by category (the pre-restructure FR-/IR-/NFR- numbers appear
+only in the frozen review records and map via the requirements.md appendix):
 
-- FR-1: Create a run with a name and an optional system association —
-  *Source: roadmap "Run management (create/update/delete)"; existing schema
-  draft (`Run`, `createSystem`).*
-- FR-2: Update (rename) a run — *Source: roadmap item 1.*
-- FR-3: Delete a run, cascading to its properties — *Source: roadmap item 1.*
-- FR-4: Retrieve runs: by id, and as a bounded list (limit/offset, newest
-  first) — *Source: frontend pages (Home, Search, RunInfo) need data to render.*
-- FR-5: Run key/value properties: set (upsert on run+name), update value,
-  delete, list per run — *Source: roadmap "Run key/value properties"; existing
-  schema draft (`RunProperty`).*
-- FR-6: Minimal system support so `Run.system` works and the existing
-  `createSystem`/`systems` stubs stop panicking: systems table, create, list —
-  *Source: existing schema draft; see decision D1.*
-- FR-7: Frontend wired end to end: Home lists recent runs + create-run form;
-  RunInfo shows run details with full property CRUD + run rename/delete;
-  Search filters runs by name — *Source: scope agreement ("working core
-  first"); existing stub pages.*
-- FR-8: Working dev environment: Dockerfile builds the Go server + frontend;
-  `skaffold run`/`skaffold dev` produce a working deployment; MinIO bucket
-  typo fixed (`redata-timeseres-storage` → `redata-timeseries-storage`, to
-  match Trino's Iceberg warehouse) — *Source: Go switch left the Dockerfile
-  stale; bucket mismatch found during exploration.*
-- FR-9: Docusaurus documentation site in `docs/`, operated as a **contract**:
-  only features that exist and are verified are documented, each with an
-  explicit verification status; the GraphQL schema reference page is
-  generated from `schema.graphqls` automatically — *Source: user request
-  during implementation (2026-12-05); rules codified in
-  `docs/docs/docs-policy.md`.*
+- **Functional:** REQ-runs.create, REQ-runs.rename, REQ-runs.delete,
+  REQ-runs.list, REQ-props.manage, REQ-systems.minimal, REQ-frontend.wired,
+  REQ-env.dev, REQ-docs.contract
+- **Interface:** REQ-api.graphql, REQ-db.schema, REQ-config.file-env,
+  REQ-api.http
+- **Non-functional:** REQ-security.no-auth, REQ-repo.conventions,
+  REQ-startup.fail-fast, REQ-testing.no-docker
 
-### Interface
-
-- IR-1: GraphQL schema: new `Query`/`Mutation` fields and inputs for runs,
-  properties, systems (full schema in *Interface contracts*) — *Source:
-  schema-first gqlgen workflow already in repo.*
-- IR-2: Postgres schema: `redata_systems`, `redata_runs`,
-  `redata_run_properties` tables, versioned via goose migrations embedded in
-  the server binary — *Source: existing initdb `redata_runs(RunId, Name)` is
-  the seed; see decision D4.*
-- IR-3: Config: `/etc/redata/redata.yaml` gains a `postgres` section;
-  existing `trino`/`s3` sections stay (unused this slice) — *Source:
-  `k8s/redata.yaml` ConfigMap already mounted at `/etc/redata`.*
-- IR-4: HTTP surface: `POST|GET /query` (GraphQL), `/playground`, and the
-  built frontend served at `/` with SPA fallback — *Source: existing
-  `cmd/server.go`; old Dockerfile served the frontend from `/www/static`.*
-
-### Non-functional
-
-- NFR-1: No authentication at this stage — *Source: scope decision (deferred).*
-- NFR-2: Follow repo conventions: Conventional Commits validated by gitlint
-  (allowed types `fix,feat,chore,build,docs`), pre-commit hooks, dependencies
-  vendored (`go mod vendor`) — *Source: `.gitlint`, `.pre-commit-config.yaml`,
-  vendoring commit `1014857`.*
-- NFR-3: Fail fast at startup: bad config, unreachable DB, or failed
-  migration exits the process with a clear log line — *Source: standard
-  practice; avoids crash-looping with opaque errors in k8s.*
-- NFR-4: `go test ./...` passes without Docker; DB integration tests are
-  env-gated (`REDATA_TEST_POSTGRES_URL`) so they run in verification but skip
-  cleanly elsewhere — *Source: local Docker daemon is not always running.*
-
-### Out of scope
-
-- Timeseries CSV/Parquet upload and plotting (roadmap items 4–6); Trino,
-  Iceberg, and Minio data paths stay untouched except the bucket-name typo fix.
-- Blob upload/download (roadmap item 3) and run badges (item 7).
-- `RunTag`/`Blob` GraphQL resolvers — the types remain inert placeholders for
-  future roadmap items (nothing queries them, so they need no resolvers).
-- System management beyond create/list (update/delete systems).
-- Relinking a run to a different system after creation (see D1/limitations).
-- Server-side search/full-text filtering; pagination beyond limit/offset.
-- Auth, TLS, ingress, secret management, production hardening.
-- Frontend automated test infrastructure (no test setup exists today; noted
-  as a known gap — verification uses build, lint, and manual smoke).
+Out of scope for this slice: consolidated in `docs/requirements.md`
+("Out of scope"). At slice time that meant: timeseries ingest/plotting,
+blobs and badges, system management beyond create/list, run relinking,
+server-side search, auth/TLS/ingress/secret management, and frontend
+automated test infrastructure (the last closed during implementation by the
+Playwright suite — deviation 14).
 
 ## Existing context
 
@@ -318,7 +264,7 @@ CREATE TABLE redata_run_properties (
 The k8s `postgres-init` ConfigMap loses its `redata_runs` table (server-owned
 now) and keeps the Iceberg catalog tables for Trino.
 
-### Config (IR-3)
+### Config (REQ-config.file-env)
 
 `/etc/redata/redata.yaml` (path overridable via `REDATA_CONFIG`):
 
@@ -389,10 +335,10 @@ No `ROCKET_*` env vars. Skaffold needs no changes (same image name/context).
 
 | Contract | Direction | Definition | Status |
 | -------- | --------- | ---------- | ------ |
-| GraphQL schema (IR-1) | exposes | Schema delta above; resolvers implement all listed fields/inputs | proposed |
-| HTTP surface (IR-4) | exposes | `POST/GET /query`, `/playground`, `/` + `/assets/*` static w/ SPA fallback | proposed |
-| Config file (IR-3) | depends | `postgres` section + `static_dir`; env overrides `REDATA_*` | proposed |
-| Postgres schema (IR-2) | exposes (owns) | 3 tables, goose-managed; initdb keeps only Iceberg catalog tables | proposed |
+| GraphQL schema (REQ-api.graphql) | exposes | Schema delta above; resolvers implement all listed fields/inputs | proposed |
+| HTTP surface (REQ-api.http) | exposes | `POST/GET /query`, `/playground`, `/` + `/assets/*` static w/ SPA fallback | proposed |
+| Config file (REQ-config.file-env) | depends | `postgres` section + `static_dir`; env overrides `REDATA_*` | proposed |
+| Postgres schema (REQ-db.schema) | exposes (owns) | 3 tables, goose-managed; initdb keeps only Iceberg catalog tables | proposed |
 | `schema.graphqls` file path | depends (frontend) | codegen reads `../redata-server/graph/schemas/schema.graphqls` | proposed |
 
 ## Data flow
@@ -462,6 +408,8 @@ No `ROCKET_*` env vars. Skaffold needs no changes (same image name/context).
 
 ## Test strategy
 
+The authoritative test plan and traceability live in [`docs/test-plan.md`](../../test-plan.md); this section records the design-time testing approach.
+
 - **Go unit tests** (no Docker needed): config parsing + env overrides;
   resolver logic against hand-written fake stores (not-found mapping, input
   validation, error wrapping); HTTP mux behavior via `httptest` (static +
@@ -491,7 +439,7 @@ implementation and is reflected in the shipped code and the docs site.
    no file) only works if a missing `/etc/redata/redata.yaml` is tolerated.
    An *explicitly* requested file (`REDATA_CONFIG`/argument) is still
    mandatory; validation enforces required settings either way, so
-   fail-fast (NFR-3) is preserved. Found by the first end-to-end smoke run.
+   fail-fast (REQ-startup.fail-fast) is preserved. Found by the first end-to-end smoke run.
    Commit `8c6dafd`.
 2. **Store bug found by E2E:** `GetRun` returned runs without their attached
    properties (it mutated a slice copy and returned the original). Fixed by
@@ -525,10 +473,10 @@ implementation and is reflected in the shipped code and the docs site.
    unchanged at `http://localhost:8080`). Motivation: on the dev machine
    OrbStack occupies :8080, so the default proxy target can collide; the
    override makes the dev loop work regardless. Verified end to end.
-9. **Docs site (FR-9) added mid-implementation** per user request:
-   Docusaurus 3.10 in `docs/`, `url`/`baseUrl` set to the GitHub Pages
+9. **Docs site (REQ-docs.contract) added mid-implementation** per user request:
+   Docusaurus 3.10 in `docs/site/`, `url`/`baseUrl` set to the GitHub Pages
    project-site convention (the site is not deployed anywhere yet). The
-   schema reference page is generated by `docs/scripts/sync-schema.mjs`
+   schema reference page is generated by `docs/site/scripts/sync-schema.mjs`
    (auto-runs on `yarn start`/`yarn build`). The E2E smoke suite became a
    repo tool (`scripts/smoke.py`) so verification is reproducible.
 10. **Browser verification went beyond the plan:** instead of a manual-only
@@ -541,7 +489,7 @@ implementation and is reflected in the shipped code and the docs site.
     — Blueprint is dense and keyboard-first by design, and its dialogs,
     tables, and forms are used for their intended purpose. All pages were
     rewritten; the requirements were captured as user stories first
-    (`docs/design/frontend-user-stories.md`, US-1…US-6 + flow map). The
+    (`docs/user-stories.md`, US-runs.* stories + flow map). The
     frontend data-layer decisions (urql + codegen, D5) are unchanged.
 12. **SPA fallback stale-snapshot bug found by e2e:** `spaHandler` read
     `index.html` once at construction, so a frontend rebuild (new bundle
@@ -560,39 +508,26 @@ implementation and is reflected in the shipped code and the docs site.
     role/label-driven lifecycle journey (create → inspect → property CRUD →
     rename → delete), search filtering, run-not-found state, console-error
     assertions, and WCAG 2.x AA scans of every page and the destructive
-    dialog. This closes the FR-7 gap noted in deviation 10.
+    dialog. This closes the REQ-frontend.wired gap noted in deviation 10.
 
 No changes to the approved dataflow, interface contracts, or the store's
 eager-loading/no-N+1 invariant.
 
 ## Requirements traceability
 
-<!-- Built during Phase 4; required CDR artifact. -->
-
-| Requirement | Verifying test(s) | Status | Rationale if untested |
-| ----------- | ----------------- | ------ | --------------------- |
-| FR-1 create run | `store.TestRunLifecycle`, `TestRunWithSystem`, `TestRunUnknownSystem`; `graph.TestCreateRunHappyPath`, `TestCreateRunUnknownSystem`, `TestCreateRunInvalidSystemID`; handler `TestFullRunLifecycleOverGraphQL`; `scripts/smoke.py` "createRun"; browser DOM (Home renders created run) | pass | |
-| FR-2 rename run | `store.TestRunLifecycle` (update); `graph` resolver tests; smoke "updateRun" | pass | |
-| FR-3 delete run + cascade | `store.TestDeleteRunCascadesProperties`, `TestRunLifecycle`; smoke "deleteRun", "properties cascade-deleted with run" | pass | |
-| FR-4 retrieve runs (get/list, bounded, newest first) | `store.TestListRunsOrderAndPaging`, `TestListRunsPreloadsProperties`; `graph.TestRunsClampLimitAndOffset`, `TestRunsEmptyListIsNotNull`, `TestRunQueryMissingIsNull`; smoke "runs list", "oversized limit clamped" | pass | |
-| FR-5 run properties CRUD + upsert | `store.TestPropertyUpsert`, `TestPropertyUpdateAndDelete`, `TestPropertyUnknownRun`, `TestGetRunPreloadsProperties`; `graph` property tests; handler lifecycle; smoke "upsert"/"updateRunProperty"/"deleteRunProperty"; browser DOM (RunInfo renders properties) | pass | |
-| FR-6 minimal systems | `store.TestSystemCreateAndList`, `TestSystemDuplicateName`; `graph.TestCreateSystem*`; smoke "createSystem", "duplicate system", "systems list" | pass | |
-| FR-7 frontend wired end to end | `tsc -b` (strict) + `vite build` + `eslint` clean; Playwright e2e: lifecycle journey drives every mutation (create, property upsert/update/delete, rename, delete) through the real UI, search + not-found states, axe WCAG 2.x AA scans; vite dev proxy returns real GraphQL through :5173 | pass | |
-| FR-8 working dev environment | `docker build` succeeds; `docker run` (non-root, env-only config) passes the full `scripts/smoke.py` suite incl. static serving; local `go run` workflow verified; k8s/skaffold: recorded in the review record | pass | |
-| FR-9 docs site (contract) | `docs`: `yarn build` succeeds (broken links throw); `yarn sync-schema` regenerates the schema page; policy codified in `docs/docs/docs-policy.md`; every documented claim maps to a row above | pass | |
-| IR-1 GraphQL schema | handler lifecycle + error tests; smoke suite; generated docs page matches `schema.graphqls` (sync script) | pass | |
-| IR-2 Postgres schema (goose-owned) | integration tests apply migrations on a real postgres:14 and exercise every table/constraint (unique, FK, cascade) | pass | |
-| IR-3 config (file + env) | `config` unit tests (parse, overrides, defaults, validation, DSN escaping, missing-default-file); container run uses env-only config | pass | |
-| IR-4 HTTP surface | `server` httptest tests (routing, SPA fallback, traversal, no-listing); smoke static checks; browser DOM through the real mux | pass | |
-| NFR-1 no auth | smoke suite runs unauthenticated by design | pass | |
-| NFR-2 repo conventions | every commit passes gitlint (types/body rules) + pre-commit hooks | pass | |
-| NFR-3 fail-fast startup | config validation unit tests; store.Open error paths return wrapped errors that `cmd` turns into `log.Fatalf`; missing-DB startup observed failing fast during smoke debugging | pass | DB-down *mid-flight* path verified by inspection only (its error mapping is unit-tested) |
-| NFR-4 tests pass without Docker | `go test ./...` run repeatedly with integration tests skipped (no `REDATA_TEST_POSTGRES_URL`) | pass | |
+The living traceability matrix (REQ-/TEST- IDs, both slices) lives in
+[`docs/test-plan.md`](../../test-plan.md). The matrix as presented at CDR
+(frozen, pre-restructure FR-/IR-/NFR- IDs) is preserved in
+[`cdr.md`](cdr.md).
 
 ## Review record
 
-| Review | Date | Outcome | Actions / Notes |
-| ------ | ---- | ------- | --------------- |
-| PDR | 2026-12-04 | Pass | User approved as designed; D1–D7 all accepted, no follow-up actions |
-| CDR | 2026-12-05 | Pass | User reviewed the implemented slice (Blueprint UI, e2e suite, deviations 1–14) and passed. Two follow-up layout fixes landed during review (table width, Set-button baseline) — cosmetic, no design change. |
-| Verification | 2026-12-05 | Complete | 51 Go tests (unit + 12 integration vs postgres:14), 24-check API smoke, 6/6 Playwright e2e (journeys + axe WCAG 2.x AA), strict tsc/vite/eslint clean, docs site builds, Docker image built and run-verified. Traceability table above: all rows pass. |
+Frozen review records live next to this document:
+
+- [`pdr.md`](pdr.md) — PDR 2026-12-04: **Pass** (D1–D7 accepted, no actions)
+- [`cdr.md`](cdr.md) — CDR 2026-12-05: **Pass**; verification complete
+  2026-12-05 (addendum + frozen traceability table inside)
+
+They are frozen as of their review dates — including the pre-restructure
+FR-/IR-/NFR- IDs, which map to the current REQ- IDs in
+[`docs/requirements.md`](../../requirements.md)'s appendix.

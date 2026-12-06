@@ -1,8 +1,9 @@
 # Timeseries Ingest & Visualization — Design Proposal
 
-Status: In Review (PDR)
+Status: Approved (PDR 2026-12-05; CDR pending — backend implemented + live-verified, frontend awaits story approval)
 Author: mark + Claude
 Date: 2026-12-05
+Design folder: `docs/design/timeseries-ingest/` — this document, the frozen `pdr.md`, the pending `cdr.md`, and `mockups/` (wiremd design-review artifacts).
 
 ## Problem
 
@@ -33,157 +34,30 @@ analysis-friendly data.
 
 ## Requirements
 
-### Functional
+Requirement text lives in [`docs/requirements.md`](../../requirements.md) —
+the authoritative record, now consolidated across slices. This slice's
+requirements, by category (the pre-restructure FR-/IR-/NFR- numbers appear
+only in the frozen PDR record and map via the requirements.md appendix):
 
-- FR-1: Three ingest paths into the same server pipeline: (a) **client
-  library streaming** — buffered Parquet chunk flushes from test software
-  (primary), (b) **programmatic file upload** — recorded Parquet files via the
-  REST multipart endpoint, (c) **browser upload UI** — convenience for desk
-  developers (kept per user decision). All paths stream to object storage
-  without buffering whole files in server memory and return a job id
-  immediately. — *Source: user request + PDR-round answers ("client-edge
-  buffered flushes", "both live push + file upload", "keep upload UI as
-  convenience"); scale answer drives streaming.*
-- FR-2: Asynchronous ingest job: discover the file's schema, register channels,
-  load the data into the Iceberg warehouse via Trino, and expose job status and
-  terminal errors to the UI. — *Source: ingest request; spike learning that a
-  100M-row load takes minutes, so it cannot be synchronous.*
-- FR-3: Channel metadata lives in Postgres (name, unit, source column, row
-  count, time range) and powers the tree/browse view. — *Source: user's tree
-  view; Postgres stays the metadata store (consistent with slice 1).*
-- FR-4: One Iceberg table per run; multiple uploads into the same run append
-  data; a channel name that repeats within a run updates/reuses the same
-  channel (upsert precedent: slice-1 D2). — *Source: ingest design decision,
-  recorded as D4 below.*
-- FR-5: Browse channels per run over GraphQL (tree data: runs → channels).
-  — *Source: user's "tree view ... explore a tree of telemetry channels";
-  hierarchy choice recorded as the user's answer (Run → its channels).*
-- FR-6: Plot query over GraphQL: given channel ids (possibly across runs), a
-  time range, and a bucket count, return server-side downsampled series
-  (dense grid, nulls for empty buckets). — *Source: user's plotting request +
-  scale answer (client-side downsampling of 100M samples is not viable).*
-- FR-7: Explore page: channel tree (left) + dygraphs plot (right); drag a
-  channel onto the plot to add its series; keyboard-accessible equivalent
-  (button/Enter); remove series; dygraphs zoom/pan; re-query at the zoomed
-  range. — *Source: user's request; WCAG 2.2 AA target inherited from slice-1
-  stories; Modern Web Guidance drag guide.*
-- FR-8: RunInfo gains a Telemetry section: upload control, live job status,
-  ingested-channel list. The UI mints a `chunkId` per submit so an accidental
-  double-submit deduplicates instead of double-ingesting (FR-12). — *Source:
-  upload must be run-scoped; continuity with slice-1 UI; user decision to keep
-  the browser upload as a convenience.*
-- FR-9: Deployment: SeaweedFS replaces MinIO everywhere (k8s manifests, new
-  root docker-compose for the full local stack); server config gains typed
-  `trino`, `s3`, and `ingest` sections. — *Source: MinIO's Docker Hub repos
-  were deleted (Sep 2026) and quay.io now 401s anonymously; user chose
-  SeaweedFS. Typed config sections also fix the docs-site inaccuracy that
-  claims trino/s3 sections "exist" today.*
-- FR-10: Docs site (contract) documents the new API surface, architecture,
-  dev environment, and the Python client; README roadmap items checked off.
-  — *Source: docs policy (contract rule) from slice 1; the client is a
-  shipped artifact, so it is contract-documented like everything else.*
-- FR-11: **Python reference client** (`clients/python`, package `redata`):
-  live-push sessions (buffer → Parquet flush → upload with idempotent
-  `chunk_id`, bounded retries), recorded-file upload, and a GraphQL-hiding
-  query API (runs, channels, series with sane defaults; optional pandas
-  output). Core deps httpx + pyarrow; pandas is an optional extra. Distributed
-  from the monorepo (pip-installable from git); PyPI publication deferred.
-  — *Source: user answers ("Python reference client") + "mechanical/ops
-  people won't know how to query GraphQL" — the query abstraction is a
-  first-class requirement, not a convenience.*
-- FR-12: **Idempotent chunk ingest**: every flush carries a client-generated
-  `chunk_id`; the server accepts a repeat of an already-seen `chunk_id` as the
-  same job (no duplicate data), making store-and-forward retries across
-  intermittent stand/launch-site connectivity safe. — *Source: design analysis
-  of the HITL/launch-site use case (network blips must not duplicate or lose
-  chunks).*
+- **Functional:** REQ-ts.ingest-paths, REQ-ts.async-job,
+  REQ-ts.channel-metadata, REQ-ts.table-per-run, REQ-ts.browse-channels,
+  REQ-ts.plot-query, REQ-ts.explore-page, REQ-ts.runinfo-telemetry,
+  REQ-ts.seaweedfs, REQ-ts.python-client, REQ-ts.idempotent-chunk
+- **Interface:** REQ-api.graphql-timeseries, REQ-api.upload,
+  REQ-db.migration-ts, REQ-engine.trino, REQ-storage.s3, REQ-data.parquet
+- **Non-functional:** REQ-perf.bounded-memory, REQ-scale.100m,
+  REQ-data.ms-precision, REQ-ingest.worker-pool; shared with slice 1:
+  REQ-startup.fail-fast, REQ-security.no-auth, REQ-repo.conventions
 
-### Interface
-
-- IR-1: GraphQL schema delta: `RunChannel`, `IngestJob`, `IngestJobStatus`,
-  `SeriesInput`, `Series` types; queries `runChannels`, `ingestJobs`,
-  `ingestJob`, `series`. — *Source: slice-1 convention (GraphQL is the query
-  surface).*
-- IR-2: REST upload contract: `POST /api/v1/runs/{runId}/timeseries`,
-  `multipart/form-data` with `file` (Parquet), optional `timeColumn`,
-  optional `chunkId` (idempotency key, FR-12) and `sessionId` (client session
-  grouping); `202` + `{id, status}` for new jobs, `200` + the existing job for
-  a repeated `chunkId`; `400`/`404`/`413`/`502` error semantics. — *Source:
-  requirements-round assumption (not vetoed) + FR-12.*
-- IR-3: Postgres migration `00002`: `redata_ts_channels`, `redata_ts_ingests`
-  (with nullable `chunk_id` UNIQUE + `session_id` columns; goose-owned,
-  slice-1 D4 convention). — *Source: slice-1 schema ownership.*
-- IR-4: Trino contract: Iceberg catalog `iceberg` (JDBC catalog on the
-  existing Postgres), namespace `telemetry`, table per run `run_<32hex>`;
-  hive staging catalog (file metastore on `s3a://`) with one external table
-  per ingest job, dropped afterwards. — *Source: k8s trino.yaml pattern +
-  spike findings.*
-- IR-5: S3 layout: staging bucket `redata-timeseries-staging` with keys
-  `uploads/<jobId>/data.parquet` (raw uploads retained for provenance/replay);
-  warehouse bucket `redata-timeseries-storage` (matches the existing
-  trino.yaml `default-warehouse-dir`; Iceberg-managed, never written directly
-  by the server). — *Source: spike layout; slice-1 typo-fix note.*
-- IR-6: Parquet expectations: wide format (logical-timestamp column + numeric
-  columns); time-column detection rule D6; millisecond precision ceiling NFR-6.
-  — *Source: user's "wide: time + N value columns" answer.*
-
-### Non-functional
-
-- NFR-1: Upload and schema discovery stream with bounded memory (no whole-file
-  buffering; parquet footer via ranged reads). — *Source: multi-GB files at
-  the target scale.*
-- NFR-2: Scale: design target ≥100M samples/run; dev-verified 1M rows/INSERT
-  in ~1.3s (spike); plot queries return ≤ requested buckets per series.
-  Production-scale performance is extrapolation until the verification suite
-  runs a larger fixture — stated honestly, not assumed. — *Source: user's
-  scale answer.*
-- NFR-3: Fail-fast config validation (slice-1 NFR-3 precedent); ingest errors
-  are terminal, visible on the job, and never silent. — *Source: slice-1
-  convention.*
-- NFR-4: No auth (trusted network; slice-1 decision carries). — *Source:
-  deferred-slice decision.*
-- NFR-5: Repo conventions: gitlint types (`fix,feat,chore,build,docs`) +
-  commit body; fast-forward-only merges; pre-commit hooks. — *Source: repo
-  config + user's git preferences.*
-- NFR-6: Timestamps are stored and queried at millisecond precision (telemetry
-  ≤1 kHz sampling makes µs/ns pointless); files with µs/ns timestamps are
-  accepted and truncated. — *Source: spike precision quirk; design decision.*
-- NFR-7: Ingest worker pool is bounded and configurable; a server restart
-  marks in-flight jobs FAILED with a clear "interrupted" error (re-ingest is
-  not idempotent — v1 has no dedup, so silent resume would risk duplicates).
-  — *Source: design decision, D8.*
-
-### Out of scope
-
-- CSV ingest (README roadmap item stays open; user chose "Parquet only").
-- Blob upload/download, run badges (future roadmap items).
-- System update/delete; run relinking; server-side search (slice-1 deferrals).
-- Saved/shareable plot layouts; plot presets; PNG/SVG export.
-- Channel deletion and data deletion/compaction (Iceberg row-level deletes and
-  `ALTER TABLE EXECUTE optimize` exist in Trino 484 but are deferred; raw
-  staging files are retained, cleanup policy undefined).
-- Real-time/streaming *server* ingest (long-lived sessions, gRPC/Arrow-Flight
-  endpoints, sub-second freshness) — the client-edge flush model covers
-  "streaming" at the cadence Iceberg can land anyway; a TSDB would be a
-  different storage-engine conversation, not this slice.
-- Non-Python client libraries (Go/C#/LabVIEW): the REST + chunk contract is
-  documented so other languages can implement against it; the Python client
-  is the reference.
-- PyPI publication of the client (name squatting, release workflow, and
-  distribution policy are decisions for later; monorepo git-install first).
-- Server-side schema evolution of a run's Iceberg table beyond what Trino
-  verifiably supports (additive column evolution is an implementation-verify
-  item, not a promise); channel/column deletion.
-- Exact-duplicate *file content* uploaded as two separate uploads without a
-  shared `chunkId` (duplicates data; documented limitation, NFR-7). The
-  client and the browser UI both mint a `chunkId` per submit, so accidental
-  double-submits are deduplicated.
-- Downsampling variants (v1 is AVG per bucket only); per-series y-axis
-  assignment (single autoscaled axis); partitioning/sorting of Iceberg tables.
-- Multi-worker Trino tuning, SeaweedFS erasure coding/replication beyond
-  single-node dev defaults, production hardening (auth, TLS, secrets mgmt).
-- Exact-duplicate-upload detection (re-uploading the same file duplicates data;
-  documented limitation, NFR-7).
+Out of scope: consolidated in `docs/requirements.md` ("Out of scope") —
+CSV ingest, blobs/badges, system update/delete, run relinking, server-side
+search, saved/shareable plot layouts, presets, PNG/SVG export, per-series
+y-axes, downsampling variants, Iceberg partitioning, channel/data deletion
+& compaction, server-side streaming ingest (gRPC/Arrow-Flight), non-Python
+client libraries, PyPI publication, schema evolution beyond verified Trino
+support, multi-worker Trino tuning, SeaweedFS erasure coding/replication,
+production hardening (auth/TLS/ingress/secrets), and exact-duplicate file
+uploads submitted without a shared chunkId.
 
 ## Existing context
 
@@ -304,7 +178,7 @@ vs real AWS S3 compared with the user; SeaweedFS chosen: maturity + Apache
 
 REST read endpoint rejected for consistency (GraphQL is the query surface;
 slice-1 convention). Client-side fetching of raw samples rejected at scale
-(NFR-2). Columnar wire format (`timestamps: [Float!]!`, `values: [Float!]!`,
+(REQ-scale.100m). Columnar wire format (`timestamps: [Float!]!`, `values: [Float!]!`,
 epoch millis, dense grid with nulls) keeps the JSON small and maps directly
 onto dygraphs' array-of-pairs input after a zip.
 
@@ -438,7 +312,7 @@ CREATE TABLE redata_ts_ingests (
     error          TEXT,
     channel_count  INT,
     time_column    TEXT,                      -- resolved time column name
-    chunk_id       UUID UNIQUE,               -- client-minted idempotency key (FR-12); NULL for plain uploads (unique indexes ignore NULLs)
+    chunk_id       UUID UNIQUE,               -- client-minted idempotency key (REQ-ts.idempotent-chunk); NULL for plain uploads (unique indexes ignore NULLs)
     session_id     UUID,                      -- client session grouping tag; server holds no session state
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -454,7 +328,7 @@ follows the same shape).
 ### Ingest pipeline (job lifecycle)
 
 1. **Upload (REST, synchronous part):** `POST /api/v1/runs/{runId}/timeseries`
-   → validate run exists (404) → **chunk dedup (FR-12):** if a `chunkId`
+   → validate run exists (404) → **chunk dedup (REQ-ts.idempotent-chunk):** if a `chunkId`
    field was parsed before the file part (client convention: scalar fields
    first) and is already known, return the existing job (200) without reading
    the body; otherwise stream → `r.MultipartReader()` → enforce
@@ -539,7 +413,7 @@ c.upload_file(run, "recorded-2026-12-05.parquet")   # recorded-file path
   `c.series(channel, since="-1h")` / `c.series(channels=[...], from_, to,
   buckets=1200)` → `Series` objects with `.timestamps`/`.values` and (pandas
   extra) `.to_pandas()` → wide `DataFrame(ts, <channel>…)`. Sane defaults:
-  auto range from the channel's `ts_min`/`ts_max`, bucket clamp per IR-1.
+  auto range from the channel's `ts_min`/`ts_max`, bucket clamp per REQ-api.graphql-timeseries.
 - **Docs:** contract page on the docs site (install, quickstart, API
   reference) — the client is a shipped artifact, so the docs policy covers it.
 
@@ -593,7 +467,7 @@ SELECT channel_id, bucket, avg(val) AS val FROM (
   anchored to the first bucket boundary at or before `from`.
 - All interpolated literals are numeric or validated UUIDs/hex table names.
 
-### GraphQL surface (IR-1 detail)
+### GraphQL surface (REQ-api.graphql-timeseries detail)
 
 ```graphql
 type RunChannel { id: ID!  run: Run!  name: String!  unit: String
@@ -675,7 +549,7 @@ ingest:
   max_upload_bytes: 8589934592    # 8 GiB (REDATA_INGEST_MAX_UPLOAD_BYTES)
 ```
 
-Validation (fail-fast, NFR-3): when any timeseries feature is used, trino.url,
+Validation (fail-fast, REQ-startup.fail-fast): when any timeseries feature is used, trino.url,
 s3.endpoint, s3.access_key/secret_key, and both bucket names are required; a
 server configured without them starts fine but returns clear 503s on
 timeseries endpoints (metadata features unaffected) — documented behavior.
@@ -704,7 +578,7 @@ timeseries endpoints (metadata features unaffected) — documented behavior.
 | -------- | --------- | ---------- | ------ |
 | REST upload | exposes | `POST /api/v1/runs/{runId}/timeseries` (multipart: file, timeColumn?, chunkId?, sessionId?) → 202 `{id,status}` / 200 on known chunkId / 400 / 404 / 413 / 502 | proposed |
 | Python client package | exposes | `redata` (`clients/python`): `Client`, sessions/`push`, `upload_file`, runs/channels/series query API; pip git-install; pandas optional extra | proposed |
-| GraphQL types/queries | exposes | IR-1 (`RunChannel`, `IngestJob`, `Series`, 4 queries) | proposed |
+| GraphQL types/queries | exposes | REQ-api.graphql-timeseries (`RunChannel`, `IngestJob`, `Series`, 4 queries) | proposed |
 | Postgres migration | exposes | `00002_ts_metadata.sql` (channels, ingests) | proposed |
 | Iceberg layout | depends | `iceberg.telemetry.run_<32hex>`, `ts timestamp(3)` + mapped numeric columns | proposed (spike-verified) |
 | Hive staging catalog | depends | file metastore on `s3a://redata-timeseries-staging/hivemeta`; per-job external table `ingest.job_<hex>`, dropped after | proposed (spike-verified) |
@@ -739,8 +613,8 @@ timeseries endpoints (metadata features unaffected) — documented behavior.
 1. Uploads — Python-client Parquet flushes from stands, recorded files, or
    the browser convenience UI — stream through the server to SeaweedFS; only
    the job row is written to Postgres synchronously; 202 returns immediately
-   (NFR-1: bounded memory at every step). A repeated `chunkId` short-circuits
-   to 200 with the existing job and never ingests twice (FR-12).
+   (REQ-perf.bounded-memory: bounded memory at every step). A repeated `chunkId` short-circuits
+   to 200 with the existing job and never ingests twice (REQ-ts.idempotent-chunk).
 2. The worker reads only the parquet footer (range GETs), registers channels
    (Postgres upsert on `(run_id, name)`), and drives Trino to convert the
    staged file into the run's Iceberg table; the hive table is dropped after.
@@ -758,11 +632,11 @@ timeseries endpoints (metadata features unaffected) — documented behavior.
 | Unknown / risk | Spike performed? | Learning | Impact on design |
 | -------------- | ---------------- | -------- | ---------------- |
 | SeaweedFS S3 semantics vs Trino native S3 client | yes (trino 484, path-style, dummy creds) | Works: CREATE SCHEMA/TABLE, INSERT, manifests+stats+data files all land correctly | D2 confirmed; k8s+compose config pattern fixed |
-| Iceberg JDBC catalog on postgres:14 | yes | Works out of the box; image bundles the postgres driver; existing k8s init SQL (2 tables) suffices | IR-4 confirmed; no driver-jar plumbing |
+| Iceberg JDBC catalog on postgres:14 | yes | Works out of the box; image bundles the postgres driver; existing k8s init SQL (2 tables) suffices | REQ-engine.trino confirmed; no driver-jar plumbing |
 | Reading staged parquet without a metastore DB | yes | hive connector + **file metastore on s3a** works; local-FS metastore dir is rejected (Trino disables local FS) | D3 staging design; Trino config pinned in compose/k8s |
 | Parquet schema inference in Trino | yes | **None** — external tables require declared columns | Go server must read the footer (parquet-go) and generate DDL |
-| Timestamp precision mapping | yes (partial) | parquet `timestamp[us]` must be declared `timestamp(3)` in hive DDL; values read at µs, `timestamp(6)` declaration rejected | NFR-6 ms ceiling; per-unit rule to confirm in implementation tests |
-| Ingest throughput at scale | yes (1M rows) | ~1.3s/1M rows dev-local (single node, warm JVM) → 100M ≈ minutes | NFR-2 extrapolation, honestly labeled; async job model required |
+| Timestamp precision mapping | yes (partial) | parquet `timestamp[us]` must be declared `timestamp(3)` in hive DDL; values read at µs, `timestamp(6)` declaration rejected | REQ-data.ms-precision ms ceiling; per-unit rule to confirm in implementation tests |
+| Ingest throughput at scale | yes (1M rows) | ~1.3s/1M rows dev-local (single node, warm JVM) → 100M ≈ minutes | REQ-scale.100m extrapolation, honestly labeled; async job model required |
 | Range-backed parquet footer reads (minio-go + parquet-go) | no | — | Implementation risk; fallback = temp-file download (bounded by max_upload_bytes) |
 | dygraphs v2 + TS types + React lifecycle | no (types exist: @types/dygraphs 2.2.0) | — | Render smoke test early in implementation |
 | SeaweedFS S3 auth beyond open dev mode | no | — | Production note: configure identity/credentials; dev compose stays open |
@@ -770,6 +644,8 @@ timeseries endpoints (metadata features unaffected) — documented behavior.
 | Playwright HTML5-vs-pointer DnD | n/a (design uses pointer events per guidance) | — | e2e drives the keyboard path primarily; drag verified manually + best-effort automation |
 
 ## Test strategy
+
+The authoritative test plan and traceability live in [`docs/test-plan.md`](../../test-plan.md); this section records the design-time testing approach.
 
 - **Go unit** (no external deps): name sanitization + collision rejection + reserved words;
   time-column resolution (D6) incl. failure messages; unit/ name-split
@@ -809,8 +685,9 @@ timeseries endpoints (metadata features unaffected) — documented behavior.
   labels ≥100M as extrapolation unless a larger fixture run is performed
   (optional, timeboxed).
 
-Passing means: all suites green on the committed tree; every FR/IR/NFR row in
-the traceability table pass or carries an explicit rationale.
+Passing means: all suites green on the committed tree; every requirement row
+in the traceability matrix (`docs/test-plan.md`) passes or carries an
+explicit rationale.
 
 ## Implementation deviations
 
@@ -823,13 +700,13 @@ the traceability table pass or carries an explicit rationale.
    `to_unixtime(with_timezone(ts, 'UTC'))`, making bucketing independent of
    the session zone (verified end-to-end, exact bucket averages).
 2. **GraphQL timestamps are RFC3339 strings, not a `DateTime` scalar**
-   (IR-1): matches the slice-1 `createdAt`/`updatedAt` convention and avoids
+   (REQ-api.graphql-timeseries): matches the slice-1 `createdAt`/`updatedAt` convention and avoids
    a new scalar; `SeriesInput.from/to` parse with `time.RFC3339` and reject
    anything else with a clear message.
-3. **`Series.values` is `[Float]!`** (nullable elements), not IR-1's
-   `[Float!]!`: gaps must serialize as `null` inside the list for dygraphs;
+3. **`Series.values` is `[Float]!`** (nullable elements), not
+   REQ-api.graphql-timeseries' `[Float!]!`: gaps must serialize as `null` inside the list for dygraphs;
    a non-null element list cannot carry them.
-4. **`sizeBytes`/`rowCount` use an `Int64` scalar** (IR-1 said `Int`): an
+4. **`sizeBytes`/`rowCount` use an `Int64` scalar** (REQ-api.graphql-timeseries originally said `Int`): an
    8 GiB upload cap exceeds GraphQL's 32-bit Int; the scalar binds to Go
    `int` (64-bit platforms).
 5. **Trino identity**: `trino.user` config (default `redata`) is injected as
@@ -843,16 +720,19 @@ the traceability table pass or carries an explicit rationale.
 
 ## Requirements traceability
 
-<!-- Built during Phase 4; required CDR artifact. -->
-
-| Requirement | Verifying test(s) | Status | Rationale if untested |
-| ----------- | ----------------- | ------ | --------------------- |
-| (built in Phase 4) | | | |
+The living traceability matrix (REQ-/TEST- IDs) lives in
+[`docs/test-plan.md`](../../test-plan.md); backend verification evidence is
+recorded in its results log. The CDR (and its frozen matrix) is pending —
+[`cdr.md`](cdr.md).
 
 ## Review record
 
-| Review | Date | Outcome | Actions / Notes |
-| ------ | ---- | ------- | --------------- |
-| PDR | 2026-12-05 | Pass | First presentation challenged on ingest transport (gRPC streaming?). Revised after requirements rounds: D10 (client-edge buffered flushes over plain HTTP), D11 (idempotent chunk_id), D12 (Python reference client hiding GraphQL) added; FR-1/8/10/11/12, IR-2/3, dataflow, spikes, tests, contracts updated (commit `3324862`). Re-presented delta; user passed. |
-| CDR | | | |
-| Verification | | | |
+- [`pdr.md`](pdr.md) — PDR 2026-12-05: **Pass** (first presentation
+  challenged on ingest transport; revised with decisions D10/D11/D12, delta
+  passed)
+- [`cdr.md`](cdr.md) — CDR: **pending** (backend implemented + live-verified;
+  frontend awaits story approval)
+
+Records are frozen as of their review dates; the PDR record's
+pre-restructure FR-/IR- IDs map to the current REQ- IDs in
+[`docs/requirements.md`](../../requirements.md)'s appendix.
