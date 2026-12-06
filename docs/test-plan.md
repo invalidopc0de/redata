@@ -1,7 +1,8 @@
 # reData — Test Plan
 
 Status: Active — covers slices 1–2 (run management & properties; timeseries
-ingest). Last updated: 2026-12-05.
+ingest) and carries planned checks for the roadmap slices (incl. plot-link /
+plot snapshots). Last updated: 2026-12-06.
 
 The executable test plan: an engineer who did not write the code should be
 able to bring up the environment described below, run every check, and confirm
@@ -170,7 +171,8 @@ CDRs and regenerated at release time.
 | REQ-ts.seaweedfs | test + demonstration | TEST-ts.seaweedfs — compose stack (SeaweedFS :8333 + Trino + Iceberg) exercised live by smoke_timeseries.py; ingest/s3_test.go `TestEnsureBucketsIdempotent` (gated on `REDATA_TEST_S3_*`); k8s/skaffold stack (`skaffold run`, namespace `redata`) — run the full ingest pipeline in-cluster (upload → COMPLETE → channels → bucketed series) | — |
 | REQ-ts.python-client | test (planned) | client integration tests (httpx + pyarrow against the live stack: session flush, retry dedup, recorded-file upload, query API) | check defined; cannot run until the client is implemented (not started) |
 | REQ-ts.idempotent-chunk | test | TEST-ts.chunk-dedup — store ts `TestIngestJobChunkDedup`, `TestIngestJobChunkReviveAfterFailure`; upload `TestUploadEarlyChunkDedup`, `TestUploadDedupWhenFieldsFollowFile`; smoke_timeseries.py dedup resubmit → 200 + existing job | — |
-| REQ-ts.plot-link | test (planned) | e2e: a shared `/explore` URL reproduces the plotted channels + range (Playwright round-trip) | requirement planned (slice-3 candidate); check detailed at design time |
+| REQ-ts.plot-link | test (planned) | TEST-ts.plot-link — planned: Go store tests (snapshot lifecycle; **deletion-resistance** — deleting the run leaves the snapshot retrievable and complete; code-collision retry), graph resolver tests (create: happy path, unknown channel id → error naming the ids, empty ids, channel cap, bucket clamp, range validation; plotSnapshot: unknown code → null), handler-over-GraphQL; smoke_timeseries.py round-trip (create → get → payload equality; delete run → still retrievable); e2e round-trip (plot → Snapshot → snapshot view: chips/caption/banner + wire-level equality of the frozen series against the original `series` response); not-found state; axe scans (found + not-found) | checks defined at design time (`docs/design/plot-link/design.md`); cannot run until the slice is implemented |
+| REQ-ts.explore-deeplink | test (planned) | e2e: RunInfo "Explore these channels" → `/explore?run=<id>` → that run auto-expands in the tree (channels lazy-load; nothing auto-plotted); unknown run id ignored without an error state; Vitest: param-parse + auto-expand-once effect | design pending (`docs/design/plot-link/design.md`); cannot run until implemented |
 | REQ-artifact.manage | test (planned) | Go handler tests (upload/list/download, size caps) + e2e upload → download round-trip | requirement planned; check detailed at design time |
 | REQ-review.status | test (planned) | GraphQL mutation/query tests + UI e2e (the status appears with the run) | requirement planned; check detailed at design time |
 | REQ-automation.webhooks | test (planned) | handler tests (event → delivery, retry semantics) + integration against a sink | requirement planned; check detailed at design time |
@@ -197,6 +199,8 @@ CDRs and regenerated at release time.
 | REQ-engine.trino | test + demonstration | TEST-engine.trino — trino `TestBuildDSN`; pipeline tests (fake SQL exec); live: compose Trino + Iceberg exercised by smoke_timeseries.py (schema discovery, warehouse loads, series queries) | unit level uses fakes; the integration evidence is the live stack (compose or k8s) |
 | REQ-storage.s3 | test | TEST-storage.s3 — s3_test.go `TestEnsureBucketsIdempotent`, `TestSplitEndpoint` (gated on `REDATA_TEST_S3_*` against SeaweedFS); live: staging + warehouse buckets exercised by smoke | gated test requires the SeaweedFS env; without it the check is skipped |
 | REQ-data.parquet | test | TEST-data.parquet — ingest/parquet_test.go (9 tests: wide discovery, time-column detection + override, not-first column, second timestamp rejected, non-numeric rejected, sanitize collision, single column, not-Parquet, no timestamp column) | — |
+| REQ-db.migration-snapshots | test (planned) | migration 00003 applies on a real postgres (store integration-test convention, as TEST-db.migration-ts); the no-cascade deletion-resistance behavior is verified under TEST-ts.plot-link | design pending (`docs/design/plot-link/design.md`); cannot run until implemented |
+| REQ-api.graphql-snapshots | test (planned) | handler-over-GraphQL create/get tests (under TEST-ts.plot-link); docs-site schema page regenerates via `yarn sync-schema` after the schema delta | design pending; cannot run until implemented |
 
 ### Non-functional
 
