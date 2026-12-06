@@ -218,10 +218,12 @@ function Explore() {
   // commits of any lookup whose code was superseded while in flight.
   useEffect(() => {
     if (code === undefined) {
-      // Leaving snapshot mode: the in-flight lookup (if any) may still
-      // commit — its outcome is stored per code and the plot state is
-      // ephemeral by design, so nothing here needs invalidating. The ref
-      // resets so the next visit is handled fresh (re-apply or re-seed).
+      // Leaving snapshot mode: the ref reset makes an in-flight lookup's
+      // late commit stale (the guard below drops it), so an abandoned seed
+      // never hijacks the bare session's plot. A seed that already
+      // committed keeps its state — plot state is ephemeral by design —
+      // and outcomes are stored per code, so a revisit re-applies or
+      // re-seeds.
       snapshotFetchRef.current = null;
       return;
     }
@@ -275,7 +277,12 @@ function Explore() {
       .query(plotSnapshotQuery, { code })
       .toPromise()
       .then((result) => {
-        if (snapshotGenRef.current !== gen) return; // superseded mid-flight
+        // Stale-commit guard (CR-2-1): the generation covers code→code
+        // supersessions; the ref check also covers leaving snapshot mode
+        // (the ref resets to null there), so a lookup abandoned mid-flight
+        // never writes its state over the session it navigated away from.
+        if (snapshotGenRef.current !== gen || snapshotFetchRef.current !== code)
+          return;
         if (result.error) {
           const message = result.error.message;
           setSnapshotOutcomes((prev) => ({

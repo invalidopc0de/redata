@@ -158,6 +158,7 @@ function TestNav() {
   const navigate = useNavigate();
   return (
     <div data-testid="test-nav">
+      <button onClick={() => navigate('/explore')}>bare</button>
       <button onClick={() => navigate('/explore/snapshot/alpha01')}>
         alpha
       </button>
@@ -893,6 +894,63 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
       ).toBeNull(),
     );
     expect(snapshotCallsFor('beta01')).toHaveLength(2);
+  });
+
+  it("a late seed commit doesn't hijack a bare /explore session", async () => {
+    const user = userEvent.setup();
+    mocks.snapshotByCode = { alpha01: { snapshot: SNAP_ALPHA } };
+    const impl = mocks.clientQuery.getMockImplementation()!;
+    let resolveBeta: ((value: unknown) => void) | undefined;
+    mocks.clientQuery.mockImplementation(
+      (doc: { kind?: string }, vars: { runId?: string; code?: string }) => {
+        if (doc?.kind === 'snapshot' && vars.code === 'beta01') {
+          return {
+            toPromise: () =>
+              new Promise((resolve) => {
+                resolveBeta = resolve;
+              }),
+          };
+        }
+        return impl(doc, vars);
+      },
+    );
+    renderExplore('/explore/snapshot/alpha01');
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+
+    // → B (its lookup stays pending), then → bare /explore before it
+    // resolves: the bare session keeps the plot the seed left behind.
+    await user.click(screen.getByRole('button', { name: 'beta' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/beta01'),
+    );
+    await user.click(screen.getByRole('button', { name: 'bare' }));
+    await waitFor(() => expect(locationText()).toBe('/explore'));
+
+    // B's late commit lands now — the latest-code guard drops it: no strip,
+    // no single-channel ego query, A's chips untouched.
+    resolveBeta?.({ data: { plotSnapshot: SNAP_BETA }, error: undefined });
+    // A macrotask boundary: every pending microtask (the .then chain) has
+    // run by the assertions below.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(locationText()).toBe('/explore');
+    expect(screen.queryByText('beta deck')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeInTheDocument();
+    expect(
+      mocks.fetchSeries.mock.calls.filter(
+        ([channels]) => channels.length === 1 && channels[0].id === 'ch-ego',
+      ),
+    ).toHaveLength(0);
+
+    // The dropped commit stored no record: the revisit re-seeds B — a
+    // SECOND lookup (a stored record would re-apply without one).
+    await user.click(screen.getByRole('button', { name: 'beta' }));
+    await waitFor(() => expect(snapshotCallsFor('beta01')).toHaveLength(2));
+    resolveBeta?.({ data: { plotSnapshot: SNAP_BETA }, error: undefined });
+    await waitFor(() => expect(strip()).toHaveTextContent('beta deck'));
   });
 });
 
