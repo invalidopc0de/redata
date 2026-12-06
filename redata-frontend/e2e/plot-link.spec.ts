@@ -467,6 +467,43 @@ test.describe('plot snapshots', () => {
     ).toEqual([]);
   });
 
+  test('?run= deep-link: the RunInfo link opens Explore with the run expanded; unknown id ignored', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await page.goto(`/run/${runA.id}`);
+    const telemetry = page.getByRole('region', { name: 'Telemetry' });
+    await telemetry.waitFor();
+    await telemetry
+      .getByRole('link', { name: 'Explore these channels' })
+      .click();
+
+    // The link carries the run as an entry hint…
+    await expect(page).toHaveURL(/\/explore\?run=/);
+    expect(new URL(page.url()).searchParams.get('run')).toBe(runA.id);
+    // …Explore auto-expands that run (channels lazy-load as usual)…
+    await expect(
+      page.getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ }),
+    ).toBeVisible();
+    // …and nothing is auto-plotted (plotting stays deliberate, US-ts.plot).
+    await expect(page.getByText('plotted:')).toHaveCount(0);
+    await expect(page.locator('canvas')).toHaveCount(0);
+
+    // Unknown run id: Explore loads normally, the parameter is ignored
+    // silently (no error state for the tree).
+    await page.goto('/explore?run=00000000-0000-0000-0000-000000000000');
+    await expect(
+      page.getByRole('tree', { name: 'Runs and telemetry channels' }),
+    ).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByText('plotted:')).toHaveCount(0);
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
   test('snapshot mode + not-found notice pass axe WCAG 2.x AA', async ({
     page,
   }) => {

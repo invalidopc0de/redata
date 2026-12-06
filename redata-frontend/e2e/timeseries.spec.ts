@@ -255,9 +255,13 @@ test.describe('RunInfo telemetry', () => {
         countAtSettle,
       );
 
-      // "Explore these channels" jumps to plotting.
+      // "Explore these channels" jumps to plotting with the run as the
+      // entry hint (?run= — the plot-link RunInfo deep-link; Explore
+      // auto-expands it, nothing is auto-plotted).
       await page.getByRole('link', { name: 'Explore these channels' }).click();
-      await expect(page).toHaveURL(/\/explore$/);
+      const exploreUrl = new URL(page.url());
+      expect(exploreUrl.pathname).toBe('/explore');
+      expect(exploreUrl.searchParams.get('run')).toBe(runId);
       await expect(
         page.getByRole('tree', { name: 'Runs and telemetry channels' }),
       ).toBeVisible();

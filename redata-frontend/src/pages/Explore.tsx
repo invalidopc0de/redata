@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from 'urql';
-import { useNavigate, useParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   ArrowClockwiseIcon,
   CameraIcon,
@@ -242,6 +242,31 @@ function Explore() {
     // rollback closure honest (and exhaustive-deps happy).
   }, [code, loadSeries, plotChannels, queriedRange]);
 
+  // --- ?run= entry hint (bare /explore only, D6) --------------------------------
+  // One run uuid as an entry hint: auto-expand that run in the tree (the
+  // existing lazy-fetch path; channelFetchRef keeps it from double-fetching).
+  // NOTHING is auto-plotted — a run can hold hundreds of channels and
+  // plotting stays the deliberate select-vs-add action. Unknown id → ignored
+  // silently. Read once per mount; a snapshot code already carries its run
+  // context, so the hint never applies on the snapshot route.
+  const [searchParams] = useSearchParams();
+  const runHintDoneRef = useRef(false);
+  useEffect(() => {
+    if (code !== undefined || runHintDoneRef.current) return;
+    const runId = searchParams.get('run');
+    if (runId === null) {
+      runHintDoneRef.current = true;
+      return;
+    }
+    // Wait for the runs list to settle before matching the hint.
+    if (runsState.fetching && !runsState.data) return;
+    runHintDoneRef.current = true;
+    // Expand-only: a run the user already expanded stays as it is.
+    if (!expandedRuns[runId] && runs.some((r) => r.id === runId)) {
+      toggleExpand(runId);
+    }
+  }, [code, searchParams, runsState, runs, expandedRuns, toggleExpand]);
+
   // Rename is the snapshot's single mutable field (D7). The mutation's null
   // result is an unknown code (run-not-found convention), not an error.
   const renameSnapshot = useCallback(
@@ -366,11 +391,19 @@ function Explore() {
       from: toRFC3339(visible[0] / 1000),
       to: toRFC3339(visible[1] / 1000),
     };
-    setQueriedRange(range);
+    const prevRange = queriedRange;
+    // The range commit moves into the success path (the add/remove
+    // onCommit/onFailure pattern — plot-link's adjacent-wart fix): a failed
+    // zoom re-query must not leave the caption showing the new range over
+    // stale data. Capture freezes the (channels, range, buckets) triple and
+    // the seeded session's first query uses exactly it, so the committed
+    // state has to be consistent.
     void loadSeries(plotChannels, range, {
       successMessage: 'Plot re-queried at the current range',
+      onCommit: () => setQueriedRange(range),
+      onFailure: () => setQueriedRange(prevRange),
     });
-  }, [plotChannels, loadSeries, seriesStatus, announce]);
+  }, [plotChannels, queriedRange, loadSeries, seriesStatus, announce]);
 
   // --- Snapshot capture (plot-link, D7 one-click) ------------------------------
   // Enabled only on a settled, non-empty plot — the one-plot-operation-at-a-

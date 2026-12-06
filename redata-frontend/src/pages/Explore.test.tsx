@@ -542,3 +542,89 @@ describe('Explore snapshot mode', () => {
     );
   });
 });
+
+// --- ?run= entry hint (D6) + reloadAtRange rollback ------------------------------
+
+describe('Explore ?run= entry hint', () => {
+  it('auto-expands the matching run through the lazy path and plots nothing', async () => {
+    renderExplore('/explore?run=run-a');
+    // The hinted run's channels lazy-load via the existing expand path…
+    await screen.findByRole('button', { name: 'Add thrust to plot' });
+    expect(mocks.clientQuery).toHaveBeenCalledWith(
+      { kind: 'channels' },
+      { runId: 'run-a' },
+    );
+    // …exactly once (expand-once: the ref guard survives StrictMode's
+    // double-mount and a re-expand never re-fetches).
+    const channelCalls = mocks.clientQuery.mock.calls.filter(
+      ([doc]) => (doc as { kind?: string })?.kind === 'channels',
+    );
+    expect(channelCalls).toHaveLength(1);
+    // …and nothing is auto-plotted (plotting stays the deliberate action).
+    expect(mocks.fetchSeries).not.toHaveBeenCalled();
+    expect(screen.queryByText('plotted:')).toBeNull();
+  });
+
+  it('ignores an unknown run id silently — no fetch, no error state', async () => {
+    renderExplore('/explore?run=nope');
+    // The runs list settles and the tree renders normally…
+    await screen.findByRole('tree', {
+      name: 'Runs and telemetry channels',
+    });
+    // …the hint matched nothing: no channel fetch, nothing plotted, no alert.
+    expect(
+      mocks.clientQuery.mock.calls.filter(
+        ([doc]) => (doc as { kind?: string })?.kind === 'channels',
+      ),
+    ).toHaveLength(0);
+    expect(mocks.fetchSeries).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('ignores ?run= on a snapshot route (the code already carries run context)', async () => {
+    mocks.snapshot = FROZEN;
+    renderExplore('/explore/snapshot/frozen01?run=run-a');
+    // The seed path runs (frozen channels render)…
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    // …but the hint never triggers a separate lazy-fetch for run-a.
+    expect(
+      mocks.clientQuery.mock.calls.filter(
+        ([doc]) => (doc as { kind?: string })?.kind === 'channels',
+      ),
+    ).toHaveLength(0);
+  });
+});
+
+describe('Explore reloadAtRange rollback', () => {
+  it('keeps the committed range when a zoom re-query fails (no stale-caption drift)', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+
+    const caption = () =>
+      screen.getByRole('region', { name: 'Plot' }).querySelector('figcaption')
+        ?.textContent;
+    // The committed range is the channel's full span.
+    expect(caption()).toContain('00:00:00 → 00:09:59 UTC');
+
+    // Zoom to a sub-range, then fail the re-query.
+    mocks.visibleRange = [
+      Date.parse('2026-12-01T00:02:00Z'),
+      Date.parse('2026-12-01T00:04:00Z'),
+    ];
+    mocks.fetchSeries.mockRejectedValue(new Error('boom'));
+    await user.click(
+      screen.getByRole('button', { name: 'Reload at this range' }),
+    );
+
+    // The failure surfaces…
+    expect(await screen.findByRole('alert')).toHaveTextContent('boom');
+    // …but the range commit rolled back: the caption still shows the full
+    // range, never the zoomed one the failed query would have committed.
+    expect(caption()).toContain('00:00:00 → 00:09:59 UTC');
+    expect(caption()).not.toContain('00:02:00');
+  });
+});

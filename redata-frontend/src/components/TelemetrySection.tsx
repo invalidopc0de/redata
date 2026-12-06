@@ -254,7 +254,7 @@ export function TelemetrySection({
             </TableBody>
           </Table>
           <Button variant="outline" size="sm" asChild className="mt-2">
-            <Link to="/explore">
+            <Link to={`/explore?run=${runId}`}>
               Explore these channels
               <ArrowRightIcon aria-hidden="true" data-icon="inline-end" />
             </Link>
