@@ -8,7 +8,13 @@ import {
 import { useMutation, useQuery } from 'urql';
 import { Link } from 'react-router';
 import Nav from '../components/Nav';
+import { RunFilterBar } from '../components/RunFilterBar';
 import { useInertBackground } from '../a11y/useInertBackground';
+import {
+  emptyRunFilters,
+  isRunFiltersActive,
+  type RunFilters,
+} from '../lib/runFilters';
 import { createRunDocument, runsQuery, systemsQuery } from '../api/operations';
 import { Button } from '@/components/ui/button';
 import {
@@ -26,11 +32,6 @@ import {
   FieldDescription,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from '@/components/ui/input-group';
 import {
   Select,
   SelectContent,
@@ -70,9 +71,11 @@ function Home() {
   });
   const [systemsState] = useQuery({ query: systemsQuery });
 
-  // Run-name filter — the merged-in Search page's box: a live,
-  // case-insensitive substring match over the loaded runs.
-  const [q, setQ] = useState('');
+  // Run-list filters (name / system / created range) — the RunFilterBar's
+  // state; all filtering is client-side over the loaded runs.
+  const [filters, setFilters] = useState<RunFilters>(emptyRunFilters);
+  const updateFilters = (patch: Partial<RunFilters>) =>
+    setFilters((prev) => ({ ...prev, ...patch }));
 
   const [newRunOpen, setNewRunOpen] = useState(false);
   useInertBackground(newRunOpen);
@@ -104,15 +107,48 @@ function Home() {
   };
 
   const runs = runsState.data?.runs ?? [];
-  const query = q.trim().toLowerCase();
-  const visibleRuns = query
-    ? runs.filter((run) => run.name.toLowerCase().includes(query))
-    : runs;
+  // All active filters combine (AND); the date bounds are inclusive local
+  // days around each run's createdAt.
+  const query = filters.q.trim().toLowerCase();
+  const fromTs = filters.from
+    ? new Date(`${filters.from}T00:00:00`).getTime()
+    : null;
+  const toTs = filters.to
+    ? new Date(`${filters.to}T23:59:59.999`).getTime()
+    : null;
+  const visibleRuns = runs.filter((run) => {
+    if (query && !run.name.toLowerCase().includes(query)) return false;
+    if (filters.system && run.system?.id !== filters.system) return false;
+    const created = new Date(run.createdAt).getTime();
+    if (fromTs !== null && created < fromTs) return false;
+    if (toTs !== null && created > toTs) return false;
+    return true;
+  });
+  const filtersActive = isRunFiltersActive(filters);
+
+  // Count-line fragments: the list always says what it is showing and why
+  // (feedback for the gulf of evaluation).
+  const dayLabel = (day: string) =>
+    new Date(`${day}T00:00:00`).toLocaleDateString();
+  const systemName = filters.system
+    ? (systemsState.data?.systems.find((s) => s.id === filters.system)?.name ??
+      '—')
+    : '';
+  const createdPart =
+    fromTs !== null && toTs !== null
+      ? `${dayLabel(filters.from)} – ${dayLabel(filters.to)}`
+      : fromTs !== null
+        ? `from ${dayLabel(filters.from)}`
+        : toTs !== null
+          ? `until ${dayLabel(filters.to)}`
+          : '';
 
   return (
     <>
       <Nav />
-      <main className="mx-auto w-full max-w-[1020px] px-4 pt-6 pb-12">
+      {/* The Runs column is narrower than the other pages': the list is
+          three short columns, and the filter bar matches its width. */}
+      <main className="mx-auto w-full max-w-[720px] px-4 pt-6 pb-12">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-2xl font-semibold tracking-tight">Runs</h1>
           <Button onClick={() => setNewRunOpen(true)}>
@@ -121,22 +157,20 @@ function Home() {
           </Button>
         </div>
 
-        <InputGroup className="mb-3 max-w-120">
-          <InputGroupAddon>
-            <MagnifyingGlassIcon aria-hidden="true" />
-          </InputGroupAddon>
-          <InputGroupInput
-            type="search"
-            placeholder="Filter runs by name…"
-            aria-label="Filter runs by name"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
+        <div className="mb-3">
+          <RunFilterBar
+            filters={filters}
+            onChange={updateFilters}
+            systems={systemsState.data?.systems ?? []}
           />
-        </InputGroup>
+        </div>
 
-        {query && !runsState.fetching && !runsState.error && (
+        {filtersActive && !runsState.fetching && !runsState.error && (
           <p className="mb-2 text-muted-foreground">
-            {visibleRuns.length} of {runs.length} runs matching "{q.trim()}"
+            {visibleRuns.length} of {runs.length} runs
+            {query ? ` matching "${filters.q.trim()}"` : ''}
+            {filters.system ? ` · system: ${systemName}` : ''}
+            {createdPart ? ` · created ${createdPart}` : ''}
             {runs.length >= SEARCH_LIMIT
               ? ` (most recent ${SEARCH_LIMIT})`
               : ''}
@@ -179,7 +213,7 @@ function Home() {
                 </EmptyMedia>
                 <EmptyTitle>No matching runs</EmptyTitle>
                 <EmptyDescription>
-                  Try a different name filter.
+                  Try broadening or clearing the filters.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

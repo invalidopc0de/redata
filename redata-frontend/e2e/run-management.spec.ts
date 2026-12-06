@@ -2,6 +2,8 @@ import { test, expect } from '@playwright/test';
 import {
   createRun,
   deleteRunById,
+  gql,
+  localDateString,
   uniqueName,
   watchConsoleErrors,
 } from './helpers';
@@ -139,6 +141,59 @@ test('search filters runs by name', async ({ page }) => {
     await filter.fill('zzz-no-such-run-zzz');
     await expect(page.getByText('No matching runs')).toBeVisible();
     await expect(page.getByRole('link', { name: runName })).toHaveCount(0);
+  } finally {
+    await deleteRunById(page.request, runId);
+  }
+  expect(consoleErrors, `console errors: ${consoleErrors.join('; ')}`).toEqual(
+    [],
+  );
+});
+
+test('system and created-date filters narrow the runs list', async ({
+  page,
+}) => {
+  const consoleErrors = watchConsoleErrors(page);
+  const runName = uniqueName('e2e filters');
+
+  // The schema has no deleteSystem — reuse one stable e2e system so
+  // repeated runs don't accumulate dropdown entries.
+  const existing = await gql<{ systems: { id: string; name: string }[] }>(
+    page.request,
+    '{ systems { id name } }',
+  );
+  const systemId =
+    existing.systems.find((s) => s.name === 'e2e-systems')?.id ??
+    (
+      await gql<{ createSystem: { id: string } }>(
+        page.request,
+        'mutation($input: NewSystem!) { createSystem(input: $input) { id } }',
+        { input: { name: 'e2e-systems' } },
+      )
+    ).createSystem.id;
+
+  const runId = await createRun(page.request, runName, systemId);
+  try {
+    await page.goto('/');
+    const bar = page.getByRole('group', { name: 'Run filters' });
+
+    // System filter: only that system's runs remain, and the count line
+    // names the active filter.
+    await bar.getByRole('combobox', { name: /System/ }).click();
+    await page.getByRole('option', { name: 'e2e-systems' }).click();
+    await expect(page.getByRole('link', { name: runName })).toBeVisible();
+    await expect(page.getByText(/· system: e2e-systems/)).toBeVisible();
+
+    // Date bounds are inclusive local days: a future "from" excludes the
+    // run created moments ago; today's date includes it again.
+    await bar.getByLabel('Created from').fill(localDateString(1));
+    await expect(page.getByText('No matching runs')).toBeVisible();
+    await bar.getByLabel('Created from').fill(localDateString(0));
+    await expect(page.getByRole('link', { name: runName })).toBeVisible();
+
+    // Clear drops every filter at once.
+    await bar.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(page.getByRole('link', { name: runName })).toBeVisible();
+    await expect(page.getByText(/system: e2e-systems/)).toHaveCount(0);
   } finally {
     await deleteRunById(page.request, runId);
   }

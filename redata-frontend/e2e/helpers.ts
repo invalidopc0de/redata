@@ -50,13 +50,22 @@ export async function gql<T>(
 export async function createRun(
   request: APIRequestContext,
   name: string,
+  systemId?: string,
 ): Promise<string> {
   const data = await gql<{ createRun: { id: string } }>(
     request,
     'mutation($input: NewRun!) { createRun(input: $input) { id } }',
-    { input: { name } },
+    { input: { name, systemId } },
   );
   return data.createRun.id;
+}
+
+/** Local-calendar YYYY-MM-DD, offset by whole days (date-input fills). */
+export function localDateString(offsetDays = 0): string {
+  const d = new Date(Date.now() + offsetDays * 86_400_000);
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${month}-${day}`;
 }
 
 export async function deleteRunById(
