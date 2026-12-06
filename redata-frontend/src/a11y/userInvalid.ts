@@ -29,7 +29,9 @@ export function initUserInvalidA11y(): void {
   initialized = true;
 
   const isField = (node: unknown): node is FieldElement =>
-    node instanceof HTMLInputElement || node instanceof HTMLSelectElement || node instanceof HTMLTextAreaElement;
+    node instanceof HTMLInputElement ||
+    node instanceof HTMLSelectElement ||
+    node instanceof HTMLTextAreaElement;
 
   const markClean = (node: Element) => {
     if (!node.hasAttribute('aria-invalid')) {
@@ -50,14 +52,23 @@ export function initUserInvalidA11y(): void {
 
   const labelFor = (el: FieldElement): string => {
     const labels = el.labels;
-    return labels && labels.length > 0 ? (labels[0].textContent ?? '').trim() : '';
+    return labels && labels.length > 0
+      ? (labels[0].textContent ?? '').trim()
+      : '';
   };
 
   const messageFor = (el: FieldElement): string => {
     const v = el.validity;
     if (v.valueMissing) return 'This field is required.';
     if (v.typeMismatch) return 'Please enter a valid value.';
-    if (v.patternMismatch || v.tooShort || v.tooLong || v.rangeUnderflow || v.rangeOverflow || v.stepMismatch) {
+    if (
+      v.patternMismatch ||
+      v.tooShort ||
+      v.tooLong ||
+      v.rangeUnderflow ||
+      v.rangeOverflow ||
+      v.stepMismatch
+    ) {
       return 'Please check this value.';
     }
     return 'This field is invalid.';
@@ -115,5 +126,5 @@ export function initUserInvalidA11y(): void {
         markAll(node);
       }
     }
-  }).observe(document.body, {childList: true, subtree: true});
+  }).observe(document.body, { childList: true, subtree: true });
 }

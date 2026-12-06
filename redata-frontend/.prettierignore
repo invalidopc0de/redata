@@ -1,0 +1,12 @@
+# Build output and test artifacts.
+dist
+test-results
+playwright-report
+
+# Generated GraphQL types: regenerated from the server schema, so formatting
+# them here would only produce churn on every codegen run.
+src/api/generated/graphql.ts
+
+# Lockfile and static binary fixtures.
+bun.lock
+e2e/fixtures

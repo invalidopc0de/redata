@@ -1,7 +1,7 @@
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
-import tailwindcss from '@tailwindcss/vite'
-import { fileURLToPath } from 'node:url'
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+import { fileURLToPath } from 'node:url';
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -14,11 +14,13 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      // Forward GraphQL to a locally running redata-server (`go run ./cmd`
-      // listens on 8080 by default; skaffold dev port-forwards the same).
+      // Forward GraphQL and the timeseries REST surface (upload) to a locally
+      // running redata-server — `skaffold run` port-forwards it to :18090
+      // (see skaffold.yaml); plain `go run ./cmd` defaults to 8080.
       // Override with REDATA_DEV_PROXY when the server runs elsewhere —
-      // e.g. REDATA_DEV_PROXY=http://localhost:18080 yarn dev.
+      // e.g. REDATA_DEV_PROXY=http://localhost:18090 bun run dev.
       '/query': process.env.REDATA_DEV_PROXY ?? 'http://localhost:8080',
+      '/api': process.env.REDATA_DEV_PROXY ?? 'http://localhost:8080',
     },
   },
-})
+});
