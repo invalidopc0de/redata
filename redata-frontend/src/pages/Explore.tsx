@@ -120,23 +120,33 @@ function Explore() {
 
   // --- Snapshot mode (plot-link, D4/D5) ----------------------------------------
   // The route carries the frozen definition's short code (`/explore/snapshot/
-  // :code`); bare /explore has none. The outcome is keyed by code so Back/
-  // Forward between routes shows the stored result, not a refetch.
+  // :code`); bare /explore has none. Outcomes are stored PER CODE (CR-2-1):
+  // Back/Forward between codes re-applies the stored record — never a
+  // refetch, and never another code's state under this URL.
   const { code } = useParams<{ code: string }>();
-  const [snapshotOutcome, setSnapshotOutcome] = useState<{
-    code: string;
-    outcome: SnapshotOutcome;
-  } | null>(null);
+  const [snapshotOutcomes, setSnapshotOutcomes] = useState<
+    Record<string, SnapshotOutcome>
+  >({});
   // Rename/capture-adjacent action failure (callout on the plot pane).
   const [actionError, setActionError] = useState<string | null>(null);
-  // One lookup per code (same ref-guard idiom as the channel lazy-fetch).
-  const snapshotFetchedRef = useRef<Set<string>>(new Set());
+  // The code the seed effect last handled (CR-2-1's guards, both needed):
+  // - StrictMode's double-effect and dep re-runs no-op against it (the
+  //   toggleExpand precedent — no cancellation-on-cleanup);
+  // - a code WITHOUT a stored outcome re-seeds on every visit: the ref keys
+  //   "currently handling code X", never "ever fetched X".
+  const snapshotFetchRef = useRef<string | null>(null);
+  // Generation of the latest seed effect run: every run that takes over a
+  // new code bumps it, and every async commit — the lookup's .then AND the
+  // seed's loadSeries — carries the generation it started under and drops
+  // when superseded (CR-2-1's late-commit race: capture → Back before the
+  // lookup resolves must not write the abandoned code's state).
+  const snapshotGenRef = useRef(0);
   const snapshot: SnapshotOutcome | null =
-    code === undefined
-      ? null
-      : snapshotOutcome?.code === code
-        ? snapshotOutcome.outcome
-        : { kind: 'loading' };
+    code === undefined ? null : (snapshotOutcomes[code] ?? { kind: 'loading' });
+  // A seed is in flight (CR-2-2): the code has no stored outcome yet, and
+  // the lookup — plus its imminent loadSeries — will overwrite the plot
+  // state, so plot operations wait it out like any other busy window.
+  const seeding = code !== undefined && snapshotOutcomes[code] === undefined;
 
   // Clear-then-set so repeated identical messages still announce (live
   // regions only fire on DOM changes); the small delay avoids colliding
@@ -158,6 +168,13 @@ function Explore() {
         onCommit?: () => void;
         /** Restore the prior plot state — invoked when the query fails. */
         onFailure?: () => void;
+        /**
+         * True when the caller's state was superseded while the query was
+         * in flight (the seed's code changed mid-query, CR-2-1): every
+         * commit — success AND failure — is then dropped, so a stale lookup
+         * can never write over the newer code's route.
+         */
+        isStale?: () => boolean;
       },
     ) => {
       const buckets = opts?.buckets ?? DEFAULT_BUCKETS;
@@ -165,6 +182,7 @@ function Explore() {
       setSeriesError(null);
       try {
         const data = await fetchSeries(channels, range, buckets);
+        if (opts?.isStale?.()) return;
         setSeries(data);
         setSeriesStatus('ok');
         // The committed (channels, range, buckets) triple stays consistent:
@@ -173,6 +191,7 @@ function Explore() {
         opts?.onCommit?.();
         if (opts?.successMessage) announce(opts.successMessage);
       } catch (err) {
+        if (opts?.isStale?.()) return;
         const message = err instanceof Error ? err.message : String(err);
         // The previous chart stays visible on failure (US-ts.series); a
         // first-add failure leaves nothing plotted (US-ts.plot).
@@ -185,50 +204,112 @@ function Explore() {
     [announce],
   );
 
-  // Seed a snapshot-seeded session: one imperative lookup per code, then the
-  // normal load-and-commit path with the FROZEN parameters (D2/D4 — the open
-  // re-queries through the exact series path, error semantics included).
-  // Optimistic commit with rollback, the removeChannel pattern: leaving a
-  // failed seed committed would strand channels the user cannot remove (no
-  // chips derive from a series that never loaded), and a dead end is exactly
-  // what the not-found/failure states must never become.
+  // Seed a snapshot-seeded session: one imperative lookup per code visit,
+  // then the normal load-and-commit path with the FROZEN parameters (D2/D4 —
+  // the open re-queries through the exact series path, error semantics
+  // included). Optimistic commit with rollback, the removeChannel pattern:
+  // leaving a failed seed committed would strand channels the user cannot
+  // remove (no chips derive from a series that never loaded), and a dead end
+  // is exactly what the not-found/failure states must never become.
   //
   // No cancellation on cleanup (the toggleExpand precedent): StrictMode's
   // double-effect must not cancel the one lookup the ref guard allows — the
-  // ref makes re-runs no-ops, and a setState after a real unmount is a no-op.
+  // ref makes re-runs no-ops, and the generation guard (CR-2-1) drops the
+  // commits of any lookup whose code was superseded while in flight.
   useEffect(() => {
-    if (code === undefined || snapshotFetchedRef.current.has(code)) return;
-    snapshotFetchedRef.current.add(code);
+    if (code === undefined) {
+      // Leaving snapshot mode: the in-flight lookup (if any) may still
+      // commit — its outcome is stored per code and the plot state is
+      // ephemeral by design, so nothing here needs invalidating. The ref
+      // resets so the next visit is handled fresh (re-apply or re-seed).
+      snapshotFetchRef.current = null;
+      return;
+    }
+    if (snapshotFetchRef.current === code) return; // StrictMode/dep re-run
+    snapshotFetchRef.current = code;
+    // Claim the generation BEFORE any async work: every superseding run
+    // bumps it, so commits from here on are dropped once the code moves on.
+    const gen = ++snapshotGenRef.current;
+    const stored = snapshotOutcomes[code];
+    if (stored) {
+      // Back/Forward to a previously-visited code: re-apply its stored
+      // outcome — no refetch. The plot state is re-derived from the record
+      // (found → the frozen triple) or reset (not-found/error → a normal,
+      // empty Explore), so another code's channels can never strand under
+      // this URL (CR-2-1's permanent-"loading" failure mode).
+      if (stored.kind === 'found') {
+        const channels = toPlotChannels(stored.snapshot.channels);
+        const range: Range = {
+          from: stored.snapshot.from,
+          to: stored.snapshot.to,
+        };
+        setPlotChannels(channels);
+        setQueriedRange(range);
+        void loadSeries(channels, range, {
+          buckets: stored.snapshot.buckets,
+          isStale: () => snapshotGenRef.current !== gen,
+          onFailure: () => {
+            // Roll back to EMPTY, not to the prior state: the previous
+            // code's channels would be stranded chips under this URL.
+            setPlotChannels([]);
+            setQueriedRange(null);
+            setSeries(null);
+            setQueriedBuckets(DEFAULT_BUCKETS);
+          },
+        });
+      } else {
+        // not-found / error: no plot to derive — reset to the normal, empty
+        // Explore under the stored callout.
+        setPlotChannels([]);
+        setQueriedRange(null);
+        setSeries(null);
+        setSeriesStatus('idle');
+        setSeriesError(null);
+        setQueriedBuckets(DEFAULT_BUCKETS);
+      }
+      return;
+    }
     const prevChannels = plotChannels;
     const prevRange = queriedRange;
     void client
       .query(plotSnapshotQuery, { code })
       .toPromise()
       .then((result) => {
+        if (snapshotGenRef.current !== gen) return; // superseded mid-flight
         if (result.error) {
-          setSnapshotOutcome({
-            code,
-            outcome: { kind: 'error', message: result.error.message },
-          });
+          const message = result.error.message;
+          setSnapshotOutcomes((prev) => ({
+            ...prev,
+            [code]: { kind: 'error', message },
+          }));
+          // The loud states announce too (CR-2-8 — the rename/capture
+          // paths' announce-both pattern; the Alert's role="alert" is
+          // assertive, the live region polite).
+          announce(message);
           return;
         }
         const snap = result.data?.plotSnapshot;
         if (!snap) {
           // Unknown code: "Snapshot not found — exploring live data"; the
           // session is a normal, fully usable Explore.
-          setSnapshotOutcome({ code, outcome: { kind: 'not-found' } });
+          setSnapshotOutcomes((prev) => ({
+            ...prev,
+            [code]: { kind: 'not-found' },
+          }));
+          announce('Snapshot not found — exploring live data');
           return;
         }
-        setSnapshotOutcome({
-          code,
-          outcome: { kind: 'found', snapshot: snap },
-        });
+        setSnapshotOutcomes((prev) => ({
+          ...prev,
+          [code]: { kind: 'found', snapshot: snap },
+        }));
         const channels = toPlotChannels(snap.channels);
         const range: Range = { from: snap.from, to: snap.to };
         setPlotChannels(channels);
         setQueriedRange(range);
         void loadSeries(channels, range, {
           buckets: snap.buckets,
+          isStale: () => snapshotGenRef.current !== gen,
           onFailure: () => {
             // The loud-failure path (a frozen channel's run was deleted):
             // the series callout names the problem; the strip stays and the
@@ -240,7 +321,14 @@ function Explore() {
       });
     // The ref guard makes re-runs no-ops; the plot-state deps keep the
     // rollback closure honest (and exhaustive-deps happy).
-  }, [code, loadSeries, plotChannels, queriedRange]);
+  }, [
+    code,
+    snapshotOutcomes,
+    loadSeries,
+    plotChannels,
+    queriedRange,
+    announce,
+  ]);
 
   // --- ?run= entry hint (bare /explore only, D6) --------------------------------
   // One run uuid as an entry hint: auto-expand that run in the tree (the
@@ -285,20 +373,18 @@ function Explore() {
           announce(message);
           return;
         }
-        setSnapshotOutcome((prev) =>
-          prev && prev.code === code && prev.outcome.kind === 'found'
+        setSnapshotOutcomes((prev) => {
+          const current = prev[code];
+          return current && current.kind === 'found'
             ? {
-                code,
-                outcome: {
+                ...prev,
+                [code]: {
                   kind: 'found',
-                  snapshot: {
-                    ...prev.outcome.snapshot,
-                    name: renamed.name,
-                  },
+                  snapshot: { ...current.snapshot, name: renamed.name },
                 },
               }
-            : prev,
-        );
+            : prev;
+        });
         announce(`Snapshot renamed to ${renamed.name ?? 'unnamed'}`);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -312,11 +398,13 @@ function Explore() {
   const addChannel = useCallback(
     (channel: PlotChannel) => {
       if (plotChannels.some((c) => c.id === channel.id)) return; // idempotent
-      // One plot operation at a time (round 2, R2-1's race class): a query
-      // in flight owns the plot state — concurrent adds/removes would
-      // commit or roll back over each other's work. The loading spinner is
-      // the visual feedback; the announcement covers assistive tech.
-      if (seriesStatus === 'loading') {
+      // One plot operation at a time (round 2, R2-1's race class; CR-2-2
+      // extends the window over the capture/seed transitions): a query, a
+      // capture, or a seed in flight owns the plot state — concurrent
+      // adds/removes would commit or roll back over each other's work (the
+      // stranded-unremovable-chip class). The loading spinner is the visual
+      // feedback; the announcement covers assistive tech.
+      if (seriesStatus === 'loading' || capturing || seeding) {
         announce('Plot is updating — try again shortly');
         return;
       }
@@ -335,13 +423,22 @@ function Explore() {
         },
       });
     },
-    [plotChannels, queriedRange, loadSeries, seriesStatus, announce],
+    [
+      plotChannels,
+      queriedRange,
+      loadSeries,
+      seriesStatus,
+      capturing,
+      seeding,
+      announce,
+    ],
   );
 
   const removeChannel = useCallback(
     (id: string) => {
-      // One plot operation at a time (round 2, R2-1): see addChannel.
-      if (seriesStatus === 'loading') {
+      // One plot operation at a time (round 2, R2-1; CR-2-2 extends the
+      // window): see addChannel.
+      if (seriesStatus === 'loading' || capturing || seeding) {
         announce('Plot is updating — try again shortly');
         return;
       }
@@ -375,15 +472,24 @@ function Explore() {
         },
       });
     },
-    [plotChannels, queriedRange, loadSeries, seriesStatus, announce],
+    [
+      plotChannels,
+      queriedRange,
+      loadSeries,
+      seriesStatus,
+      capturing,
+      seeding,
+      announce,
+    ],
   );
 
   const reloadAtRange = useCallback(() => {
     const visible = plotRef.current?.getVisibleXRange();
     if (!visible || plotChannels.length === 0) return;
-    // One plot operation at a time (round 2, R2-1): a zoom re-query must
-    // not interleave with an in-flight add/remove.
-    if (seriesStatus === 'loading') {
+    // One plot operation at a time (round 2, R2-1; CR-2-2 extends the
+    // window): a zoom re-query must not interleave with an in-flight
+    // add/remove, capture, or seed.
+    if (seriesStatus === 'loading' || capturing || seeding) {
       announce('Plot is updating — try again shortly');
       return;
     }
@@ -403,7 +509,15 @@ function Explore() {
       onCommit: () => setQueriedRange(range),
       onFailure: () => setQueriedRange(prevRange),
     });
-  }, [plotChannels, queriedRange, loadSeries, seriesStatus, announce]);
+  }, [
+    plotChannels,
+    queriedRange,
+    loadSeries,
+    seriesStatus,
+    capturing,
+    seeding,
+    announce,
+  ]);
 
   // --- Snapshot capture (plot-link, D7 one-click) ------------------------------
   // Enabled only on a settled, non-empty plot — the one-plot-operation-at-a-
@@ -415,6 +529,9 @@ function Explore() {
   const capturePlot = useCallback(async () => {
     if (
       capturing ||
+      // CR-2-2: the seed transition overwrites the plot state — capturing
+      // mid-seed would freeze whatever half-committed state is on screen.
+      seeding ||
       plotChannels.length === 0 ||
       seriesStatus !== 'ok' ||
       !queriedRange
@@ -465,6 +582,7 @@ function Explore() {
     }
   }, [
     capturing,
+    seeding,
     plotChannels,
     seriesStatus,
     queriedRange,
@@ -687,7 +805,12 @@ function Explore() {
               variant="outline"
               size="sm"
               onClick={reloadAtRange}
-              disabled={plotChannels.length === 0 || seriesStatus === 'loading'}
+              disabled={
+                plotChannels.length === 0 ||
+                seriesStatus === 'loading' ||
+                capturing ||
+                seeding
+              }
             >
               {seriesStatus === 'loading' ? (
                 <Spinner data-icon="inline-start" aria-hidden="true" />
@@ -704,7 +827,10 @@ function Explore() {
               size="sm"
               onClick={() => void capturePlot()}
               disabled={
-                capturing || plotChannels.length === 0 || seriesStatus !== 'ok'
+                capturing ||
+                seeding ||
+                plotChannels.length === 0 ||
+                seriesStatus !== 'ok'
               }
             >
               {capturing ? (
@@ -763,16 +889,19 @@ function Explore() {
                   {chip.label}
                   {/* Busy = disabled, matching the Reload button's
                       affordance: one plot operation at a time (round-2
-                      R2-1). The chip stays visible (the chart is kept
-                      during a re-query) but cannot be removed mid-query —
-                      disabled also keeps it out of the tab order, so
-                      keyboard activation can't race either. */}
+                      R2-1; CR-2-2 extends the window over capture/seed
+                      transitions). The chip stays visible (the chart is
+                      kept during a re-query) but cannot be removed
+                      mid-transition — disabled also keeps it out of the
+                      tab order, so keyboard activation can't race either. */}
                   <Button
                     variant="ghost"
                     size="icon-sm"
                     aria-label={`Remove ${chip.label} from plot`}
                     onClick={() => removeChannel(chip.id)}
-                    disabled={seriesStatus === 'loading'}
+                    disabled={
+                      seriesStatus === 'loading' || capturing || seeding
+                    }
                   >
                     <XIcon aria-hidden="true" className="size-3" />
                   </Button>

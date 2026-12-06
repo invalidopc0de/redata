@@ -2,7 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router';
 import Explore from './Explore';
 import type { PlotChannel, SeriesResult, Snapshot } from '@/api/timeseries';
 
@@ -27,6 +33,10 @@ const mocks = vi.hoisted(() => ({
   // a failed lookup (distinct from unknown).
   snapshot: null as unknown,
   snapshotError: undefined as Error | undefined,
+  // Per-code lookup answers (the Back/Forward-between-codes tests): when
+  // set, it overrides `snapshot` for the matching code.
+  snapshotByCode: undefined as
+    Record<string, { snapshot?: unknown; error?: Error }> | undefined,
 }));
 
 vi.mock('urql', () => ({
@@ -111,11 +121,31 @@ function LocationProbe() {
   );
 }
 
+/**
+ * Test-only history controls: the CR-2-1 state machine needs REAL Back/
+ * Forward navigation between codes (a re-render with a new param would not
+ * exercise the history, the refs, or the generation guard).
+ */
+function TestNav() {
+  const navigate = useNavigate();
+  return (
+    <div data-testid="test-nav">
+      <button onClick={() => navigate('/explore/snapshot/alpha01')}>
+        alpha
+      </button>
+      <button onClick={() => navigate('/explore/snapshot/beta01')}>beta</button>
+      <button onClick={() => navigate(-1)}>back</button>
+      <button onClick={() => navigate(1)}>forward</button>
+    </div>
+  );
+}
+
 /** Mirrors App.tsx: both routes render Explore (state survives the capture navigation). */
 function renderExplore(initialPath = '/explore') {
   return render(
     <MemoryRouter initialEntries={[initialPath]}>
       <LocationProbe />
+      <TestNav />
       <Routes>
         {/* StrictMode: the app mounts it, and the seed effect's ref-guard
             idiom must survive the double-effect (a cancelled lookup strands
@@ -174,15 +204,23 @@ beforeEach(() => {
   mocks.visibleRange = null;
   mocks.snapshot = null;
   mocks.snapshotError = undefined;
+  mocks.snapshotByCode = undefined;
   mocks.runsState = {
     data: { runs: [RUN_A, RUN_B] },
     error: undefined,
     fetching: false,
   };
   mocks.clientQuery.mockImplementation(
-    (doc: { kind?: string }, vars: { runId?: string }) => ({
+    (doc: { kind?: string }, vars: { runId?: string; code?: string }) => ({
       toPromise: () => {
         if (doc?.kind === 'snapshot') {
+          const keyed = mocks.snapshotByCode?.[vars.code ?? ''];
+          if (keyed) {
+            return Promise.resolve({
+              data: { plotSnapshot: keyed.snapshot ?? null },
+              error: keyed.error,
+            });
+          }
           return Promise.resolve({
             data: { plotSnapshot: mocks.snapshot },
             error: mocks.snapshotError,
@@ -434,13 +472,38 @@ describe('Explore snapshot mode', () => {
     mocks.snapshot = null; // the server's null for an unknown code
     renderExplore('/explore/snapshot/nope9999');
 
-    expect(
-      await screen.findByText('Snapshot not found — exploring live data'),
-    ).toBeInTheDocument();
+    // Scoped to the callout: the announcement (CR-2-8) puts the same text
+    // in the polite live region, so a bare text query would match twice.
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Snapshot not found — exploring live data',
+    );
     // Not a dead end: the tree is live and nothing was queried for a plot.
     expect(
       screen.getByRole('tree', { name: 'Runs and telemetry channels' }),
     ).toBeInTheDocument();
+    expect(mocks.fetchSeries).not.toHaveBeenCalled();
+    // The loud state announces politely too (CR-2-8 — the rename/capture
+    // paths' announce-both pattern; the Alert is assertive).
+    await waitFor(() =>
+      expect(statusRegion()).toHaveTextContent(
+        'Snapshot not found — exploring live data',
+      ),
+    );
+  });
+
+  it('lookup failure: callout with the server message + polite announcement', async () => {
+    // A failed lookup (distinct from unknown): the message reaches both the
+    // callout and the live region (CR-2-8).
+    mocks.snapshotError = new Error('lookup exploded');
+    renderExplore('/explore/snapshot/frozen01');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'lookup exploded',
+    );
+    await waitFor(() =>
+      expect(statusRegion()).toHaveTextContent('lookup exploded'),
+    );
+    // The session continues as a normal Explore: no plot queried.
     expect(mocks.fetchSeries).not.toHaveBeenCalled();
   });
 
@@ -540,6 +603,231 @@ describe('Explore snapshot mode', () => {
         'Snapshot renamed to review deck v2',
       ),
     );
+  });
+});
+
+// --- Back/Forward between codes + the seed window (CR-2-1, CR-2-2) --------------
+
+const SNAP_ALPHA: Snapshot = {
+  ...FROZEN,
+  code: 'alpha01',
+  name: 'alpha deck',
+};
+const SNAP_BETA: Snapshot = {
+  ...FROZEN,
+  code: 'beta01',
+  name: 'beta deck',
+  channels: [{ ...EGO_ROW, runId: RUN_A.id, runName: RUN_A.name }],
+};
+
+const strip = () => screen.getByRole('group', { name: 'Snapshot' });
+const snapshotCallsFor = (code: string) =>
+  mocks.clientQuery.mock.calls.filter(
+    ([doc, vars]) =>
+      (doc as { kind?: string })?.kind === 'snapshot' &&
+      (vars as { code?: string })?.code === code,
+  );
+
+describe('Explore snapshot Back/Forward (CR-2-1)', () => {
+  it('re-applies stored outcomes per code — no refetch, no permanent loading, no cross-code state', async () => {
+    const user = userEvent.setup();
+    mocks.snapshotByCode = {
+      alpha01: { snapshot: SNAP_ALPHA },
+      beta01: { snapshot: SNAP_BETA },
+    };
+    renderExplore('/explore/snapshot/alpha01');
+
+    // A seeds: its strip and its chips (thrust + ego).
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    expect(strip()).toHaveTextContent('alpha deck');
+
+    // → B (push): B seeds with its own single-channel definition.
+    await user.click(screen.getByRole('button', { name: 'beta' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/beta01'),
+    );
+    await waitFor(() => expect(strip()).toHaveTextContent('beta deck'));
+    // B's series landed: A's thrust chip is gone, B's ego chip remains.
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', {
+          name: 'Remove thrust (lbf) from plot',
+        }),
+      ).toBeNull(),
+    );
+    expect(
+      screen.getByRole('button', { name: 'Remove ego from plot' }),
+    ).toBeInTheDocument();
+
+    // Back: A's stored record re-applies — the strip names A and A's chips
+    // return (no permanent "loading", no B's channels under A's URL), and
+    // NO second lookup happens: the fetch guard keys "currently handling
+    // code X", never "ever fetched X".
+    await user.click(screen.getByRole('button', { name: 'back' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/alpha01'),
+    );
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    await waitFor(() => expect(strip()).toHaveTextContent('alpha deck'));
+    expect(
+      screen.getByRole('button', { name: 'Remove ego from plot' }),
+    ).toBeInTheDocument();
+
+    // Forward again: B's record re-applies the same way.
+    await user.click(screen.getByRole('button', { name: 'forward' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/beta01'),
+    );
+    await waitFor(() => expect(strip()).toHaveTextContent('beta deck'));
+
+    // One lookup per code, ever — Back/Forward re-apply the record.
+    expect(snapshotCallsFor('alpha01')).toHaveLength(1);
+    expect(snapshotCallsFor('beta01')).toHaveLength(1);
+  });
+
+  it('drops a late seed commit when the code changed mid-flight (the capture → Back race)', async () => {
+    const user = userEvent.setup();
+    mocks.snapshotByCode = { alpha01: { snapshot: SNAP_ALPHA } };
+    // beta01's lookup stays pending until the test releases it.
+    const impl = mocks.clientQuery.getMockImplementation()!;
+    const pending: ((value: unknown) => void)[] = [];
+    mocks.clientQuery.mockImplementation(
+      (doc: { kind?: string }, vars: { runId?: string; code?: string }) => {
+        if (doc?.kind === 'snapshot' && vars.code === 'beta01') {
+          return {
+            toPromise: () =>
+              new Promise((resolve) => {
+                pending.push(resolve);
+              }),
+          };
+        }
+        return impl(doc, vars);
+      },
+    );
+    renderExplore('/explore/snapshot/alpha01');
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+
+    // → B: its lookup starts and stays pending…
+    await user.click(screen.getByRole('button', { name: 'beta' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/beta01'),
+    );
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    // …Back to A BEFORE B resolves: A's record re-applies.
+    await user.click(screen.getByRole('button', { name: 'back' }));
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    await waitFor(() => expect(strip()).toHaveTextContent('alpha deck'));
+
+    // B's late commit lands now — the generation guard drops it: A's route
+    // and state are untouched.
+    pending[0]?.({ data: { plotSnapshot: SNAP_BETA }, error: undefined });
+    expect(locationText()).toBe('/explore/snapshot/alpha01');
+    expect(strip()).toHaveTextContent('alpha deck');
+    expect(screen.queryByText('beta deck')).toBeNull();
+    // No single-channel ego query: B's series was never committed.
+    expect(
+      mocks.fetchSeries.mock.calls.filter(
+        ([channels]) => channels.length === 1 && channels[0].id === 'ch-ego',
+      ),
+    ).toHaveLength(0);
+
+    // The dropped attempt left no record: revisiting B re-seeds (a SECOND
+    // lookup) — proving the stale commit never stored B's outcome.
+    await user.click(screen.getByRole('button', { name: 'forward' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/beta01'),
+    );
+    await waitFor(() => expect(pending).toHaveLength(2));
+    pending[1]?.({ data: { plotSnapshot: SNAP_BETA }, error: undefined });
+    await waitFor(() => expect(strip()).toHaveTextContent('beta deck'));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', {
+          name: 'Remove thrust (lbf) from plot',
+        }),
+      ).toBeNull(),
+    );
+    expect(snapshotCallsFor('beta01')).toHaveLength(2);
+  });
+});
+
+describe('Explore seed window busy rules (CR-2-2)', () => {
+  it('plot operations stay disabled while a seed is in flight, and settle with it', async () => {
+    const user = userEvent.setup();
+    stubClipboard();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+
+    // Capture succeeds → navigate to the new code; its seed lookup stays
+    // pending, so the seed transition window is open (the plot still shows
+    // the live session's channels until the seed commits).
+    mocks.clientMutation.mockImplementation(() => ({
+      toPromise: () =>
+        Promise.resolve({
+          data: { createPlotSnapshot: { code: 'seed99' } },
+          error: undefined,
+        }),
+    }));
+    const impl = mocks.clientQuery.getMockImplementation()!;
+    let resolveSeed: ((value: unknown) => void) | undefined;
+    mocks.clientQuery.mockImplementation(
+      (doc: { kind?: string }, vars: { runId?: string; code?: string }) => {
+        if (doc?.kind === 'snapshot' && vars.code === 'seed99') {
+          return {
+            toPromise: () =>
+              new Promise((resolve) => {
+                resolveSeed = resolve;
+              }),
+          };
+        }
+        return impl(doc, vars);
+      },
+    );
+    await user.click(snapshotButton());
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/seed99'),
+    );
+
+    // The window: capture, reload, and chip remove are all disabled — a
+    // plot operation here would be overwritten by the seed that lands.
+    const reload = screen.getByRole('button', {
+      name: 'Reload at this range',
+    });
+    expect(reload).toBeDisabled();
+    expect(snapshotButton()).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeDisabled();
+
+    // The tree's add path stays enabled (guard + announce idiom): adding
+    // during the window announces instead of racing the seed.
+    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
+    await waitFor(() =>
+      expect(statusRegion()).toHaveTextContent('Plot is updating'),
+    );
+    // Only the pre-capture add queried the series.
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(1);
+
+    // Settling the seed (not-found → a normal Explore) closes the window.
+    resolveSeed?.({ data: { plotSnapshot: null }, error: undefined });
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Snapshot not found — exploring live data',
+    );
+    expect(reload).toBeEnabled();
+    expect(snapshotButton()).toBeEnabled();
+    expect(
+      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeEnabled();
   });
 });
 
