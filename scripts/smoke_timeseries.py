@@ -2,7 +2,9 @@
 """Live e2e for the timeseries GraphQL surface (WP3 smoke).
 
 Against the compose stack on :18090: create run -> upload parquet ->
-poll ingestJobs -> runChannels -> series downsample assertions.
+poll ingestJobs -> runChannels -> series downsample assertions ->
+plot snapshot round-trip (capture, metadata equality, rename, and the
+deleted-run resistance check).
 """
 import json
 import time
@@ -121,6 +123,73 @@ def main():
     except GraphQLError as e:
         assert "channel not found" in str(e), e
         print("unknown channel rejected, OK")
+
+    # Plot snapshot round-trip (plot-link slice): capture the definition
+    # from the fixture channels, read it back, rename it, then delete the
+    # run - the definition must survive (the table has no FK by design)
+    # while the series query rejects the now-missing channels.
+    snap_create = """mutation ($input: PlotSnapshotInput!) {
+      createPlotSnapshot(input: $input) {
+        code name buckets
+        channels { id name unit sourceColumn rowCount tsMin tsMax runId runName }
+      }
+    }"""
+    snap = gql(snap_create, {"input": inp})["createPlotSnapshot"]
+    code = snap["code"]
+    print(f"snapshot: {code}")
+    assert len(code) == 10, code
+    assert not set(code) & set("ilo01"), code  # unambiguous alphabet (D8)
+    assert snap["name"] is None, snap
+
+    snap_query = """query ($code: String!) {
+      plotSnapshot(code: $code) {
+        code name createdAt from to buckets
+        channels { id name unit sourceColumn rowCount tsMin tsMax runId runName }
+      }
+    }"""
+    got = gql(snap_query, {"code": code})["plotSnapshot"]
+    # Metadata equality: the frozen definition mirrors what was captured.
+    assert got["from"] == inp["from"] and got["to"] == inp["to"], got
+    assert got["buckets"] == inp["buckets"], got
+    assert len(got["channels"]) == 2, got["channels"]
+    by_id = {c["id"]: c for c in got["channels"]}
+    for name in ("thrust", "temp"):
+        src = by_name[name]
+        frozen = by_id[src["id"]]
+        assert frozen["name"] == name, frozen
+        assert frozen["unit"] == src["unit"], frozen
+        assert frozen["sourceColumn"] == src["sourceColumn"], frozen
+        assert frozen["rowCount"] == src["rowCount"], frozen
+        assert frozen["tsMin"] == src["tsMin"], frozen
+        assert frozen["tsMax"] == src["tsMax"], frozen
+        assert frozen["runId"] == run_id, frozen
+        assert frozen["runName"] == "wp3-series-e2e", frozen
+    print("snapshot metadata equality, OK")
+
+    # Rename: the label is the single mutable field (D7); a null name
+    # clears it; an unknown code is a null result, not an error.
+    rename = """mutation ($code: String!, $name: String) {
+      renamePlotSnapshot(code: $code, name: $name) { code name }
+    }"""
+    renamed = gql(rename, {"code": code, "name": "smoke snapshot"})["renamePlotSnapshot"]
+    assert renamed["name"] == "smoke snapshot", renamed
+    cleared = gql(rename, {"code": code, "name": None})["renamePlotSnapshot"]
+    assert cleared["name"] is None, cleared
+    assert gql(snap_query, {"code": "nosuchcod"})["plotSnapshot"] is None
+    print("snapshot rename + unknown-code null, OK")
+
+    # Deletion resistance (the no-FK guarantee): the run goes away, the
+    # citation stays, and the series query fails loudly on the missing ids.
+    deleted = gql('mutation ($id: ID!) { deleteRun(id: $id) }', {"id": run_id})
+    assert deleted["deleteRun"] is True, deleted
+    after = gql(snap_query, {"code": code})["plotSnapshot"]
+    assert after is not None and len(after["channels"]) == 2, after
+    try:
+        gql(series_query, {"input": inp})
+        raise SystemExit("expected series rejection after run deletion")
+    except GraphQLError as e:
+        assert "channel not found" in str(e), e
+    print("snapshot survives run deletion; series rejects missing channels, OK")
 
     print("ALL E2E CHECKS PASSED")
 
