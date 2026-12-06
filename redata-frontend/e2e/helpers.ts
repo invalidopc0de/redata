@@ -60,9 +60,8 @@ export async function createRun(
   return data.createRun.id;
 }
 
-/** Local-calendar YYYY-MM-DD, offset by whole days (date-input fills). */
-export function localDateString(offsetDays = 0): string {
-  const d = new Date(Date.now() + offsetDays * 86_400_000);
+/** Local-calendar YYYY-MM-DD for a Date (date-input fills). */
+export function localDayString(d: Date): string {
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${d.getFullYear()}-${month}-${day}`;

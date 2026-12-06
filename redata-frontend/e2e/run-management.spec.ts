@@ -3,7 +3,7 @@ import {
   createRun,
   deleteRunById,
   gql,
-  localDateString,
+  localDayString,
   uniqueName,
   watchConsoleErrors,
 } from './helpers';
@@ -122,6 +122,14 @@ test('search filters runs by name', async ({ page }) => {
   const runName = uniqueName('e2e search');
   const runId = await createRun(page.request, runName);
   try {
+    // Old deep links keep working and seed the filter (US-runs.search AC).
+    await page.goto(`/search?q=${encodeURIComponent(runName)}`);
+    await expect(page).toHaveURL(/\/\?q=/);
+    await expect(
+      page.getByRole('searchbox', { name: 'Filter runs by name' }),
+    ).toHaveValue(runName);
+    await expect(page.getByRole('link', { name: runName })).toBeVisible();
+
     // The filter box lives on the Runs page now — the standalone /search
     // page was merged into it.
     await page.goto('/');
@@ -172,6 +180,18 @@ test('system and created-date filters narrow the runs list', async ({
     ).createSystem.id;
 
   const runId = await createRun(page.request, runName, systemId);
+  // Date assertions anchor on the run's actual created day, not "today",
+  // so a midnight crossing mid-test can't flip an inclusive bound.
+  const { run: createdRun } = await gql<{ run: { createdAt: string } }>(
+    page.request,
+    'query($id: ID!) { run(id: $id) { createdAt } }',
+    { id: runId },
+  );
+  const created = new Date(createdRun.createdAt);
+  const createdDay = localDayString(created);
+  const dayAfter = localDayString(
+    new Date(created.getFullYear(), created.getMonth(), created.getDate() + 1),
+  );
   try {
     await page.goto('/');
     const bar = page.getByRole('group', { name: 'Run filters' });
@@ -185,9 +205,9 @@ test('system and created-date filters narrow the runs list', async ({
 
     // Date bounds are inclusive local days: a future "from" excludes the
     // run created moments ago; today's date includes it again.
-    await bar.getByLabel('Created from').fill(localDateString(1));
+    await bar.getByLabel('Created from').fill(dayAfter);
     await expect(page.getByText('No matching runs')).toBeVisible();
-    await bar.getByLabel('Created from').fill(localDateString(0));
+    await bar.getByLabel('Created from').fill(createdDay);
     await expect(page.getByRole('link', { name: runName })).toBeVisible();
 
     // Clear drops every filter at once.

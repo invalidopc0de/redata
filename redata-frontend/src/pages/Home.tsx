@@ -6,13 +6,13 @@ import {
   WarningOctagonIcon,
 } from '@phosphor-icons/react';
 import { useMutation, useQuery } from 'urql';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import Nav from '../components/Nav';
 import { RunFilterBar } from '../components/RunFilterBar';
 import { useInertBackground } from '../a11y/useInertBackground';
 import {
-  emptyRunFilters,
   isRunFiltersActive,
+  runFilterPredicate,
   type RunFilters,
 } from '../lib/runFilters';
 import { createRunDocument, runsQuery, systemsQuery } from '../api/operations';
@@ -59,23 +59,38 @@ import {
 } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
 
-// The server caps run lists at 500 (its default is 50); name filtering is
+// The server caps run lists at 500 (its default is 50); filtering is
 // client-side until server-side search lands (a later roadmap-adjacent
 // item) — the same cap the old standalone Search page fetched under.
-const SEARCH_LIMIT = 500;
+const RUNS_FETCH_LIMIT = 500;
 
 function Home() {
   const [runsState, refetchRuns] = useQuery({
     query: runsQuery,
-    variables: { limit: SEARCH_LIMIT },
+    variables: { limit: RUNS_FETCH_LIMIT },
   });
   const [systemsState] = useQuery({ query: systemsQuery });
 
-  // Run-list filters (name / system / created range) — the RunFilterBar's
-  // state; all filtering is client-side over the loaded runs.
-  const [filters, setFilters] = useState<RunFilters>(emptyRunFilters);
-  const updateFilters = (patch: Partial<RunFilters>) =>
-    setFilters((prev) => ({ ...prev, ...patch }));
+  // Run-list filters live in the URL — shareable, surviving refresh and
+  // back/forward — and are the single source of truth for the RunFilterBar.
+  // Empty values are omitted so the address stays clean.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filters: RunFilters = {
+    q: searchParams.get('q') ?? '',
+    system: searchParams.get('system') ?? '',
+    from: searchParams.get('from') ?? '',
+    to: searchParams.get('to') ?? '',
+  };
+  const updateFilters = (patch: Partial<RunFilters>) => {
+    const next = { ...filters, ...patch };
+    const params = new URLSearchParams();
+    if (next.q) params.set('q', next.q);
+    if (next.system) params.set('system', next.system);
+    if (next.from) params.set('from', next.from);
+    if (next.to) params.set('to', next.to);
+    // replace: filter tweaks must not spam the history stack per keystroke.
+    setSearchParams(params, { replace: true });
+  };
 
   const [newRunOpen, setNewRunOpen] = useState(false);
   useInertBackground(newRunOpen);
@@ -107,23 +122,8 @@ function Home() {
   };
 
   const runs = runsState.data?.runs ?? [];
-  // All active filters combine (AND); the date bounds are inclusive local
-  // days around each run's createdAt.
-  const query = filters.q.trim().toLowerCase();
-  const fromTs = filters.from
-    ? new Date(`${filters.from}T00:00:00`).getTime()
-    : null;
-  const toTs = filters.to
-    ? new Date(`${filters.to}T23:59:59.999`).getTime()
-    : null;
-  const visibleRuns = runs.filter((run) => {
-    if (query && !run.name.toLowerCase().includes(query)) return false;
-    if (filters.system && run.system?.id !== filters.system) return false;
-    const created = new Date(run.createdAt).getTime();
-    if (fromTs !== null && created < fromTs) return false;
-    if (toTs !== null && created > toTs) return false;
-    return true;
-  });
+  const matchesFilters = runFilterPredicate(filters);
+  const visibleRuns = runs.filter(matchesFilters);
   const filtersActive = isRunFiltersActive(filters);
 
   // Count-line fragments: the list always says what it is showing and why
@@ -135,11 +135,11 @@ function Home() {
       '—')
     : '';
   const createdPart =
-    fromTs !== null && toTs !== null
+    filters.from && filters.to
       ? `${dayLabel(filters.from)} – ${dayLabel(filters.to)}`
-      : fromTs !== null
+      : filters.from
         ? `from ${dayLabel(filters.from)}`
-        : toTs !== null
+        : filters.to
           ? `until ${dayLabel(filters.to)}`
           : '';
 
@@ -168,14 +168,25 @@ function Home() {
         {filtersActive && !runsState.fetching && !runsState.error && (
           <p className="mb-2 text-muted-foreground">
             {visibleRuns.length} of {runs.length} runs
-            {query ? ` matching "${filters.q.trim()}"` : ''}
+            {filters.q.trim() ? ` matching "${filters.q.trim()}"` : ''}
             {filters.system ? ` · system: ${systemName}` : ''}
             {createdPart ? ` · created ${createdPart}` : ''}
-            {runs.length >= SEARCH_LIMIT
-              ? ` (most recent ${SEARCH_LIMIT})`
+            {runs.length >= RUNS_FETCH_LIMIT
+              ? ` (most recent ${RUNS_FETCH_LIMIT})`
               : ''}
           </p>
         )}
+
+        {/* Unfiltered but at the server cap: disclose the truncation — a
+            silent cap misleads (the old Search page always showed it). */}
+        {!filtersActive &&
+          !runsState.fetching &&
+          !runsState.error &&
+          runs.length >= RUNS_FETCH_LIMIT && (
+            <p className="mb-2 text-muted-foreground">
+              Showing the most recent {RUNS_FETCH_LIMIT} runs.
+            </p>
+          )}
 
         {runsState.fetching && <Spinner />}
         {runsState.error && (
