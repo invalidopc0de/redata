@@ -1,46 +1,39 @@
+# Trino: the query engine that owns the Iceberg writes (timeseries slice).
+# Catalogs mirror deploy/trino (the compose stack the pipeline was
+# live-verified against) — kept identical by hand; change both together.
+#
+# Image is pinned to the live-verified version (484, confirmed via
+# /v1/info on the compose stack). Trino >= 414 does not auto-create the
+# Iceberg JDBC-catalog tables — postgres.yaml's init ConfigMap does.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: trino-config
+  namespace: redata
 data:
   node.properties: |
-    node.environment=production
+    node.environment=development
     node.id=ffffffff-ffff-ffff-ffff-ffffffffffff
     node.data-dir=/tmp/trino/data
 
   jvm.config: |
     -server
     -Xmx1G
-    -XX:InitialRAMPercentage=80
-    -XX:MaxRAMPercentage=80
-    -XX:G1HeapRegionSize=32M
-    -XX:+ExplicitGCInvokesConcurrent
     -XX:+ExitOnOutOfMemoryError
-    -XX:+HeapDumpOnOutOfMemoryError
-    -XX:-OmitStackTraceInFastThrow
-    -XX:ReservedCodeCacheSize=512M
-    -XX:PerMethodRecompilationCutoff=10000
-    -XX:PerBytecodeRecompilationCutoff=10000
-    -Djdk.attach.allowAttachSelf=true
-    -Djdk.nio.maxCachedBufferSize=2000000
     -Dfile.encoding=UTF-8
-    # Allow loading dynamic agent used by JOL
-    -XX:+EnableDynamicAgentLoading
 
   config.properties: |
     coordinator=true
     node-scheduler.include-coordinator=true
     http-server.http.port=8080
     discovery.uri=http://localhost:8080
-    web-ui.enabled=true
+    web-ui.enabled=false
 
-  catalog-metadata-db.properties: |
-    connector.name=postgresql
-    connection-url=jdbc:postgresql://postgres:5432/redata
-    connection-user=redata
-    connection-password=1gMAfO7Xa49TpYHoqtYH
-
-  catalog-iceberg_s3.properties: |
+  # Iceberg catalog (JDBC metadata on postgres), warehouse on SeaweedFS.
+  # SeaweedFS speaks S3; Trino's native S3 client needs the endpoint override
+  # and path-style access (spike-verified with Trino 484). Open-auth dev
+  # credentials — see seaweedfs.yaml.
+  iceberg.properties: |
     connector.name=iceberg
     iceberg.catalog.type=jdbc
     iceberg.jdbc-catalog.driver-class=org.postgresql.Driver
@@ -48,14 +41,30 @@ data:
     iceberg.jdbc-catalog.connection-user=redata
     iceberg.jdbc-catalog.connection-password=1gMAfO7Xa49TpYHoqtYH
     iceberg.jdbc-catalog.default-warehouse-dir=s3a://redata-timeseries-storage/default
-    iceberg.jdbc-catalog.catalog-name=redata_time_catalog
+    iceberg.jdbc-catalog.catalog-name=redata
 
     fs.native-s3.enabled=true
-    s3.endpoint=http://minio-api:9000
+    s3.endpoint=http://seaweedfs:8333
     s3.region=us-east-1
     s3.path-style-access=true
-    s3.aws-access-key=xl9pfuASxMm2cKEXkfdD
-    s3.aws-secret-key=Ai0R3O569JVT5JOM3cLHBg9T6O4MXyvrCwTTIBhR
+    s3.aws-access-key=redata
+    s3.aws-secret-key=redata-dev-secret
+
+  # Staging catalog: one external (hive, file-metastore) table per ingest
+  # job, created for the Iceberg INSERT and dropped after. Trino >= ~470
+  # disables the local filesystem by default, so the file-based metastore's
+  # catalog dir must live on S3 (spike finding).
+  staging.properties: |
+    connector.name=hive
+    hive.metastore=file
+    hive.metastore.catalog.dir=s3a://redata-timeseries-staging/hivemeta
+
+    fs.native-s3.enabled=true
+    s3.endpoint=http://seaweedfs:8333
+    s3.region=us-east-1
+    s3.path-style-access=true
+    s3.aws-access-key=redata
+    s3.aws-secret-key=redata-dev-secret
 ---
 apiVersion: v1
 kind: Service
@@ -88,7 +97,7 @@ spec:
     spec:
       containers:
         - name: trino
-          image: trinodb/trino
+          image: trinodb/trino:484
           ports:
             - containerPort: 8080
           volumeMounts:
@@ -106,7 +115,7 @@ spec:
                 path: node.properties
               - key: jvm.config
                 path: jvm.config
-              - key: catalog-metadata-db.properties
-                path: catalog/metadata-db.properties
-              - key: catalog-iceberg_s3.properties
-                path: catalog/iceberg_s3.properties
+              - key: iceberg.properties
+                path: catalog/iceberg.properties
+              - key: staging.properties
+                path: catalog/staging.properties

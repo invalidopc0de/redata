@@ -16,8 +16,11 @@ build:
         dockerfile: "Dockerfile"
 
 portForward:
+  # Local port 18090 (not 8080 — commonly taken on dev hosts; 18090 is the
+  # conventional reData dev port). Point the frontend dev server here:
+  # REDATA_DEV_PROXY=http://localhost:18090 vite (see vite.config.ts).
   - resourceType: service
     resourceName: redata
     namespace: redata
     port: 8080
-    localPort: 8080
+    localPort: 18090

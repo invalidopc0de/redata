@@ -28,8 +28,12 @@ services:
 
   seaweedfs:
     image: chrislusf/seaweedfs:latest
-    # This build has no `server -all` flag; components are explicit (spike finding).
-    command: server -master -volume -filer -s3 -dir=/data -volume.max=10
+    # This build has no `server -all` flag; components are explicit (spike
+    # finding). No -volume.max cap: the collections (staging + warehouse +
+    # _meta) exhaust a small cap in normal pipeline use and assignments then
+    # fail hard; volumes are created on demand (the sw-data volume bounds
+    # usage).
+    command: server -master -volume -filer -s3 -dir=/data
     volumes:
       - sw-data:/data
     ports:

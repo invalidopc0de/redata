@@ -25,11 +25,14 @@ automatically.  This can be done with: `skaffold dev`
 NOTE: The example setup in `/k8s` uses hard-coded secrets (access keys, etc).  These
 are purely for development purposes and should be changed for a production setup.
 
-NOTE: The `minio` manifests pull `quay.io/minio/minio:latest`, which is currently
-unreachable from some networks (quay.io blocked; no `minio/minio` on Docker Hub).
-MinIO is only needed for future blob/timeseries slices — the reData server,
-Postgres, and Trino all deploy and work without it. If the pull fails for you,
-the rest of the environment still runs.
+NOTE: The dev environment is self-contained: Postgres (metadata + the Iceberg
+JDBC catalog), SeaweedFS (S3: staged uploads + the Iceberg warehouse), Trino
+(pinned to the live-verified 484), and the reData server — the full timeseries
+pipeline runs in-cluster. SeaweedFS runs in open-auth dev mode; the reData
+server's S3 credentials are accepted as-is. `skaffold run` port-forwards the
+server to http://localhost:18090 (override the frontend dev proxy with
+`REDATA_DEV_PROXY`). The `deploy/` directory holds the equivalent Docker
+Compose setup (`docker-compose.yml`) used for backend live-verification.
 
 Style
 =====

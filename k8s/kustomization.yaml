@@ -5,5 +5,5 @@ resources:
   - namespace.yaml
   - trino.yaml
   - postgres.yaml
-  - minio.yaml
+  - seaweedfs.yaml
   - redata.yaml
