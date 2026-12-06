@@ -72,7 +72,7 @@ input SeriesInput {
 # queried range and resolution. No `name`: capture is one click (D7);
 # naming happens after capture via renamePlotSnapshot.
 input PlotSnapshotInput {
-  channelIds: [ID!]! # the plotted channels, in plot order; <= 100
+  channelIds: [ID!]! # the plotted channels, in plot order; <= series.MaxChannels (20)
   from: String! # RFC3339 UTC - the queried range
   to: String!
   buckets: Int # optional; default 1200; clamped 1..10000 (series rules)
