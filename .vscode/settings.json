@@ -1,0 +1,6 @@
+{
+  "workbench.editorAssociations": {
+    "**/docs/**/*.md": "vscode.markdown.preview.editor",
+    "**/docs/**/*.html": "workbench.editor.browser"
+  }
+}
