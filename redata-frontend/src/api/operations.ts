@@ -4,6 +4,8 @@
 // documents, run `bun run codegen`.
 import { gql, type TypedDocumentNode } from '@urql/core';
 import type {
+  CreatePlotSnapshotMutation,
+  CreatePlotSnapshotMutationVariables,
   CreateRunMutation,
   CreateRunMutationVariables,
   DeleteRunMutation,
@@ -12,6 +14,10 @@ import type {
   DeleteRunPropertyMutationVariables,
   IngestJobsQuery,
   IngestJobsQueryVariables,
+  PlotSnapshotQuery,
+  PlotSnapshotQueryVariables,
+  RenamePlotSnapshotMutation,
+  RenamePlotSnapshotMutationVariables,
   RunChannelsQuery,
   RunChannelsQueryVariables,
   RunQuery,
@@ -201,3 +207,65 @@ export const seriesQuery: TypedDocumentNode<SeriesQuery, SeriesQueryVariables> =
       }
     }
   `;
+
+// --- Plot snapshots (plot-link slice) -----------------------------------------
+
+// The frozen plot definition behind a short code: seeds Explore's snapshot
+// mode (channels carry the captured labels; the series data is re-queried
+// through `seriesQuery` on open). Unknown code → null, not an error (the
+// run-not-found convention → the not-found notice).
+export const plotSnapshotQuery: TypedDocumentNode<
+  PlotSnapshotQuery,
+  PlotSnapshotQueryVariables
+> = gql`
+  query PlotSnapshot($code: String!) {
+    plotSnapshot(code: $code) {
+      code
+      name
+      createdAt
+      from
+      to
+      buckets
+      channels {
+        id
+        name
+        unit
+        sourceColumn
+        rowCount
+        tsMin
+        tsMax
+        runId
+        runName
+      }
+    }
+  }
+`;
+
+// One-click capture: the server resolves the ids and freezes the catalog rows
+// under a fresh code (never touching the lakehouse). Only the code comes
+// back — the link it addresses is all the UI needs; opening it re-fetches the
+// full definition.
+export const createPlotSnapshotDocument: TypedDocumentNode<
+  CreatePlotSnapshotMutation,
+  CreatePlotSnapshotMutationVariables
+> = gql`
+  mutation CreatePlotSnapshot($input: PlotSnapshotInput!) {
+    createPlotSnapshot(input: $input) {
+      code
+    }
+  }
+`;
+
+// The ONLY mutation that touches an existing snapshot, and only its label
+// (D7's immutability boundary). Null result = unknown code.
+export const renamePlotSnapshotDocument: TypedDocumentNode<
+  RenamePlotSnapshotMutation,
+  RenamePlotSnapshotMutationVariables
+> = gql`
+  mutation RenamePlotSnapshot($code: String!, $name: String) {
+    renamePlotSnapshot(code: $code, name: $name) {
+      code
+      name
+    }
+  }
+`;

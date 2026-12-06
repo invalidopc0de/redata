@@ -19,6 +19,13 @@ export type NewRunProperty = {
   value: string;
 };
 
+export type PlotSnapshotInput = {
+  buckets?: number | null | undefined;
+  channelIds: Array<string | number>;
+  from: string;
+  to: string;
+};
+
 export type SeriesInput = {
   buckets?: number | null | undefined;
   channelIds: Array<string | number>;
@@ -118,3 +125,25 @@ export type SeriesQueryVariables = Exact<{
 
 
 export type SeriesQuery = { series: Array<{ timestamps: Array<number>, values: Array<number | null>, channel: { id: string, name: string, unit: string | null } }> };
+
+export type PlotSnapshotQueryVariables = Exact<{
+  code: string;
+}>;
+
+
+export type PlotSnapshotQuery = { plotSnapshot: { code: string, name: string | null, createdAt: string, from: string, to: string, buckets: number, channels: Array<{ id: string, name: string, unit: string | null, sourceColumn: string, rowCount: number | null, tsMin: string | null, tsMax: string | null, runId: string, runName: string }> } | null };
+
+export type CreatePlotSnapshotMutationVariables = Exact<{
+  input: PlotSnapshotInput;
+}>;
+
+
+export type CreatePlotSnapshotMutation = { createPlotSnapshot: { code: string } };
+
+export type RenamePlotSnapshotMutationVariables = Exact<{
+  code: string;
+  name?: string | null | undefined;
+}>;
+
+
+export type RenamePlotSnapshotMutation = { renamePlotSnapshot: { code: string, name: string | null } | null };
