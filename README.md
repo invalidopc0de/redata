@@ -126,8 +126,8 @@ server), then the auth slice, then the phase-2 objects.
 the phase-2 objects)**
 
 - [ ] OpenID-based RBAC — a global admin (server-wide settings) above
-      per-system roles: system admin, data writer, reviewer, viewer
-      (REQ-auth.rbac)
+      per-system roles (system admin, data writer, reviewer, viewer), plus
+      a device admin role for device approvals (REQ-auth.rbac)
 - [ ] Human SSO login — OIDC only; SAML bridged at the IdP layer (Keycloak in
       front); Keycloak runs in skaffold as the test provider (REQ-auth.sso)
 - [ ] Service-user enrollment — Tailscale-style: registration token → device
