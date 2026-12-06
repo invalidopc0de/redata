@@ -5,6 +5,43 @@ reData is a centralized data storage service for hardware test data.  The goal i
 provide a self-hosted service where users can store and retrieve binary data,
 timeseries data, logs, etc.
 
+The three phases of data review
+===============================
+
+Hardware test data moves through three review phases, and reData must support
+all three — they happen at the same time, across different vehicles and
+teams.  This section is product direction, not a feature list: what exists and
+is verified today is described by `docs/` (requirements, user stories, test
+plan, design records) and the docs site, which are the contract.
+
+1. *Exploratory review.*  Early in a campaign the shape of the data is
+   unknown; engineers plot it and annotate manually to see "what the system
+   did," then distill their findings into a review document with screenshots
+   and links to plots rendered in reData.  Implemented by the timeseries
+   slice: the `/explore` page (channel tree, plotting, series re-query at a
+   zoomed range) and the RunInfo telemetry section.
+
+2. *Automated review.*  Manual checks become routine: engineers develop their
+   checks of channels against a source of truth (vehicle configuration,
+   mission parameters).  reData then behaves like a CI tool for data — a run
+   completes, analysis jobs kick off automatically, and their results
+   (annotations, calculated channels, report files) plus pass/fail criteria
+   are stored back with the run.  The Python client library is this phase's
+   foundation; it is not written yet.
+
+3. *Long-term trends.*  The data-analyst stage: query across many runs
+   (typically selected by properties) for variance and trend analysis
+   ("what was the variance in performance of this controller?").  reData
+   should need nothing special here beyond a solid API and client library —
+   the cross-run `series` query and property-filtered run lists already
+   provide the primitives.
+
+Known direction gaps (deliberately not built yet): deep-linkable plot state
+(a shared link should reproduce a specific plot), annotations, calculated
+channels, report files, pass/fail criteria, and analysis-job triggers.  The
+schema and API are meant to carry these without rework — treat their absence
+as roadmap, not as bugs to fix ad hoc.
+
 Development
 ===========
 
@@ -46,8 +83,8 @@ Roadmap
 - [x] Run key/value properties
 - [ ] Blob data upload/download
 - [ ] Timeseries CSV upload
-- [ ] Timeseries Parquet upload
-- [ ] Timeseries data plotting
+- [x] Timeseries Parquet upload
+- [x] Timeseries data plotting
 - [ ] Automated tool support (Run badges)
 
 Documentation
