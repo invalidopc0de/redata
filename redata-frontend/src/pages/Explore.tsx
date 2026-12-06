@@ -101,20 +101,32 @@ function Explore() {
   }, []);
 
   const loadSeries = useCallback(
-    async (channels: PlotChannel[], range: Range, successMessage?: string) => {
+    async (
+      channels: PlotChannel[],
+      range: Range,
+      opts?: {
+        successMessage?: string;
+        /** Commit plot state — invoked ONLY after the query succeeds. */
+        onCommit?: () => void;
+        /** Restore the prior plot state — invoked when the query fails. */
+        onFailure?: () => void;
+      },
+    ) => {
       setSeriesStatus('loading');
       setSeriesError(null);
       try {
         const data = await fetchSeries(channels, range);
         setSeries(data);
         setSeriesStatus('ok');
-        if (successMessage) announce(successMessage);
+        opts?.onCommit?.();
+        if (opts?.successMessage) announce(opts.successMessage);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         // The previous chart stays visible on failure (US-ts.series); a
         // first-add failure leaves nothing plotted (US-ts.plot).
         setSeriesError(message);
         setSeriesStatus('error');
+        opts?.onFailure?.();
         announce(message);
       }
     },
@@ -126,9 +138,18 @@ function Explore() {
       if (plotChannels.some((c) => c.id === channel.id)) return; // idempotent
       const next = [...plotChannels, channel];
       const range = plotRange(next, queriedRange);
-      setPlotChannels(next);
-      setQueriedRange(range);
-      void loadSeries(next, range, `Added ${channel.name} to plot`);
+      // Query first, commit plot state only on success (R-4, review round
+      // 1): a failed add must not leave the channel in plotChannels —
+      // there is no chip to remove it, and the idempotency guard above
+      // would swallow the retry silently. On failure the error callout
+      // explains, and adding again re-attempts.
+      void loadSeries(next, range, {
+        successMessage: `Added ${channel.name} to plot`,
+        onCommit: () => {
+          setPlotChannels(next);
+          setQueriedRange(range);
+        },
+      });
     },
     [plotChannels, queriedRange, loadSeries],
   );
@@ -138,17 +159,32 @@ function Explore() {
       const target = plotChannels.find((c) => c.id === id);
       if (!target) return;
       const next = plotChannels.filter((c) => c.id !== id);
-      setPlotChannels(next);
       if (next.length === 0) {
+        // Last channel: nothing to query — commit immediately.
+        setPlotChannels(next);
         setQueriedRange(null);
         setSeries(null);
         setSeriesStatus('idle');
         setSeriesError(null);
-      } else {
-        const range = queriedRange ?? plotRange(next, null);
-        setQueriedRange(range);
-        void loadSeries(next, range, `Removed ${target.name} from plot`);
+        return;
       }
+      const prevChannels = plotChannels;
+      const prevRange = queriedRange;
+      const range = queriedRange ?? plotRange(next, null);
+      // Optimistic removal, rolled back on failure (R-4, review round 1):
+      // chips derive from the queried series, so a failed re-query would
+      // otherwise leave the removed channel's chip behind with a dead
+      // remove button (the guard above cannot find the target in
+      // plotChannels anymore).
+      setPlotChannels(next);
+      setQueriedRange(range);
+      void loadSeries(next, range, {
+        successMessage: `Removed ${target.name} from plot`,
+        onFailure: () => {
+          setPlotChannels(prevChannels);
+          setQueriedRange(prevRange);
+        },
+      });
     },
     [plotChannels, queriedRange, loadSeries],
   );
@@ -161,11 +197,9 @@ function Explore() {
       to: toRFC3339(visible[1] / 1000),
     };
     setQueriedRange(range);
-    void loadSeries(
-      plotChannels,
-      range,
-      'Plot re-queried at the current range',
-    );
+    void loadSeries(plotChannels, range, {
+      successMessage: 'Plot re-queried at the current range',
+    });
   }, [plotChannels, loadSeries]);
 
   // --- Drag to plot (design D9: pointer events, not HTML5 DnD) ----------------

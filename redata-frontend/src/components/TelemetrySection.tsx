@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useQuery } from 'urql';
 import { Link } from 'react-router';
 import {
@@ -76,9 +76,22 @@ export function TelemetrySection({
     variables: { runId },
   });
 
-  const jobs = jobsState.data?.ingestJobs ?? [];
+  const jobs = useMemo(
+    () => jobsState.data?.ingestJobs ?? [],
+    [jobsState.data],
+  );
   const channels = channelsState.data?.runChannels ?? [];
-  const inflight = jobs.some((job) => isInflight(job.status));
+  // R-12 (review round 1): a transient poll error must not end polling —
+  // the jobs keep settling server-side. Fall back to the last successful
+  // read while the current one errors; stop only when a good read says
+  // everything settled.
+  const lastGoodJobs = useRef(jobs);
+  useEffect(() => {
+    if (!jobsState.error && jobsState.data) lastGoodJobs.current = jobs;
+  }, [jobsState.error, jobsState.data, jobs]);
+  const inflight = (jobsState.error ? lastGoodJobs.current : jobs).some((job) =>
+    isInflight(job.status),
+  );
 
   useEffect(() => {
     if (!inflight) return;

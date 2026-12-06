@@ -799,6 +799,91 @@ test.describe('explore', () => {
     ).toEqual([]);
   });
 
+  // R-4 (review round 1 regression): a failed series query must not leave
+  // the plot in a dead-end state — a failed add stays retryable (no chip,
+  // but the add path still works), and a failed remove rolls back (the
+  // chip survives and its remove button still works). Injected failures
+  // produce console resource errors by design, so this test does not run
+  // the console-error watcher (every other test does).
+  test('plot: failed add/remove recover — no dead ends', async ({ page }) => {
+    await gotoExplore(page);
+    const tree = page.getByRole('tree', {
+      name: 'Runs and telemetry channels',
+    });
+    const plot = page.getByRole('region', { name: 'Plot' });
+    await tree
+      .getByRole('treeitem', { name: runA.name })
+      .getByRole('button', { name: `Expand ${runA.name}` })
+      .click();
+
+    // Fail every series query; other queries fall through to the network.
+    const failSeries = async () => {
+      await page.route('**/query', async (route) => {
+        const body = route.request().postData() ?? '';
+        if (body.includes('series(input')) {
+          await route.fulfill({ status: 500, body: 'injected failure' });
+          return;
+        }
+        await route.fallback();
+      });
+    };
+    const addChannel = async (nameRegex: RegExp) => {
+      await tree.getByRole('treeitem', { name: nameRegex }).focus();
+      await page.keyboard.press('Enter');
+    };
+    const removeThrust = () =>
+      plot
+        .getByRole('button', {
+          name: 'Remove thrust (lbf) from plot',
+          exact: true,
+        })
+        .click();
+
+    // (a) A failed add shows the error callout, plots no chip, and leaves
+    // the add path operable: with the failure lifted, the same add works.
+    await failSeries();
+    await addChannel(/thrust \(lbf\) 600 rows/);
+    await expect(plot.getByRole('alert')).toBeVisible();
+    await expect(
+      plot.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toHaveCount(0);
+
+    await page.unroute('**/query');
+    await addChannel(/thrust \(lbf\) 600 rows/);
+    await expect(
+      plot.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeVisible();
+
+    // Plot a second channel so the remove path re-queries (removing the
+    // last channel needs no query and cannot fail).
+    await addChannel(/ego 600 rows/);
+    await expect(
+      plot.getByRole('button', { name: 'Remove ego from plot' }),
+    ).toBeVisible();
+
+    // (b) A failed remove rolls back: the error callout shows, the chip
+    // survives, and its remove button still works.
+    await failSeries();
+    await removeThrust();
+    await expect(plot.getByRole('alert')).toBeVisible();
+    await expect(
+      plot.getByRole('button', {
+        name: 'Remove thrust (lbf) from plot',
+        exact: true,
+      }),
+    ).toBeVisible();
+
+    // Retry once the failure is lifted: thrust leaves, ego stays.
+    await page.unroute('**/query');
+    await removeThrust();
+    await expect(
+      plot.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toHaveCount(0);
+    await expect(
+      plot.getByRole('button', { name: 'Remove ego from plot' }),
+    ).toBeVisible();
+  });
+
   test('explore + RunInfo telemetry pass axe WCAG 2.x AA', async ({ page }) => {
     await gotoExplore(page);
     await expectNoViolations(page, 'explore idle');
