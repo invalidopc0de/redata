@@ -296,10 +296,12 @@ dialog, no fields.
 
 ### D8: Short code — random, unambiguous, collision-retried (unchanged; no objection raised)
 
-10 characters from a 32-char unambiguous lowercase-alphanumeric alphabet
-(no `i l o 0 1`-style confusables), `varchar(16)` primary key, generated with
+10 characters from an unambiguous lowercase-alphanumeric alphabet — 36
+characters minus the confusables `i l o 0 1` = **31** (the round-1 draft said
+"32-char"; the exclusion list arithmetically yields 31 — recorded under
+"Implementation deviations"), `varchar(16)` primary key, generated with
 crypto/rand; on PK collision, regenerate and retry (bounded, ~5 attempts).
-~2^50 space — collisions are a non-event at review-document scale.
+~2^49 space — collisions are a non-event at review-document scale.
 **Unguessable ≠ secret:** with no auth at this stage (REQ-security.no-auth
 holds), a code is a citation address, not an access control; the auth slice
 revisits if snapshots ever need confidentiality.
@@ -596,7 +598,7 @@ explore -> branch: "recipient explores from the baseline"
 | -------------- | ---------------- | -------- | ---------------- |
 | Payload size in Postgres | no (analysis; moot under D2=B) | a snapshot row is catalog metadata + query parameters — a few KB at most, regardless of channel count | the round-1 concern ("data out of hand") is structurally gone; D10's cap now guards the durable *surface*, not row size |
 | Deleted-source behavior at open | no (analysis) | channels die only with their runs (channel deletion is out of scope); the series query rejects unknown ids naming them | D2's loud-failure semantics; e2e asserts the callout, never a silent partial plot |
-| Code collisions | no (analysis) | 32^10 ≈ 2^50 space; retry on PK insert | D8; collision-retry test planned |
+| Code collisions | no (analysis) | 31^10 ≈ 2^49 space; retry on PK insert | D8; collision-retry test planned |
 | First JSONB column in the schema | no | Postgres-native; nothing queries inside the payload; validates on write; holds catalog metadata only (convention intact) | D2 — noted in the migration comment |
 | Frozen-label rendering | no | `fetchSeries` returns per-channel series; the view joins by channel id to the frozen rows for labels — no plot-component changes (`TimeseriesPlot` is reused as-is) | replay is render + existing query; e2e asserts request parameters + labels |
 | Clipboard on one-click capture | no | the click gesture satisfies the browser's user-activation requirement for async clipboard; non-secure origins (http on a LAN IP) need the fallback | D7 auto-copy with the strip's Copy-link fallback |
@@ -648,7 +650,24 @@ as the centerpiece checks.
 
 ## Implementation deviations
 
-None. (Filled in during Phase 4.)
+Recorded per Phase 4 (backend chunk, commits `8cdd0a1`–`e7475ba`):
+
+1. **D8 alphabet is 31 chars, not 32.** The design's own exclusion list
+   (`i l o 0 1` from 36 lowercase-alphanumerics) yields 31 characters; the
+   round-1 draft's "32-char / ~2^50" was an arithmetic slip. The
+   implementation honors the explicit exclusion list (readability is the
+   point of the exclusions; the space is ~2^49, still a non-event). D8 and
+   the spikes table are corrected to match.
+2. **`name ≤ 255` validation lives only on `renamePlotSnapshot`.** Capture
+   has no name input (D7 one-click), so the length check exists where a name
+   can first arrive. Rename additionally trims and rejects empty/whitespace-
+   only names, following the repo's existing name-mutation convention (the
+   design defined only `null` = clear).
+3. **`GetTsChannelsByIDs` hangs off the existing `TsChannelStore`
+   interface.** The design did not name an interface for it; the store's
+   naming family, catalog-read character, and the resolver's existing
+   injection decide the placement. "Internal" is honored per D2 — no public
+   GraphQL surface for resolve-by-ids.
 
 ## Requirements traceability (see `docs/test-plan.md`)
 
