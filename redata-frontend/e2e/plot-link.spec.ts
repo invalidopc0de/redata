@@ -337,6 +337,131 @@ test.describe('plot snapshots', () => {
     await verifyContext.close();
   });
 
+  test('zoomed capture freezes the visible window, not the queried range', async ({
+    browser,
+  }) => {
+    // Mark, 2026-12-06: "snapshots should not reset zoom — they should
+    // maintain the same range that user is currently zoomed into."
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const consoleErrors = watchConsoleErrors(page);
+    const seriesInputs = captureSeriesInputs(page);
+    // The createPlotSnapshot mutation's input — the frozen triple is the
+    // assertion target (same request-capture idiom as the series queries).
+    const snapshotMutations: SeriesInput[] = [];
+    page.on('request', (req) => {
+      const body = req.postData();
+      if (!body?.includes('createPlotSnapshot(input')) return;
+      try {
+        const parsed = JSON.parse(body) as {
+          variables?: { input?: SeriesInput };
+        };
+        if (parsed.variables?.input)
+          snapshotMutations.push(parsed.variables.input);
+      } catch {
+        // Not a parseable GraphQL body — ignore.
+      }
+    });
+
+    await gotoExplore(page);
+    await expandRun(page, runA.name);
+    await page
+      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+      .getByRole('button', { name: 'Add thrust to plot' })
+      .click();
+    await expect(
+      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeVisible();
+    await expect
+      .poll(() => seriesInputs.length, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(1);
+    const queried = seriesInputs[seriesInputs.length - 1];
+
+    // dygraphs drag-select zoom (the timeseries.spec.ts Reload idiom)…
+    const canvas = page
+      .getByRole('region', { name: 'Plot' })
+      .locator('canvas')
+      .first();
+    const box = await canvas.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.move(
+      box!.x + box!.width * 0.3,
+      box!.y + box!.height * 0.5,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      box!.x + box!.width * 0.6,
+      box!.y + box!.height * 0.5,
+      {
+        steps: 10,
+      },
+    );
+    await page.mouse.up();
+    await page.waitForTimeout(300); // let the client-side zoom settle
+    // …committed via "Reload at this range": the queried range is now W1.
+    await page.getByRole('button', { name: 'Reload at this range' }).click();
+    await expect
+      .poll(() => seriesInputs.length, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(2);
+    const w1 = seriesInputs[seriesInputs.length - 1];
+    expect(Date.parse(w1.from)).toBeGreaterThan(Date.parse(queried.from));
+    expect(Date.parse(w1.to)).toBeLessThan(Date.parse(queried.to));
+    await page.waitForTimeout(300); // the rebuilt graph settles
+
+    // A second zoom INSIDE W1: the visible window W2 is now strictly
+    // inside the committed queried range, so a capture that froze the
+    // queried range (the pre-refinement behavior) would differ from it.
+    const box2 = await canvas.boundingBox();
+    await page.mouse.move(
+      box2!.x + box2!.width * 0.35,
+      box2!.y + box2!.height * 0.5,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      box2!.x + box2!.width * 0.55,
+      box2!.y + box2!.height * 0.5,
+      {
+        steps: 10,
+      },
+    );
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+
+    await snapshotToolButton(page).click();
+    await expect(page).toHaveURL(SNAPSHOT_URL_RE, { timeout: 30_000 });
+    expect(snapshotMutations).toHaveLength(1);
+    const frozen = snapshotMutations[0];
+    expect(frozen.channelIds).toEqual(queried.channelIds);
+    expect(frozen.buckets).toBe(queried.buckets);
+    // The VISIBLE window, not the wider committed queried range.
+    expect(Date.parse(frozen.from)).toBeGreaterThan(Date.parse(w1.from));
+    expect(Date.parse(frozen.to)).toBeLessThan(Date.parse(w1.to));
+
+    // The seeded view replays the frozen window exactly — the user's zoom
+    // survived the capture round-trip.
+    const recipientContext = await browser.newContext();
+    const recipient = await recipientContext.newPage();
+    const seededInputs = captureSeriesInputs(recipient);
+    await recipient.goto(page.url());
+    await expect(
+      recipient.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeVisible({ timeout: 60_000 });
+    const seeded = seededInputs[seededInputs.length - 1];
+    expect(seeded.channelIds).toEqual(frozen.channelIds);
+    // Range round-trips through Postgres timestamptz + RFC3339: compare
+    // instants (the baseline round-trip's idiom).
+    expect(Date.parse(seeded.from)).toBe(Date.parse(frozen.from));
+    expect(Date.parse(seeded.to)).toBe(Date.parse(frozen.to));
+    expect(seeded.buckets).toBe(frozen.buckets);
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+    await context.close();
+    await recipientContext.close();
+  });
+
   test('unknown code: not-found callout over a normal, usable Explore', async ({
     page,
   }) => {

@@ -28,6 +28,15 @@ export interface TimeseriesPlotHandle {
   resetZoom(): void;
   /** Currently visible x-range in epoch ms; null when no graph exists. */
   getVisibleXRange(): [number, number] | null;
+  /**
+   * The zoom window in epoch ms — null when the user has NOT zoomed (or no
+   * graph exists). dygraphs' xAxisRange() never returns null (unzoomed it is
+   * the data extent), so "zoomed" is isZoomed('x'): dateWindow_ set by the
+   * drag-zoom, cleared by resetZoom. Capture freezes this window when
+   * present and falls back to the queried range otherwise (design D7 —
+   * snapshots must not reset the zoom).
+   */
+  getZoomedXRange(): [number, number] | null;
 }
 
 interface TimeseriesPlotProps {
@@ -57,6 +66,12 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         getVisibleXRange: () => {
           const graph = graphRef.current;
           return graph ? graph.xAxisRange() : null;
+        },
+        getZoomedXRange: () => {
+          const graph = graphRef.current;
+          // isZoomed('x') ⇔ dateWindow_ set (drag-zoom) ⇔ the visible range
+          // is the user's window rather than the data extent.
+          return graph && graph.isZoomed('x') ? graph.xAxisRange() : null;
         },
       }),
       [],

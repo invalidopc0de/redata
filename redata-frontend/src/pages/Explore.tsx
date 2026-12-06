@@ -541,12 +541,23 @@ function Explore() {
     setCapturing(true);
     setCaptureError(null);
     try {
+      // The captured range is the one IN EFFECT (design D7 — Mark,
+      // 2026-12-06: "snapshots should not reset zoom — they should maintain
+      // the same range that user is currently zoomed into"): the zoom window
+      // when the user has zoomed (the same ms→RFC3339 conversion as
+      // reloadAtRange), else the committed queried range. The frozen range
+      // may be narrower than the live session's queried range — that's the
+      // point: the seeded session opens on exactly what was on screen.
+      const zoom = plotRef.current?.getZoomedXRange();
+      const range: Range = zoom
+        ? { from: toRFC3339(zoom[0] / 1000), to: toRFC3339(zoom[1] / 1000) }
+        : queriedRange;
       const result = await client
         .mutation(createPlotSnapshotDocument, {
           input: {
             channelIds: plotChannels.map((c) => c.id),
-            from: queriedRange.from,
-            to: queriedRange.to,
+            from: range.from,
+            to: range.to,
             buckets: queriedBuckets,
           },
         })

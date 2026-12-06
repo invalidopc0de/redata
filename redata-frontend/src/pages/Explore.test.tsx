@@ -16,8 +16,10 @@ import type { PlotChannel, SeriesResult, Snapshot } from '@/api/timeseries';
 // the same way TelemetrySection.test.tsx mocks urql — the urql hook, the
 // imperative client, and fetchSeries — and drives the real component logic
 // (state machine, busy rules, announcements) against them. dygraphs is
-// stubbed at the module boundary (jsdom has no canvas); the fake's
-// xAxisRange feeds the reload-at-range tests.
+// stubbed at the module boundary (jsdom has no canvas); the fake models the
+// real xAxisRange() contract (never null — the data extent when unzoomed,
+// the dateWindow when zoomed), which feeds the reload-at-range and
+// zoom-aware-capture tests.
 
 const mocks = vi.hoisted(() => ({
   runsState: {
@@ -28,7 +30,14 @@ const mocks = vi.hoisted(() => ({
   clientQuery: vi.fn(),
   clientMutation: vi.fn(),
   fetchSeries: vi.fn(),
-  visibleRange: null as [number, number] | null,
+  // The user's zoom window (dygraphs' dateWindow); null = not zoomed.
+  zoomRange: null as [number, number] | null,
+  // The fake's data extent (the fixture's full span) — what xAxisRange()
+  // reports when unzoomed.
+  dataRange: [
+    Date.parse('2026-12-01T00:00:00Z'),
+    Date.parse('2026-12-01T00:09:59Z'),
+  ] as [number, number],
   // The plotSnapshot lookup's answer: null = unknown code; snapshotError =
   // a failed lookup (distinct from unknown).
   snapshot: null as unknown,
@@ -67,7 +76,10 @@ vi.mock('@/api/timeseries', async (importOriginal) => {
 vi.mock('dygraphs', () => ({
   default: class FakeDygraph {
     xAxisRange() {
-      return mocks.visibleRange;
+      return mocks.zoomRange ?? mocks.dataRange;
+    }
+    isZoomed() {
+      return mocks.zoomRange !== null;
     }
     resetZoom() {}
     destroy() {}
@@ -201,7 +213,7 @@ function stubClipboard() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.visibleRange = null;
+  mocks.zoomRange = null;
   mocks.snapshot = null;
   mocks.snapshotError = undefined;
   mocks.snapshotByCode = undefined;
@@ -302,10 +314,14 @@ describe('Explore snapshot capture (one click, D7)', () => {
     });
 
     // The mutation carries the plotted ids + the committed range/buckets.
+    // Unzoomed (no dateWindow): the frozen range is the queried range —
+    // the fallback the zoom-aware capture falls back to.
     await waitFor(() => expect(mutationVars).toBeDefined());
     expect(mutationVars).toMatchObject({
       input: {
         channelIds: ['ch-thrust'],
+        from: '2026-12-01T00:00:00.000Z',
+        to: '2026-12-01T00:09:59.000Z',
         buckets: 1200,
       },
     });
@@ -322,6 +338,49 @@ describe('Explore snapshot capture (one click, D7)', () => {
         'Snapshot created — link copied',
       ),
     );
+  });
+
+  it('zoomed capture freezes the visible window, not the wider queried range', async () => {
+    const user = userEvent.setup();
+    stubClipboard();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+
+    // The user has zoomed into a sub-range of the committed one (the
+    // dateWindow the drag set — dygraphs' isZoomed('x') is true).
+    mocks.zoomRange = [
+      Date.parse('2026-12-01T00:02:00Z'),
+      Date.parse('2026-12-01T00:04:00Z'),
+    ];
+    let mutationVars: unknown;
+    mocks.clientMutation.mockImplementation(
+      (_doc: { kind?: string }, vars: unknown) => {
+        mutationVars = vars;
+        return {
+          toPromise: () =>
+            Promise.resolve({
+              data: { createPlotSnapshot: { code: 'zoom42' } },
+              error: undefined,
+            }),
+        };
+      },
+    );
+
+    await user.click(snapshotButton());
+    // The mutation carries the VISIBLE window (the same ms→RFC3339
+    // conversion reloadAtRange uses) — "snapshots should not reset zoom"
+    // (Mark, 2026-12-06). The queriedRange fallback would have sent the
+    // wider 00:00:00→00:09:59 span.
+    await waitFor(() => expect(mutationVars).toBeDefined());
+    expect(mutationVars).toMatchObject({
+      input: {
+        channelIds: ['ch-thrust'],
+        from: '2026-12-01T00:02:00.000Z',
+        to: '2026-12-01T00:04:00.000Z',
+        buckets: 1200,
+      },
+    });
   });
 
   it('falls back to the strip wording when the clipboard refuses', async () => {
@@ -899,7 +958,7 @@ describe('Explore reloadAtRange rollback', () => {
     expect(caption()).toContain('00:00:00 → 00:09:59 UTC');
 
     // Zoom to a sub-range, then fail the re-query.
-    mocks.visibleRange = [
+    mocks.zoomRange = [
       Date.parse('2026-12-01T00:02:00Z'),
       Date.parse('2026-12-01T00:04:00Z'),
     ];
