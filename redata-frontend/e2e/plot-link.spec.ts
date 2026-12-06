@@ -488,9 +488,14 @@ test.describe('plot snapshots', () => {
     const seeded = seededInputs[seededInputs.length - 1];
     expect(seeded.channelIds).toEqual(frozen.channelIds);
     // Range round-trips through Postgres timestamptz + RFC3339: compare
-    // instants (the baseline round-trip's idiom).
-    expect(Date.parse(seeded.from)).toBe(Date.parse(frozen.from));
-    expect(Date.parse(seeded.to)).toBe(Date.parse(frozen.to));
+    // instants (the baseline round-trip's idiom). The echo serializes at
+    // SECOND precision (the schema's timestamp convention — Go's
+    // time.RFC3339 Format drops fractions) while a pixel drag carries
+    // milliseconds, so compare floored-to-the-second instants; the seeded
+    // view replays the frozen window to within the sub-second truncation.
+    const second = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+    expect(second(seeded.from)).toBe(second(frozen.from));
+    expect(second(seeded.to)).toBe(second(frozen.to));
     expect(seeded.buckets).toBe(frozen.buckets);
 
     expect(
