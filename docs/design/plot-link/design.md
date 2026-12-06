@@ -268,7 +268,10 @@ dialog, no fields.
 - **Capture is one click**: the toolbar's Snapshot button (enabled when the
   plot is settled and non-empty — the toolbar's busy/disabled rules extend
   to capture) fires the mutation directly; the button shows busy during it
-  (one-plot-operation-at-a-time). On success: the **link is copied to the
+  (one-plot-operation-at-a-time). The captured range is **the one in effect
+  at capture** — the user's current zoom window if they have zoomed, else the
+  queried range (Mark, 2026-12-06: snapshots must not reset the zoom). On
+  success: the **link is copied to the
   clipboard** (the click gesture satisfies the browser requirement; a
   non-secure-origin fallback leaves the Copy-link button on the provenance
   strip), a polite announcement fires ("Snapshot created — link copied"),
@@ -363,8 +366,9 @@ DROP TABLE IF EXISTS redata_plot_snapshots;
 
 ```graphql
 input PlotSnapshotInput {
-  channelIds: [ID!]!   # the plotted channels, in plot order; ≤ 100
-  from: String!        # RFC3339 UTC — the queried range
+  channelIds: [ID!]!   # the plotted channels, in plot order; ≤ 20 (series.MaxChannels)
+  from: String!        # RFC3339 UTC — the range in effect at capture: the visible
+                       # window when the user has zoomed, else the queried range
   to: String!
   buckets: Int         # optional; default 1200; clamped 1..10000 (series rules)
   # No `name`: capture is one click (D7); naming happens after capture.
@@ -423,8 +427,8 @@ the view renders it as a loud, attributed callout (D2).
 
 ### Server flow (capture)
 
-1. Resolver validates the input (≤ 100 ids, non-empty, `from` < `to`;
-   buckets clamped by the series rules).
+1. Resolver validates the input (≤ `series.MaxChannels` (20) ids, non-empty,
+   `from` < `to`; buckets clamped by the series rules).
 2. Store: resolve channels by ids — one query joining `redata_ts_channels`
    + `redata_runs` for names; any missing id → invalid error naming it.
 3. Store: generate a code (D8) and INSERT the frozen definition; regenerate
@@ -455,10 +459,15 @@ the view renders it as a loud, attributed callout (D2).
 
 - **Explore toolbar**: "Snapshot" button (Phosphor camera icon), enabled
   when `plotChannels.length > 0 && seriesStatus === 'ok'` (settled rule);
-  one click → `createPlotSnapshot(plotChannels' ids in plot order,
-  queriedRange, DEFAULT_BUCKETS)` — the UI's bucket count is always the
-  series default today, so capture sends that constant (if per-view bucket
-  control ever lands, capture must send the actual value). On success:
+  one click → `createPlotSnapshot(ids in plot order, the range in effect at
+  capture, queriedBuckets)`: the range is the dygraphs **visible window when
+  the user has zoomed** (`getVisibleXRange` — the same ms→RFC3339 conversion
+  `reloadAtRange` uses), else `queriedRange`; the buckets are the count that
+  produced the current series. Mark, 2026-12-06, playing with the feature:
+  "snapshots should not reset zoom - they should maintain the same range that
+  user is currently zoomed into" — capture freezes what the user is looking
+  at, so the post-capture navigation and any recipient see the same window.
+  On success:
   clipboard copy of the snapshot URL (best-effort), announcement, then
   `navigate('/explore/snapshot/<code>')` (push — Back returns to the live
   session; live plot state is ephemeral by design under the snapshot-only
@@ -531,8 +540,8 @@ clipboard: "Clipboard: snapshot URL"
 errCap: "Error: unknown id / cap / validation — callout, nothing captured"
 
 engineer -> live: "plots channels; zoom / re-query"
-live -> mutation: "Snapshot click (enabled when settled + non-empty; busy during)"
-mutation -> resolve: "validate (non-empty, ≤100 ids, from<to; clamp buckets)"
+live -> mutation: "Snapshot click — zoom-aware range (visible window if zoomed); enabled when settled + non-empty; busy during"
+mutation -> resolve: "validate (non-empty, ≤20 ids, from<to; clamp buckets)"
 resolve -> errCap: "any id missing"
 resolve -> mutation: "frozen catalog rows + run names"
 mutation -> table: "INSERT frozen definition (code; collision → regenerate, retry)"
@@ -572,8 +581,9 @@ explore -> branch: "recipient explores from the baseline"
 
 ### Flow description
 
-1. **Capture (one click):** the engineer's settled plot (channels + queried
-   range + buckets) → mutation → server validates, resolves the ids to
+1. **Capture (one click):** the engineer's settled plot (channels + the
+   range in effect — the zoom window if zoomed — + buckets) → mutation →
+   server validates, resolves the ids to
    frozen catalog rows (missing ids abort with nothing stored), and INSERTs
    the definition under a fresh short code — the lakehouse is never touched
    → the link is copied to the clipboard and the app navigates to the
@@ -643,7 +653,9 @@ dygraphs rendering) already exists and is tested in slices 1–2.
   (and unknown-id ignore); axe scans (snapshot mode + not-found notice).
 - **Vitest:** Explore snapshot-mode seeding effect (frozen rows →
   plotChannels/queriedRange/buckets → load path), one-click capture button
-  enablement + busy rule (including capture-in-snapshot-mode → new code),
+  enablement + busy rule (including capture-in-snapshot-mode → new code;
+  zoom-aware range: the visible window when zoomed, `queriedRange` as
+  fallback),
   provenance-strip states + rename inline-edit behavior, `?run=`
   parse/expand-once effect, and the `reloadAtRange` rollback fix.
 - **Docs contract:** `yarn sync-schema` after the schema delta; a docs-site

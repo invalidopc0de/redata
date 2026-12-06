@@ -593,8 +593,15 @@ slide or a Slack message in seconds.
   - Given a click on the enabled button, then the capture runs (button busy;
     one-plot-operation-at-a-time extends to capture) with **no dialog and no
     fields** — the server freezes the plot definition (channels with resolved
-    labels, queried range, bucket count) under a short code; the lakehouse is
-    not queried at capture time.
+    labels, the time range in effect at capture, bucket count) under a short
+    code; the lakehouse is not queried at capture time.
+  - Given the user has zoomed into a window (dygraphs drag-zoom, before any
+    re-query), then the snapshot freezes **that visible window** — a
+    snapshot never resets the user's zoom, and the recipient (and the
+    post-capture navigation) sees the same range they were looking at (Mark,
+    2026-12-06: "snapshots should not reset zoom - they should maintain the
+    same range that user is currently zoomed into"). Given no zoom, the
+    range is the queried range.
   - Given capture succeeds, then the snapshot URL is copied to the clipboard
     (best-effort — the provenance strip's Copy-link button is the fallback),
     a polite live-region announcement fires ("Snapshot created — link
