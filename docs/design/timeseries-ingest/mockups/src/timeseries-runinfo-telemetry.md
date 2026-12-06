@@ -79,5 +79,5 @@ Time column override *(optional — leave blank to auto-detect)*
 > same dialog; jobs/channels tables hidden; "Explore these channels" absent.
 >
 > **Accessibility:** real `input[type=file]` with an associated label; the
-> dialog uses Blueprint Dialog semantics (focus trap, Esc to close) — a
+> dialog uses shadcn Dialog (Radix) semantics (focus trap, Esc to close) — a
 > regular dialog, not an alertdialog (nothing destructive here).

@@ -119,9 +119,12 @@ uploads submitted without a shared chunkId.
   orchestration ever hurts.
 - **Apache Spark** — *reject*: a whole cluster for one INSERT; operationally
   wrong for a self-hosted single-node dev/prod story.
-- **Blueprint TreeView** (@blueprintjs/core) — *adopt* for the channel tree
-  (framework component for its intended purpose, slice-1 convention), with
-  custom node content carrying drag/keyboard affordances.
+- **Channel tree component** — shadcn/Radix ship no tree component, so the
+  tree is hand-built against the WAI-ARIA tree view pattern (roving
+  tabindex, `tree`/`treeitem` roles), with custom node content carrying
+  drag/keyboard affordances. (Design-time this entry adopted Blueprint's
+  TreeView; the UI migrated to shadcn/ui after the PDR — see deviation 15
+  in `../run-management/design.md`.)
 
 ## Options considered
 
@@ -263,7 +266,7 @@ decisions deferred — git-install first).
 
 ```
                         ┌────────────────────────── reData server (Go) ──────────────────────────┐
- UI (React/Blueprint)   │  HTTP mux                                                     workers │
+ UI (React/shadcn)      │  HTTP mux                                                     workers │
   /explore  /run/:id ───┼─▶ GraphQL /query ──▶ resolvers ──▶ store (pgx) ──▶ Postgres (metadata) │
   dygraphs plot         │                                                                        │
   redata py client ─────┼─▶ REST /api/v1/runs/{id}/timeseries ─▶ ingest service ─▶ job queue ──▶│
@@ -495,9 +498,10 @@ lazy-loads per run via `runChannels`).
 - **Route `/explore`** (replaces the Explorer stub; nav "Explore"): two-pane
   layout — left: channel tree panel (fixed ~300px, collapses under it on
   narrow viewports); right: plot panel.
-- **Tree:** Blueprint `TreeView`; top-level nodes = runs (lazy: channels
-  fetched on expand via `runChannels`), channel nodes show name + unit + row
-  count. Search/filter input above the tree (client-side over loaded nodes).
+- **Tree:** hand-built against the WAI-ARIA tree view pattern (shadcn/Radix
+  ship no tree component); top-level nodes = runs (lazy: channels fetched on
+  expand via `runChannels`), channel nodes show name + unit + row count.
+  Search/filter input above the tree (client-side over loaded nodes).
 - **Drag (D9):** pointer-events drag from the channel node's drag handle
   (grip icon, `button` role, accessible name "Drag {name} to plot");
   `setPointerCapture`, 4px threshold, `cursor: grab/grabbing`, drop target =

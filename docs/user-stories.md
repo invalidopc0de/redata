@@ -35,9 +35,11 @@ Shared by every story here (captured during requirements gathering):
 - **Constraints:**
   - Clean, information-dense UI (explicit requirement) — compact tables,
     metadata on one line, no decorative space.
-  - Blueprint.js 6 as the component system (explicit choice, replaces
-    Mantine): dense by design, keyboard-first, framework dialogs/tables/
-    forms used for their intended purpose.
+  - shadcn/ui (Radix primitives) as the component system — Mira dense
+    style, Sky palette, dark theme, square corners, Phosphor icons
+    (explicit choice 2026-12-05; replaces Blueprint.js 6, which replaced
+    Mantine): keyboard-first, framework dialogs/tables/forms used for
+    their intended purpose.
   - dygraphs 2.2.2 for the plot canvas (timeseries slice); plot data arrives
     via the GraphQL `series` query (server-side downsampling).
   - Evergreen browsers (current Chrome/Edge/Firefox/Safari). No offline
@@ -342,8 +344,8 @@ that I can see what data exists before plotting it.
   - **Selecting** a node (click, arrow-key, or Tab focus) updates the
     inspector (US-ts.inspect) and does **nothing else** — it never plots
     (see US-ts.plot).
-  - The tree is keyboard-navigable (arrow keys per Blueprint TreeView
-    semantics); each run/channel node is reachable by Tab.
+  - The tree is keyboard-navigable (arrow keys per the WAI-ARIA tree
+    view pattern); each run/channel node is reachable by Tab.
   - The tree/plot boundary is a **user-resizable splitter**: drag with the
     mouse, or keyboard — the separator is focusable (`role="separator"`,
     arrow keys resize, WCAG 2.2 AA "dragging movements" alternative); tree
@@ -470,7 +472,7 @@ lands in the lakehouse.
   section's empty state offers the same dialog.
 - **Acceptance criteria:**
   - Given the run header, when "Upload telemetry" is activated, then a
-    dialog opens (Blueprint Dialog, slice-1 pattern) with a file input
+    dialog opens (shadcn Dialog, slice-1 pattern) with a file input
     (accept `.parquet`, required) and an optional time-column override field
     with a helper explaining the auto-detection default; focus starts on the
     file input.
@@ -591,10 +593,15 @@ paths) and the Go suites; details in `docs/test-plan.md`.
 ## Process notes
 
 - The slice-1 stories codified the PDR-approved REQ-frontend.wired behavior
-  plus the two explicit UI requirements added at CDR time (Blueprint.js,
-  keyboard-optimized dense UI). Per the ui-design skill's integration
-  clause, their approval was carried by the CDR gate; the slice is
-  implemented, CDR-passed (2026-12-05), and verified.
+  plus the two explicit UI requirements added at CDR time (component
+  system, keyboard-optimized dense UI). Per the ui-design skill's
+  integration clause, their approval was carried by the CDR gate; the
+  slice is implemented, CDR-passed (2026-12-05), and verified. The
+  component system moved again on 2026-12-05 — Blueprint.js → shadcn/ui
+  (Mira/Sky/dark/square, Phosphor icons) per user decision ("cleaner",
+  timed before the /explore build); recorded as deviation 15 in
+  `design/run-management/design.md`. The e2e contract is unchanged and
+  green on the new stack (dev + production paths).
 - The timeseries stories codify the PDR-approved design decisions D7/D9 and
   REQ-ts.browse-channels / REQ-ts.plot-query behavior, refined during story
   review into the three-panel selection-driven inspector

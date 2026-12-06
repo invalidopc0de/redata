@@ -2,7 +2,7 @@
 
 | Feature | Folder | Status | Summary | Stories / requirements | Updated |
 | ------- | ------ | ------ | ------- | ---------------------- | ------- |
-| run-management | `run-management/` | implemented | Run management (create/rename/delete/list) + run key/value properties + minimal systems, wired end to end: schema → Postgres (goose) → gqlgen resolvers → Blueprint UI | US-runs.*, US-props.manage; REQ-runs.*, REQ-props.manage, REQ-systems.minimal, REQ-frontend.wired | 2026-12-05 |
+| run-management | `run-management/` | implemented | Run management (create/rename/delete/list) + run key/value properties + minimal systems, wired end to end: schema → Postgres (goose) → gqlgen resolvers → shadcn/ui UI (Mira/Sky, dark) | US-runs.*, US-props.manage; REQ-runs.*, REQ-props.manage, REQ-systems.minimal, REQ-frontend.wired | 2026-12-05 |
 | timeseries-ingest | `timeseries-ingest/` | approved (PDR 2026-12-05 passed; CDR pending — backend implemented + live-verified, frontend awaits story approval) | Timeseries lakehouse: Parquet ingest (client-library streaming / REST upload / browser UI) through Trino + Iceberg + SeaweedFS via async jobs; GraphQL series queries with server-side downsampling; dygraphs Explore page; Python reference client hiding GraphQL | US-ts.*; REQ-ts.*, REQ-api.upload, REQ-engine.trino, REQ-storage.s3, REQ-data.parquet | 2026-12-05 |
 
 Status vocabulary: `proposed` (design written, PDR pending) → `approved`

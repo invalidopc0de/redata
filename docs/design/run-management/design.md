@@ -509,6 +509,21 @@ implementation and is reflected in the shipped code and the docs site.
     assertions, and WCAG 2.x AA scans of every page and the destructive
     dialog. This closes the REQ-frontend.wired gap noted in deviation 10.
 
+15. **UI framework: Blueprint.js 6 → shadcn/ui (post-CDR, 2026-12-05).**
+    User decision after the slice shipped: swap to shadcn/ui with the Mira
+    style ("a lot cleaner"), plus Phosphor icons, no corner radius, dark
+    theme, and a Sky accent — timed before the timeseries frontend build so
+    the larger /explore UI would not be written twice. Stack: shadcn/ui on
+    Radix (Mira dense style), Tailwind CSS v4, React 19 (the new radix-ui
+    passes refs as props — React 18 warned and dropped them), Phosphor
+    icons; the package manager moved to bun (text lockfile). In-content
+    links use a dedicated `--link` token: Sky's dark `--primary` is tuned
+    for button backgrounds and fails text contrast on the dark background.
+    The e2e contract is unchanged — role/label-driven queries carried the
+    migration: 6/6 green on dev and production paths, axe WCAG 2.x AA
+    clean. Stories updated to match (`docs/user-stories.md` context +
+    criteria wording); the docs site stack description updated with it.
+
 No changes to the approved dataflow, interface contracts, or the store's
 eager-loading/no-N+1 invariant.
 

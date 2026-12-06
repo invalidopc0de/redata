@@ -83,10 +83,11 @@ on rename (no DB triggers).
 
 ## Frontend (`redata-frontend/`)
 
-React 18 + Vite 6 + TypeScript (strict) + Blueprint.js 6 + react-router 7.
-Blueprint supplies dialogs, tables, and forms used for their intended
-purpose; the UI is dense and keyboard-first (visible focus, Enter/Esc in
-dialogs and forms).
+React 19 + Vite 6 + TypeScript (strict) + shadcn/ui on Radix (Mira dense
+style, Sky accent, dark theme, square corners) + Tailwind CSS v4 +
+react-router 7; bun is the package manager. shadcn supplies dialogs,
+tables, and forms used for their intended purpose; the UI is dense and
+keyboard-first (visible focus, Enter/Esc in dialogs and forms).
 
 - **Data layer:** [urql](https://urql.dev) v5 client against same-origin
   `/query` (the Go server serves UI and API from one origin; Vite proxies
@@ -97,14 +98,14 @@ dialogs and forms).
   server's `schema.graphqls` — the single source of truth for the contract.
   Operations in `src/api/operations.ts` carry `TypedDocumentNode`
   annotations, so queries/mutations are type-checked end to end. Generated
-  types are committed; `yarn codegen` regenerates them after schema changes.
+  types are committed; `bun run codegen` regenerates them after schema changes.
 - **Pages:** Home (run list + create), Search (client-side name filter over
   the bounded run list), RunInfo (run details, property CRUD, rename,
   delete-with-confirmation). Explorer is an unimplemented stub.
 
 ## Deployment
 
-- **Docker image** (`Dockerfile`): multi-stage — `node:26` builds the
+- **Docker image** (`Dockerfile`): multi-stage — `oven/bun:1` builds the
   frontend, `golang:1.26` builds the server (`CGO_ENABLED=0`, vendored
   deps), and a `debian:bookworm-slim` runtime runs it as a non-root user
   (uid 10001) with the frontend baked into `/www/static`
