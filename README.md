@@ -109,6 +109,11 @@ server), then the auth slice, then the phase-2 objects.
       (REQ-automation.turnkey-jobs)
 - [ ] Derived channels — computed from existing data, same channel surface
       (REQ-ts.derived-channel)
+- [ ] Streams + time domains — data-model direction (REQ-stream.*):
+      runs → streams → channels, one packet = one aligned sample, generic
+      time domains, user-picked plot axis. Unscheduled, but current and
+      planned schemas must not design it out; calculated channels depend on
+      it for sample alignment
 
 **Phase 3 — long-term trends**
 
