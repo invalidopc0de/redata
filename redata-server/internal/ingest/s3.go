@@ -1,7 +1,7 @@
 // Package ingest implements reData's timeseries ingest pipeline: the
 // object-store client for staged uploads and the Iceberg warehouse, Parquet
 // schema discovery, channel registration, and the Trino loads that move
-// data into Iceberg. Design: docs/design/timeseries-design.md.
+// data into Iceberg. Design: docs/design/timeseries-ingest/design.md.
 package ingest
 
 import (

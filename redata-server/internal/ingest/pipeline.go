@@ -217,7 +217,7 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 	// 5. Stage the uploaded file as a hive external table. Column names are
 	//    the exact parquet names, quoted (they may contain case, spaces, or
 	//    brackets); the time column is declared timestamp(3) per the
-	//    spike's precision rule (NFR-6). Dropped on every exit path after
+	//    spike's precision rule (REQ-data.ms-precision). Dropped on every exit path after
 	//    successful creation — the staged S3 bytes are kept for diagnosis.
 	if err := s.sql.Exec(ctx, fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s.ingest", s.cfg.StagingCatalog)); err != nil {
 		return fmt.Errorf("creating staging namespace: %w", err)

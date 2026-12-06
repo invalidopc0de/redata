@@ -1,16 +1,17 @@
 import {test, expect} from '@playwright/test';
 import {createRun, deleteRunById, uniqueName, watchConsoleErrors} from './helpers';
 
-// Covers US-1..US-5 of docs/design/frontend-user-stories.md: one run travels
-// the whole journey — created, inspected, property-mutated, renamed, and
-// deleted — driven exclusively through accessible queries (role/label/name),
-// so the test doubles as a keyboard/AT sanity check.
+// Covers the run-lifecycle stories of docs/user-stories.md (US-runs.browse
+// through US-runs.modify): one run travels the whole journey — created,
+// inspected, property-mutated, renamed, and deleted — driven exclusively
+// through accessible queries (role/label/name), so the test doubles as a
+// keyboard/AT sanity check.
 
 test('run lifecycle: create → inspect → properties → rename → delete', async ({page}) => {
   const consoleErrors = watchConsoleErrors(page);
   const runName = uniqueName('e2e lifecycle');
 
-  // --- US-2: create a run from Home -------------------------------
+  // --- US-runs.create: create a run from Home ---------------------
   await page.goto('/');
   await page.getByRole('button', {name: 'New Run'}).first().click();
   const dialog = page.getByRole('dialog', {name: 'New Run'});
@@ -26,18 +27,18 @@ test('run lifecycle: create → inspect → properties → rename → delete', a
   await dialog.getByRole('button', {name: 'Create'}).click();
   await expect(dialog).toBeHidden();
 
-  // --- US-1: the new run appears in the list ------------------------
+  // --- US-runs.browse: the new run appears in the list --------------
   const runLink = page.getByRole('link', {name: runName});
   await expect(runLink).toBeVisible();
 
-  // --- US-3: open the run detail via its link -----------------------
+  // --- US-runs.inspect: open the run detail via its link -----------
   await runLink.click();
   await expect(page).toHaveURL(/\/run\/[0-9a-f-]{36}/);
   await expect(page.getByRole('heading', {name: runName, level: 1})).toBeVisible();
   await expect(page.getByText('No system')).toBeVisible();
   await expect(page.getByText('No properties yet.')).toBeVisible();
 
-  // --- US-4: property upsert — same name twice stays one row --------
+  // --- US-props.manage: property upsert — same name twice stays one row ---
   const propForm = page.locator('form.prop-form');
   await propForm.getByLabel('Name').fill('thrust');
   await propForm.getByLabel('Value').fill('10k');
@@ -55,7 +56,7 @@ test('run lifecycle: create → inspect → properties → rename → delete', a
   await expect(thrustRow).toHaveCount(1);
   await expect(thrustRow).toContainText('12k lbf');
 
-  // --- US-4: edit a property value through its dialog ---------------
+  // --- US-props.manage: edit a property value through its dialog ----
   await page.getByRole('button', {name: 'Edit property thrust'}).click();
   const editDialog = page.getByRole('dialog', {name: 'Edit property: thrust'});
   await expect(editDialog).toBeVisible();
@@ -64,12 +65,12 @@ test('run lifecycle: create → inspect → properties → rename → delete', a
   await expect(editDialog).toBeHidden();
   await expect(thrustRow).toContainText('13k lbf');
 
-  // --- US-4: delete a property --------------------------------------
+  // --- US-props.manage: delete a property ---------------------------
   await page.getByRole('button', {name: 'Delete property thrust'}).click();
   await expect(thrustRow).toHaveCount(0);
   await expect(page.getByText('No properties yet.')).toBeVisible();
 
-  // --- US-5: rename ---------------------------------------------------
+  // --- US-runs.modify: rename ---------------------------------------
   await page.getByRole('button', {name: 'Rename', exact: true}).click();
   const renameDialog = page.getByRole('dialog', {name: 'Rename run'});
   await expect(renameDialog).toBeVisible();
@@ -80,7 +81,7 @@ test('run lifecycle: create → inspect → properties → rename → delete', a
   await expect(renameDialog).toBeHidden();
   await expect(page.getByRole('heading', {name: renamed, level: 1})).toBeVisible();
 
-  // --- US-5: delete behind a confirmation ------------------------------
+  // --- US-runs.modify: delete behind a confirmation -------------------
   // Focus must start on the safe action (Cancel), per the design stories.
   await page.getByRole('button', {name: 'Delete run'}).click();
   const deleteDialog = page.getByRole('alertdialog', {name: 'Delete run'});

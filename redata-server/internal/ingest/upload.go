@@ -58,10 +58,10 @@ type JobQueue interface {
 	Enqueue(id uuid.UUID)
 }
 
-// UploadHandler serves POST /api/v1/runs/{runId}/timeseries (IR-2).
+// UploadHandler serves POST /api/v1/runs/{runId}/timeseries (REQ-api.upload).
 //
 // The file part is streamed to a server temp file under the size cap
-// (bounded memory — NFR-1) with a PAR1 magic check, then staged to object
+// (bounded memory — REQ-perf.bounded-memory) with a PAR1 magic check, then staged to object
 // storage, then the job is created and enqueued; 202 answers a new job.
 //
 // Idempotency (design D11): a repeated chunkId returns the existing job

@@ -25,7 +25,7 @@ type Client struct {
 
 // New connects to url (e.g. http://trino:8080) as user and verifies
 // reachability with a bounded ping: the server fails fast at startup rather
-// than discovering a dead engine mid-ingest (NFR-3).
+// than discovering a dead engine mid-ingest (REQ-startup.fail-fast).
 //
 // user becomes X-Trino-User via the DSN's userinfo — Trino deployments
 // without anonymous statement submission reject requests that lack it (the
