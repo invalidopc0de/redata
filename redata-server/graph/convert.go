@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -52,6 +53,24 @@ func parseTime(value, field string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("invalid %s: must be an RFC3339 timestamp", field)
 	}
 	return parsed, nil
+}
+
+// parentRunModel fetches a nested type's parent run (RunChannel,
+// IngestJob, RunProperty) as a model, for stamping its non-null `run`
+// field. The schema has always promised `run: Run!`, but the resolvers
+// deliberately left it nil ("the client already holds the run") — which
+// turned every selection of the field into a non-null violation, a
+// schema/implementation contract break (python-client register S-1). The
+// fetch is one run row plus one batched-properties query, and the
+// run-scoped list endpoints (runChannels, ingestJobs) already pay it for
+// their existence check; a child row's run always exists (FK cascade), so
+// a not-found here means data corruption and the caller surfaces it.
+func (r *Resolver) parentRunModel(ctx context.Context, runID uuid.UUID) (*model.Run, error) {
+	run, err := r.RunStore.GetRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	return toModelRun(run), nil
 }
 
 func toModelSystem(s store.System) *model.System {

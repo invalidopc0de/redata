@@ -109,7 +109,15 @@ func (r *mutationResolver) SetRunProperty(ctx context.Context, input model.NewRu
 		}
 		return nil, internalError("setRunProperty", err)
 	}
-	return toModelProperty(property), nil
+	// Stamp the parent run (schema: RunProperty.run is non-null).
+	// SetProperty validated the run's existence, so this fetch succeeds.
+	runModel, err := r.parentRunModel(ctx, runID)
+	if err != nil {
+		return nil, internalError("setRunProperty", err)
+	}
+	m := toModelProperty(property)
+	m.Run = runModel
+	return m, nil
 }
 
 // UpdateRunProperty is the resolver for the updateRunProperty field.
@@ -125,7 +133,15 @@ func (r *mutationResolver) UpdateRunProperty(ctx context.Context, input model.Up
 		}
 		return nil, internalError("updateRunProperty", err)
 	}
-	return toModelProperty(property), nil
+	// Stamp the parent run (schema: RunProperty.run is non-null). The
+	// property's run always exists (FK cascade).
+	runModel, err := r.parentRunModel(ctx, property.RunID)
+	if err != nil {
+		return nil, internalError("updateRunProperty", err)
+	}
+	m := toModelProperty(property)
+	m.Run = runModel
+	return m, nil
 }
 
 // DeleteRunProperty is the resolver for the deleteRunProperty field.
@@ -308,9 +324,10 @@ func (r *queryResolver) Runs(ctx context.Context, limit *int32, offset *int32) (
 
 // RunProperties is the resolver for the runProperties field.
 //
-// Note: the returned properties do not populate RunProperty.run; querying
-// that nested field yields null. Clients already hold the run they are
-// listing properties for.
+// The schema promises RunProperty.run is non-null: every returned property
+// carries its parent run (fetched once). An unknown run lists no properties
+// — the resolver's long-standing empty-list convention — so the run is only
+// fetched when there is something to stamp.
 func (r *queryResolver) RunProperties(ctx context.Context, runID string) ([]*model.RunProperty, error) {
 	id, err := parseID(runID, "runId")
 	if err != nil {
@@ -321,8 +338,18 @@ func (r *queryResolver) RunProperties(ctx context.Context, runID string) ([]*mod
 		return nil, internalError("runProperties", err)
 	}
 	models := make([]*model.RunProperty, 0, len(properties))
-	for _, property := range properties {
-		models = append(models, toModelProperty(property))
+	if len(properties) > 0 {
+		runModel, err := r.parentRunModel(ctx, id)
+		if err != nil {
+			// Every property's run exists (FK cascade); a fetch failure
+			// here is data corruption.
+			return nil, internalError("runProperties", err)
+		}
+		for _, property := range properties {
+			m := toModelProperty(property)
+			m.Run = runModel
+			models = append(models, m)
+		}
 	}
 	return models, nil
 }
@@ -336,7 +363,8 @@ func (r *queryResolver) RunChannels(ctx context.Context, runID string) ([]*model
 	if err != nil {
 		return nil, err
 	}
-	if _, err := r.RunStore.GetRun(ctx, id); err != nil {
+	run, err := r.RunStore.GetRun(ctx, id)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, errors.New("run not found")
 		}
@@ -346,13 +374,15 @@ func (r *queryResolver) RunChannels(ctx context.Context, runID string) ([]*model
 	if err != nil {
 		return nil, internalError("runChannels", err)
 	}
+	// The schema promises RunChannel.run is non-null: stamp the parent run
+	// (the one the caller asked channels for) on every channel. The run was
+	// already fetched for the existence check, so this costs nothing extra.
+	runModel := toModelRun(run)
 	models := make([]*model.RunChannel, 0, len(channels))
 	for _, channel := range channels {
-		// RunChannel.run is intentionally not populated (same convention
-		// as RunProperty.run): the client already holds the run it asked
-		// channels for, and populating it would mean an extra lookup per
-		// channel.
-		models = append(models, toModelRunChannel(channel))
+		m := toModelRunChannel(channel)
+		m.Run = runModel
+		models = append(models, m)
 	}
 	return models, nil
 }
@@ -363,7 +393,8 @@ func (r *queryResolver) IngestJobs(ctx context.Context, runID string) ([]*model.
 	if err != nil {
 		return nil, err
 	}
-	if _, err := r.RunStore.GetRun(ctx, id); err != nil {
+	run, err := r.RunStore.GetRun(ctx, id)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, errors.New("run not found")
 		}
@@ -373,12 +404,16 @@ func (r *queryResolver) IngestJobs(ctx context.Context, runID string) ([]*model.
 	if err != nil {
 		return nil, internalError("ingestJobs", err)
 	}
+	// Stamp the parent run (schema: IngestJob.run is non-null); the run
+	// was already fetched for the existence check.
+	runModel := toModelRun(run)
 	models := make([]*model.IngestJob, 0, len(jobs))
 	for _, job := range jobs {
 		m, err := toModelIngestJob(job)
 		if err != nil {
 			return nil, internalError("ingestJobs", err)
 		}
+		m.Run = runModel
 		models = append(models, m)
 	}
 	return models, nil
@@ -398,7 +433,19 @@ func (r *queryResolver) IngestJob(ctx context.Context, id string) (*model.Ingest
 		}
 		return nil, internalError("ingestJob", err)
 	}
-	return toModelIngestJob(job)
+	// Stamp the parent run (schema: IngestJob.run is non-null). The job's
+	// run always exists — jobs cascade-delete with their run — so a fetch
+	// failure here is data corruption and exits as an internal error.
+	runModel, err := r.parentRunModel(ctx, job.RunID)
+	if err != nil {
+		return nil, internalError("ingestJob", err)
+	}
+	m, err := toModelIngestJob(job)
+	if err != nil {
+		return nil, internalError("ingestJob", err)
+	}
+	m.Run = runModel
+	return m, nil
 }
 
 // Series is the resolver for the series field. Request-caused failures
@@ -439,10 +486,27 @@ func (r *queryResolver) Series(ctx context.Context, input model.SeriesInput) ([]
 		return nil, internalError("series", err)
 	}
 
+	// Stamp each channel's parent run (schema: RunChannel.run is
+	// non-null). Channels in one query usually share a run; each distinct
+	// run is fetched once. The fetch is one indexed row lookup per run —
+	// noise against the Trino scan this query already pays for.
+	runModels := make(map[uuid.UUID]*model.Run)
 	models := make([]*model.Series, 0, len(results))
 	for _, result := range results {
+		runModel, ok := runModels[result.Channel.RunID]
+		if !ok {
+			runModel, err = r.parentRunModel(ctx, result.Channel.RunID)
+			if err != nil {
+				// A channel's run always exists (FK cascade); a fetch
+				// failure here is data corruption.
+				return nil, internalError("series", err)
+			}
+			runModels[result.Channel.RunID] = runModel
+		}
+		channel := toModelRunChannel(result.Channel)
+		channel.Run = runModel
 		models = append(models, &model.Series{
-			Channel:    toModelRunChannel(result.Channel),
+			Channel:    channel,
 			Timestamps: result.Timestamps,
 			Values:     result.Values,
 		})

@@ -375,6 +375,7 @@ func TestSetRunProperty(t *testing.T) {
 	props := &fakeProps{}
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, props)
 	runID := uuid.New()
+	seedRun(r, runID, "run")
 
 	property, err := r.Mutation().SetRunProperty(context.Background(), model.NewRunProperty{
 		RunID: runID.String(),
@@ -392,6 +393,75 @@ func TestSetRunProperty(t *testing.T) {
 	}
 	if _, err := uuid.Parse(property.ID); err != nil {
 		t.Errorf("property id %q is not a UUID", property.ID)
+	}
+	// The schema promises RunProperty.run is non-null (S-1).
+	if property.Run == nil || property.Run.ID != runID.String() || property.Run.Name != "run" {
+		t.Errorf("property.run = %+v, want the seeded run", property.Run)
+	}
+}
+
+// seedRun puts a run in the resolver's fake run store, for resolvers that
+// stamp the parent run onto nested types (S-1).
+func seedRun(r *Resolver, id uuid.UUID, name string) {
+	r.RunStore.(*fakeRuns).runs = append(r.RunStore.(*fakeRuns).runs, store.Run{
+		ID: id, Name: name,
+		CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
+	})
+}
+
+func TestUpdateRunPropertyPopulatesRun(t *testing.T) {
+	props := &fakeProps{}
+	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, props)
+	runID := uuid.New()
+	seedRun(r, runID, "run")
+	pr, err := props.SetProperty(context.Background(), runID, "k", "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := r.Mutation().UpdateRunProperty(context.Background(), model.UpdateRunProperty{
+		ID:    pr.ID.String(),
+		Value: "v2",
+	})
+	if err != nil {
+		t.Fatalf("UpdateRunProperty: %v", err)
+	}
+	if got.Value != "v2" {
+		t.Errorf("value = %q, want v2", got.Value)
+	}
+	// The schema promises RunProperty.run is non-null (S-1): the updated
+	// property names its run.
+	if got.Run == nil || got.Run.ID != runID.String() || got.Run.Name != "run" {
+		t.Errorf("property.run = %+v, want the seeded run", got.Run)
+	}
+}
+
+func TestRunPropertiesPopulatesRun(t *testing.T) {
+	props := &fakeProps{}
+	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, props)
+	runID := uuid.New()
+	seedRun(r, runID, "run")
+	if _, err := props.SetProperty(context.Background(), runID, "a", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := props.SetProperty(context.Background(), runID, "b", "2"); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := r.Query().RunProperties(context.Background(), runID.String())
+	if err != nil {
+		t.Fatalf("RunProperties: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("props = %d, want 2", len(got))
+	}
+	// Every property carries the parent run (schema: non-null, S-1); an
+	// unknown run still lists empty (the resolver's convention — pinned by
+	// TestRunPropertiesEmptyForUnknownRun).
+	for _, p := range got {
+		if p.Run == nil || p.Run.ID != runID.String() || p.Run.Name != "run" {
+			t.Errorf("property %q run = %+v, want the seeded run", p.Name, p.Run)
+		}
 	}
 }
 
@@ -636,9 +706,7 @@ func newTsTestResolver(channels *fakeChannelStore, ingest *fakeIngestStore, read
 // the run-existence check in RunChannels/IngestJobs passes.
 func tsChannelFixture(r *Resolver) (uuid.UUID, store.TsChannel) {
 	runID := uuid.New()
-	r.RunStore.(*fakeRuns).runs = append(r.RunStore.(*fakeRuns).runs, store.Run{
-		ID: runID, Name: "run", CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
-	})
+	seedRun(r, runID, "run")
 	unit := "lbf"
 	ch := store.TsChannel{
 		ID:            uuid.New(),
@@ -678,6 +746,17 @@ func TestRunChannelsListsAndErrors(t *testing.T) {
 	}
 	if got[0].RowCount == nil || *got[0].RowCount != 1234 {
 		t.Errorf("rowCount = %v", got[0].RowCount)
+	}
+	// The schema promises RunChannel.run is non-null (S-1): the parent
+	// run rides along on every channel.
+	if got[0].Run == nil {
+		t.Fatal("channel.run is nil; non-null field must be populated")
+	}
+	if got[0].Run.ID != runID.String() || got[0].Run.Name != "run" {
+		t.Errorf("channel.run = %+v, want the fixture run", got[0].Run)
+	}
+	if got[0].Run.Properties == nil {
+		t.Error("channel.run.properties is nil; non-null list must serialize as []")
 	}
 
 	unknown, err := r.Query().RunChannels(context.Background(), uuid.New().String())
@@ -730,6 +809,13 @@ func TestIngestJobsMapsEveryStatus(t *testing.T) {
 		if job.Status != want[i] {
 			t.Errorf("job[%d].status = %v, want %v", i, job.Status, want[i])
 		}
+		// The schema promises IngestJob.run is non-null (S-1).
+		if job.Run == nil {
+			t.Fatalf("job[%d].run is nil; non-null field must be populated", i)
+		}
+		if job.Run.ID != runID.String() || job.Run.Name != "run" {
+			t.Errorf("job[%d].run = %+v, want the fixture run", i, job.Run)
+		}
 	}
 	if got[1].TimeColumn == nil || *got[1].TimeColumn != "ts" ||
 		got[1].ChunkID == nil || *got[1].ChunkID != chunkID.String() ||
@@ -761,11 +847,59 @@ func TestIngestJobUnknownIsNull(t *testing.T) {
 	}
 }
 
+func TestIngestJobPopulatesRun(t *testing.T) {
+	// A standalone job id (e.g. from a log line) must be able to name its
+	// run: the schema promises IngestJob.run is non-null (S-1).
+	channels := &fakeChannelStore{}
+	ingest := &fakeIngestStore{}
+	r := newTsTestResolver(channels, ingest, &fakeSeriesReader{})
+	runID, _ := tsChannelFixture(r)
+	job := store.IngestJob{
+		ID: uuid.New(), RunID: runID, Filename: "a.parquet", SizeBytes: 100,
+		Status:    store.IngestStatusComplete,
+		CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
+	}
+	ingest.jobs = []store.IngestJob{job}
+
+	got, err := r.Query().IngestJob(context.Background(), job.ID.String())
+	if err != nil {
+		t.Fatalf("IngestJob: %v", err)
+	}
+	if got == nil {
+		t.Fatal("IngestJob = nil, want the job")
+	}
+	if got.Run == nil || got.Run.ID != runID.String() || got.Run.Name != "run" {
+		t.Errorf("job.run = %+v, want the fixture run", got.Run)
+	}
+}
+
+func TestIngestJobMissingRunIsInternalError(t *testing.T) {
+	// Jobs cascade-delete with their run, so a job whose run is gone is
+	// data corruption — the resolver must fail loud, never return a job
+	// with a nil non-null `run`.
+	channels := &fakeChannelStore{}
+	ingest := &fakeIngestStore{}
+	r := newTsTestResolver(channels, ingest, &fakeSeriesReader{})
+	ingest.jobs = []store.IngestJob{{
+		ID: uuid.New(), RunID: uuid.New(), Filename: "orphan.parquet", SizeBytes: 1,
+		Status:    store.IngestStatusComplete,
+		CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
+	}}
+
+	got, err := r.Query().IngestJob(context.Background(), ingest.jobs[0].ID.String())
+	if err == nil || err.Error() != "internal server error" {
+		t.Errorf("IngestJob(orphan) = (%v, %v), want internal error", got, err)
+	}
+	if got != nil {
+		t.Errorf("IngestJob(orphan) = %+v, want nil", got)
+	}
+}
+
 func TestSeriesResolverHappyPath(t *testing.T) {
 	channels := &fakeChannelStore{}
 	reader := &fakeSeriesReader{}
 	r := newTsTestResolver(channels, &fakeIngestStore{}, reader)
-	_, ch := tsChannelFixture(r)
+	runID, ch := tsChannelFixture(r)
 
 	// The channel's bucket-0 sample lands at the epoch anchor.
 	reader.rows = [][]any{{ch.ID.String(), float64(time.Unix(0, 0).Unix()), 42.0}}
@@ -785,6 +919,11 @@ func TestSeriesResolverHappyPath(t *testing.T) {
 	}
 	if got[0].Channel.ID != ch.ID.String() || got[0].Channel.Name != "thrust" {
 		t.Errorf("series channel = %+v", got[0].Channel)
+	}
+	// The schema promises RunChannel.run is non-null (S-1): the series
+	// path stamps it too.
+	if got[0].Channel.Run == nil || got[0].Channel.Run.ID != runID.String() {
+		t.Errorf("series channel.run = %+v, want the fixture run", got[0].Channel.Run)
 	}
 	// 10s span, default buckets -> width 1; the grid is 10 dense points.
 	if len(got[0].Timestamps) != 10 || len(got[0].Values) != 10 {
