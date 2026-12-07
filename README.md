@@ -36,8 +36,7 @@ plan, design records) and the docs site, which are the contract.
    the cross-run `series` query and property-filtered run lists already
    provide the primitives.
 
-Known direction gaps (deliberately not built yet): deep-linkable plot state
-(a shared link should reproduce a specific plot), annotations, calculated
+Known direction gaps (deliberately not built yet): annotations, calculated
 channels, report files, pass/fail criteria, and analysis-job triggers.  The
 schema and API are meant to carry these without rework — treat their absence
 as roadmap, not as bugs to fix ad hoc.
@@ -91,8 +90,9 @@ server), then the auth slice, then the phase-2 objects.
 - [x] Run key/value properties
 - [x] Timeseries Parquet upload
 - [x] Timeseries data plotting (`/explore`, slice 2)
-- [ ] Deep-linkable plot state — a review-doc link reproduces a specific
-      plot (REQ-ts.plot-link; next slice)
+- [x] Deep-linkable plot state — shipped as plot snapshots: immutable
+      short-code citations that reproduce a specific plot (REQ-ts.plot-link,
+      CDR 2026-12-06)
 - [ ] Logs handled specially + video (after raw-file artifacts exist)
 
 **Phase 2 — automated review** ("CI for data")
