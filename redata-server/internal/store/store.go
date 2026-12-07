@@ -253,17 +253,23 @@ type PlotSnapshotChannel struct {
 }
 
 // PlotSnapshotCreate is the input for CreatePlotSnapshot: the frozen plot
-// definition. The code and CreatedAt are server-generated.
+// definition. The code and CreatedAt are server-generated. ZoomFrom/ZoomTo
+// are the visible zoom window when the capture was taken zoomed (design
+// D7's zoom refinement) — both set or both nil; from/to stay the queried
+// range either way.
 type PlotSnapshotCreate struct {
 	RangeFrom time.Time
 	RangeTo   time.Time
 	Buckets   int
+	ZoomFrom  *time.Time
+	ZoomTo    *time.Time
 	Channels  []PlotSnapshotChannel
 }
 
 // PlotSnapshot is a frozen plot definition behind a short code. Name is
 // the single mutable field (design D7); the plot content — channels, range,
-// buckets — is immutable.
+// buckets, zoom window — is immutable. ZoomFrom/ZoomTo are nil for an
+// unzoomed capture.
 type PlotSnapshot struct {
 	Code      string
 	Name      *string
@@ -271,6 +277,8 @@ type PlotSnapshot struct {
 	RangeFrom time.Time
 	RangeTo   time.Time
 	Buckets   int
+	ZoomFrom  *time.Time
+	ZoomTo    *time.Time
 	Channels  []PlotSnapshotChannel
 }
 

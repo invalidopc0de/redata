@@ -264,13 +264,16 @@ func TestPlotSnapshotsOverGraphQL(t *testing.T) {
 	from := "2026-01-01T00:00:00Z"
 	to := "2026-01-01T01:00:00Z"
 
-	// Capture: the frozen definition comes back under a fresh code.
+	// Capture: the frozen definition comes back under a fresh code. The
+	// zoom window rides alongside the queried range (D7 zoom refinement).
+	zoomFrom := "2026-01-01T00:10:00Z"
+	zoomTo := "2026-01-01T00:20:00Z"
 	data := execGraphQL(t, r, fmt.Sprintf(`mutation {
-		createPlotSnapshot(input: {channelIds: ["%s"], from: "%s", to: "%s", buckets: 10}) {
-			code name createdAt from to buckets
+		createPlotSnapshot(input: {channelIds: ["%s"], from: "%s", to: "%s", buckets: 10, zoomFrom: "%s", zoomTo: "%s"}) {
+			code name createdAt from to buckets zoomFrom zoomTo
 			channels { id name unit sourceColumn rowCount tsMin tsMax runId runName }
 		}
-	}`, ch.ID.String(), from, to))
+	}`, ch.ID.String(), from, to, zoomFrom, zoomTo))
 	snap := data["createPlotSnapshot"].(map[string]any)
 	code := snap["code"].(string)
 	if code == "" {
@@ -284,6 +287,9 @@ func TestPlotSnapshotsOverGraphQL(t *testing.T) {
 	}
 	if snap["from"] != from || snap["to"] != to {
 		t.Errorf("range = (%v, %v), want (%s, %s)", snap["from"], snap["to"], from, to)
+	}
+	if snap["zoomFrom"] != zoomFrom || snap["zoomTo"] != zoomTo {
+		t.Errorf("zoom = (%v, %v), want (%s, %s)", snap["zoomFrom"], snap["zoomTo"], zoomFrom, zoomTo)
 	}
 	channels := snap["channels"].([]any)
 	if len(channels) != 1 {
@@ -305,13 +311,17 @@ func TestPlotSnapshotsOverGraphQL(t *testing.T) {
 
 	// The get round-trip returns the same definition, field for field.
 	data = execGraphQL(t, r, fmt.Sprintf(`query { plotSnapshot(code: %q) {
-		code from to buckets
+		code from to buckets zoomFrom zoomTo
 		channels { id name unit sourceColumn rowCount tsMin tsMax runId runName }
 	} }`, code))
 	got := data["plotSnapshot"].(map[string]any)
 	if got["code"] != code || got["from"] != from || got["to"] != to ||
 		int(got["buckets"].(float64)) != 10 {
 		t.Errorf("plotSnapshot = %v, want the captured definition", got)
+	}
+	if got["zoomFrom"] != zoomFrom || got["zoomTo"] != zoomTo {
+		t.Errorf("plotSnapshot zoom = (%v, %v), want (%s, %s)",
+			got["zoomFrom"], got["zoomTo"], zoomFrom, zoomTo)
 	}
 	gotChannels := got["channels"].([]any)
 	if len(gotChannels) != 1 {
@@ -368,6 +378,12 @@ func TestPlotSnapshotsOverGraphQL(t *testing.T) {
 	}`, ch.ID.String(), to, from)), "; ")
 	if !strings.Contains(joined, "from must be before to") {
 		t.Errorf("reversed range = %q, want range error", joined)
+	}
+	joined = strings.Join(srv(fmt.Sprintf(`mutation {
+		createPlotSnapshot(input: {channelIds: ["%s"], from: "%s", to: "%s", zoomFrom: "%s"}) { code }
+	}`, ch.ID.String(), from, to, "2026-01-01T00:10:00Z")), "; ")
+	if !strings.Contains(joined, "set together") {
+		t.Errorf("half-specified zoom = %q, want both-or-neither error", joined)
 	}
 	if len(snaps.snapshots) != 1 {
 		t.Errorf("failed captures stored %d snapshots, want only the successful one", len(snaps.snapshots))

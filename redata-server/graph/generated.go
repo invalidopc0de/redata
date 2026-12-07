@@ -89,6 +89,8 @@ type ComplexityRoot struct {
 		From      func(childComplexity int) int
 		Name      func(childComplexity int) int
 		To        func(childComplexity int) int
+		ZoomFrom  func(childComplexity int) int
+		ZoomTo    func(childComplexity int) int
 	}
 
 	PlotSnapshotChannel struct {
@@ -471,6 +473,20 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.PlotSnapshot.To(childComplexity), true
+
+	case "PlotSnapshot.zoomFrom":
+		if e.complexity.PlotSnapshot.ZoomFrom == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshot.ZoomFrom(childComplexity), true
+
+	case "PlotSnapshot.zoomTo":
+		if e.complexity.PlotSnapshot.ZoomTo == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshot.ZoomTo(childComplexity), true
 
 	case "PlotSnapshotChannel.id":
 		if e.complexity.PlotSnapshotChannel.ID == nil {
@@ -2701,6 +2717,10 @@ func (ec *executionContext) fieldContext_Mutation_createPlotSnapshot(ctx context
 				return ec.fieldContext_PlotSnapshot_to(ctx, field)
 			case "buckets":
 				return ec.fieldContext_PlotSnapshot_buckets(ctx, field)
+			case "zoomFrom":
+				return ec.fieldContext_PlotSnapshot_zoomFrom(ctx, field)
+			case "zoomTo":
+				return ec.fieldContext_PlotSnapshot_zoomTo(ctx, field)
 			case "channels":
 				return ec.fieldContext_PlotSnapshot_channels(ctx, field)
 			}
@@ -2769,6 +2789,10 @@ func (ec *executionContext) fieldContext_Mutation_renamePlotSnapshot(ctx context
 				return ec.fieldContext_PlotSnapshot_to(ctx, field)
 			case "buckets":
 				return ec.fieldContext_PlotSnapshot_buckets(ctx, field)
+			case "zoomFrom":
+				return ec.fieldContext_PlotSnapshot_zoomFrom(ctx, field)
+			case "zoomTo":
+				return ec.fieldContext_PlotSnapshot_zoomTo(ctx, field)
 			case "channels":
 				return ec.fieldContext_PlotSnapshot_channels(ctx, field)
 			}
@@ -3045,6 +3069,88 @@ func (ec *executionContext) fieldContext_PlotSnapshot_buckets(_ context.Context,
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshot_zoomFrom(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshot) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshot_zoomFrom(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ZoomFrom, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshot_zoomFrom(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshot",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshot_zoomTo(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshot) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshot_zoomTo(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ZoomTo, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshot_zoomTo(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshot",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -4093,6 +4199,10 @@ func (ec *executionContext) fieldContext_Query_plotSnapshot(ctx context.Context,
 				return ec.fieldContext_PlotSnapshot_to(ctx, field)
 			case "buckets":
 				return ec.fieldContext_PlotSnapshot_buckets(ctx, field)
+			case "zoomFrom":
+				return ec.fieldContext_PlotSnapshot_zoomFrom(ctx, field)
+			case "zoomTo":
+				return ec.fieldContext_PlotSnapshot_zoomTo(ctx, field)
 			case "channels":
 				return ec.fieldContext_PlotSnapshot_channels(ctx, field)
 			}
@@ -7555,7 +7665,7 @@ func (ec *executionContext) unmarshalInputPlotSnapshotInput(ctx context.Context,
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"channelIds", "from", "to", "buckets"}
+	fieldsInOrder := [...]string{"channelIds", "from", "to", "buckets", "zoomFrom", "zoomTo"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -7590,6 +7700,20 @@ func (ec *executionContext) unmarshalInputPlotSnapshotInput(ctx context.Context,
 				return it, err
 			}
 			it.Buckets = data
+		case "zoomFrom":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("zoomFrom"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ZoomFrom = data
+		case "zoomTo":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("zoomTo"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.ZoomTo = data
 		}
 	}
 
@@ -8016,6 +8140,10 @@ func (ec *executionContext) _PlotSnapshot(ctx context.Context, sel ast.Selection
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "zoomFrom":
+			out.Values[i] = ec._PlotSnapshot_zoomFrom(ctx, field, obj)
+		case "zoomTo":
+			out.Values[i] = ec._PlotSnapshot_zoomTo(ctx, field, obj)
 		case "channels":
 			out.Values[i] = ec._PlotSnapshot_channels(ctx, field, obj)
 			if out.Values[i] == graphql.Null {

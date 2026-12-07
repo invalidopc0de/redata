@@ -132,6 +132,74 @@ func TestPlotSnapshotLifecycle(t *testing.T) {
 	}
 }
 
+// TestPlotSnapshotZoomRoundTrip covers the zoom refinement (design D7,
+// 2026-12-06): a capture taken zoomed stores the visible window alongside
+// the queried range and it round-trips through the zoom columns — which
+// also proves migration 00004 applied (the INSERT/SELECT name them). An
+// unzoomed capture stores no window (both NULL).
+func TestPlotSnapshotZoomRoundTrip(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	_, thrust, _ := snapshotFixture(t, p)
+	frozen := freezeResolved(t, p, []uuid.UUID{thrust.ID})
+
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+	quarter := from.Add(15 * time.Minute)
+	half := from.Add(30 * time.Minute)
+
+	// Zoomed capture: the queried range and the visible window coexist.
+	zoomed, err := p.CreatePlotSnapshot(ctx, PlotSnapshotCreate{
+		RangeFrom: from, RangeTo: to, Buckets: 1200,
+		ZoomFrom: &quarter, ZoomTo: &half,
+		Channels: frozen,
+	})
+	if err != nil {
+		t.Fatalf("CreatePlotSnapshot(zoomed): %v", err)
+	}
+	got, err := p.GetPlotSnapshot(ctx, zoomed.Code)
+	if err != nil {
+		t.Fatalf("GetPlotSnapshot: %v", err)
+	}
+	if got.ZoomFrom == nil || !got.ZoomFrom.Equal(quarter) {
+		t.Errorf("zoomFrom = %v, want %v", got.ZoomFrom, quarter)
+	}
+	if got.ZoomTo == nil || !got.ZoomTo.Equal(half) {
+		t.Errorf("zoomTo = %v, want %v", got.ZoomTo, half)
+	}
+	if !got.RangeFrom.Equal(from) || !got.RangeTo.Equal(to) {
+		t.Errorf("range = [%v, %v], want the queried range [%v, %v]",
+			got.RangeFrom, got.RangeTo, from, to)
+	}
+	// The zoom window is plot content: the rename path leaves it untouched.
+	name := "deck slide 3"
+	renamed, err := p.RenamePlotSnapshot(ctx, zoomed.Code, &name)
+	if err != nil {
+		t.Fatalf("RenamePlotSnapshot: %v", err)
+	}
+	if renamed.ZoomFrom == nil || !renamed.ZoomFrom.Equal(quarter) ||
+		renamed.ZoomTo == nil || !renamed.ZoomTo.Equal(half) {
+		t.Errorf("rename disturbed the zoom window: (%v, %v)", renamed.ZoomFrom, renamed.ZoomTo)
+	}
+
+	// Unzoomed capture: both columns NULL.
+	plain, err := p.CreatePlotSnapshot(ctx, PlotSnapshotCreate{
+		RangeFrom: from, RangeTo: to, Buckets: 1200, Channels: frozen,
+	})
+	if err != nil {
+		t.Fatalf("CreatePlotSnapshot(unzoomed): %v", err)
+	}
+	gotPlain, err := p.GetPlotSnapshot(ctx, plain.Code)
+	if err != nil {
+		t.Fatalf("GetPlotSnapshot(unzoomed): %v", err)
+	}
+	if gotPlain.ZoomFrom != nil || gotPlain.ZoomTo != nil {
+		t.Errorf("unzoomed capture stored a zoom window: (%v, %v)",
+			gotPlain.ZoomFrom, gotPlain.ZoomTo)
+	}
+}
+
 func TestPlotSnapshotRename(t *testing.T) {
 	p := openTestStore(t)
 	ctx := context.Background()

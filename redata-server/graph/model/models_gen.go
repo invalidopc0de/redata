@@ -59,6 +59,8 @@ type PlotSnapshot struct {
 	From      string                 `json:"from"`
 	To        string                 `json:"to"`
 	Buckets   int32                  `json:"buckets"`
+	ZoomFrom  *string                `json:"zoomFrom,omitempty"`
+	ZoomTo    *string                `json:"zoomTo,omitempty"`
 	Channels  []*PlotSnapshotChannel `json:"channels"`
 }
 
@@ -79,6 +81,8 @@ type PlotSnapshotInput struct {
 	From       string   `json:"from"`
 	To         string   `json:"to"`
 	Buckets    *int32   `json:"buckets,omitempty"`
+	ZoomFrom   *string  `json:"zoomFrom,omitempty"`
+	ZoomTo     *string  `json:"zoomTo,omitempty"`
 }
 
 type Query struct {

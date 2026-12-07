@@ -183,6 +183,16 @@ func toModelPlotSnapshot(snap store.PlotSnapshot) *model.PlotSnapshot {
 		name := *snap.Name
 		m.Name = &name
 	}
+	// The zoom window rides alongside the queried range (D7's zoom
+	// refinement): nil for an unzoomed capture — absent on the wire.
+	if snap.ZoomFrom != nil {
+		zoomFrom := snap.ZoomFrom.UTC().Format(time.RFC3339)
+		m.ZoomFrom = &zoomFrom
+	}
+	if snap.ZoomTo != nil {
+		zoomTo := snap.ZoomTo.UTC().Format(time.RFC3339)
+		m.ZoomTo = &zoomTo
+	}
 	for _, ch := range snap.Channels {
 		m.Channels = append(m.Channels, toModelPlotSnapshotChannel(ch))
 	}

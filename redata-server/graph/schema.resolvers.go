@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -144,11 +145,11 @@ func (r *mutationResolver) DeleteRunProperty(ctx context.Context, id string) (bo
 }
 
 // CreatePlotSnapshot is the resolver for the createPlotSnapshot field:
-// capture the plot definition (design D3). Validates the input, resolves
-// the channel ids to frozen catalog rows (the lakehouse is never queried
-// at capture), and stores the definition under a fresh short code. Unknown
-// channel ids are named in the error; nothing is stored on any validation
-// failure.
+// capture the plot definition (design D3). Validates the input (including
+// the zoom window's both-or-neither and range sanity), resolves the channel
+// ids to frozen catalog rows (the lakehouse is never queried at capture),
+// and stores the definition under a fresh short code. Unknown channel ids
+// are named in the error; nothing is stored on any validation failure.
 func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.PlotSnapshotInput) (*model.PlotSnapshot, error) {
 	if len(input.ChannelIds) == 0 {
 		return nil, errors.New("channelIds must not be empty")
@@ -174,6 +175,31 @@ func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.P
 	}
 	if !from.Before(to) {
 		return nil, errors.New("from must be before to")
+	}
+	// The zoom window rides alongside the queried range (design D7's zoom
+	// refinement): both fields or neither, and when both, an ordered window
+	// inside the queried range (sanity — a window outside it would seed a
+	// viewport the replayed query never covers).
+	var zoomFrom, zoomTo *time.Time
+	if (input.ZoomFrom == nil) != (input.ZoomTo == nil) {
+		return nil, errors.New("zoomFrom and zoomTo must be set together or both omitted")
+	}
+	if input.ZoomFrom != nil && input.ZoomTo != nil {
+		zf, err := parseTime(*input.ZoomFrom, "zoomFrom")
+		if err != nil {
+			return nil, err
+		}
+		zto, err := parseTime(*input.ZoomTo, "zoomTo")
+		if err != nil {
+			return nil, err
+		}
+		if !zf.Before(zto) {
+			return nil, errors.New("zoomFrom must be before zoomTo")
+		}
+		if zf.Before(from) || zto.After(to) {
+			return nil, errors.New("zoom window must lie within the queried range")
+		}
+		zoomFrom, zoomTo = &zf, &zto
 	}
 	// Buckets default and clamp by the series rules (design D10); the
 	// clamped value is what gets stored, so the open-time re-query replays
@@ -213,6 +239,8 @@ func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.P
 		RangeFrom: from,
 		RangeTo:   to,
 		Buckets:   buckets,
+		ZoomFrom:  zoomFrom,
+		ZoomTo:    zoomTo,
 		Channels:  channels,
 	})
 	if err != nil {

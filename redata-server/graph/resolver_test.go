@@ -591,6 +591,8 @@ func (f *fakeSnapshotStore) CreatePlotSnapshot(_ context.Context, in store.PlotS
 		RangeFrom: in.RangeFrom,
 		RangeTo:   in.RangeTo,
 		Buckets:   in.Buckets,
+		ZoomFrom:  in.ZoomFrom,
+		ZoomTo:    in.ZoomTo,
 		Channels:  in.Channels,
 	}
 	f.snapshots = append(f.snapshots, snap)
@@ -927,6 +929,69 @@ func TestCreatePlotSnapshotBucketsClamp(t *testing.T) {
 	}
 }
 
+// TestCreatePlotSnapshotZoomWindow covers the zoom refinement (design D7,
+// 2026-12-06): from/to stay the QUERIED range while the visible window
+// rides along as zoomFrom/zoomTo — and an unzoomed capture stores no window
+// at all (both fields nil, absent on the wire).
+func TestCreatePlotSnapshotZoomWindow(t *testing.T) {
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	_, ch := tsChannelFixture(r)
+	snaps := r.SnapshotStore.(*fakeSnapshotStore)
+	from := time.Unix(0, 0).UTC()
+	to := from.Add(time.Hour)
+	quarter := from.Add(15 * time.Minute)
+	half := from.Add(30 * time.Minute)
+
+	// Zoomed capture: the queried range survives as from/to; the visible
+	// window rides alongside.
+	got, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+		ChannelIds: []string{ch.ID.String()},
+		From:       from.Format(time.RFC3339),
+		To:         to.Format(time.RFC3339),
+		ZoomFrom:   strPtr(quarter.Format(time.RFC3339)),
+		ZoomTo:     strPtr(half.Format(time.RFC3339)),
+	})
+	if err != nil {
+		t.Fatalf("CreatePlotSnapshot: %v", err)
+	}
+	if snaps.lastCreate.ZoomFrom == nil || !snaps.lastCreate.ZoomFrom.Equal(quarter) {
+		t.Errorf("stored zoomFrom = %v, want %v", snaps.lastCreate.ZoomFrom, quarter)
+	}
+	if snaps.lastCreate.ZoomTo == nil || !snaps.lastCreate.ZoomTo.Equal(half) {
+		t.Errorf("stored zoomTo = %v, want %v", snaps.lastCreate.ZoomTo, half)
+	}
+	if !snaps.lastCreate.RangeFrom.Equal(from) || !snaps.lastCreate.RangeTo.Equal(to) {
+		t.Errorf("stored range = [%v, %v], want the QUERIED range [%v, %v]",
+			snaps.lastCreate.RangeFrom, snaps.lastCreate.RangeTo, from, to)
+	}
+	if got.ZoomFrom == nil || *got.ZoomFrom != quarter.Format(time.RFC3339) {
+		t.Errorf("model zoomFrom = %v, want %q", got.ZoomFrom, quarter.Format(time.RFC3339))
+	}
+	if got.ZoomTo == nil || *got.ZoomTo != half.Format(time.RFC3339) {
+		t.Errorf("model zoomTo = %v, want %q", got.ZoomTo, half.Format(time.RFC3339))
+	}
+	if got.From != from.Format(time.RFC3339) || got.To != to.Format(time.RFC3339) {
+		t.Errorf("model range = (%q, %q), want the queried range", got.From, got.To)
+	}
+
+	// Unzoomed capture: both fields absent (nil — the wire's null).
+	plain, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+		ChannelIds: []string{ch.ID.String()},
+		From:       from.Format(time.RFC3339),
+		To:         to.Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatalf("CreatePlotSnapshot (unzoomed): %v", err)
+	}
+	if snaps.lastCreate.ZoomFrom != nil || snaps.lastCreate.ZoomTo != nil {
+		t.Errorf("unzoomed capture stored a zoom window: (%v, %v)",
+			snaps.lastCreate.ZoomFrom, snaps.lastCreate.ZoomTo)
+	}
+	if plain.ZoomFrom != nil || plain.ZoomTo != nil {
+		t.Errorf("unzoomed model carries zoom fields: (%v, %v)", plain.ZoomFrom, plain.ZoomTo)
+	}
+}
+
 func TestCreatePlotSnapshotValidation(t *testing.T) {
 	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
 	_, ch := tsChannelFixture(r)
@@ -974,6 +1039,46 @@ func TestCreatePlotSnapshotValidation(t *testing.T) {
 			name:    "invalid channel id",
 			input:   model.PlotSnapshotInput{ChannelIds: []string{"banana"}, From: fromStr, To: toStr},
 			wantErr: "must be a UUID",
+		},
+		{
+			name: "zoomFrom without zoomTo",
+			input: model.PlotSnapshotInput{
+				ChannelIds: []string{ch.ID.String()}, From: fromStr, To: toStr,
+				ZoomFrom: strPtr("2026-01-01T00:10:00Z"),
+			},
+			wantErr: "set together",
+		},
+		{
+			name: "zoomTo without zoomFrom",
+			input: model.PlotSnapshotInput{
+				ChannelIds: []string{ch.ID.String()}, From: fromStr, To: toStr,
+				ZoomTo: strPtr("2026-01-01T00:10:00Z"),
+			},
+			wantErr: "set together",
+		},
+		{
+			name: "zoom order reversed",
+			input: model.PlotSnapshotInput{
+				ChannelIds: []string{ch.ID.String()}, From: fromStr, To: toStr,
+				ZoomFrom: strPtr("2026-01-01T00:40:00Z"), ZoomTo: strPtr("2026-01-01T00:20:00Z"),
+			},
+			wantErr: "zoomFrom must be before zoomTo",
+		},
+		{
+			name: "zoom window outside the queried range",
+			input: model.PlotSnapshotInput{
+				ChannelIds: []string{ch.ID.String()}, From: fromStr, To: toStr,
+				ZoomFrom: strPtr("2025-12-31T23:50:00Z"), ZoomTo: strPtr("2026-01-01T00:20:00Z"),
+			},
+			wantErr: "within the queried range",
+		},
+		{
+			name: "invalid zoom timestamp",
+			input: model.PlotSnapshotInput{
+				ChannelIds: []string{ch.ID.String()}, From: fromStr, To: toStr,
+				ZoomFrom: strPtr("not-a-time"), ZoomTo: strPtr("2026-01-01T00:20:00Z"),
+			},
+			wantErr: "RFC3339",
 		},
 	}
 	for _, tt := range tests {

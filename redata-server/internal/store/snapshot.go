@@ -74,7 +74,7 @@ func insertPlotSnapshotWithRetry(insert func(code string) error) error {
 
 // plotSnapshotColumns is the shared projection for snapshot reads; the
 // order matches scanPlotSnapshot.
-const plotSnapshotColumns = `code, name, created_at, range_from, range_to, buckets, channels`
+const plotSnapshotColumns = `code, name, created_at, range_from, range_to, buckets, zoom_from, zoom_to, channels`
 
 func scanPlotSnapshot(scan func(dest ...any) error) (PlotSnapshot, error) {
 	var (
@@ -82,7 +82,7 @@ func scanPlotSnapshot(scan func(dest ...any) error) (PlotSnapshot, error) {
 		payload []byte
 	)
 	if err := scan(&snap.Code, &snap.Name, &snap.CreatedAt, &snap.RangeFrom,
-		&snap.RangeTo, &snap.Buckets, &payload); err != nil {
+		&snap.RangeTo, &snap.Buckets, &snap.ZoomFrom, &snap.ZoomTo, &payload); err != nil {
 		return PlotSnapshot{}, mapErr(err)
 	}
 	channels, err := unmarshalSnapshotChannels(payload)
@@ -106,10 +106,10 @@ func (p *Postgres) CreatePlotSnapshot(ctx context.Context, in PlotSnapshotCreate
 	err = insertPlotSnapshotWithRetry(func(code string) error {
 		row := p.pool.QueryRow(ctx,
 			`INSERT INTO redata_plot_snapshots
-			 (code, range_from, range_to, buckets, channels)
-			 VALUES ($1, $2, $3, $4, $5)
+			 (code, range_from, range_to, buckets, zoom_from, zoom_to, channels)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7)
 			 RETURNING `+plotSnapshotColumns,
-			code, in.RangeFrom, in.RangeTo, in.Buckets, payload)
+			code, in.RangeFrom, in.RangeTo, in.Buckets, in.ZoomFrom, in.ZoomTo, payload)
 		s, serr := scanPlotSnapshot(row.Scan)
 		if serr != nil {
 			return serr
@@ -133,8 +133,8 @@ func (p *Postgres) GetPlotSnapshot(ctx context.Context, code string) (PlotSnapsh
 
 // RenamePlotSnapshot sets (non-nil name) or clears (nil) the snapshot's
 // name — the only update path on a snapshot; the plot content (channels,
-// range, buckets) is immutable (design D7). ErrNotFound if the code is
-// unknown.
+// range, buckets, zoom window) is immutable (design D7). ErrNotFound if
+// the code is unknown.
 func (p *Postgres) RenamePlotSnapshot(ctx context.Context, code string, name *string) (PlotSnapshot, error) {
 	row := p.pool.QueryRow(ctx,
 		`UPDATE redata_plot_snapshots SET name = $2 WHERE code = $1
