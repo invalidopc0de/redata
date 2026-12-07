@@ -793,7 +793,7 @@ connectivity, without me managing chunk ids, Parquet, or GraphQL.
 - **Priority:** 1 (must ship)
 - **Interface:** `redata` (sync). `client.session(run, stream=...)` returns a
   `Session` (the `stream` label, default `''`, stamps `stream_id`; one session
-  = one logical stream — e.g. `fc1-imu-data`, not a transport path); `with
+  = one logical stream — e.g. `fc1.imu_data`, not a transport path); `with
   session:` buffers `session.push(timestamp, {channel: value}, msg_id=None)`
   (plus a batch form) and flushes the remainder on close. The server holds no
   session state — `session_id` groups one source's flushes.
