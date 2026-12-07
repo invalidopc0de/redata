@@ -46,9 +46,9 @@ func (f *fakeJobs) UpdateIngestJobStatus(_ context.Context, id uuid.UUID, up sto
 	defer f.mu.Unlock()
 	j := f.jobs[id]
 	j.Status = up.Status
-	if up.Error != nil {
-		j.Error = up.Error
-	}
+	// Applied verbatim, like the real store (timeseries.go: error = $3 —
+	// a nil error clears any previous one).
+	j.Error = up.Error
 	if up.ChannelCount != nil {
 		j.ChannelCount = up.ChannelCount
 	}
@@ -947,9 +947,14 @@ func TestServiceSerializesSameRunJobs(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	svc.Start(ctx)
 	// Cancel before waiting: the workers only exit on ctx.Done(), so a
-	// deferred Wait() registered before the cancel would deadlock.
+	// deferred Wait() registered before the cancel would deadlock. Close
+	// the gate too: on an assertion failure a worker may be blocked in a
+	// gated load (the fake ignores ctx), and Wait() would hang the suite
+	// instead of reporting the violation. Closing lets every gated load
+	// proceed; sends only happen in the release loop below.
 	defer func() {
 		cancel()
+		close(gate)
 		svc.Wait()
 	}()
 

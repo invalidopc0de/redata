@@ -280,10 +280,11 @@ func (p *Postgres) DeleteIngestJob(ctx context.Context, id uuid.UUID) error {
 }
 
 // MarkInterruptedJobs fails every job left in received/ingesting. A restart
-// cannot safely resume them: re-ingesting a file that may have partially
-// committed would duplicate data (v1 has no dedup beyond chunk_id), so the
-// operator re-uploads — the client's fixed chunk_id makes even that safe
-// once the original job had committed.
+// cannot safely resume them: the pipeline does not checkpoint mid-load, so
+// the operator re-uploads. For msg_id-carrying files the re-upload is
+// data-safe — MERGE dedup (design D12) drops the rows that already
+// committed; for plain files (no msg_id) a re-upload after a partially
+// committed load would duplicate data (v1 has no dedup beyond chunk_id).
 func (p *Postgres) MarkInterruptedJobs(ctx context.Context) (int, error) {
 	tag, err := p.pool.Exec(ctx,
 		`UPDATE redata_ts_ingests

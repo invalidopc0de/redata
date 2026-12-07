@@ -154,6 +154,9 @@ func TestIngestJobLifecycle(t *testing.T) {
 	if job.TimeColumn == nil || *job.TimeColumn != "t" {
 		t.Errorf("time_column = %v, want t (upload override)", job.TimeColumn)
 	}
+	if job.DeduplicatedRows != nil {
+		t.Errorf("fresh job deduplicated_rows = %v, want nil (the dedup path has not run)", *job.DeduplicatedRows)
+	}
 
 	// received → ingesting: worker records the resolved time column.
 	job, err = p.UpdateIngestJobStatus(ctx, job.ID, IngestJobUpdate{
