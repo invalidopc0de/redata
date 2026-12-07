@@ -46,6 +46,7 @@ type fakeRuns struct {
 	runs                []store.Run
 	err                 error
 	gotLimit, gotOffset int
+	getCalls            int // GetRun invocations (pins fetch-per-query claims)
 }
 
 // withProps attaches the run's properties, mirroring store.GetRun/ListRuns.
@@ -100,6 +101,7 @@ func (f *fakeRuns) DeleteRun(_ context.Context, id uuid.UUID) error {
 }
 
 func (f *fakeRuns) GetRun(_ context.Context, id uuid.UUID) (store.Run, error) {
+	f.getCalls++
 	if f.err != nil {
 		return store.Run{}, f.err
 	}
@@ -462,6 +464,68 @@ func TestRunPropertiesPopulatesRun(t *testing.T) {
 		if p.Run == nil || p.Run.ID != runID.String() || p.Run.Name != "run" {
 			t.Errorf("property %q run = %+v, want the seeded run", p.Name, p.Run)
 		}
+	}
+}
+
+func TestNestedRunPropertiesCarryTheirRun(t *testing.T) {
+	// CR-4-1: RunProperty.run is non-null everywhere a property surfaces —
+	// including nested inside a Run (run.properties.run), built by
+	// toModelRun. Each property points back at its run; gqlgen executes
+	// query-driven, so the self-reference is safe.
+	props := &fakeProps{}
+	runs := &fakeRuns{props: props} // the fake attaches properties, like the real GetRun
+	r := newTestResolver(&fakeSystems{}, runs, props)
+	runID := uuid.New()
+	seedRun(r, runID, "run")
+	if _, err := props.SetProperty(context.Background(), runID, "k", "v"); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := r.Query().Run(context.Background(), runID.String())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got == nil || len(got.Properties) != 1 {
+		t.Fatalf("run = %+v, want the seeded run with 1 property", got)
+	}
+	p := got.Properties[0]
+	if p.Run == nil {
+		t.Fatal("property.run is nil; the nested path violates the non-null schema")
+	}
+	if p.Run.ID != got.ID || p.Run.Name != got.Name {
+		t.Errorf("property.run = %+v, want the enclosing run", p.Run)
+	}
+	// Depth 2: the property's run's own properties carry the run too.
+	if len(p.Run.Properties) != 1 || p.Run.Properties[0].Run == nil {
+		t.Error("nested run.properties[0].run is nil")
+	}
+}
+
+func TestStampedRunNestedPropertiesCarryTheirRun(t *testing.T) {
+	// The S-1 stamping routes through toModelRun too: a channel's run's
+	// properties must carry their run (CR-4-1's newly activated path —
+	// runChannels { run { properties { run } } }).
+	props := &fakeProps{}
+	runs := &fakeRuns{props: props}
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	r.RunStore = runs
+	runID, _ := tsChannelFixture(r)
+	if _, err := props.SetProperty(context.Background(), runID, "k", "v"); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := r.Query().RunChannels(context.Background(), runID.String())
+	if err != nil {
+		t.Fatalf("RunChannels: %v", err)
+	}
+	if len(got) != 1 || got[0].Run == nil {
+		t.Fatalf("channels = %+v", got)
+	}
+	if len(got[0].Run.Properties) != 1 {
+		t.Fatalf("channel.run.properties = %d, want 1", len(got[0].Run.Properties))
+	}
+	if got[0].Run.Properties[0].Run == nil {
+		t.Error("channel.run.properties[0].run is nil — the nested path the stamping activates")
 	}
 }
 
@@ -895,6 +959,74 @@ func TestIngestJobMissingRunIsInternalError(t *testing.T) {
 	}
 }
 
+func TestOrphanedChildRunFailsLoud(t *testing.T) {
+	// A child row whose run is gone is data corruption — the FK cascade
+	// makes it impossible in a healthy DB (think: property set, then the
+	// run deleted concurrently). Every stamping path must fail loud as an
+	// internal error rather than return a nil non-null `run`. (The
+	// ingestJob orphan path: TestIngestJobMissingRunIsInternalError.)
+	orphan := uuid.New()
+
+	t.Run("series", func(t *testing.T) {
+		channels := &fakeChannelStore{}
+		reader := &fakeSeriesReader{}
+		r := newTsTestResolver(channels, &fakeIngestStore{}, reader)
+		ch := store.TsChannel{
+			ID: uuid.New(), RunID: orphan, Name: "thrust", SourceColumn: "thrust [lbf]",
+			IcebergColumn: "thrust", CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
+		}
+		channels.byRun = map[uuid.UUID][]store.TsChannel{orphan: {ch}}
+		reader.rows = [][]any{{ch.ID.String(), float64(time.Unix(0, 0).Unix()), 1.0}}
+		from := time.Unix(0, 0).UTC()
+		_, err := r.Query().Series(context.Background(), model.SeriesInput{
+			ChannelIds: []string{ch.ID.String()},
+			From:       from.Format(time.RFC3339),
+			To:         from.Add(time.Second).Format(time.RFC3339),
+		})
+		if err == nil || err.Error() != "internal server error" {
+			t.Errorf("err = %v, want internal error", err)
+		}
+	})
+
+	t.Run("runProperties", func(t *testing.T) {
+		props := &fakeProps{}
+		r := newTestResolver(&fakeSystems{}, &fakeRuns{}, props) // orphan run NOT seeded
+		if _, err := props.SetProperty(context.Background(), orphan, "k", "v"); err != nil {
+			t.Fatal(err)
+		}
+		_, err := r.Query().RunProperties(context.Background(), orphan.String())
+		if err == nil || err.Error() != "internal server error" {
+			t.Errorf("err = %v, want internal error", err)
+		}
+	})
+
+	t.Run("setRunProperty", func(t *testing.T) {
+		props := &fakeProps{}
+		r := newTestResolver(&fakeSystems{}, &fakeRuns{}, props)
+		_, err := r.Mutation().SetRunProperty(context.Background(), model.NewRunProperty{
+			RunID: orphan.String(), Name: "k", Value: "v",
+		})
+		if err == nil || err.Error() != "internal server error" {
+			t.Errorf("err = %v, want internal error", err)
+		}
+	})
+
+	t.Run("updateRunProperty", func(t *testing.T) {
+		props := &fakeProps{}
+		r := newTestResolver(&fakeSystems{}, &fakeRuns{}, props)
+		pr, err := props.SetProperty(context.Background(), orphan, "k", "v")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.Mutation().UpdateRunProperty(context.Background(), model.UpdateRunProperty{
+			ID: pr.ID.String(), Value: "v2",
+		})
+		if err == nil || err.Error() != "internal server error" {
+			t.Errorf("err = %v, want internal error", err)
+		}
+	})
+}
+
 func TestSeriesResolverHappyPath(t *testing.T) {
 	channels := &fakeChannelStore{}
 	reader := &fakeSeriesReader{}
@@ -934,6 +1066,59 @@ func TestSeriesResolverHappyPath(t *testing.T) {
 	}
 	if got[0].Values[1] != nil {
 		t.Errorf("value[1] = %v, want nil gap", got[0].Values[1])
+	}
+}
+
+func TestSeriesStampsRunOncePerDistinctRun(t *testing.T) {
+	// The series path fetches each DISTINCT run once (the per-run cache),
+	// not once per channel — and every channel carries its own run.
+	channels := &fakeChannelStore{}
+	reader := &fakeSeriesReader{}
+	r := newTsTestResolver(channels, &fakeIngestStore{}, reader)
+	runs := r.RunStore.(*fakeRuns)
+
+	runA, runB := uuid.New(), uuid.New()
+	seedRun(r, runA, "run-a")
+	seedRun(r, runB, "run-b")
+	mk := func(runID uuid.UUID, name string) store.TsChannel {
+		return store.TsChannel{
+			ID: uuid.New(), RunID: runID, Name: name, SourceColumn: name,
+			IcebergColumn: name, CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
+		}
+	}
+	chA, chA2, chB := mk(runA, "thrust"), mk(runA, "ego"), mk(runB, "pressure")
+	channels.byRun = map[uuid.UUID][]store.TsChannel{runA: {chA, chA2}, runB: {chB}}
+	channels.runNames = map[uuid.UUID]string{runA: "run-a", runB: "run-b"}
+	epoch := float64(time.Unix(0, 0).Unix())
+	reader.rows = [][]any{
+		{chA.ID.String(), epoch, 1.0},
+		{chA2.ID.String(), epoch, 2.0},
+		{chB.ID.String(), epoch, 3.0},
+	}
+	from := time.Unix(0, 0).UTC()
+	got, err := r.Query().Series(context.Background(), model.SeriesInput{
+		ChannelIds: []string{chA.ID.String(), chA2.ID.String(), chB.ID.String()},
+		From:       from.Format(time.RFC3339),
+		To:         from.Add(10 * time.Second).Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatalf("Series: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("series = %d, want 3", len(got))
+	}
+	wantRun := map[string]uuid.UUID{
+		chA.ID.String(): runA, chA2.ID.String(): runA, chB.ID.String(): runB,
+	}
+	for _, s := range got {
+		want := wantRun[s.Channel.ID]
+		if s.Channel.Run == nil || s.Channel.Run.ID != want.String() {
+			t.Errorf("channel %q run = %+v, want %v", s.Channel.ID, s.Channel.Run, want)
+		}
+	}
+	// One fetch per DISTINCT run — not per channel (the cache claim).
+	if runs.getCalls != 2 {
+		t.Errorf("GetRun calls = %d, want 2 (one per distinct run)", runs.getCalls)
 	}
 }
 

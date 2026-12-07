@@ -86,7 +86,11 @@ func toModelProperty(p store.RunProperty) *model.RunProperty {
 }
 
 // toModelRun maps a fully loaded store run. Properties is always a non-nil
-// slice because the schema field is a non-null list.
+// slice because the schema field is a non-null list. Each property carries
+// its parent run back (RunProperty.run is non-null, S-1/CR-4-1): the
+// self-referential pointer is safe because gqlgen executes queries
+// field-by-field — the traversal depth is bounded by the client's query,
+// never by the object graph.
 func toModelRun(run store.Run) *model.Run {
 	m := &model.Run{
 		ID:         run.ID.String(),
@@ -99,7 +103,9 @@ func toModelRun(run store.Run) *model.Run {
 		m.System = toModelSystem(*run.System)
 	}
 	for _, p := range run.Properties {
-		m.Properties = append(m.Properties, toModelProperty(p))
+		pm := toModelProperty(p)
+		pm.Run = m
+		m.Properties = append(m.Properties, pm)
 	}
 	return m
 }

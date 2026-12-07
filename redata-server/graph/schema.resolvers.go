@@ -110,7 +110,9 @@ func (r *mutationResolver) SetRunProperty(ctx context.Context, input model.NewRu
 		return nil, internalError("setRunProperty", err)
 	}
 	// Stamp the parent run (schema: RunProperty.run is non-null).
-	// SetProperty validated the run's existence, so this fetch succeeds.
+	// SetProperty validated the run's existence; barring a concurrent
+	// delete (which exits as an internal error — the property would be
+	// cascade-deleted with its run anyway), this fetch succeeds.
 	runModel, err := r.parentRunModel(ctx, runID)
 	if err != nil {
 		return nil, internalError("setRunProperty", err)
