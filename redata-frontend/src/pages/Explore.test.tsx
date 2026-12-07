@@ -794,6 +794,38 @@ describe('Explore snapshot mode', () => {
     ]);
   });
 
+  it('clears the seeded zoom after a user operation — the frozen window is a one-shot initial viewport (CR-6-1)', async () => {
+    mocks.snapshot = {
+      ...FROZEN,
+      code: 'zoomclear',
+      zoomFrom: '2026-12-01T00:02:00Z',
+      zoomTo: '2026-12-01T00:04:00Z',
+    };
+    renderExplore('/explore/snapshot/zoomclear');
+    const user = userEvent.setup();
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    // The seed's recreation rode the frozen window into creation.
+    expect(mocks.graphs[mocks.graphs.length - 1].dateWindow).toEqual([
+      Date.parse('2026-12-01T00:02:00Z'),
+      Date.parse('2026-12-01T00:04:00Z'),
+    ]);
+
+    // A user operation commits with the prop cleared: the fresh graph
+    // opens unzoomed — dygraphs clears dateWindow_ on recreation, and
+    // the parent's onCommit discipline means no later recreation ever
+    // re-applies the frozen window (no stale zoom).
+    const graphsBefore = mocks.graphs.length;
+    await user.click(
+      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    );
+    await waitFor(() =>
+      expect(mocks.graphs.length).toBeGreaterThan(graphsBefore),
+    );
+    expect(mocks.graphs[mocks.graphs.length - 1].dateWindow).toBeNull();
+  });
+
   it('replays an echoed sub-second range unchanged — the full-precision round trip', async () => {
     // The server renders the snapshot's replay boundaries with
     // millisecond precision (the sub-second fix), so the captured
@@ -880,7 +912,7 @@ describe('Explore snapshot mode', () => {
       screen.getByRole('tree', { name: 'Runs and telemetry channels' }),
     ).toBeInTheDocument();
     expect(mocks.fetchSeries).not.toHaveBeenCalled();
-    // The loud state announces politely too (CR-2-8 — the rename/capture
+    // The loud state announces politely too (CR-2-8 — the capture/lookup
     // paths' announce-both pattern; the Alert is assertive).
     await waitFor(() =>
       expect(statusRegion()).toHaveTextContent(

@@ -352,7 +352,7 @@ function Explore() {
             ...prev,
             [code]: { kind: 'error', message },
           }));
-          // The loud states announce too (CR-2-8 — the rename/capture
+          // The loud states announce too (CR-2-8 — the capture/lookup
           // paths' announce-both pattern; the Alert's role="alert" is
           // assertive, the live region polite).
           announce(message);

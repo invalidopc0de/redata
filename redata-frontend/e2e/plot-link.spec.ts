@@ -188,7 +188,7 @@ test.describe('plot snapshots', () => {
    * page's context first (the click gesture satisfies the browser's
    * user-activation requirement).
    */
-  async function captureAndWaitUrl(page: Page): Promise<string> {
+  async function captureViaClipboard(page: Page): Promise<string> {
     await page
       .context()
       .grantPermissions(['clipboard-read', 'clipboard-write'], {
@@ -623,9 +623,10 @@ test.describe('plot snapshots', () => {
     // as the queried range): Reset zoom returns to the data extent, which
     // for the bucketed axis is the queried range — the plot's own range —
     // the same behavior the capturing user has. The axis is floored to
-    // bucket boundaries (bucketSec = 1s at this resolution), so the edges
-    // may lag the captured queried range by up to ~2s — parity within a
-    // bucket.
+    // bucket boundaries (the fixture's buckets are ≈0.5s at this
+    // resolution), so the edges
+    // may lag the captured queried range by up to ~2s — parity well
+    // within a bucket's rounding.
     const parityContext = await browser.newContext();
     const parity = await parityContext.newPage();
     const parityInputs = captureSeriesInputs(parity);
@@ -707,7 +708,7 @@ test.describe('plot snapshots', () => {
       ).toBeVisible();
       // Capture is non-mutating: the link arrives via the clipboard and
       // the page stays put — open the code explicitly to seed from it.
-      const snapshotUrl = await captureAndWaitUrl(page);
+      const snapshotUrl = await captureViaClipboard(page);
 
       // Delete the source run out from under the snapshot (no FK by design —
       // the citation survives; the data fails loudly, D2).
@@ -834,7 +835,7 @@ test.describe('plot snapshots', () => {
     ).toBeVisible();
     // Capture is non-mutating (the link arrives via the clipboard); open
     // the code to land in the seeded baseline.
-    const snapshotUrl = await captureAndWaitUrl(page);
+    const snapshotUrl = await captureViaClipboard(page);
     await page.goto(snapshotUrl);
     await expect(
       page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
@@ -844,7 +845,7 @@ test.describe('plot snapshots', () => {
 
     // The capture popover's open state (round 6 — it replaced the strip and
     // the rename editor as the snapshot surface).
-    await captureAndWaitUrl(page);
+    await captureViaClipboard(page);
     await expect(
       page.getByRole('dialog', { name: 'Snapshot captured' }),
     ).toBeVisible();

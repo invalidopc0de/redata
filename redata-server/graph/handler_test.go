@@ -405,6 +405,18 @@ func TestPlotSnapshotsSubSecondTimestamps(t *testing.T) {
 	if snap["zoomTo"] != "2026-01-01T00:50:00.000Z" {
 		t.Errorf("zoomTo = %v, want the .000 rendering", snap["zoomTo"])
 	}
+	// Truncation, not rounding (CR-6-2): sub-millisecond input renders
+	// with the fixed three digits TRUNCATED (.1239 → .123) — the echo
+	// stays a string the frontend parses and sends back byte-identically.
+	dataTrunc := execGraphQL(t, r, fmt.Sprintf(`mutation {
+		createPlotSnapshot(input: {channelIds: ["%s"], from: "2026-01-01T00:00:00.1239Z", to: "2026-01-01T01:00:00Z"}) {
+			code from
+		}
+	}`, ch.ID.String()))
+	snapTrunc := dataTrunc["createPlotSnapshot"].(map[string]any)
+	if snapTrunc["from"] != "2026-01-01T00:00:00.123Z" {
+		t.Errorf("from = %v, want .1239 truncated to .123 (fixed three digits, truncating beyond ms)", snapTrunc["from"])
+	}
 	// createdAt keeps the second-precision display convention (a label,
 	// not a replay parameter — the repo-wide convention for display
 	// timestamps).
