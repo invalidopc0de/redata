@@ -806,9 +806,15 @@ recorded and drill from the whole vehicle down to one stream's channels.
     table (additive evolution) without disturbing other streams' channels, and
     each stream's channels carry correct row counts.
   - Given the Explore page for a multi-stream run, when the channel tree is
-    expanded, then it shows **run → stream → channel** (streams under the run,
-    channels under their stream), lazy-loaded, keeping the keyboard/ARIA tree
-    model; selecting a stream's channels still plots them.
+    expanded, then it shows the **full qualified-path hierarchy** — run → path
+    segments (each stream's label and each channel's name split on `.`, shared
+    prefixes merged, the declared stream boundary marked) → channel —
+    lazy-loaded, keeping the keyboard/ARIA tree model; selecting a stream's
+    channels still plots them.
+  - Given two channels that would form the same **fully qualified name** (e.g.
+    `fc1` + `gps1.altitude` vs `fc1.gps1` + `altitude`), when ingested, then the
+    run rejects the duplicate — the fully qualified name (`<stream>.<channel>`)
+    is the unique channel identity.
   - Given a plain upload (no stream label), when the job settles, then its
     channels land in the run's **implicit** stream (the run-wide `''` stream).
   - Given a single upload carrying two distinct stream labels, when the job is
@@ -819,7 +825,7 @@ recorded and drill from the whole vehicle down to one stream's channels.
     `SchemaMismatch` (evolution is additive, never a retype).
   - Given channels ingested before this feature, then they belong to the run's
     implicit stream (no re-hiving).
-- **States:** (tree) run / stream / channel levels; (job) unchanged.
+- **States:** (tree) run / qualified-path levels / channel; (job) unchanged.
 - **Derived requirements:** REQ-stream.model (realized by this slice),
   REQ-stream.time-domains (compat constraint honored — multiple timestamps stay
   unblocked, not implemented here)

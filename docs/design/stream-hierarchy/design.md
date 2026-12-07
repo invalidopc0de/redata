@@ -31,7 +31,8 @@ underneath it, then channels under that"* and *"having multiple disjoint
 streams per run is very important."* This slice makes that the model: **one
 run, many disjoint streams, channels grouped under their stream**, with the
 run table growing additively as each stream's data arrives, and the UI tree
-becoming **run → stream → channel**.
+becoming the **run → stream → channel** hierarchy, expanded as the full
+qualified path (D7).
 
 Why now: the dedup `stream_id` label and the D16 ALTER mechanism both landed
 in `python-client` (CDR 2026-12-07) — the two building blocks this slice needs
@@ -45,7 +46,7 @@ a day earlier; this is the slice that realizes it.
 | REQ-stream.model | The slice's requirement: runs → streams → channels; a channel belongs to exactly one stream; a stream may be ingested via multiple sources. Status flips proposed → implemented at this slice's CDR. |
 | REQ-stream.time-domains | **Compat constraint only** — this slice must not design out multiple timestamps per sample. It builds the stream hierarchy on the single `ts` (sample) domain and leaves evolution room for more; it does not implement time domains (that + REQ-ts.plot-axis remain future). |
 | REQ-ts.message-dedup | Built upon, not changed: the per-row `stream_id` label becomes the first-class stream's identity. The dedup load path is unchanged; stream assignment rides alongside it. |
-| REQ-ts.table-per-run | Interacts (seam #2): one Iceberg table per run stays; evolution grows its columns; the `(run_id, name)` channel-uniqueness rule stays (D3). |
+| REQ-ts.table-per-run | Interacts (seam #2): one Iceberg table per run stays; evolution grows its columns; the channel-uniqueness rule becomes `(run_id, qualified_name)` (D3). |
 | REQ-ts.derived-channel | Future, cross-noted: streams are calculated-channels' sample-alignment foundation; designed together later, not here. |
 
 New story added in `docs/user-stories.md`: **US-stream.hierarchy** (browse a
@@ -96,12 +97,17 @@ vehicle's telemetry by stream). Out-of-scope items live in
 - **Client `session(run, stream=...)`** (shipped) — **reuse as the stream
   binder**: a session already carries one stream label; subsume rather than add
   (seam #4).
-- **Hierarchical naming** (e.g. `device.stream.channel` dotted names) —
-  **reject as the mechanism**: names sanitize to `[a-z0-9_]` (dots collapse),
-  and a name-prefix hierarchy is fragile and unenforced. Streams become real
-  entities; the tree groups by FK, not by parsing names. (Stream-*qualified*
-  channel names remain a guidance convention for same-named channels across
-  streams — D3.)
+- **Hierarchical dotted naming** (`device.stream.channel`, e.g.
+  `fc1.gps1.altitude`) — **adopt as the channel's identity, generalized**
+  (Mark, PDR): the qualified name is a **generic dotted path** (arbitrary
+  depth; channels nest within a stream, stream labels may nest), unique per
+  run. What the design does **not** do is hardcode semantic levels — "device"
+  is a common top level, not a schema assumption; the server treats path
+  segments opaquely and groups by the dot structure + the declared stream
+  boundary (D3). (Earlier drafts of this design considered name-prefix
+  grouping *instead of* a stream relationship; the resolution is both — the
+  dotted path is the channel's identity, and the stream is a declared boundary
+  (D1/D2) the tree expands as the full qualified path (D7).)
 - **Per-stream Iceberg tables** — **reject**: violates REQ-ts.table-per-run
   (one table per run) and the plot/query model; evolution grows the one table.
 
@@ -179,7 +185,8 @@ here with the chosen option first.
 ## Proposed design
 
 Decisions D1–D10. (Naming: "stream" = the logical data stream of
-REQ-stream.model; its `label` is the `<device>.<stream>` dedup string.)
+REQ-stream.model; its `label` is the dedup `stream_id` string — a generic dotted
+path, D3 — not a fixed `<device>.<stream>` triple.)
 
 ### D1 — Stream is a first-class, per-run entity whose label is the dedup `stream_id`
 
@@ -206,6 +213,11 @@ CREATE TABLE redata_streams (
   `''` convention. Every run therefore has (or gets on first ingest) an
   implicit stream.
 - `UNIQUE (run_id, label)`: a run's stream labels are distinct.
+- The label is a **generic dotted path** — it may nest (`fc1.gps1`, or deeper),
+  and the server treats it as an opaque declared string (it is the dedup scope
+  and the tree's stream grouping), never interpreting its levels. D3's generic
+  principle applies to stream names as much as channel names: nothing assumes a
+  level means "device".
 
 ### D2 — A channel belongs to exactly one stream, assigned at ingest from its label
 
@@ -225,18 +237,67 @@ CREATE TABLE redata_streams (
   no pre-registration, consistent with "labels are opaque." (An explicit
   stream-registration API is a possible future addition, not this slice.)
 
-### D3 — Channel names stay unique per run; the hierarchy is metadata, not names
+### D3 — The fully qualified channel name is a generic dotted path, and it is the unique identity
 
-`UNIQUE (run_id, name)` is **unchanged**: the run's Iceberg table has flat
-column names, so two channels in one run cannot share a name. The stream
-hierarchy is the channel's `stream_id` **FK**, not name qualification. The tree
-groups channels under their stream regardless of name.
+Mark (PDR, 2026-12-07): *"the fully qualified channel name (stream name +
+channel) [is] unique. For example `fc1.gps1.altitude` is unique, where
+`fc1.gps1` is the stream and `altitude` is the channel."* A channel's canonical
+identity is therefore the **qualified name** = `<stream label>.<channel name>`
+(`fc1.gps1.altitude`), and uniqueness is on that — **not** the bare channel
+name. Two streams may each carry an `altitude` channel; they are distinct
+channels (`fc1.gps1.altitude`, `fc2.gps1.altitude`).
 
-- Guidance (not enforced): when two streams in one run need same-named
-  channels, use **stream-qualified names** (`engine1_thrust`, `engine2_thrust`)
-  — the flat-column model requires run-unique names, and qualification keeps
-  them distinct while reading naturally. (This is convention; the server stores
-  names opaquely.)
+How it composes, building on the shipped dedup model (a file carries the
+`stream_id` label column + **bare** channel columns):
+
+- **Derived at ingest, not carried.** The uploader names channels by their
+  name **within the stream**; the stream is the session's / file's `stream_id`
+  label (`fc1.gps1`); the server forms the qualified name
+  `<stream label>.<channel name>`. Carrying pre-qualified column names is
+  rejected: the dot is ambiguous to split (the stream label itself contains a
+  dot — `fc1.gps1.altitude` could parse as stream `fc1` + channel
+  `gps1.altitude`), sanitization would destroy the structure, and the
+  `stream_id` column already carries the stream unambiguously.
+- **Names nest generically (Mark, PDR 2026-12-07).** The dotted id is a
+  **generic hierarchy of arbitrary depth**, not a fixed `device.stream.channel`
+  triple: a channel's name within its stream may itself be dotted (`position`
+  grouping `altitude` → `fc1.gps1.position.altitude`), and a stream label may
+  be dotted too (`fc1.gps1`). The server treats every level as an opaque path
+  segment and **never hardcodes a semantic level** — "device" is a common top
+  level, not a schema assumption (Mark: *"the system should be generic to
+  that"*). Grouping is by the dot structure + the declared stream boundary, so
+  any depth works and the convention is the uploader's to choose.
+- **The Iceberg column is the sanitized qualified name** — `fc1.gps1.position.altitude`
+  → `fc1_gps1_position_altitude`. The run's **flat** table therefore holds a
+  distinct column per qualified channel, so same-named channels under different
+  streams (or different sub-groups) never collide. (Two channels sanitizing to
+  one identifier stay rejected, as today.)
+- **Catalog:** a channel row stores its **name within the stream** (which may be
+  dotted, e.g. `position.altitude`) + its `stream_id` FK + its **stored
+  `qualified_name`** (= `stream.label || '.' || name`; the bare name for the
+  implicit stream). Uniqueness is **`UNIQUE (run_id, qualified_name)`** —
+  Mark's rule that the fully qualified name is the unique identity, enforced per
+  run. This replaces `UNIQUE (run_id, name)` (which would wrongly reject two
+  streams' `altitude` channels) and also catches the cross-stream case where
+  `fc1` + `gps1.altitude` and `fc1.gps1` + `altitude` would otherwise collide on
+  the same qualified name.
+- **Plain uploads (implicit stream `''`):** the qualified name is the channel
+  name (the implicit stream contributes no prefix) → `altitude`, Iceberg column
+  `altitude` — **legacy plain-file behavior preserved** exactly.
+- **The tree expands the full qualified path (Mark, PDR 2026-12-07).** The
+  channel tree is a **prefix trie over fully qualified names**, merging shared
+  segments: `fc1.gps1` + `position.altitude` and `fc1.gps1` + `velocity` render
+  as `fc1` → `gps1` → {`position` → `altitude`, `velocity`}. The **declared
+  stream boundary** (the end of each stream's label path) is marked on its node —
+  the dedup scope (D1), and the one semantically meaningful level, and even that
+  is data (the label), not a hardcoded assumption. Sub-groups are name-derived
+  display nodes, not catalog entities. The implicit stream (`''`) contributes no
+  prefix, so its channels render directly under the run (D7).
+- **No qualified path is a dotted prefix of another.** If one channel's qualified
+  name prefixes another's (`…altitude` and `…altitude.foo`), the trie would need
+  a node to be both a leaf channel and a group — ambiguous. Such a pair is
+  rejected at ingest (fail loud), alongside the sanitization-collision rejection
+  above.
 
 ### D4 — Additive channel evolution (generalize D16)
 
@@ -245,7 +306,8 @@ Relax `checkSchemaMatch` and add an evolution step, reusing the
 
 - **New channels** (in the file, not in the run table) → `ALTER TABLE … ADD
   COLUMN` each (Iceberg v2 / Trino 484, already spike-verified for reserved
-  columns). The reserved `msg_id`/`stream_id` adoption becomes a special case
+  columns); the column added is the channel's **sanitized qualified name** (D3).
+  The reserved `msg_id`/`stream_id` adoption becomes a special case
   of the same path.
 - **Shared channels** must keep compatible types — **type drift still fails
   loud** with `SchemaMismatch` (verbatim), exactly as today. Evolution is
@@ -268,6 +330,13 @@ Relax `checkSchemaMatch` and add an evolution step, reusing the
   (`label = ''`); backfill those channels' `stream_id`.
 - Add `redata_ts_channels.stream_id` **NOT NULL** (after backfill) + an index
   `(run_id, stream_id)` for the tree's grouped load.
+- Add `redata_ts_channels.qualified_name varchar NOT NULL` +
+  **`UNIQUE (run_id, qualified_name)`**; **drop `UNIQUE (run_id, name)`** (it
+  would wrongly reject two streams' same-named channels). Backfill
+  `qualified_name = name` for all existing channels — they belong to the implicit
+  stream, which contributes no prefix, and the old per-run name uniqueness
+  already made them distinct within each run. New ingests store the derived
+  qualified name (D3).
 - Existing runs' historical channels land in the implicit stream (they predate
   stream labels); new ingests assign streams from labels (D2). (A run's
   channels are never re-hived across streams — the hierarchy grows from the
@@ -291,36 +360,65 @@ type Run {
 
 type RunChannel {
   ...
-  stream: Stream!       # the channel's stream (populated; NOT NULL after backfill)
+  name: String!          # within-stream name; may be dotted ("position.altitude")
+  qualifiedName: String! # canonical identity: "<stream label>.<name>" ("fc1.gps1.position.altitude")
+  stream: Stream!        # the channel's stream (populated; NOT NULL after backfill)
 }
 ```
 
-- `runChannels(runId:)` is unchanged in shape; channels now carry `stream`.
-  A `runStreams(runId:)` query (or `Run.streams`) feeds the tree's second
-  level; the tree lazy-loads channels per expanded stream (as it does per run
-  today).
+- `runChannels(runId:)` is unchanged in shape; channels now carry `stream`,
+  `name` (within-stream, possibly dotted), and `qualifiedName` (the stored
+  canonical identity, D3). A `runStreams(runId:)` query (or `Run.streams`) feeds
+  the tree; the tree lazy-loads channels **per stream** (`runChannels(runId:,
+  streamId:)`) and builds the **full qualified-path trie** by splitting each
+  stream label and channel name on `.` (D7).
 - The dedup `stream_id` label and `Stream.label` are the same string — a client
-  reading either sees one concept.
+  reading either sees one concept. `qualifiedName` = `Stream.label` + `.` +
+  `RunChannel.name` (the implicit stream contributes no prefix).
 
-### D7 — Frontend tree: run → stream → channel
+### D7 — Frontend tree: the full qualified-path hierarchy (run → … → channel)
 
-`ChannelTree` grows a **stream level** between run and channel (three levels,
-same WAI-ARIA tree pattern, roving tabindex, lazy-load on expand):
+`ChannelTree` becomes a **prefix trie over fully qualified channel names**
+(Mark, PDR 2026-12-07: *"expand the full qualified path"*), same WAI-ARIA tree
+pattern, roving tabindex, lazy-load on expand:
 
-- Expand a run → its streams (implicit stream labeled, say, *"run-wide"* or by
-  its `''`→display convention); expand a stream → its channels.
-- Selection/plumbing to Explore is unchanged (channels are still channels);
-  the stream level is a grouping node (not selectable as a plot series).
-- The tree's existing filter/keyboard model extends to the new level.
+- **The tree merges path segments.** Each channel's qualified name is split on
+  `.` into segments; shared prefixes merge into common nodes. `fc1.gps1` +
+  `position.altitude` and `fc1.gps1` + `velocity` render as `fc1` → `gps1` →
+  {`position` → `altitude`, `velocity`}. A leaf node is a channel; an internal
+  node is a group.
+- **The declared stream boundary is marked.** The node at the end of each
+  stream's label path carries a stream marker (the dedup scope, D1) — the one
+  semantically meaningful level, and even that is data (the label), not a
+  hardcoded "device"/"subsystem" assumption. A node can be one stream's boundary
+  and another stream's internal group.
+- **Sub-groups are display-only** — name-derived nodes, not catalog entities, no
+  extra tables. The server never interprets a segment (generic, D3).
+- **Lazy-load:** expanding a run loads the run's streams (labels) and builds the
+  skeleton; expanding a stream-boundary node lazy-loads that stream's channels
+  (`runChannels(runId:, streamId:)`), extending the trie below it. Scales to
+  50 streams × 20 channels.
+- **Implicit stream (`''`) contributes no prefix** — its channels render directly
+  under the run, so legacy single-stream runs look exactly as today.
+- **Leaf labels** show the channel's last segment (`altitude`); the full
+  qualified name is available (tooltip / `RunChannel.qualifiedName`). Selection
+  to Explore is unchanged (leaf channels are selectable; group nodes are not plot
+  series). The filter/keyboard model extends to the new levels.
+- **No node is both leaf and group:** ingest rejects a qualified path that is a
+  dotted prefix of another (D3), so the trie is always unambiguous.
 
 ### D8 — Client: subsume, don't parallel (seam #4)
 
 The client's `session(run, stream=...)` **is** the stream binder: one session
 uploads one stream; its `stream` label is the `Stream.label`; `session_id`
 stays a transport grouping tag (a stream may have many sessions/sources — the
-redundancy story). No new client concept. Optional polish (half 2): expose
-`stream` on the client's `RunChannel` model and a `run.streams()` helper; the
-upload path is unchanged (the label is already stamped as `stream_id`).
+redundancy story). No new client concept. **Channel names may be dotted**
+(nested, D3): the client pushes within-stream names (`position.altitude`) and
+the session's stream label qualifies them server-side — no API change (`values`
+is a dict; keys may be dotted strings). Optional polish (half 2): expose
+`stream` + `qualified_name` on the client's `RunChannel` model and a
+`run.streams()` helper; the upload path is unchanged (the label is already
+stamped as `stream_id`).
 
 ### D9 — Time-domains compat constraint (REQ-stream.time-domains)
 
@@ -343,22 +441,23 @@ domain) and **must not design out multiple timestamps**:
   stream's channels queryable, per-stream dedup intact, type-drift still loud.
   The benchmark `stress_test.py` evolves from one-run-per-stream to
   one-run-50-streams as the acceptance test.
-- **Half 2 (frontend + client):** `ChannelTree` run → stream → channel (D7);
-  client `stream` polish (D8); integration + Playwright e2e (tree, lazy-load,
-  keyboard/ARIA, axe).
+- **Half 2 (frontend + client):** `ChannelTree` full qualified-path trie (D7);
+  client `stream`/`qualified_name` polish (D8); integration + Playwright e2e
+  (tree, lazy-load, keyboard/ARIA, axe).
 
 ## Interface contracts
 
 | Contract | Direction | Definition | Status |
 | -------- | --------- | ---------- | ------ |
-| `redata_streams` table | exposes (internal) | `stream_id` PK, `run_id` FK cascade, `label` (dedup `stream_id`; `''` implicit), timestamps, `UNIQUE (run_id, label)` | proposed |
-| `redata_ts_channels.stream_id` | exposes (internal) | FK → `redata_streams`, NOT NULL post-backfill, indexed `(run_id, stream_id)` | proposed |
-| Additive evolution | exposes (server) | new channels `ALTER ADD COLUMN`; shared columns type-checked (drift → `SchemaMismatch`); extra table columns allowed; serialized per run | proposed |
-| `Stream` GraphQL type + `Run.streams` + `RunChannel.stream` | exposes | D6; `stream_id` label = `Stream.label` | proposed |
-| Channel-tree level | exposes (frontend) | run → stream → channel, lazy, ARIA tree | proposed |
+| `redata_streams` table | exposes (internal) | `stream_id` PK, `run_id` FK cascade, `label` (the dedup `stream_id`; a **generic dotted path**, opaque; `''` = implicit run-wide), timestamps, `UNIQUE (run_id, label)` | proposed |
+| `redata_ts_channels` stream + identity | exposes (internal) | `stream_id` FK → `redata_streams` (NOT NULL post-backfill, indexed `(run_id, stream_id)`); stored `qualified_name`; uniqueness `UNIQUE (run_id, qualified_name)` (replaces `UNIQUE (run_id, name)`); `iceberg_column` = the sanitized **qualified** name | proposed |
+| Qualified channel name | exposes (contract) | `<stream label>.<within-stream name>` (e.g. `fc1.gps1.position.altitude`) — a **generic dotted path**, unique per run, the canonical channel identity; stored + exposed as `RunChannel.qualifiedName`; no qualified path may prefix another (D3) | proposed |
+| Additive evolution | exposes (server) | new channels `ALTER ADD COLUMN` (the column added is the channel's **sanitized qualified name**); shared columns type-checked (drift → `SchemaMismatch`); extra table columns allowed; serialized per run | proposed |
+| `Stream` type + `Run.streams` + `RunChannel.{stream,name,qualifiedName}` | exposes | D6; `Stream.label` = the dedup `stream_id`; `qualifiedName` = `label` + `.` + `name` | proposed |
+| Channel-tree levels | exposes (frontend) | run → **full qualified-path trie** → channel, lazy, ARIA tree; shared segments merged, declared stream boundary marked, sub-groups display-only (no hardcoded semantic level) | proposed |
 | Per-row `stream_id` dedup label | depends | unchanged (REQ-ts.message-dedup); now equals `Stream.label` | final (shipped) |
-| Run Iceberg table (flat, per run) | depends | unchanged shape; widens via evolution | final |
-| Client `session(run, stream=...)` | depends | subsumed as the stream binder; no API break | final (shipped) |
+| Run Iceberg table (flat, per run) | depends | unchanged shape; widens via evolution (qualified column names) | final |
+| Client `session(run, stream=...)` | depends | subsumed as the stream binder; channel names may be dotted; no API break | final (shipped) |
 
 ## Data flow
 
@@ -377,9 +476,9 @@ res: "Resolve/create stream\n(run_id, label) — '' = implicit"
 evol: "Evolve run table\nALTER ADD COLUMN per new channel\n(type drift -> SchemaMismatch)"
 merge: "MERGE / INSERT load\n(dedup on (stream_id, msg_id))"
 lake: "Iceberg run table (flat, widening)"
-cat: "Catalog: channels -> stream_id FK\nstreams per run"
-gql: "GraphQL: Run.streams / RunChannel.stream"
-tree: "UI tree: run -> stream -> channel"
+cat: "Catalog: channels -> stream_id FK +\nqualified_name (UNIQUE per run)\nstreams per run"
+gql: "GraphQL: Run.streams /\nRunChannel.{stream,name,qualifiedName}"
+tree: "UI tree: full qualified-path trie\nrun -> path segments -> channel\n(stream boundary marked)"
 err: "Fail loud: type drift, mixed labels, contract violations"
 
 up -> job
@@ -410,11 +509,15 @@ gql -> tree
    (D16 mechanism); shared channels are type-checked — **drift fails loud**
    (`SchemaMismatch`); extra columns from other streams are allowed.
 5. **Load**: MERGE (dedup on `(stream_id, msg_id)`, unchanged) or plain INSERT;
-   upsert the file's channels (each assigned its `stream_id`) + `row_count`/
-   `ts_min`/`ts_max` — **only the file's channels**, so per-channel counts stay
-   correct.
-6. **Catalog → GraphQL → UI**: channels carry their stream; `Run.streams` and
-   `RunChannel.stream` feed the tree's run → stream → channel levels.
+   upsert the file's channels — each assigned its `stream_id`, its
+   **within-stream name** (which may be dotted), and its **stored qualified
+   name** (= stream label + `.` + within-stream name; the Iceberg column is the
+   sanitized qualified name; `UNIQUE (run_id, qualified_name)`) — plus
+   `row_count`/`ts_min`/`ts_max`. **Only the file's channels**, so per-channel
+   counts stay correct.
+6. **Catalog → GraphQL → UI**: channels carry their stream + qualified name;
+   `Run.streams` and `RunChannel.{stream, name, qualifiedName}` feed the tree,
+   which builds the **full qualified-path trie** (D7).
 - **Error/edge paths**: type drift → `SchemaMismatch` (verbatim); mixed stream
   labels → job fails loud; plain files → implicit stream; a stream with no
   channels yet → not listed.
@@ -425,7 +528,7 @@ gql -> tree
 | -------------- | ---------------- | -------- | ---------------- |
 | `ALTER TABLE ADD COLUMN` on a populated Iceberg v2 table (Trino 484) | **yes** (D16 reserved-column adoption, spike-verified 2026-12-07) | ADD COLUMN works on live tables; the reserved-column path uses it in production now | D4 generalizes the proven mechanism; low risk |
 | A run table widening to ~1000 columns (MERGE + Parquet + Trino query) | **partial** (the benchmark ran 1000 channels — but across 50 tables, not one) | flat-column Iceberg handles wide tables; the open question is one *table* at 1000 columns | **Half-1 acceptance spike**: evolve one run table to 1000 columns via 50 disjoint-stream uploads and verify MERGE + series — the benchmark, reshaped |
-| Channel-name uniqueness vs. per-stream channels (D3) | analysis | flat Iceberg columns force run-unique names; `(run_id, name)` stays | D3: hierarchy is metadata; stream-qualified names are guidance |
+| Channel-name uniqueness vs. per-stream channels (D3) | analysis → **resolved by Mark's PDR note** | the fully qualified name (`<stream>.<channel path>`) is the unique identity; the Iceberg column is the sanitized qualified name, so same-named channels under different streams never collide in the flat run table | D3: uniqueness is `UNIQUE (run_id, qualified_name)` (stored; replaces `(run_id, name)`); nested dotted paths, generic (no hardcoded semantic level); tree = full qualified-path trie (D7) |
 | Stream identity vs. per-run dedup scope (D1) | analysis (dedup design) | label = system-level identity, dedup scope = per run table | D1 keeps them distinct (label vs. scope), as the dedup design established |
 | Backfill of historical channels (D5) | analysis | historical channels predate labels → implicit stream | D5 backfills to `''`; no re-hiving |
 
@@ -438,18 +541,26 @@ half-1 acceptance spike (the reshaped benchmark), de-risked by the existing
 - **Go unit**: evolution (new channels ALTER; type drift → `SchemaMismatch`;
   extra table columns allowed; reserved-column adoption still works); stream
   resolution (label → entity; implicit `''` for plain; **mixed labels fail
-  loud**); migration backfill.
+  loud**); **qualified-name derivation + uniqueness** (stream label +
+  within-stream name → stored qualified name; the Iceberg column is the
+  sanitized qualified name; the same within-stream name under different streams
+  yields distinct qualified names / Iceberg columns; the cross-stream collision
+  `fc1`+`gps1.altitude` vs `fc1.gps1`+`altitude` is rejected; a qualified path
+  that is a dotted prefix of another is rejected); migration backfill.
 - **Store integration** (`REDATA_TEST_POSTGRES_URL`, postgres:14): `redata_streams`
   CRUD + `UNIQUE (run_id, label)`; channel `stream_id` FK + cascade +
-  `(run_id, stream_id)` index; backfill of pre-existing channels to the
-  implicit stream.
+  `(run_id, stream_id)` index; `UNIQUE (run_id, qualified_name)` (+ old
+  `UNIQUE (run_id, name)` dropped); backfill of pre-existing channels to the
+  implicit stream with `qualified_name = name`.
 - **Client integration** (env-gated, the half-1 acceptance): **the vehicle
-  shape** — 50 disjoint streams × 20 channels in **one** run; each stream's
-  channels queryable and grouped; per-stream dedup intact (redundant upload of
-  one stream dedups, others unaffected); the benchmark `stress_test.py`
-  reshaped to one-run-50-streams and PASSing.
-- **Frontend e2e** (half 2): tree run → stream → channel (lazy-load, expand/
-  collapse, keyboard/ARIA, axe AA); selecting a stream's channels still plots.
+  shape** — 50 disjoint streams × 20 channels in **one** run (names may be
+  nested); each stream's channels queryable and grouped by qualified name;
+  per-stream dedup intact (redundant upload of one stream dedups, others
+  unaffected); the benchmark `stress_test.py` reshaped to one-run-50-streams
+  and PASSing.
+- **Frontend e2e** (half 2): tree full qualified-path trie (shared segments
+  merged, stream boundary marked, lazy-load, expand/collapse, keyboard/ARIA, axe
+  AA); selecting a stream's channels still plots.
 - **Release-time benchmark**: the reshaped one-run vehicle shape becomes the
   release-time scale check (test-plan automation policy).
 - Highest-risk path: **one run table at 1000 columns** (the half-1 spike).
