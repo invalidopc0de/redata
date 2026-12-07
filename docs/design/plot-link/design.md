@@ -461,8 +461,10 @@ the view renders it as a loud, attributed callout (D2).
   when `plotChannels.length > 0 && seriesStatus === 'ok'` (settled rule);
   one click → `createPlotSnapshot(ids in plot order, the range in effect at
   capture, queriedBuckets)`: the range is the dygraphs **visible window when
-  the user has zoomed** (`getVisibleXRange` — the same ms→RFC3339 conversion
-  `reloadAtRange` uses), else `queriedRange`; the buckets are the count that
+  the user has zoomed** — `getZoomedXRange()`, gated on dygraphs' typed
+  `isZoomed('x')` (`xAxisRange()` never returns null, so the visible range
+  alone can't detect zoom — CR-3-4) — with the same ms→RFC3339 conversion
+  `reloadAtRange` uses; else `queriedRange`; the buckets are the count that
   produced the current series. Mark, 2026-12-06, playing with the feature:
   "snapshots should not reset zoom - they should maintain the same range that
   user is currently zoomed into" — capture freezes what the user is looking
