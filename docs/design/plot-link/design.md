@@ -586,6 +586,11 @@ the view renders it as a loud, attributed callout (D2).
 
 Capture (one click; never touches the lakehouse):
 
+![Plot-link capture data flow](dataflow-capture.svg)
+
+<details>
+<summary>d2 source — canonical; regenerate the SVG with `d2` (v0.10.1)</summary>
+
 ```d2
 direction: right
 
@@ -606,7 +611,14 @@ mutation -> table: "INSERT frozen definition (code; collision → regenerate, re
 table -> live: "PlotSnapshot{code} → copy link + announce — user stays (non-mutating, repeatable capture)"
 ```
 
+</details>
+
 Open / replay (the recipient gets a baseline, then explores freely):
+
+![Plot-link open / replay data flow](dataflow-replay.svg)
+
+<details>
+<summary>d2 source — canonical; regenerate the SVG with `d2` (v0.10.1)</summary>
 
 ```d2
 direction: right
@@ -634,6 +646,8 @@ seriesQ -> explore: "series → plot (chips labeled from the frozen rows; initia
 seriesQ -> seriesErr: "failure (deleted run / lakehouse down) — workspace stays usable"
 explore -> branch: "recipient explores from the baseline — view indistinguishable from a self-built session"
 ```
+
+</details>
 
 ### Flow description
 
