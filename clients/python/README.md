@@ -171,3 +171,14 @@ REDATA_TEST_SERVER_URL=http://localhost:18090 pytest tests/integration
 ```
 
 Each integration test creates its own run and deletes it afterwards.
+
+The benchmark stress test (`benchmarks/stress_test.py`) loads a
+campaign-scale fleet through the public API and verifies it end to end —
+50 streams × 20 channels (1000 distinct channels, one run per stream:
+v1 fixes a run's schema at its first upload), 100 Hz × 10 s each, every
+row carrying a per-stream `msg_id` counter, plus a redundant re-upload
+that must dedup completely:
+
+```sh
+.venv/bin/python benchmarks/stress_test.py --url http://localhost:18090
+```
