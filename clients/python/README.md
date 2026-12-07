@@ -4,10 +4,32 @@ Sync Python reference client for the [reData](../../README.md) telemetry
 server: live-push sessions, recorded-file and DataFrame upload with
 message-level dedup, and a query API that hides the GraphQL surface.
 
-> **Status:** under construction — this README is the API reference once the
-> slice lands. Install (from a checkout): `pip install "redata[dev] @
-> git+<repo>#subdirectory=clients/python"` — the pandas extra is only needed
-> for `upload_dataframe` and `Series.to_pandas()`.
+The client implements the approved design in
+[`docs/design/python-client/design.md`](../../docs/design/python-client/design.md)
+(client decisions D1–D10; the server-side dedup it talks to is D11–D16).
+
+## Install
+
+From a checkout (the package lives in `clients/python`):
+
+```sh
+pip install "redata @ git+https://github.com/invalidopc0de/redata#subdirectory=clients/python"
+```
+
+Core dependencies are `httpx` and `pyarrow`. **pandas is an optional extra**
+(design D7) — only `upload_dataframe` and `Series.to_pandas()` need it:
+
+```sh
+pip install "redata[pandas] @ git+https://github.com/invalidopc0de/redata#subdirectory=clients/python"
+```
+
+For development (pytest + pandas):
+
+```sh
+pip install "redata[dev] @ git+https://github.com/invalidopc0de/redata#subdirectory=clients/python"
+```
+
+Requires Python 3.11+.
 
 ## Quickstart
 
@@ -22,30 +44,124 @@ channels = run.channels()
 
 # --- live push (one session = one logical stream) ---
 with c.session(run, stream="fc1.imu_data") as s:
-    s.push(t, {"thrust": 1000.0, "ego": 250.0}, msg_id=42)
+    while rig.running:
+        pkt = rig.read()
+        # msg_id is the source's own per-stream message id (e.g. a counter);
+        # it is stringified client-side. Omit it and rows ingest without
+        # dedup (unchanged legacy behaviour).
+        s.push(pkt.t, {"thrust": pkt.thrust, "ego": pkt.ego}, msg_id=pkt.seq)
+    # __exit__ → close() flushes the remainder
 
 # --- recorded file / DataFrame ---
-job = c.upload_file(run, "recorded.parquet")
-settled = job.wait(timeout=60)
-print(settled.deduplicated_rows)            # rows dropped as duplicates
+job = c.upload_file(run, "recorded-2026-12-07.parquet")
+settled = job.wait(timeout=60)              # polls until the job settles
+print(settled.deduplicated_rows)            # rows this job dropped as dups
 
 # --- query ---
 series = c.series(channels)                 # auto range from ts_min/ts_max
 df = series.to_pandas()                     # needs the pandas extra
 ```
 
-## Design
+### Redundant uploaders (message-level dedup)
 
-The client implements the approved design in
-[`docs/design/python-client/design.md`](../../docs/design/python-client/design.md)
-(decisions D1–D10 client-side, D11–D16 server-side). Key behaviours:
+One logical stream — say a flight computer's IMU data — can arrive over two
+delivery paths (umbilical and RF). Each path runs its own `Client`/`Session`
+against the same run **with the same stream label** (`fc1.imu_data`; transport
+is not part of stream identity), pushing the same source messages with their
+own per-stream `msg_id`s. The server stores each `(stream_id, msg_id)` pair
+**once** (first-writer wins), and each job reports how much it deduplicated
+via `IngestJob.deduplicated_rows`. A different stream of the same device (the
+GPS data stream) runs as a **separate session with its own label**
+(`fc1.gps_data`) — its independent counter never suppresses the IMU data.
 
-- **Sync-only** (D1): one `httpx.Client`, plain in-memory session buffers.
-- **Fixed `chunk_id` per chunk** (D3): retries re-send the same id, so the
-  server's job idempotency makes a network blip safe; `msg_id` (server
-  dedup, D12-server) makes *redundant uploaders* safe. The two compose.
-- **Blocking backpressure, never silent loss** (D4): a bounded buffer; past
-  the cap, `push()` blocks with a warning instead of dropping samples.
-- **Server errors ride verbatim** (D5/D6): `SchemaMismatch` and
-  `JobFailedError` carry the server's text; `wait()` raises
-  `JobTimeoutError` on timeout.
+Stream labels are namespaced per system by convention (`<device>.<stream>`,
+e.g. `fc1.imu_data`, `fc2.imu_data`); `""` is the single implicit run-wide
+stream. The convention is guidance — labels are opaque to the server.
+
+## API reference
+
+### `Client(base_url=None, *, auth_provider=None, timeout=30.0)`
+
+One sync client for a server. `base_url` falls back to `$REDATA_URL`;
+constructing with neither raises. `auth_provider` is an optional
+`request → None` callable invoked before every request to attach credentials
+(design D9 — the seam exists so the auth slice can land server-side without a
+client change; the server is open in v1). Use as a context manager, or call
+`close()`.
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `runs()` | `list[Run]` | All runs, newest first; pages through the server's per-page cap. |
+| `create_run(name, *, system_id=None)` | `Run` | |
+| `run(name_or_id)` | `Run` | By UUID or exact name; unknown → `NotFoundError`. |
+| `run_channels(run)` | `list[RunChannel]` | Also `run.channels()`. |
+| `ingest_job(job_id)` | `IngestJob` | Unknown → `NotFoundError`. |
+| `session(run, *, stream="")` | `Session` | Context manager; one session = one logical stream. |
+| `upload_file(run, path, *, time_column=None)` | `JobHandle` | Recorded Parquet; `msg_id`/`stream_id` columns pass through. |
+| `upload_dataframe(run, df, *, stream_id=None)` | `JobHandle` | pandas DataFrame (needs the extra); `stream_id` stamps rows lacking the column. |
+| `series(channels, *, buckets=1200, since=None, until=None)` | `Series` | Auto range from `ts_min`/`ts_max`; `since`/`until` take `"-1h"`-style offsets or RFC3339; `buckets` clamped to 1..10000. |
+
+### `Session`
+
+`push(t, values, msg_id=None)` buffers one sample (`t` a datetime — naive is
+UTC; `values` maps channel names to numbers; `msg_id` is stringified, int
+accepted, float/bool rejected). `push_many(rows)` takes `(t, values)` or
+`(t, values, msg_id)` rows. The channel set is fixed by the first push (one
+session = one stream).
+
+Flush policy (design D2): a flush serializes the buffer into one snappy
+Parquet chunk and uploads it when the row threshold (default 1,000,000) or the
+elapsed interval (default 30s, checked at push time) is reached, on `flush()`,
+and always on `close()`. Each chunk carries a fixed `chunk_id` (design D3) —
+retries re-send the same id, so the server's job idempotency makes a network
+blip safe. Past the buffer cap (default 2,000,000 rows), `push()` **blocks
+with a warning rather than dropping samples** (design D4). `flush()` returns
+the `JobHandle` for what it delivered; `close()` raises `UploadError` rather
+than lose data silently.
+
+### `JobHandle`
+
+`wait(timeout=None, *, poll_interval=1.0)` polls until the job settles and
+returns the settled `IngestJob`. Raises `JobFailedError` on a FAILED job
+(`SchemaMismatch` — a subclass carrying the server's verbatim text — for a
+schema mismatch, design D5) and `JobTimeoutError` on timeout (the job may
+still complete server-side).
+
+### Models
+
+- **`Run`** — `id`, `name`, `created_at`, `updated_at`, `channels()`.
+- **`RunChannel`** — `id`, `name`, `unit`, `source_column`, `row_count`,
+  `ts_min`, `ts_max`, `created_at`.
+- **`IngestJob`** — `id`, `filename`, `size_bytes`, `status`
+  (`IngestJobStatus`), `error`, `channel_count`, `time_column`,
+  `deduplicated_rows` (design D15 — `None` if the job never took the dedup
+  path, `0` if it ran and discarded nothing), `chunk_id`, `session_id`,
+  `created_at`, `updated_at`, `settled`.
+- **`Series`** — the wide query result: `channels`, shared `timestamps`
+  (epoch seconds), `values` (per channel name; `None` = a gap), and
+  `to_pandas()` → a DataFrame with a UTC `ts` column plus one column per
+  channel (gaps as NaN).
+
+### Errors
+
+Every failure is a `RedataError` subclass — catch the family, not httpx
+internals: `RedataConnectionError`, `NotFoundError`, `ApiError` (a GraphQL
+`errors` array), `UploadError`, `JobFailedError`, `SchemaMismatch` (a
+`JobFailedError`), `JobTimeoutError`.
+
+## Testing
+
+```sh
+cd clients/python
+pip install -e ".[dev]"
+pytest                          # unit suite — mocked HTTP (httpx.MockTransport), no server
+```
+
+The integration suite runs against a **live** server and skips cleanly unless
+pointed at one:
+
+```sh
+REDATA_TEST_SERVER_URL=http://localhost:18090 pytest tests/integration
+```
+
+Each integration test creates its own run and deletes it afterwards.
