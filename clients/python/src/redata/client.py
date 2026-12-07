@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from pathlib import Path
 from typing import Any, Callable
 
 import httpx
@@ -15,6 +16,8 @@ import httpx
 from . import query
 from .errors import ApiError, NotFoundError, RedataConnectionError, RedataError
 from .models import Run, RunChannel
+from .session import Session
+from .upload import JobHandle, upload_parquet
 
 # The server caps a runs page at 500 (graph/convert.go maxRunLimit); the
 # client pages through so runs() never truncates silently.
@@ -161,6 +164,59 @@ class Client:
         order)."""
         data = self._gql(query.RUN_CHANNELS_QUERY, {"runId": run.id})
         return [query.parse_run_channel(item) for item in data["runChannels"]]
+
+    # -- live push & upload ----------------------------------------------------
+
+    def session(self, run: Run, *, stream: str = "") -> Session:
+        """Open a live-push session (a context manager; `close()` flushes the
+        remainder).
+
+        One session = one logical stream (design D3/D11-server): `stream` is
+        the label stamped as `stream_id` on every flush that carries message
+        ids — the convention is `<device>.<stream>` (e.g. `fc1.imu_data`),
+        unique per system; `""` is the single implicit run-wide stream. A
+        second rate or channel group is a second session with its own label.
+        Redundant delivery paths of the same stream (umbilical and RF) share
+        the label and their `msg_id`s dedup server-side."""
+        return Session(self, run, stream=stream)
+
+    def upload_file(
+        self, run: Run, path: str | Path, *, time_column: str | None = None
+    ) -> JobHandle:
+        """Upload a recorded Parquet file as one ingest job. The file's
+        `msg_id`/`stream_id` columns (exact names, strings) pass through and
+        dedup server-side; `time_column` optionally overrides the server's
+        time-column discovery."""
+        p = Path(path)
+        data = p.read_bytes()
+        job_id = upload_parquet(
+            self,
+            run.id,
+            data,
+            filename=p.name,
+            chunk_id=str(uuid.uuid4()),
+            time_column=time_column,
+        )
+        return JobHandle(self, job_id)
+
+    def upload_dataframe(
+        self, run: Run, df: Any, *, stream_id: str | None = None
+    ) -> JobHandle:
+        """Convert a pandas DataFrame to the wide Parquet chunk and upload
+        it (design D7 — needs the pandas extra). A `msg_id`/`stream_id`
+        column passes through stringified; the `stream_id` parameter stamps
+        rows when the DataFrame lacks the column."""
+        from .parquet import dataframe_to_chunk
+
+        data = dataframe_to_chunk(df, stream_id=stream_id)
+        job_id = upload_parquet(
+            self,
+            run.id,
+            data,
+            filename="dataframe.parquet",
+            chunk_id=str(uuid.uuid4()),
+        )
+        return JobHandle(self, job_id)
 
 
 def _looks_like_uuid(value: str) -> bool:

@@ -23,6 +23,8 @@ from .errors import (
     UploadError,
 )
 from .models import IngestJob, IngestJobStatus, Run, RunChannel
+from .session import Session
+from .upload import JobHandle
 
 __version__ = "0.1.0"
 
@@ -30,8 +32,10 @@ __all__ = [
     "Client",
     "IngestJob",
     "IngestJobStatus",
+    "JobHandle",
     "Run",
     "RunChannel",
+    "Session",
     "RedataError",
     "RedataConnectionError",
     "NotFoundError",

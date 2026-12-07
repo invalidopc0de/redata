@@ -1,0 +1,126 @@
+"""REST multipart upload + the job handle (design D3/D6).
+
+The upload posts one Parquet chunk to the server's timeseries endpoint with
+the idempotency fields the server's job machinery expects: `chunkId` (fixed
+per chunk, reused across retries — a network blip re-sends the same id and
+the server returns the existing job instead of ingesting twice), and the
+optional `sessionId` grouping tag.
+
+Retries (design D4): transport failures and 5xx answers retry with
+exponential backoff + equal jitter; 4xx answers are permanent client errors
+and fail loud immediately. Retries never mint a new chunk_id — that is the
+whole point of D3."""
+from __future__ import annotations
+
+import logging
+import random
+import time
+from typing import TYPE_CHECKING, Callable
+
+import httpx
+
+from .errors import UploadError
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .client import Client
+
+log = logging.getLogger(__name__)
+
+# Retry policy defaults (design D4: exponential backoff + jitter).
+MAX_ATTEMPTS = 5
+BACKOFF_BASE_SECONDS = 1.0
+BACKOFF_CAP_SECONDS = 30.0
+
+
+def upload_parquet(
+    client: "Client",
+    run_id: str,
+    data: bytes,
+    filename: str,
+    chunk_id: str,
+    session_id: str | None = None,
+    time_column: str | None = None,
+    *,
+    max_attempts: int = MAX_ATTEMPTS,
+    backoff_base: float = BACKOFF_BASE_SECONDS,
+    backoff_cap: float = BACKOFF_CAP_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+) -> str:
+    """POST one Parquet chunk; return the ingest job's id.
+
+    202 (new job) and 200 (the chunk_id was already accepted — the retry
+    landed on the server's idempotency) are both successes. Raises
+    `UploadError` when the endpoint rejects the upload (4xx) or the retries
+    are exhausted (5xx/transport); the caller's data stays wherever it was —
+    nothing is dropped silently."""
+    url = f"/api/v1/runs/{run_id}/timeseries"
+    last_error: UploadError | None = None
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            resp = client._http.post(
+                url,
+                files={"file": (filename, data, "application/octet-stream")},
+                data=_form_fields(chunk_id, session_id, time_column),
+            )
+        except (httpx.TransportError, RuntimeError) as exc:
+            last_error = UploadError(
+                f"upload attempt {attempt}/{max_attempts} failed: {exc}"
+            )
+        else:
+            if resp.status_code in (200, 202):
+                try:
+                    body = resp.json()
+                    return body["id"]
+                except (ValueError, KeyError) as exc:
+                    raise UploadError(
+                        f"server accepted the upload but the response is unusable: {exc}"
+                    ) from exc
+            if 400 <= resp.status_code < 500:
+                # Permanent client error (run unknown, chunk belongs to
+                # another run, file too large, bad request): retrying will
+                # not help — fail loud with the server's text.
+                raise UploadError(
+                    f"server rejected the upload (HTTP {resp.status_code}): "
+                    f"{resp.text[:200]}"
+                )
+            last_error = UploadError(
+                f"upload attempt {attempt}/{max_attempts} failed: "
+                f"HTTP {resp.status_code}"
+            )
+
+        if attempt < max_attempts:
+            delay = min(backoff_cap, backoff_base * 2 ** (attempt - 1))
+            # Equal jitter: half fixed, half random — retry storms from
+            # many uploaders decorrelate without losing the bound.
+            sleep(delay / 2 + random.random() * delay / 2)
+
+    assert last_error is not None  # the loop either returned or raised
+    raise last_error
+
+
+def _form_fields(
+    chunk_id: str, session_id: str | None, time_column: str | None
+) -> dict[str, str]:
+    fields = {"chunkId": chunk_id}
+    if session_id is not None:
+        fields["sessionId"] = session_id
+    if time_column is not None:
+        fields["timeColumn"] = time_column
+    return fields
+
+
+class JobHandle:
+    """A handle on an in-flight ingest job (design D6).
+
+    Carries the job's id; `wait(timeout)` (landing with the query-API
+    commit) polls `ingestJob(id)` until the job settles and returns the
+    settled `IngestJob` — raising `JobFailedError`/`SchemaMismatch` on a
+    FAILED job and `JobTimeoutError` when the wait gives up."""
+
+    def __init__(self, client: "Client", job_id: str) -> None:
+        self._client = client
+        self.id = job_id
+
+    def __repr__(self) -> str:
+        return f"JobHandle(id={self.id!r})"
