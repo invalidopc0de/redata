@@ -61,9 +61,10 @@ type UploadSink interface {
 	PutUpload(ctx context.Context, key string, r io.Reader, size int64) error
 }
 
-// JobQueue receives enqueued job ids.
+// JobQueue receives enqueued jobs, routed by run (design D14: a run's jobs
+// serialize on one worker).
 type JobQueue interface {
-	Enqueue(id uuid.UUID)
+	Enqueue(runID, jobID uuid.UUID)
 }
 
 // UploadHandler serves POST /api/v1/runs/{runId}/timeseries (REQ-api.upload).
@@ -198,7 +199,7 @@ func (h *UploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.queue.Enqueue(job.ID)
+	h.queue.Enqueue(job.RunID, job.ID)
 	writeUploadResponse(w, http.StatusAccepted, job)
 }
 

@@ -112,33 +112,57 @@ type fakeSQL struct {
 	// inspecting the query text); nil answers no rows.
 	count int64 // what ExecCount reports as rows written
 	query func(query string) ([][]any, error)
+	// gate, when non-nil, holds load statements (INSERT/MERGE) until a
+	// token is available — tests use it to keep jobs mid-load and observe
+	// scheduling (design D14).
+	gate chan struct{}
+}
+
+// isLoadStatement reports whether a statement moves data — the statements
+// the fake's gate holds.
+func isLoadStatement(query string) bool {
+	return strings.HasPrefix(query, "INSERT INTO") || strings.HasPrefix(query, "MERGE INTO")
 }
 
 func (f *fakeSQL) Exec(_ context.Context, query string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.execs++
 	if f.panicAt > 0 && f.execs == f.panicAt {
+		f.mu.Unlock()
 		panic("fakeSQL exploded")
 	}
 	if f.failAt > 0 && f.execs == f.failAt {
+		f.mu.Unlock()
 		return errors.New("trino exploded")
 	}
 	f.executed = append(f.executed, query)
+	gate := f.gate
+	f.mu.Unlock()
+	// Hold the load mid-statement (never under the lock: tests read the
+	// fake while jobs are gated).
+	if gate != nil && isLoadStatement(query) {
+		<-gate
+	}
 	return nil
 }
 
 func (f *fakeSQL) ExecCount(_ context.Context, query string) (int64, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.execs++
 	if f.panicAt > 0 && f.execs == f.panicAt {
+		f.mu.Unlock()
 		panic("fakeSQL exploded")
 	}
 	if f.failAt > 0 && f.execs == f.failAt {
+		f.mu.Unlock()
 		return 0, errors.New("trino exploded")
 	}
 	f.executed = append(f.executed, query)
+	gate := f.gate
+	f.mu.Unlock()
+	if gate != nil && isLoadStatement(query) {
+		<-gate
+	}
 	return f.count, nil
 }
 
@@ -155,6 +179,19 @@ func (f *fakeSQL) QueryRows(_ context.Context, query string) ([][]any, error) {
 		return [][]any{{int64(0)}}, nil
 	}
 	return f.query(query)
+}
+
+// loadCount reports how many load statements the fake has issued.
+func (f *fakeSQL) loadCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, q := range f.executed {
+		if isLoadStatement(q) {
+			n++
+		}
+	}
+	return n
 }
 
 func (f *fakeSQL) TableColumns(_ context.Context, catalog, schema, table string) (map[string]string, bool, error) {
@@ -833,8 +870,8 @@ func TestServicePoolProcessesJobs(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	svc.Start(ctx)
-	svc.Enqueue(j1.ID)
-	svc.Enqueue(j2.ID)
+	svc.Enqueue(runID, j1.ID)
+	svc.Enqueue(runID, j2.ID)
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -852,6 +889,137 @@ func TestServicePoolProcessesJobs(t *testing.T) {
 	if got := jobs.status(j2.ID); got != store.IngestStatusComplete {
 		t.Errorf("job 2 status = %q, want complete", got)
 	}
+}
+
+// TestEnqueueRoutesSameRunToOneQueue pins D14's mechanism: a run's jobs
+// always land on the same worker queue — hence serialize — whatever the
+// pool size. (Whether two *different* runs share a queue is hash-dependent
+// and not a guarantee; only same-run routing is.)
+func TestEnqueueRoutesSameRunToOneQueue(t *testing.T) {
+	svc := NewService(newFakeJobs(), &fakeFiles{}, &fakeSQL{}, testTrinoCfg, 4)
+	runA, runB := uuid.New(), uuid.New()
+	a1, a2, b1 := uuid.New(), uuid.New(), uuid.New()
+
+	svc.Enqueue(runA, a1)
+	svc.Enqueue(runA, a2)
+	svc.Enqueue(runB, b1)
+
+	found := map[uuid.UUID]int{}
+	for i, q := range svc.queues {
+	drain:
+		for {
+			select {
+			case id := <-q:
+				found[id] = i
+			default:
+				break drain
+			}
+		}
+	}
+	if found[a1] != found[a2] {
+		t.Errorf("run A's jobs landed on workers %d and %d; want the same worker (D14)", found[a1], found[a2])
+	}
+	if _, ok := found[b1]; !ok {
+		t.Error("run B's job vanished; want it on some worker queue")
+	}
+}
+
+// TestServiceSerializesSameRunJobs is D14's core guarantee: jobs of one run
+// never ingest concurrently (concurrent MERGEs on a run commit-conflict —
+// spike finding), no matter the pool size. The fake's gate holds each load
+// mid-statement so the test can watch the scheduling; loads must issue one
+// at a time, in enqueue order.
+func TestServiceSerializesSameRunJobs(t *testing.T) {
+	runID := uuid.New()
+	jobIDs := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
+	jobs := newFakeJobs(
+		store.IngestJob{ID: jobIDs[0], RunID: runID, Status: store.IngestStatusReceived},
+		store.IngestJob{ID: jobIDs[1], RunID: runID, Status: store.IngestStatusReceived},
+		store.IngestJob{ID: jobIDs[2], RunID: runID, Status: store.IngestStatusReceived},
+	)
+	files := &fakeFiles{schema: wideSchema()}
+	gate := make(chan struct{}, 8)
+	sql := &fakeSQL{gate: gate}
+	// Pool wider than the run's backlog: if scheduling leaked across runs'
+	// jobs, a second job would start — the count below catches it.
+	svc := NewService(jobs, files, sql, testTrinoCfg, 2)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	svc.Start(ctx)
+	// Cancel before waiting: the workers only exit on ctx.Done(), so a
+	// deferred Wait() registered before the cancel would deadlock.
+	defer func() {
+		cancel()
+		svc.Wait()
+	}()
+
+	for _, id := range jobIDs {
+		svc.Enqueue(runID, id)
+	}
+
+	// Exactly one job may be in flight for the run: wait for the first
+	// load to reach the gate, then give the pool time to (wrongly) start
+	// another.
+	waitForLoadCount(t, sql, 1)
+	time.Sleep(150 * time.Millisecond)
+	if n := sql.loadCount(); n != 1 {
+		t.Fatalf("%d loads in flight for one run; want 1 (D14)", n)
+	}
+
+	// Release one job at a time: each completion lets exactly the next job
+	// of the run proceed.
+	for i, id := range jobIDs {
+		gate <- struct{}{}
+		waitForJobStatus(t, jobs, id, store.IngestStatusComplete)
+		if i < len(jobIDs)-1 {
+			waitForLoadCount(t, sql, i+2)
+		}
+	}
+
+	// The loads issued in enqueue order (FIFO within the run's queue).
+	sql.mu.Lock()
+	var order []int
+	for _, q := range sql.executed {
+		if !isLoadStatement(q) {
+			continue
+		}
+		for j, id := range jobIDs {
+			if strings.Contains(q, "job_"+hex(id)) {
+				order = append(order, j)
+			}
+		}
+	}
+	sql.mu.Unlock()
+	if len(order) != 3 || order[0] != 0 || order[1] != 1 || order[2] != 2 {
+		t.Errorf("load order = %v, want [0 1 2] (enqueue order within the run)", order)
+	}
+}
+
+// waitForLoadCount polls until the fake has issued at least n load
+// statements.
+func waitForLoadCount(t *testing.T, sql *fakeSQL, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if sql.loadCount() >= n {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("only %d load(s) issued; want %d", sql.loadCount(), n)
+}
+
+// waitForJobStatus polls until a job reaches the wanted status.
+func waitForJobStatus(t *testing.T, jobs *fakeJobs, id uuid.UUID, want store.IngestJobStatus) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if jobs.status(id) == want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("job %s status = %q; want %q", id, jobs.status(id), want)
 }
 
 func TestNamingHelpers(t *testing.T) {

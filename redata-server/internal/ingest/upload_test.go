@@ -146,10 +146,10 @@ type fakeQueue struct {
 	ids []uuid.UUID
 }
 
-func (f *fakeQueue) Enqueue(id uuid.UUID) {
+func (f *fakeQueue) Enqueue(runID, jobID uuid.UUID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.ids = append(f.ids, id)
+	f.ids = append(f.ids, jobID)
 }
 
 func (f *fakeQueue) drained() []uuid.UUID {

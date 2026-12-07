@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"strconv"
 	"strings"
@@ -52,6 +53,10 @@ type TrinoConfig struct {
 // maxErrorRunes bounds the error text stored on a failed job.
 const maxErrorRunes = 4000
 
+// queueCapacity bounds each worker's wake-up queue (the queues hold wake-up
+// ids, not data).
+const queueCapacity = 1024
+
 // Service runs ingest jobs through the pipeline with a bounded worker pool.
 // Jobs are persisted before enqueueing, so the in-memory queue is only a
 // wake-up list; a shutdown or crash leaves jobs for MarkInterruptedJobs to
@@ -64,8 +69,13 @@ type Service struct {
 	cfg     TrinoConfig
 	workers int
 
-	queue chan uuid.UUID
-	wg    sync.WaitGroup
+	// queues routes jobs to workers: a run's jobs always go to the same
+	// worker queue (design D14), which serializes that run's ingests —
+	// concurrent MERGEs on one run commit-conflict (spike finding) — while
+	// the pool still processes up to workers jobs concurrently across runs.
+	// Within a run's queue, jobs process in enqueue order.
+	queues []chan uuid.UUID
+	wg     sync.WaitGroup
 }
 
 // NewService builds the pipeline; workers bounds concurrent loads.
@@ -73,38 +83,57 @@ func NewService(jobs JobStore, files FileStore, sql SQLBackend, cfg TrinoConfig,
 	if workers < 1 {
 		workers = 1
 	}
-	return &Service{
+	s := &Service{
 		jobs:    jobs,
 		files:   files,
 		sql:     sql,
 		cfg:     cfg,
 		workers: workers,
-		queue:   make(chan uuid.UUID, 1024),
+		queues:  make([]chan uuid.UUID, workers),
 	}
+	for i := range s.queues {
+		s.queues[i] = make(chan uuid.UUID, queueCapacity)
+	}
+	return s
 }
 
-// Start launches the worker pool. Workers drain until ctx is canceled;
-// jobs interrupted mid-flight are failed at the next startup.
+// workerIndex maps a run to its worker (design D14). FNV-1a over the run
+// UUID: stable for the process lifetime, which is all the in-memory routing
+// needs — the queues hold wake-up ids, not data; a restart fails the
+// interrupted jobs and the client re-uploads (design D8).
+func workerIndex(runID uuid.UUID, workers int) int {
+	h := fnv.New32a()
+	_, _ = h.Write(runID[:])
+	return int(h.Sum32()) % workers
+}
+
+// Start launches the worker pool: worker i drains queues[i]. Workers exit
+// when ctx is canceled; jobs interrupted mid-flight are failed at the next
+// startup.
 func (s *Service) Start(ctx context.Context) {
-	for range s.workers {
+	for _, q := range s.queues {
 		s.wg.Add(1)
-		go func() {
+		go func(q chan uuid.UUID) {
 			defer s.wg.Done()
 			for {
 				select {
 				case <-ctx.Done():
 					return
-				case id := <-s.queue:
+				case id := <-q:
 					s.processJob(ctx, id)
 				}
 			}
-		}()
+		}(q)
 	}
 }
 
-// Enqueue wakes a worker for a persisted job. It blocks only under an
-// extreme backlog (the queue holds wake-up ids, not data).
-func (s *Service) Enqueue(id uuid.UUID) { s.queue <- id }
+// Enqueue wakes the worker that owns the job's run (design D14: a run's
+// jobs always go to the same worker, so that run's ingests serialize while
+// cross-run parallelism stays at the pool size). It blocks only under an
+// extreme backlog on that worker's queue.
+func (s *Service) Enqueue(runID, jobID uuid.UUID) {
+	s.queues[workerIndex(runID, s.workers)] <- jobID
+}
 
 // Wait blocks until every worker has exited.
 func (s *Service) Wait() { s.wg.Wait() }
