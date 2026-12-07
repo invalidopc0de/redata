@@ -55,6 +55,9 @@ func (f *fakeJobs) UpdateIngestJobStatus(_ context.Context, id uuid.UUID, up sto
 	if up.TimeColumn != nil {
 		j.TimeColumn = up.TimeColumn
 	}
+	if up.DeduplicatedRows != nil {
+		j.DeduplicatedRows = up.DeduplicatedRows
+	}
 	f.jobs[id] = j
 	f.updates = append(f.updates, up)
 	return j, nil
@@ -268,6 +271,14 @@ func TestRunJobHappyPath(t *testing.T) {
 	if !found {
 		t.Error("resolved time column not recorded on the job")
 	}
+
+	// The plain path never dedups: no count on the job (D15).
+	jobs.mu.Lock()
+	done := jobs.jobs[jobID]
+	jobs.mu.Unlock()
+	if done.DeduplicatedRows != nil {
+		t.Errorf("plain-path job DeduplicatedRows = %v, want nil", *done.DeduplicatedRows)
+	}
 }
 
 func TestRunJobExistingTableWithWidenedTimestampPasses(t *testing.T) {
@@ -456,6 +467,14 @@ func TestRunJobMergeDedupPath(t *testing.T) {
 	}
 	if jobs.status(jobID) != store.IngestStatusComplete {
 		t.Errorf("job status = %q, want complete", jobs.status(jobID))
+	}
+	// D15: the completed job carries the dedup count (3 staged - 2
+	// inserted, per the fake's ExecCount).
+	jobs.mu.Lock()
+	done := jobs.jobs[jobID]
+	jobs.mu.Unlock()
+	if done.DeduplicatedRows == nil || *done.DeduplicatedRows != 1 {
+		t.Errorf("DeduplicatedRows = %v, want 1 (3 staged - 2 inserted)", done.DeduplicatedRows)
 	}
 }
 

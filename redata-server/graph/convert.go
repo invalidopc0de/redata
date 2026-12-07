@@ -151,6 +151,10 @@ func toModelIngestJob(job store.IngestJob) (*model.IngestJob, error) {
 		count := int32(*job.ChannelCount)
 		m.ChannelCount = &count
 	}
+	if job.DeduplicatedRows != nil {
+		deduped := int(*job.DeduplicatedRows) // Int64 binds to Go int (64-bit)
+		m.DeduplicatedRows = &deduped
+	}
 	if job.TimeColumn != nil {
 		column := *job.TimeColumn
 		m.TimeColumn = &column

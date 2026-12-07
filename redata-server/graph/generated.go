@@ -55,18 +55,19 @@ type ComplexityRoot struct {
 	}
 
 	IngestJob struct {
-		ChannelCount func(childComplexity int) int
-		ChunkID      func(childComplexity int) int
-		CreatedAt    func(childComplexity int) int
-		Error        func(childComplexity int) int
-		Filename     func(childComplexity int) int
-		ID           func(childComplexity int) int
-		Run          func(childComplexity int) int
-		SessionID    func(childComplexity int) int
-		SizeBytes    func(childComplexity int) int
-		Status       func(childComplexity int) int
-		TimeColumn   func(childComplexity int) int
-		UpdatedAt    func(childComplexity int) int
+		ChannelCount     func(childComplexity int) int
+		ChunkID          func(childComplexity int) int
+		CreatedAt        func(childComplexity int) int
+		DeduplicatedRows func(childComplexity int) int
+		Error            func(childComplexity int) int
+		Filename         func(childComplexity int) int
+		ID               func(childComplexity int) int
+		Run              func(childComplexity int) int
+		SessionID        func(childComplexity int) int
+		SizeBytes        func(childComplexity int) int
+		Status           func(childComplexity int) int
+		TimeColumn       func(childComplexity int) int
+		UpdatedAt        func(childComplexity int) int
 	}
 
 	Mutation struct {
@@ -250,6 +251,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.IngestJob.CreatedAt(childComplexity), true
+
+	case "IngestJob.deduplicatedRows":
+		if e.complexity.IngestJob.DeduplicatedRows == nil {
+			break
+		}
+
+		return e.complexity.IngestJob.DeduplicatedRows(childComplexity), true
 
 	case "IngestJob.error":
 		if e.complexity.IngestJob.Error == nil {
@@ -1989,6 +1997,47 @@ func (ec *executionContext) fieldContext_IngestJob_timeColumn(_ context.Context,
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _IngestJob_deduplicatedRows(ctx context.Context, field graphql.CollectedField, obj *model.IngestJob) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_IngestJob_deduplicatedRows(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.DeduplicatedRows, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*int)
+	fc.Result = res
+	return ec.marshalOInt642ᚖint(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_IngestJob_deduplicatedRows(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "IngestJob",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int64 does not have child fields")
 		},
 	}
 	return fc, nil
@@ -3806,6 +3855,8 @@ func (ec *executionContext) fieldContext_Query_ingestJobs(ctx context.Context, f
 				return ec.fieldContext_IngestJob_channelCount(ctx, field)
 			case "timeColumn":
 				return ec.fieldContext_IngestJob_timeColumn(ctx, field)
+			case "deduplicatedRows":
+				return ec.fieldContext_IngestJob_deduplicatedRows(ctx, field)
 			case "chunkId":
 				return ec.fieldContext_IngestJob_chunkId(ctx, field)
 			case "sessionId":
@@ -3884,6 +3935,8 @@ func (ec *executionContext) fieldContext_Query_ingestJob(ctx context.Context, fi
 				return ec.fieldContext_IngestJob_channelCount(ctx, field)
 			case "timeColumn":
 				return ec.fieldContext_IngestJob_timeColumn(ctx, field)
+			case "deduplicatedRows":
+				return ec.fieldContext_IngestJob_deduplicatedRows(ctx, field)
 			case "chunkId":
 				return ec.fieldContext_IngestJob_chunkId(ctx, field)
 			case "sessionId":
@@ -7783,6 +7836,8 @@ func (ec *executionContext) _IngestJob(ctx context.Context, sel ast.SelectionSet
 			out.Values[i] = ec._IngestJob_channelCount(ctx, field, obj)
 		case "timeColumn":
 			out.Values[i] = ec._IngestJob_timeColumn(ctx, field, obj)
+		case "deduplicatedRows":
+			out.Values[i] = ec._IngestJob_deduplicatedRows(ctx, field, obj)
 		case "chunkId":
 			out.Values[i] = ec._IngestJob_chunkId(ctx, field, obj)
 		case "sessionId":

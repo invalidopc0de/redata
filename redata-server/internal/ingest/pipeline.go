@@ -228,14 +228,16 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 	//    MERGE dedup path (design D12) behind the intra-chunk pre-checks
 	//    (D13); a file without msg_id takes the plain-INSERT path,
 	//    unchanged.
+	// DeduplicatedRows persists on the job at completion (design D15); nil
+	// for the plain path (no dedup ran).
+	var dedupedRows *int64
 	if schema.HasMsgID {
 		if err := s.precheckChunk(ctx, stagingTable); err != nil {
 			return err
 		}
-		// D15's dedup-count basis, logged until it is persisted on the
-		// job (observability commit): staged rows come from the Parquet
-		// footer, inserted rows from Trino's MERGE updateCount (the
-		// driver surfaces it through database/sql's RowsAffected).
+		// Staged rows come from the Parquet footer; inserted rows from
+		// Trino's MERGE updateCount (the driver surfaces it through
+		// database/sql's RowsAffected).
 		inserted, err := s.sql.ExecCount(ctx, mergeSQL(s.cfg, table, stagingTable, schema))
 		if err != nil {
 			return fmt.Errorf("loading data: %w", err)
@@ -244,6 +246,7 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 		if deduped < 0 {
 			deduped = 0
 		}
+		dedupedRows = &deduped
 		log.Printf("redata-server: ingest job %s: MERGE inserted %d of %d staged rows (deduplicated %d)",
 			job.ID, inserted, schema.RowCount, deduped)
 	} else if err := s.sql.Exec(ctx, insertSQL(s.cfg, table, stagingTable, schema)); err != nil {
@@ -278,8 +281,9 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 	// 7. Complete.
 	count := len(schema.Channels)
 	if _, err := s.jobs.UpdateIngestJobStatus(ctx, job.ID, store.IngestJobUpdate{
-		Status:       store.IngestStatusComplete,
-		ChannelCount: &count,
+		Status:           store.IngestStatusComplete,
+		ChannelCount:     &count,
+		DeduplicatedRows: dedupedRows,
 	}); err != nil {
 		return err
 	}

@@ -20,18 +20,19 @@ type Blob struct {
 }
 
 type IngestJob struct {
-	ID           string          `json:"id"`
-	Run          *Run            `json:"run"`
-	Filename     string          `json:"filename"`
-	SizeBytes    int             `json:"sizeBytes"`
-	Status       IngestJobStatus `json:"status"`
-	Error        *string         `json:"error,omitempty"`
-	ChannelCount *int32          `json:"channelCount,omitempty"`
-	TimeColumn   *string         `json:"timeColumn,omitempty"`
-	ChunkID      *string         `json:"chunkId,omitempty"`
-	SessionID    *string         `json:"sessionId,omitempty"`
-	CreatedAt    string          `json:"createdAt"`
-	UpdatedAt    string          `json:"updatedAt"`
+	ID               string          `json:"id"`
+	Run              *Run            `json:"run"`
+	Filename         string          `json:"filename"`
+	SizeBytes        int             `json:"sizeBytes"`
+	Status           IngestJobStatus `json:"status"`
+	Error            *string         `json:"error,omitempty"`
+	ChannelCount     *int32          `json:"channelCount,omitempty"`
+	TimeColumn       *string         `json:"timeColumn,omitempty"`
+	DeduplicatedRows *int            `json:"deduplicatedRows,omitempty"`
+	ChunkID          *string         `json:"chunkId,omitempty"`
+	SessionID        *string         `json:"sessionId,omitempty"`
+	CreatedAt        string          `json:"createdAt"`
+	UpdatedAt        string          `json:"updatedAt"`
 }
 
 type Mutation struct {

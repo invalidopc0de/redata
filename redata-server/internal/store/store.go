@@ -157,10 +157,15 @@ type IngestJob struct {
 	Error        *string
 	ChannelCount *int
 	TimeColumn   *string
-	ChunkID      *uuid.UUID
-	SessionID    *uuid.UUID
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// DeduplicatedRows is the number of rows a MERGE dedup load discarded
+	// (staged minus inserted; design D15). Nil when the job never took the
+	// dedup path (the file carried no msg_id); 0 means the path ran and
+	// discarded nothing.
+	DeduplicatedRows *int64
+	ChunkID          *uuid.UUID
+	SessionID        *uuid.UUID
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // IngestJobCreate is the input for CreateIngestJob.
@@ -174,13 +179,14 @@ type IngestJobCreate struct {
 }
 
 // IngestJobUpdate carries the fields UpdateIngestJobStatus sets. Error is
-// applied verbatim (nil clears any previous error); ChannelCount and
-// TimeColumn are preserved when nil.
+// applied verbatim (nil clears any previous error); ChannelCount, TimeColumn
+// and DeduplicatedRows are preserved when nil.
 type IngestJobUpdate struct {
-	Status       IngestJobStatus
-	Error        *string
-	ChannelCount *int
-	TimeColumn   *string
+	Status           IngestJobStatus
+	Error            *string
+	ChannelCount     *int
+	TimeColumn       *string
+	DeduplicatedRows *int64
 }
 
 // TsChannelStore persists telemetry channel metadata.
@@ -222,8 +228,8 @@ type IngestStore interface {
 	// ListIngestJobs returns a run's jobs newest first.
 	ListIngestJobs(ctx context.Context, runID uuid.UUID) ([]IngestJob, error)
 	// UpdateIngestJobStatus moves a job to a new status, applying the
-	// update's error text and optional channel count / time column.
-	// ErrNotFound if missing.
+	// update's error text and optional channel count / time column /
+	// deduplicated-row count. ErrNotFound if missing.
 	UpdateIngestJobStatus(ctx context.Context, id uuid.UUID, up IngestJobUpdate) (IngestJob, error)
 	// DeleteIngestJob removes a job row — the upload handler rolls back a
 	// job when staging its file fails, so the client's chunk retry starts

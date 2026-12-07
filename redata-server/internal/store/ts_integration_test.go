@@ -169,10 +169,11 @@ func TestIngestJobLifecycle(t *testing.T) {
 		t.Errorf("time_column = %v, want timestamp (resolved)", job.TimeColumn)
 	}
 
-	// ingesting → complete: channel count lands, no error.
+	// ingesting → complete: channel count and dedup count land, no error.
 	count := 3
+	deduped := int64(2)
 	job, err = p.UpdateIngestJobStatus(ctx, job.ID, IngestJobUpdate{
-		Status: IngestStatusComplete, ChannelCount: &count,
+		Status: IngestStatusComplete, ChannelCount: &count, DeduplicatedRows: &deduped,
 	})
 	if err != nil {
 		t.Fatalf("UpdateIngestJobStatus(complete): %v", err)
@@ -180,12 +181,16 @@ func TestIngestJobLifecycle(t *testing.T) {
 	if job.Status != IngestStatusComplete || job.ChannelCount == nil || *job.ChannelCount != 3 {
 		t.Errorf("complete job = %+v, want status complete, channel_count 3", job)
 	}
+	if job.DeduplicatedRows == nil || *job.DeduplicatedRows != 2 {
+		t.Errorf("deduplicated_rows = %v, want 2", job.DeduplicatedRows)
+	}
 	if job.Error != nil {
 		t.Errorf("error = %q, want nil", *job.Error)
 	}
 
 	// A failure transition sets the error verbatim; a later status change
-	// with nil error clears it.
+	// with nil error clears it. The dedup count is preserved when nil
+	// (COALESCE), like channel_count and time_column.
 	errMsg := "parquet: column 'label' is not numeric"
 	job, err = p.UpdateIngestJobStatus(ctx, job.ID, IngestJobUpdate{
 		Status: IngestStatusFailed, Error: &errMsg,
@@ -195,6 +200,9 @@ func TestIngestJobLifecycle(t *testing.T) {
 	}
 	if job.Error == nil || *job.Error != errMsg {
 		t.Errorf("error = %v, want %q", job.Error, errMsg)
+	}
+	if job.DeduplicatedRows == nil || *job.DeduplicatedRows != 2 {
+		t.Errorf("deduplicated_rows = %v after a nil-count update, want preserved 2", job.DeduplicatedRows)
 	}
 	job, err = p.UpdateIngestJobStatus(ctx, job.ID, IngestJobUpdate{Status: IngestStatusReceived})
 	if err != nil {

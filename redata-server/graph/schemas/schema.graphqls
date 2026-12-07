@@ -53,6 +53,10 @@ type IngestJob {
   error: String
   channelCount: Int
   timeColumn: String
+  # Rows a MERGE dedup load discarded (staged minus inserted; design D15).
+  # Null when the job never took the dedup path (its file carried no
+  # msg_id); 0 means the path ran and discarded nothing.
+  deduplicatedRows: Int64
   chunkId: ID
   sessionId: ID
   createdAt: String!

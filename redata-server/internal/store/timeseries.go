@@ -16,7 +16,7 @@ const tsChannelColumns = `channel_id, run_id, name, unit, source_column,
 // ingestJobColumns is the shared projection for ingest job reads; the order
 // matches scanIngestJob.
 const ingestJobColumns = `ingest_id, run_id, filename, size_bytes, status, error,
-	channel_count, time_column, chunk_id, session_id, created_at, updated_at`
+	channel_count, time_column, deduplicated_rows, chunk_id, session_id, created_at, updated_at`
 
 func scanTsChannel(scan func(dest ...any) error) (TsChannel, error) {
 	var ch TsChannel
@@ -34,8 +34,8 @@ func scanIngestJob(scan func(dest ...any) error) (IngestJob, error) {
 		status string
 	)
 	if err := scan(&job.ID, &job.RunID, &job.Filename, &job.SizeBytes, &status,
-		&job.Error, &job.ChannelCount, &job.TimeColumn, &job.ChunkID,
-		&job.SessionID, &job.CreatedAt, &job.UpdatedAt); err != nil {
+		&job.Error, &job.ChannelCount, &job.TimeColumn, &job.DeduplicatedRows,
+		&job.ChunkID, &job.SessionID, &job.CreatedAt, &job.UpdatedAt); err != nil {
 		return IngestJob{}, mapErr(err)
 	}
 	job.Status = IngestJobStatus(status)
@@ -257,10 +257,11 @@ func (p *Postgres) UpdateIngestJobStatus(ctx context.Context, id uuid.UUID, up I
 		     error = $3,
 		     channel_count = COALESCE($4, channel_count),
 		     time_column = COALESCE($5, time_column),
+		     deduplicated_rows = COALESCE($6, deduplicated_rows),
 		     updated_at = now()
 		 WHERE ingest_id = $1
 		 RETURNING `+ingestJobColumns,
-		id, string(up.Status), up.Error, up.ChannelCount, up.TimeColumn)
+		id, string(up.Status), up.Error, up.ChannelCount, up.TimeColumn, up.DeduplicatedRows)
 	return scanIngestJob(row.Scan)
 }
 

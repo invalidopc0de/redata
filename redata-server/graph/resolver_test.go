@@ -697,6 +697,7 @@ func TestIngestJobsMapsEveryStatus(t *testing.T) {
 	errMsg := "trino exploded"
 	chunkID := uuid.New()
 	sessionID := uuid.New()
+	deduped := int64(2)
 	ingest := &fakeIngestStore{}
 	r := newTsTestResolver(channels, ingest, &fakeSeriesReader{})
 	runID, _ := tsChannelFixture(r)
@@ -710,7 +711,8 @@ func TestIngestJobsMapsEveryStatus(t *testing.T) {
 			Error: &errMsg, ChannelCount: &count,
 			CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC()},
 		{ID: uuid.New(), RunID: runID, Filename: "d.parquet", SizeBytes: 400, Status: store.IngestStatusComplete,
-			CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC()},
+			DeduplicatedRows: &deduped,
+			CreatedAt:        time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC()},
 	}
 
 	got, err := r.Query().IngestJobs(context.Background(), runID.String())
@@ -737,6 +739,12 @@ func TestIngestJobsMapsEveryStatus(t *testing.T) {
 	if got[2].Error == nil || *got[2].Error != errMsg ||
 		got[2].ChannelCount == nil || *got[2].ChannelCount != 3 {
 		t.Errorf("failed job fields lost: %+v", got[2])
+	}
+	if got[3].DeduplicatedRows == nil || *got[3].DeduplicatedRows != 2 {
+		t.Errorf("complete job deduplicatedRows = %v, want 2", got[3].DeduplicatedRows)
+	}
+	if got[0].DeduplicatedRows != nil {
+		t.Errorf("received job deduplicatedRows = %v, want nil (no dedup path)", *got[0].DeduplicatedRows)
 	}
 
 	unknown, err := r.Query().IngestJobs(context.Background(), uuid.New().String())
