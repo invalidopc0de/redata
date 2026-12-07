@@ -178,6 +178,131 @@ func TestDiscoverRejectsSanitizeCollision(t *testing.T) {
 	}
 }
 
+// reservedRow is a telemetry file carrying the reserved dedup columns
+// (design D11): exact names, string-typed, alongside value channels.
+type reservedRow struct {
+	Timestamp time.Time `parquet:"timestamp"`
+	MsgID     string    `parquet:"msg_id"`
+	StreamID  string    `parquet:"stream_id"`
+	Thrust    float64   `parquet:"thrust [lbf]"`
+}
+
+func TestDiscoverReservedColumns(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	data := writeParquetFixture(t, []reservedRow{
+		{Timestamp: base, MsgID: "1", StreamID: "fc1.imu_data", Thrust: 1000},
+		{Timestamp: base.Add(time.Second), MsgID: "2", StreamID: "fc1.imu_data", Thrust: 1050},
+	})
+
+	schema, err := discoverFixture(t, data, "")
+	if err != nil {
+		t.Fatalf("DiscoverFileSchema: %v", err)
+	}
+	if !schema.HasMsgID || !schema.HasStreamID {
+		t.Errorf("HasMsgID/HasStreamID = %v/%v, want true/true", schema.HasMsgID, schema.HasStreamID)
+	}
+	// Reserved columns are excluded from channels: not registered, not
+	// unit-split, not counted.
+	if len(schema.Channels) != 1 || schema.Channels[0].Name != "thrust" {
+		t.Errorf("channels = %+v, want just thrust (reserved columns excluded)", schema.Channels)
+	}
+	if schema.RowCount != 2 {
+		t.Errorf("RowCount = %d, want 2", schema.RowCount)
+	}
+	if schema.TimeColumn != "timestamp" {
+		t.Errorf("TimeColumn = %q, want timestamp", schema.TimeColumn)
+	}
+}
+
+func TestDiscoverReservedMustBeString(t *testing.T) {
+	// msg_id as an integer: the dedup key is a string by contract (D11's
+	// type analysis), and the column type is fixed per table at the first
+	// msg_id ingest — so a non-string reserved column fails discovery.
+	type msgRow struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		MsgID     int64     `parquet:"msg_id"`
+		StreamID  string    `parquet:"stream_id"`
+		V         float64   `parquet:"v"`
+	}
+	data := writeParquetFixture(t, []msgRow{{Timestamp: time.Unix(0, 0).UTC(), MsgID: 1, StreamID: "s", V: 1}})
+	_, err := discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), `"msg_id"`) ||
+		!strings.Contains(err.Error(), "string") {
+		t.Errorf("err = %v, want a string-type rejection naming msg_id", err)
+	}
+
+	type streamRow struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		MsgID     string    `parquet:"msg_id"`
+		StreamID  int64     `parquet:"stream_id"`
+		V         float64   `parquet:"v"`
+	}
+	data = writeParquetFixture(t, []streamRow{{Timestamp: time.Unix(0, 0).UTC(), MsgID: "1", StreamID: 2, V: 1}})
+	_, err = discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), `"stream_id"`) ||
+		!strings.Contains(err.Error(), "string") {
+		t.Errorf("err = %v, want a string-type rejection naming stream_id", err)
+	}
+}
+
+func TestDiscoverReservedBothOrNeither(t *testing.T) {
+	// The dedup key is the (stream_id, msg_id) pair: carrying one reserved
+	// column without the other is rejected, in both directions.
+	type msgOnly struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		MsgID     string    `parquet:"msg_id"`
+		V         float64   `parquet:"v"`
+	}
+	data := writeParquetFixture(t, []msgOnly{{Timestamp: time.Unix(0, 0).UTC(), MsgID: "1", V: 1}})
+	_, err := discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), "stream_id") ||
+		!strings.Contains(err.Error(), "pair") {
+		t.Errorf("err = %v, want msg_id-without-stream_id rejection", err)
+	}
+
+	type streamOnly struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		StreamID  string    `parquet:"stream_id"`
+		V         float64   `parquet:"v"`
+	}
+	data = writeParquetFixture(t, []streamOnly{{Timestamp: time.Unix(0, 0).UTC(), StreamID: "s", V: 1}})
+	_, err = discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), "msg_id") ||
+		!strings.Contains(err.Error(), "pair") {
+		t.Errorf("err = %v, want stream_id-without-msg_id rejection", err)
+	}
+}
+
+func TestDiscoverRejectsReservedNameCollisions(t *testing.T) {
+	// A unit-suffixed column resolves to the reserved channel name msg_id:
+	// reserved names fail loudly, never silently remap (design D11).
+	type unitForm struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		MsgIDUnit float64   `parquet:"msg_id [counts]"`
+		V         float64   `parquet:"v"`
+	}
+	data := writeParquetFixture(t, []unitForm{{Timestamp: time.Unix(0, 0).UTC(), MsgIDUnit: 1, V: 1}})
+	_, err := discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), "reserved") ||
+		!strings.Contains(err.Error(), "msg_id") {
+		t.Errorf("err = %v, want reserved-name rejection for the unit form", err)
+	}
+
+	// A case variant sanitizes to the reserved identifier: the run-table
+	// namespace of msg_id/stream_id stays reserved for the dedup columns.
+	type caseVariant struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		A         float64   `parquet:"Msg_id"`
+		V         float64   `parquet:"v"`
+	}
+	data = writeParquetFixture(t, []caseVariant{{Timestamp: time.Unix(0, 0).UTC(), A: 1, V: 1}})
+	_, err = discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), "reserved") ||
+		!strings.Contains(err.Error(), "msg_id") {
+		t.Errorf("err = %v, want reserved-identifier rejection for Msg_id", err)
+	}
+}
+
 func TestDiscoverRejectsSecondTimestamp(t *testing.T) {
 	type row struct {
 		T1 time.Time `parquet:"t1"`

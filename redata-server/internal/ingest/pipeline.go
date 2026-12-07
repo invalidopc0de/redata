@@ -175,7 +175,8 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 
 	// 3. Ensure the Iceberg namespace and the run's table. An existing
 	//    table is checked against the file's schema — v1 fixes a run's
-	//    schema at its first upload (design: session schema rule).
+	//    schema at its first upload (design: session schema rule), with the
+	//    reserved dedup columns adopted additively (design D16).
 	table := RunTableName(job.RunID)
 	if err := s.sql.Exec(ctx, fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s.%s", s.cfg.Catalog, s.cfg.Namespace)); err != nil {
 		return fmt.Errorf("creating iceberg namespace: %w", err)
@@ -185,6 +186,10 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 		return fmt.Errorf("inspecting run table: %w", err)
 	}
 	if present {
+		existing, err = adoptReservedColumns(ctx, s.sql, s.cfg, table, existing, schema)
+		if err != nil {
+			return err
+		}
 		if err := checkSchemaMatch(table, existing, schema); err != nil {
 			return err
 		}
@@ -258,11 +263,52 @@ func derefString(s *string) string {
 	return *s
 }
 
+// adoptReservedColumns adds the reserved dedup columns to a pre-existing run
+// table that lacks them (design D16): the first msg_id-carrying ingest adopts
+// them via ALTER TABLE ADD COLUMN (spike-verified on Trino 484 + Iceberg v2).
+// Columns the table already has are left untouched. The returned map is a
+// copy — the caller's view is never mutated in place.
+func adoptReservedColumns(ctx context.Context, sql SQLBackend, cfg TrinoConfig, table string, existing map[string]string, schema FileSchema) (map[string]string, error) {
+	var missing []string
+	if schema.HasMsgID {
+		if _, ok := existing[ReservedMsgIDColumn]; !ok {
+			missing = append(missing, ReservedMsgIDColumn)
+		}
+	}
+	if schema.HasStreamID {
+		if _, ok := existing[ReservedStreamIDColumn]; !ok {
+			missing = append(missing, ReservedStreamIDColumn)
+		}
+	}
+	if len(missing) == 0 {
+		return existing, nil
+	}
+	cols := make(map[string]string, len(existing)+len(missing))
+	for k, v := range existing {
+		cols[k] = v
+	}
+	for _, name := range missing {
+		if err := sql.Exec(ctx, fmt.Sprintf("ALTER TABLE %s.%s.%s ADD COLUMN %s %s",
+			cfg.Catalog, cfg.Namespace, table, name, ReservedColumnSQLType)); err != nil {
+			return nil, fmt.Errorf("adopting reserved column %q into run table %s: %w", name, table, err)
+		}
+		cols[name] = ReservedColumnSQLType
+	}
+	return cols, nil
+}
+
 // createRunTableSQL builds the Iceberg DDL for a run's table: a fixed
-// "ts" time column plus one column per channel.
+// "ts" time column, the reserved dedup columns when the file carries them,
+// then one column per channel.
 func createRunTableSQL(cfg TrinoConfig, table string, schema FileSchema) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "CREATE TABLE %s.%s.%s (ts timestamp(3)", cfg.Catalog, cfg.Namespace, table)
+	if schema.HasMsgID {
+		fmt.Fprintf(&b, ", %s %s", ReservedMsgIDColumn, ReservedColumnSQLType)
+	}
+	if schema.HasStreamID {
+		fmt.Fprintf(&b, ", %s %s", ReservedStreamIDColumn, ReservedColumnSQLType)
+	}
 	for _, ch := range schema.Channels {
 		fmt.Fprintf(&b, ", %s %s", ch.IcebergColumn, ch.SQLType)
 	}
@@ -276,6 +322,12 @@ func createStagingTableSQL(cfg TrinoConfig, stagingTable, bucket string, jobID u
 	var b strings.Builder
 	fmt.Fprintf(&b, "CREATE TABLE %s.ingest.%s (%s timestamp(3)",
 		cfg.StagingCatalog, stagingTable, quoteIdent(schema.TimeColumn))
+	if schema.HasMsgID {
+		fmt.Fprintf(&b, ", %s %s", quoteIdent(ReservedMsgIDColumn), ReservedColumnSQLType)
+	}
+	if schema.HasStreamID {
+		fmt.Fprintf(&b, ", %s %s", quoteIdent(ReservedStreamIDColumn), ReservedColumnSQLType)
+	}
 	for _, ch := range schema.Channels {
 		fmt.Fprintf(&b, ", %s %s", quoteIdent(ch.SourceColumn), ch.SQLType)
 	}
@@ -284,10 +336,23 @@ func createStagingTableSQL(cfg TrinoConfig, stagingTable, bucket string, jobID u
 }
 
 // insertSQL maps the staging table's exact parquet names onto the run
-// table's stable sanitized identifiers (time column: ts).
+// table's stable sanitized identifiers (time column: ts). The reserved dedup
+// columns ride through verbatim when the file carries them; v1 loads with a
+// plain INSERT — the MERGE dedup path lands with the load-path commit
+// (design D12).
 func insertSQL(cfg TrinoConfig, table, stagingTable string, schema FileSchema) string {
-	targets := append([]string{"ts"}, channelColumns(schema)...)
-	sources := append([]string{quoteIdent(schema.TimeColumn)}, channelSources(schema)...)
+	targets := []string{"ts"}
+	sources := []string{quoteIdent(schema.TimeColumn)}
+	if schema.HasMsgID {
+		targets = append(targets, ReservedMsgIDColumn)
+		sources = append(sources, quoteIdent(ReservedMsgIDColumn))
+	}
+	if schema.HasStreamID {
+		targets = append(targets, ReservedStreamIDColumn)
+		sources = append(sources, quoteIdent(ReservedStreamIDColumn))
+	}
+	targets = append(targets, channelColumns(schema)...)
+	sources = append(sources, channelSources(schema)...)
 	return fmt.Sprintf("INSERT INTO %s.%s.%s (%s) SELECT %s FROM %s.ingest.%s",
 		cfg.Catalog, cfg.Namespace, table,
 		strings.Join(targets, ", "),
@@ -322,10 +387,21 @@ func quoteIdent(name string) string {
 // exactly. Timestamps compare by precision — Iceberg/Trino widened the
 // spike stack's declared timestamp(3) to timestamp(6), and an existing
 // precision >= the required one is a lossless widening, not a mismatch.
+// The reserved dedup columns (design D11) are exempt in one direction: a run
+// table may carry msg_id/stream_id that this file does not provide (plain
+// uploads keep ingesting; their rows' msg_id stays NULL). Columns the file
+// does provide must exist — adoptReservedColumns has already added them when
+// missing.
 func checkSchemaMatch(table string, existing map[string]string, schema FileSchema) error {
 	required := map[string]string{"ts": "timestamp(3)"}
 	for _, ch := range schema.Channels {
 		required[ch.IcebergColumn] = trino.NormalizeType(ch.SQLType)
+	}
+	if schema.HasMsgID {
+		required[ReservedMsgIDColumn] = ReservedColumnSQLType
+	}
+	if schema.HasStreamID {
+		required[ReservedStreamIDColumn] = ReservedColumnSQLType
 	}
 	for name, want := range required {
 		got, ok := existing[name]
@@ -338,6 +414,11 @@ func checkSchemaMatch(table string, existing map[string]string, schema FileSchem
 	}
 	for name := range existing {
 		if _, ok := required[name]; !ok {
+			if isReservedName(name) {
+				// Reserved dedup columns the file does not carry: fine,
+				// the new rows' msg_id stays NULL.
+				continue
+			}
 			return fmt.Errorf("schema mismatch: run table %s has column %q that this file does not provide; channels must stay consistent within a run", table, name)
 		}
 	}

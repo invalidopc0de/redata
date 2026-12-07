@@ -155,6 +155,15 @@ func wideSchema() FileSchema {
 
 func hex(id uuid.UUID) string { return strings.ReplaceAll(id.String(), "-", "") }
 
+// reservedSchema is wideSchema with the reserved dedup columns discovered
+// (design D11): the load path carries msg_id/stream_id through.
+func reservedSchema() FileSchema {
+	s := wideSchema()
+	s.HasMsgID = true
+	s.HasStreamID = true
+	return s
+}
+
 // ---- tests ----
 
 func TestRunJobHappyPath(t *testing.T) {
@@ -238,6 +247,121 @@ func TestRunJobExistingTableWithWidenedTimestampPasses(t *testing.T) {
 	}
 	if !strings.Contains(sql.joined(), "INSERT INTO iceberg.telemetry.run_") {
 		t.Error("expected INSERT into the existing table")
+	}
+}
+
+// TestRunJobWithReservedColumns covers the DDL plumbing for msg_id-carrying
+// files (design D11/D16): new run tables include the reserved varchar
+// columns, staging declares them verbatim, and the INSERT maps them through.
+// v1 still loads with a plain INSERT — the MERGE dedup path is the next
+// commit (D12).
+func TestRunJobWithReservedColumns(t *testing.T) {
+	runID, jobID := uuid.New(), uuid.New()
+	job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
+	jobs := newFakeJobs(job)
+	files := &fakeFiles{schema: reservedSchema()}
+	sql := &fakeSQL{}
+	svc := NewService(jobs, files, sql, testTrinoCfg, 1)
+
+	if err := svc.runJob(context.Background(), job); err != nil {
+		t.Fatalf("runJob with reserved columns: %v", err)
+	}
+
+	runTable := "iceberg.telemetry.run_" + hex(runID)
+	stagingTable := "staging.ingest.job_" + hex(jobID)
+	wantSQL := []string{
+		"CREATE TABLE " + runTable + " (ts timestamp(3), msg_id varchar, stream_id varchar, thrust double, ego double, pressure bigint)",
+		`CREATE TABLE ` + stagingTable + ` ("timestamp" timestamp(3), "msg_id" varchar, "stream_id" varchar, "thrust [lbf]" double, "ego" double, "pressure" bigint) WITH (external_location = 's3a://test-staging/uploads/` + jobID.String() + `/')`,
+		`INSERT INTO ` + runTable + ` (ts, msg_id, stream_id, thrust, ego, pressure) SELECT "timestamp", "msg_id", "stream_id", "thrust [lbf]", "ego", "pressure" FROM ` + stagingTable,
+	}
+	joined := sql.joined()
+	for _, want := range wantSQL {
+		if !strings.Contains(joined, want) {
+			t.Errorf("executed SQL missing:\n  %q\ngot:\n%s", want, joined)
+		}
+	}
+
+	// Reserved columns are not channels: exactly the three value channels
+	// are registered.
+	if len(jobs.channels) != 3 {
+		t.Errorf("channels upserted = %d, want 3 (reserved columns excluded)", len(jobs.channels))
+	}
+	if jobs.status(jobID) != store.IngestStatusComplete {
+		t.Errorf("job status = %q, want complete", jobs.status(jobID))
+	}
+}
+
+// TestRunJobAdoptsReservedColumns covers D16: a pre-existing run table
+// without the reserved columns adopts them via ALTER TABLE ADD COLUMN on the
+// first msg_id-carrying ingest (spike-verified on Trino 484).
+func TestRunJobAdoptsReservedColumns(t *testing.T) {
+	runID, jobID := uuid.New(), uuid.New()
+	job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
+	jobs := newFakeJobs(job)
+	files := &fakeFiles{schema: reservedSchema()}
+	sql := &fakeSQL{tables: map[string]map[string]string{
+		"iceberg.telemetry.run_" + hex(runID): {
+			"ts": "timestamp(6)", "thrust": "double", "ego": "double", "pressure": "bigint",
+		},
+	}}
+	svc := NewService(jobs, files, sql, testTrinoCfg, 1)
+
+	if err := svc.runJob(context.Background(), job); err != nil {
+		t.Fatalf("runJob adopting reserved columns: %v", err)
+	}
+
+	runTable := "iceberg.telemetry.run_" + hex(runID)
+	joined := sql.joined()
+	for _, want := range []string{
+		"ALTER TABLE " + runTable + " ADD COLUMN msg_id varchar",
+		"ALTER TABLE " + runTable + " ADD COLUMN stream_id varchar",
+		"INSERT INTO " + runTable + " (ts, msg_id, stream_id, thrust, ego, pressure)",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("executed SQL missing:\n  %q\ngot:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "CREATE TABLE "+runTable+" (") {
+		t.Error("re-created an existing run table instead of adopting columns")
+	}
+	if jobs.status(jobID) != store.IngestStatusComplete {
+		t.Errorf("job status = %q, want complete", jobs.status(jobID))
+	}
+}
+
+// TestRunJobReservedColumnsAbsentFromFile is the other adoption direction:
+// a run table that already carries the reserved columns accepts a file
+// without them — a plain INSERT, no ALTER, and the new rows' msg_id stays
+// NULL (design D11: plain uploads keep ingesting into a dedup table).
+func TestRunJobReservedColumnsAbsentFromFile(t *testing.T) {
+	runID, jobID := uuid.New(), uuid.New()
+	job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
+	jobs := newFakeJobs(job)
+	files := &fakeFiles{schema: wideSchema()} // no reserved columns
+	sql := &fakeSQL{tables: map[string]map[string]string{
+		"iceberg.telemetry.run_" + hex(runID): {
+			"ts": "timestamp(6)", "thrust": "double", "ego": "double", "pressure": "bigint",
+			"msg_id": "varchar", "stream_id": "varchar",
+		},
+	}}
+	svc := NewService(jobs, files, sql, testTrinoCfg, 1)
+
+	if err := svc.runJob(context.Background(), job); err != nil {
+		t.Fatalf("runJob against a dedup table with a plain file: %v", err)
+	}
+
+	joined := sql.joined()
+	if strings.Contains(joined, "ALTER TABLE") {
+		t.Errorf("unexpected ALTER issued:\n%s", joined)
+	}
+	if strings.Contains(joined, "msg_id") {
+		t.Errorf("plain INSERT should not mention the reserved columns:\n%s", joined)
+	}
+	if !strings.Contains(joined, "INSERT INTO iceberg.telemetry.run_"+hex(runID)+" (ts, thrust, ego, pressure)") {
+		t.Errorf("executed SQL missing the plain INSERT:\n%s", joined)
+	}
+	if jobs.status(jobID) != store.IngestStatusComplete {
+		t.Errorf("job status = %q, want complete", jobs.status(jobID))
 	}
 }
 

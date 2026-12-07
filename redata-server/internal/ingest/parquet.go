@@ -24,23 +24,45 @@ type ChannelSpec struct {
 	SQLType       string // Trino type for the generated DDL
 }
 
+// Reserved dedup column names (design D11, docs/design/python-client):
+// exact, case-sensitive, no unit suffix. A file carrying them declares
+// per-message dedup; discovery excludes both from channels, and both must
+// be present together — the dedup key is the (stream_id, msg_id) pair.
+const (
+	ReservedMsgIDColumn    = "msg_id"
+	ReservedStreamIDColumn = "stream_id"
+)
+
+// ReservedColumnSQLType is the Trino/Iceberg type of the reserved columns:
+// string ids by contract (design D11's type analysis — redundancy-forgiving
+// across uploaders, covers UUID/hex id spaces).
+const ReservedColumnSQLType = "varchar"
+
 // FileSchema is the discovery result for one Parquet file: the time column,
-// the value channels (schema order), the row count, and the time column's
-// min/max from footer statistics (nil when the writer omitted them).
+// the value channels (schema order), the row count, the time column's
+// min/max from footer statistics (nil when the writer omitted them), and
+// whether the file carries the reserved dedup columns (design D11).
 type FileSchema struct {
 	TimeColumn string
 	Channels   []ChannelSpec
 	RowCount   int64
 	TsMin      *time.Time
 	TsMax      *time.Time
+	// HasMsgID / HasStreamID report the reserved dedup columns discovered
+	// in the file. They are excluded from Channels (not registered, not
+	// unit-split) and carried through the staging DDL and load path.
+	HasMsgID    bool
+	HasStreamID bool
 }
 
 // DiscoverFileSchema reads a Parquet footer through ra (a ranged S3 reader
 // or a local file) and resolves the channel set per design D6: an explicit
 // timeColumn override wins, else the first logical-timestamp column, else an
 // error listing the candidates. Value columns must be numeric; booleans,
-// strings, dates, and extra timestamps are rejected by name. Only the footer
-// is read — no page data.
+// strings, dates, and extra timestamps are rejected by name. The reserved
+// dedup columns msg_id/stream_id (design D11) are detected as a both-or-
+// neither pair of string columns and excluded from the channel set. Only the
+// footer is read — no page data.
 func DiscoverFileSchema(ra io.ReaderAt, size int64, timeColumnOverride string) (FileSchema, error) {
 	f, err := parquet.OpenFile(ra, size)
 	if err != nil {
@@ -58,6 +80,20 @@ func DiscoverFileSchema(ra io.ReaderAt, size int64, timeColumnOverride string) (
 	if err != nil {
 		return FileSchema{}, err
 	}
+	hasMsgID, hasStreamID, err := reservedColumns(leaves)
+	if err != nil {
+		return FileSchema{}, err
+	}
+	if hasMsgID != hasStreamID {
+		// The dedup key is the pair: a file carrying one reserved column
+		// without the other cannot key its messages (design D11). Fail at
+		// discovery rather than dropping a column silently.
+		carrying, missing := ReservedMsgIDColumn, ReservedStreamIDColumn
+		if hasStreamID {
+			carrying, missing = ReservedStreamIDColumn, ReservedMsgIDColumn
+		}
+		return FileSchema{}, fmt.Errorf("file carries %q but not %q: the message-dedup key is the (%s, %s) pair — both reserved columns must be present together", carrying, missing, ReservedStreamIDColumn, ReservedMsgIDColumn)
+	}
 	channels, err := valueChannels(leaves, timeIdx)
 	if err != nil {
 		return FileSchema{}, err
@@ -65,11 +101,13 @@ func DiscoverFileSchema(ra io.ReaderAt, size int64, timeColumnOverride string) (
 
 	tsMin, tsMax := timeRange(f.Metadata(), timeIdx, leaves[timeIdx].Type())
 	return FileSchema{
-		TimeColumn: leaves[timeIdx].Name(),
-		Channels:   channels,
-		RowCount:   f.NumRows(),
-		TsMin:      tsMin,
-		TsMax:      tsMax,
+		TimeColumn:  leaves[timeIdx].Name(),
+		Channels:    channels,
+		RowCount:    f.NumRows(),
+		TsMin:       tsMin,
+		TsMax:       tsMax,
+		HasMsgID:    hasMsgID,
+		HasStreamID: hasStreamID,
 	}, nil
 }
 
@@ -147,6 +185,45 @@ func isTimestamp(t parquet.Type) bool {
 	return ok
 }
 
+// reservedColumns detects the reserved dedup columns (design D11): exact
+// names, case-sensitive, and string-typed. The column type is fixed per run
+// table at the first msg_id ingest (the D5 schema-fix rule), so a non-string
+// reserved column is a clear discovery error, not something to coerce.
+func reservedColumns(leaves []parquet.Field) (hasMsgID, hasStreamID bool, err error) {
+	for _, l := range leaves {
+		switch l.Name() {
+		case ReservedMsgIDColumn:
+			if !isStringColumn(l.Type()) {
+				return false, false, fmt.Errorf("reserved column %q must be a string column (found %s): message ids are strings by contract", ReservedMsgIDColumn, l.Type())
+			}
+			hasMsgID = true
+		case ReservedStreamIDColumn:
+			if !isStringColumn(l.Type()) {
+				return false, false, fmt.Errorf("reserved column %q must be a string column (found %s): stream labels are strings by contract", ReservedStreamIDColumn, l.Type())
+			}
+			hasStreamID = true
+		}
+	}
+	return hasMsgID, hasStreamID, nil
+}
+
+func isStringColumn(t parquet.Type) bool {
+	lt := t.LogicalType()
+	if lt == nil || lt.Value == nil {
+		return false
+	}
+	_, ok := lt.Value.(*format.StringType)
+	return ok
+}
+
+// isReservedName reports whether an identifier is one of the reserved dedup
+// names. Reserved names may never be channel names or channel identifiers —
+// a collision fails loudly at discovery instead of silently remapping or
+// clashing with an adopted msg_id/stream_id column later (design D11).
+func isReservedName(name string) bool {
+	return name == ReservedMsgIDColumn || name == ReservedStreamIDColumn
+}
+
 // valueChannels classifies every non-time column: numeric types map to their
 // Trino equivalents, the unit convention splits name/unit (D6b), and both
 // duplicate channel names and sanitize collisions are rejected with the
@@ -157,6 +234,11 @@ func valueChannels(leaves []parquet.Field, timeIdx int) ([]ChannelSpec, error) {
 	byIceberg := map[string]string{} // iceberg column -> source column
 	for i, l := range leaves {
 		if i == timeIdx {
+			continue
+		}
+		// Reserved dedup columns are consumed by discovery, not channels
+		// (design D11): not registered, not unit-split.
+		if isReservedName(l.Name()) {
 			continue
 		}
 		sqlType, err := sqlTypeOf(l.Type())
@@ -172,11 +254,17 @@ func valueChannels(leaves []parquet.Field, timeIdx int) ([]ChannelSpec, error) {
 			return nil, fmt.Errorf("column at index %d: name exceeds the 255-character channel limit (%d characters); shorten it in the source file", i, n)
 		}
 		name, unit := splitUnit(l.Name())
+		if isReservedName(name) {
+			return nil, fmt.Errorf("column %q maps to reserved channel name %q: %s and %s are reserved for the message-dedup columns (exact names, no unit suffix)", l.Name(), name, ReservedMsgIDColumn, ReservedStreamIDColumn)
+		}
 		if src, dup := byName[name]; dup {
 			return nil, fmt.Errorf("columns %q and %q both map to channel name %q", src, l.Name(), name)
 		}
 		byName[name] = l.Name()
 		iceberg := SanitizeColumn(name)
+		if isReservedName(iceberg) {
+			return nil, fmt.Errorf("column %q maps to reserved identifier %q: %s and %s are reserved for the message-dedup columns", l.Name(), iceberg, ReservedMsgIDColumn, ReservedStreamIDColumn)
+		}
 		if src, dup := byIceberg[iceberg]; dup {
 			return nil, fmt.Errorf("columns %q and %q sanitize to the same identifier %q; rename them so channels stay distinguishable", src, l.Name(), iceberg)
 		}
