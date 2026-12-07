@@ -638,9 +638,9 @@ slide or a Slack message in seconds.
   (recipients reach the snapshot via US-ts.snapshot-explore).
 - **Derived requirements:** REQ-ts.plot-link, REQ-api.graphql-snapshots,
   REQ-db.migration-snapshots
-- **Status:** PDR approved 2026-12-06 (rounds 1–2 incorporated: one-click
-  capture; capture-in-snapshot-mode branches); implementation pending; checks
-  planned in `docs/test-plan.md`
+- **Status:** implemented & verified — CDR 2026-12-06 (six review rounds;
+  round-5 zoom redesign + round-6 naming removal directed by Mark during
+  playtesting; review records under `docs/design/plot-link/`)
 
 ### US-ts.snapshot-explore: Open a shared snapshot as an exploration baseline
 
@@ -692,9 +692,9 @@ of sharing the link over a screenshot).
 - **Entry/exit:** shared links (slides, Slack/Teams, browser); exits via
   tree/inspector/toolbar/navbar as Explore does.
 - **Derived requirements:** REQ-ts.plot-link
-- **Status:** PDR approved 2026-12-06 (renamed from US-ts.snapshot-view in
-  round 2, D4 revision); implementation pending; checks planned in
-  `docs/test-plan.md`
+- **Status:** implemented & verified — CDR 2026-12-06 (renamed from
+  US-ts.snapshot-view in round 2, D4 revision; recipient view chrome-free
+  per round-6 direction; review records under `docs/design/plot-link/`)
 
 ### US-ts.runinfo-explore: Jump from a run to its channels in Explore
 
@@ -717,8 +717,8 @@ is one click with the run's context intact.
 - **States:** default / auto-expanded run.
 - **Entry/exit:** RunInfo Telemetry → Explore; exits as Explore does.
 - **Derived requirements:** REQ-ts.explore-deeplink
-- **Status:** PDR approved 2026-12-06; implementation pending; checks
-  planned in `docs/test-plan.md`
+- **Status:** implemented & verified — CDR 2026-12-06 (review records under
+  `docs/design/plot-link/`)
 
 ## Verification mapping
 

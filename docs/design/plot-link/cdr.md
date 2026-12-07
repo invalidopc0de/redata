@@ -5,8 +5,7 @@
 > [`docs/test-plan.md`](../../test-plan.md); review register:
 > [`review.md`](review.md).
 
-Date: 2026-12-06 (**draft — pending Mark's review**; outcome flips to the
-verdict at hold)
+Date: 2026-12-06 (held; **passed**)
 Participants: Mark Saunders (approver), OpenCode agent
 Design reviewed: design.md @ `f947f6b` (round-6 doc state — decisions D1–D10
 including the round-5 zoom-viewport refinement and the round-6 naming
@@ -56,13 +55,13 @@ deep-link, and the plot resize defect fix.
    `seriesStatus` at `'loading'`; Escape is re-entering any code or reloading.
    Both windows are sub-second, it pre-dates rounds 5/6, and it is narrower
    than the original CR-3-1 major — but it invalidates CR-3-1's invariant
-   *comment* verbatim. Disposition taken: recorded as a known residual in
-   the register; a future slice may settle stranded status in the bare
-   branch. **Needs Mark's acceptance.**
+   *comment* verbatim. **Mark's decision (2026-12-06): fix in a follow-up
+   slice** — it stays recorded in the register as a known residual until
+   the fix lands (branch off develop after this merge).
 5. **Decision 2 — retired `name` column (confirmation).** The 00003 `name`
    column stays in the schema, unused (dropping it would need another
    migration for a cosmetic gain; the snapshot is fully immutable at the API
-   level). **Confirmation only.**
+   level). **Confirmed (2026-12-06).**
 6. **No-auth posture (inherited, no new decision).** Snapshot codes are
    unguessable citations, not access control (D8), consistent with the
    slice-2 standing constraint: no production deployment before the auth
@@ -70,20 +69,32 @@ deep-link, and the plot resize defect fix.
 
 ## Outcome
 
-**Pending** — to be flipped at hold (2026-12-06): Approved / Approved with
-conditions / Changes requested.
+**Approved** (2026-12-06). The slice meets its design and requirements as
+directed through the two playtest redesigns; review and verification are
+complete (register: [`review.md`](review.md); frozen evidence: addendum
+below). Decisions recorded:
+
+1. **CR-5-1 — fix directed.** Mark chose to fix the double-navigation
+   `'loading'` stranding in a follow-up slice rather than accept it; the
+   residual stays recorded in the register until the fix lands.
+2. **Retired `name` column — confirmed** (unused, kept because 00003 is
+   applied).
+3. **Merge — approved now:** `feature/plot-link` → `develop`
+   (fast-forward); `master` stays behind until a release.
 
 ## Actions
 
-- [ ] CR-5-1 residual acceptance recorded (Decision 1) — register Notes.
-- [ ] Requirement statuses in `docs/requirements.md` flipped approved →
-      implemented (the CDR gate the "approved until CDR/merge" rule held on).
-- [ ] `docs/design/INDEX.md` row flipped approved → implemented.
-- [ ] Story statuses in `docs/user-stories.md` flipped (US-ts.snapshot,
+- [x] CR-5-1 residual recorded + dispositioned — **fix directed** (CDR
+      2026-12-06; follow-up slice off develop; register Notes).
+- [x] Requirement statuses in `docs/requirements.md` flipped approved →
+      implemented (the CDR gate the "approved until CDR/merge" rule held on
+      has passed).
+- [x] `docs/design/INDEX.md` row flipped approved → implemented.
+- [x] Story statuses in `docs/user-stories.md` flipped (US-ts.snapshot,
       US-ts.snapshot-explore, US-ts.runinfo-explore → implemented & verified).
-- [ ] Merge `feature/plot-link` → `develop` (fast-forward only; `develop`
-      must be an ancestor) at the maintainer's discretion; `master` stays
-      behind until a release.
+- [x] Merge `feature/plot-link` → `develop` (fast-forward only; `develop`
+      @ `2159af5` is an ancestor) — approved 2026-12-06, executed as the
+      ff of this commit; `master` stays behind until a release.
 
 ## Verification addendum (frozen at CDR — 2026-12-06)
 

@@ -230,7 +230,9 @@ loud-failure semantics), `docs/test-plan.md` (planned TEST-ts.plot-link)
     by navigation-to-bare is dropped without settling). **Disposition:
     recorded as a known residual here** (with the no-timeout warts);
     the CR-3-1 closure stands for the tested interleavings. A future
-    slice may settle stranded status in the bare branch.
+    slice may settle stranded status in the bare branch. **Mark's CDR
+    decision (2026-12-06): fix directed** — follow-up slice off develop;
+    this residual stays recorded until the fix lands.
   - **CR-6-1 (minor, test gap):** the prop-clearing discipline's
     negative half (no stale zoom on later recreations after a ZOOMED
     seed) was unpinned. **Fixed in `8ff4870`** — new Vitest: zoomed seed
