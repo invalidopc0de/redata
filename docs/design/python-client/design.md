@@ -49,7 +49,13 @@ of one uploader's chunks, not redundancy across uploaders).
 for example"* — so two transmitters counting independently from 1 must never
 suppress each other. The dedup key is therefore the pair `(stream_id, msg_id)`
 (spike-verified, D11/D12). Round 2 also raised uint64-vs-string for the id
-column; the analysis keeps string (D11).
+column; the analysis keeps string (D11). The same round clarified **stream
+semantics**: a stream is a *logical* data stream — a group of channels sharing
+sample timestamps from one source at one rate (a flight computer may have IMU
+data, IMU health, GPS data, and motor-control command streams), not a
+transport path; umbilical vs RF are delivery paths *of* a stream and share one
+label (D11). Mark also decided the slice shape: **one slice** (server-first
+commits).
 
 So this slice has **two halves**:
 
@@ -160,12 +166,13 @@ D15).
 
 ### Scope & slice shape
 
-One slice, two halves, **server-first commits**: the dedup pipeline lands and
-is verified against the live stack before the client builds on it. Per-commit
-review cadence keeps the combined diff digestible. **PDR question:** keep one
-slice, or split into two (server message-dedup → client)? Recommendation: one
-— they are one feature for one story (US-ts.redundant-upload), and the client's
-`msg_id` support is untestable without the server path.
+One slice, two halves, **server-first commits** — **decided (Mark, PDR round
+2, 2026-12-07)**: the dedup pipeline lands and is verified against the live
+stack before the client builds on it. Per-commit review cadence keeps the
+combined diff digestible. (A two-slice split — server dedup → client — was
+weighed and set aside: the halves are one feature for one story,
+US-ts.redundant-upload, and the client's `msg_id` support is untestable
+without the server path.)
 
 ### Package layout
 
@@ -201,7 +208,7 @@ run = c.create_run("static-fire-1")
 run = c.run("static-fire-1")         # resolve by name or id
 
 # --- live push (recorder; US-ts.client-push) ---
-with c.session(run, stream="umbilical") as s:  # session = proto-stream; the label stamps stream_id
+with c.session(run, stream="fc1-imu-data") as s:  # one session = one logical stream; the label stamps stream_id
     while rig.running:
         pkt = rig.read()
         # msg_id = the source's own per-stream message id (e.g. a counter);
@@ -225,15 +232,16 @@ series = c.series(channel, since="-1h")            # relative-time sugar
 wide = series.to_pandas()                          # DataFrame(ts, <channel>…)
 ```
 
-**Redundancy example (US-ts.redundant-upload):** the umbilical recorder and
-the RF recorder each run their own `Client`/`Session` against the same run
-**with the same `stream` label** (one transmitter stream, two delivery paths),
-pushing the same source messages with their own per-stream `msg_id`s. Their
-chunks do not align (different rates); the server stores each
-`(stream_id, msg_id)` **once** (first-writer wins), and each job reports how
-much it deduplicated. A second transmitter streaming different channels uses a
-**different label** — its independent counter never suppresses the first
-stream's messages.
+**Redundancy example (US-ts.redundant-upload):** one logical stream — say, a
+flight computer's IMU data — arrives over two delivery paths, umbilical and
+RF. Each path runs its own `Client`/`Session` against the same run **with the
+same stream label** (`fc1-imu-data`; transport is not part of stream
+identity), pushing the same source messages with their own per-stream
+`msg_id`s. Their chunks do not align (different rates); the server stores
+each `(stream_id, msg_id)` **once** (first-writer wins), and each job reports
+how much it deduplicated. The same flight computer's GPS data stream runs as
+a **separate session with a separate label** (`fc1-gps`) — its independent
+counter never suppresses the IMU data's messages.
 
 ### Key design decisions — client
 
@@ -251,7 +259,10 @@ stream's messages.
   existing job (200) instead of ingesting twice. `session_id` (one per
   `Session`) groups a source's flushes — a proto-stream; the session's `stream`
   label (D11-server) is the v1 binding of that proto-stream, stamped as
-  `stream_id` on every flush. **Composition:**
+  `stream_id` on every flush — **one session carries one logical stream**
+  (channels co-timestamped at one rate; the wide-row model): a second rate or
+  channel group is a second session with its own label, matching the streams
+  model. **Composition:**
   `chunk_id` makes one uploader's retries idempotent; `msg_id` (server, D12)
   makes redundancy across uploaders idempotent. They are orthogonal and stack.
 - **D4 — blocking backpressure, never silent loss.** The buffer is bounded
@@ -301,7 +312,16 @@ stream's messages.
   a file carrying `msg_id` must also carry `stream_id`; rows with non-NULL
   `msg_id` must have non-NULL `stream_id` (violations fail the job loud at the
   pre-check, D13); `stream_id = ''` denotes the single implicit stream
-  (run-wide scope — the simple one-transmitter case). **Type: string (UTF8)
+  (run-wide scope — the simple one-transmitter case). **Stream semantics
+  (Mark, round 2):** `stream_id` names a *logical* data stream — a group of
+  channels sharing sample timestamps from one source at one rate, the
+  REQ-stream.model stream (a flight computer's IMU data, IMU health, GPS
+  data, motor-control command streams) — **not** a transport path: umbilical
+  vs RF are delivery paths of the same stream and share one label, so the key
+  is transport-agnostic. The label is unique per logical stream within a run
+  — a multi-device run namespaces it (e.g. `fc1-imu-data`, `fc2-imu-data`);
+  when the streams schema lands, the label binds to the real stream entity
+  (streams compat below). **Type: string (UTF8)
   for both** — clients stringify (`str()`; int accepted, float/bool rejected
   client-side with a clear error). Type analysis (uint64 raised in round 2):
   Parquet dictionary/delta encoding keeps sequential-counter strings compact
@@ -544,5 +564,12 @@ is the required CDR artifact and is not copied here.
 
 | Review | Record   | Date | Outcome |
 | ------ | -------- | ---- | ------- |
-| PDR    | `pdr.md` |      | Round 1 (2026-12-07): two directives — caller-supplied source message ids with **message-level** server dedup (path B; chunk-level rejected on the umbilical-vs-RF rationale), and render-and-embed for d2 diagrams (applied to plot-link on develop; this doc embeds `dataflow.svg`). Round 2 (2026-12-07): slice-shape explanation requested; directive — message ids unique **per stream** (transmitter-counter example) → key becomes `(stream_id, msg_id)`, two-column MERGE spike-verified same day; uint64-vs-string raised → analysis keeps string (D11). Verdict pending. |
+| PDR    | `pdr.md` |      | Round 1 (2026-12-07): two directives — caller-supplied source message ids with **message-level** server dedup (path B; chunk-level rejected on the umbilical-vs-RF rationale), and render-and-embed for d2 diagrams (applied to plot-link on develop; this doc embeds `dataflow.svg`). Round 2 (2026-12-07): slice-shape explanation requested; directive — message ids unique **per stream** (transmitter-counter example) → key becomes `(stream_id, msg_id)`, two-column MERGE spike-verified same day; uint64-vs-string raised → analysis keeps string (D11). Round-2 clarification
+(same day): stream = *logical* data stream (flight-computer IMU data / IMU
+health / GPS / motor-control example), not a transport path — umbilical/RF are
+delivery paths sharing one label; `stream_id` unique per logical stream within
+a run (multi-device runs namespace); one session = one stream. **Slice shape
+decided: one slice** (server-first commits). Still pending: serialization
+(D14), fail-loud pre-checks (D13), reserved names + string type (D11),
+`deduplicatedRows` in v1 (D15) — and the verdict. |
 | CDR    | `cdr.md` |      |         |

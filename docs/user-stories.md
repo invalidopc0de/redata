@@ -738,12 +738,14 @@ guarantee, and the client stories carry `msg_id` through.
 
 ### US-ts.redundant-upload: Record the same telemetry through multiple paths without duplicates
 
-As a test operator running redundant recorders (e.g. an umbilical telemetry
-path and an RF path), I want reData to store each source message exactly once
-— identified by the per-stream message id my recorder assigns, scoped by a
-stream label so two transmitters' independent counters never suppress each
-other — so that redundant uploaders never duplicate a run's data, even when
-they receive at different rates and their uploads chunk differently.
+As a test operator running redundant recorders (e.g. the same IMU data
+stream delivered over an umbilical path and an RF path), I want reData to
+store each source message exactly once — identified by the per-stream message
+id my recorder assigns, scoped by logical-stream label so distinct streams'
+independent counters (a flight computer's IMU data vs its GPS stream) never
+suppress each other — so that redundant uploaders never duplicate a run's
+data, even when they receive at different rates and their uploads chunk
+differently.
 
 - **Priority:** 1 (must ship)
 - **Interface:** server ingest pipeline + the upload contract (any uploader may
@@ -751,13 +753,15 @@ they receive at different rates and their uploads chunk differently.
   surfaces it (US-ts.client-push).
 - **Acceptance criteria:**
   - Given two uploads to the same run containing overlapping
-    `(stream_id, msg_id)` pairs with different chunk boundaries, when both
-    jobs settle, then each pair appears exactly once in the run's data (first
-    writer wins within a stream) and each job reports how many rows it
-    deduplicated.
-  - Given the same `msg_id` under different `stream_id`s (two transmitters
-    each counting from 1), then both messages ingest — uniqueness is
-    per-stream, not run-wide.
+    `(stream_id, msg_id)` pairs with different chunk boundaries (e.g. the
+    same logical stream over umbilical and RF, sharing one stream label),
+    when both jobs settle, then each pair appears exactly once in the run's
+    data (first writer wins within a stream) and each job reports how many
+    rows it deduplicated.
+  - Given the same `msg_id` under different `stream_id`s (a flight
+    computer's IMU data stream and its GPS stream each counting from 1),
+    then both messages ingest — uniqueness is per logical stream, not
+    run-wide.
   - Given rows without a `msg_id` (NULL), then they are always ingested and
     never deduplicated.
   - Given a single upload carrying the same non-NULL `(stream_id, msg_id)`
@@ -788,11 +792,11 @@ connectivity, without me managing chunk ids, Parquet, or GraphQL.
 
 - **Priority:** 1 (must ship)
 - **Interface:** `redata` (sync). `client.session(run, stream=...)` returns a
-  `Session` (the `stream` label, default `''`, stamps `stream_id` — session =
-  proto-stream); `with session:` buffers `session.push(timestamp, {channel:
-  value}, msg_id=None)` (plus a batch form) and flushes the remainder on
-  close. The server holds no session state — `session_id` groups one source's
-  flushes.
+  `Session` (the `stream` label, default `''`, stamps `stream_id`; one session
+  = one logical stream — e.g. `fc1-imu-data`, not a transport path); `with
+  session:` buffers `session.push(timestamp, {channel: value}, msg_id=None)`
+  (plus a batch form) and flushes the remainder on close. The server holds no
+  session state — `session_id` groups one source's flushes.
 - **Acceptance criteria:**
   - Given an open session on a run, when `push(t, values)` is called, then the
     sample is buffered client-side (no per-sample network call).
