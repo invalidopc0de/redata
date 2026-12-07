@@ -387,11 +387,15 @@ pattern, roving tabindex, lazy-load on expand:
   `position.altitude` and `fc1.gps1` + `velocity` render as `fc1` → `gps1` →
   {`position` → `altitude`, `velocity`}. A leaf node is a channel; an internal
   node is a group.
-- **The declared stream boundary is marked.** The node at the end of each
-  stream's label path carries a stream marker (the dedup scope, D1) — the one
-  semantically meaningful level, and even that is data (the label), not a
-  hardcoded "device"/"subsystem" assumption. A node can be one stream's boundary
-  and another stream's internal group.
+- **Node kinds carry distinct icons** (Mark, PDR: *"use icons … to indicate
+  streams vs runs, etc"*): run, stream, group, and channel each get their own
+  Phosphor icon (the project's icon set — e.g. run `CubeIcon`, stream `WaveIcon`,
+  group `FolderIcon`, channel `ActivityIcon`), so the hierarchy reads at a glance
+  instead of relying on indentation alone.
+- **The declared stream boundary is marked** with the accent-colored stream icon
+  (the dedup scope, D1) — the one semantically meaningful level, and even that is
+  data (the label), not a hardcoded "device"/"subsystem" assumption. A node can be
+  one stream's boundary and another stream's internal group.
 - **Sub-groups are display-only** — name-derived nodes, not catalog entities, no
   extra tables. The server never interprets a segment (generic, D3).
 - **Lazy-load:** expanding a run loads the run's streams (labels) and builds the
