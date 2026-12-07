@@ -22,7 +22,7 @@ from .errors import (
     SchemaMismatch,
     UploadError,
 )
-from .models import IngestJob, IngestJobStatus, Run, RunChannel
+from .models import IngestJob, IngestJobStatus, Run, RunChannel, Series
 from .session import Session
 from .upload import JobHandle
 
@@ -35,6 +35,7 @@ __all__ = [
     "JobHandle",
     "Run",
     "RunChannel",
+    "Series",
     "Session",
     "RedataError",
     "RedataConnectionError",

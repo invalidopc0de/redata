@@ -12,6 +12,8 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover
+    import pandas as pd
+
     from .client import Client
 
 
@@ -69,6 +71,34 @@ class RunChannel:
     ts_min: datetime | None
     ts_max: datetime | None
     created_at: datetime
+
+
+@dataclass
+class Series:
+    """The wide result of `Client.series()`: every queried channel on one
+    shared bucketed time grid (the server buckets all channels of a query
+    over the same range, so the timestamps align).
+
+    `timestamps` are epoch seconds (the server's grid); `values` maps
+    channel name to per-bucket values (None = a gap in the data)."""
+
+    channels: list[RunChannel]
+    timestamps: list[float]
+    values: dict[str, list[float | None]]
+
+    def to_pandas(self) -> pd.DataFrame:
+        """Wide DataFrame: a UTC `ts` column plus one column per channel
+        (needs the pandas extra — design D7). Gaps become NaN. Duplicate
+        channel names across the queried channels are rejected at query
+        time, so the columns are unambiguous."""
+        import pandas as pd
+
+        data: dict[str, object] = {
+            "ts": pd.to_datetime(self.timestamps, unit="s", utc=True)
+        }
+        for ch in self.channels:
+            data[ch.name] = pd.array(self.values[ch.name], dtype="float64")
+        return pd.DataFrame(data)
 
 
 @dataclass

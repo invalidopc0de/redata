@@ -8,7 +8,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .models import IngestJob, IngestJobStatus, Run, RunChannel, parse_time
+from .models import (
+    IngestJob,
+    IngestJobStatus,
+    Run,
+    RunChannel,
+    Series,
+    parse_time,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from .client import Client
@@ -84,6 +91,28 @@ query IngestJob($id: ID!) {
 }
 """
 
+# The series query: every channel's bucketed values over one shared grid
+# (the server buckets all channels of a query over the same range).
+SERIES_QUERY = """
+query Series($input: SeriesInput!) {
+  series(input: $input) {
+    channel {
+      id
+      run { id }
+      name
+      unit
+      sourceColumn
+      rowCount
+      tsMin
+      tsMax
+      createdAt
+    }
+    timestamps
+    values
+  }
+}
+"""
+
 
 def parse_run(payload: dict, client: "Client") -> Run:
     return Run(
@@ -125,3 +154,36 @@ def parse_ingest_job(payload: dict) -> IngestJob:
         created_at=parse_time(payload["createdAt"]),
         updated_at=parse_time(payload["updatedAt"]),
     )
+
+
+def parse_series(payload: list[dict]) -> Series:
+    """The server's per-channel series rows → one wide `Series` on the
+    shared grid. All channels of a query share the same bucketed
+    timestamps; duplicate channel names are rejected (the wide frame's
+    columns must be unambiguous)."""
+    if not payload:
+        raise ValueError("the server returned no series rows")
+    timestamps: list[float] | None = None
+    channels: list[RunChannel] = []
+    values: dict[str, list[float | None]] = {}
+    for row in payload:
+        channel = parse_run_channel(row["channel"])
+        if channel.name in values:
+            raise ValueError(
+                f"duplicate channel name {channel.name!r} across the queried "
+                "channels — query them separately (the wide frame's columns "
+                "must be unambiguous)"
+            )
+        row_ts = [float(t) for t in row["timestamps"]]
+        if timestamps is None:
+            timestamps = row_ts
+        elif row_ts != timestamps:
+            raise ValueError(
+                "the server returned misaligned grids across channels — this "
+                "is a server fault; report it"
+            )
+        channels.append(channel)
+        values[channel.name] = [
+            None if v is None else float(v) for v in row["values"]
+        ]
+    return Series(channels=channels, timestamps=timestamps or [], values=values)

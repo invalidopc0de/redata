@@ -7,15 +7,17 @@ expected shape, and the underlying httpx client pools connections."""
 from __future__ import annotations
 
 import os
+import re
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import httpx
 
 from . import query
 from .errors import ApiError, NotFoundError, RedataConnectionError, RedataError
-from .models import Run, RunChannel
+from .models import IngestJob, Run, RunChannel, Series, parse_time
 from .session import Session
 from .upload import JobHandle, upload_parquet
 
@@ -165,6 +167,75 @@ class Client:
         data = self._gql(query.RUN_CHANNELS_QUERY, {"runId": run.id})
         return [query.parse_run_channel(item) for item in data["runChannels"]]
 
+    def ingest_job(self, job_id: str) -> IngestJob:
+        """Fetch one ingest job by id. An unknown id raises `NotFoundError`
+        (design D8: unknown references raise, never a silent null)."""
+        data = self._gql(query.INGEST_JOB_QUERY, {"id": job_id})
+        if data["ingestJob"] is None:
+            raise NotFoundError(f"ingest job {job_id} not found")
+        return query.parse_ingest_job(data["ingestJob"])
+
+    def series(
+        self,
+        channels: RunChannel | Sequence[RunChannel],
+        *,
+        buckets: int = 1200,
+        since: str | None = None,
+        until: str | None = None,
+    ) -> Series:
+        """Query the channels' bucketed values (design D8).
+
+        `channels` is one channel or a sequence (all on one shared time
+        grid). The range defaults to the channels' own `ts_min`/`ts_max`;
+        `since`/`until` override either bound and accept a relative offset
+        (`"-1h"`, `"-30m"`, `"-2d"` — s/m/h/d/w) or an absolute RFC3339
+        instant. `buckets` (default 1200) is clamped to the server's 1..10000
+        rule. The result is a wide `Series` (`.to_pandas()` needs the pandas
+        extra)."""
+        ch_list = [channels] if isinstance(channels, RunChannel) else list(channels)
+        if not ch_list:
+            raise ValueError("series needs at least one channel")
+        if buckets < 1 or buckets > 10000:
+            buckets = max(1, min(10000, buckets))
+
+        start = self._resolve_bound(since, ch_list, side="start")
+        end = self._resolve_bound(until, ch_list, side="end")
+        if start >= end:
+            raise ValueError(
+                f"empty series range: {start.isoformat()} is not before "
+                f"{end.isoformat()}"
+            )
+
+        data = self._gql(
+            query.SERIES_QUERY,
+            {
+                "input": {
+                    "channelIds": [ch.id for ch in ch_list],
+                    "from": _rfc3339(start),
+                    "to": _rfc3339(end),
+                    "buckets": buckets,
+                }
+            },
+        )
+        return query.parse_series(data["series"])
+
+    @staticmethod
+    def _resolve_bound(
+        expr: str | None, ch_list: list[RunChannel], *, side: str
+    ) -> datetime:
+        """Resolve one range bound: an explicit `since`/`until` expression
+        wins; otherwise fall back to the channels' data extent (ts_min for
+        `start`, ts_max for `end`); otherwise now (for an open-ended query
+        against channels with no recorded extent)."""
+        if expr is not None:
+            return _parse_time_expr(expr)
+        now = datetime.now(timezone.utc)
+        if side == "start":
+            stamps = [ch.ts_min for ch in ch_list if ch.ts_min is not None]
+            return min(stamps) if stamps else now
+        stamps = [ch.ts_max for ch in ch_list if ch.ts_max is not None]
+        return max(stamps) if stamps else now
+
     # -- live push & upload ----------------------------------------------------
 
     def session(self, run: Run, *, stream: str = "") -> Session:
@@ -217,6 +288,34 @@ class Client:
             chunk_id=str(uuid.uuid4()),
         )
         return JobHandle(self, job_id)
+
+
+def _parse_time_expr(expr: str) -> datetime:
+    """A relative offset ("-1h", "-30m", "-2d", "-1w", "-45s") or an
+    absolute RFC3339 instant → an aware UTC datetime."""
+    expr = expr.strip()
+    match = re.fullmatch(r"-([0-9]+)([smhdw])", expr)
+    if match:
+        amount = int(match.group(1))
+        unit = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days", "w": "weeks"}[
+            match.group(2)
+        ]
+        return datetime.now(timezone.utc) - timedelta(**{unit: amount})
+    try:
+        parsed = parse_time(expr)
+    except ValueError:
+        parsed = None
+    if parsed is None:
+        raise ValueError(f"unrecognised time expression {expr!r}")
+    return parsed
+
+
+def _rfc3339(t: datetime) -> str:
+    """An aware datetime → the RFC3339 UTC string the server's schema wants
+    (design D8 renders instants as RFC3339)."""
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _looks_like_uuid(value: str) -> bool:

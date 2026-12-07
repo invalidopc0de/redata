@@ -19,7 +19,8 @@ from typing import TYPE_CHECKING, Callable
 
 import httpx
 
-from .errors import UploadError
+from .errors import JobFailedError, JobTimeoutError, SchemaMismatch, UploadError
+from .models import IngestJob, IngestJobStatus
 
 if TYPE_CHECKING:  # pragma: no cover
     from .client import Client
@@ -113,14 +114,46 @@ def _form_fields(
 class JobHandle:
     """A handle on an in-flight ingest job (design D6).
 
-    Carries the job's id; `wait(timeout)` (landing with the query-API
-    commit) polls `ingestJob(id)` until the job settles and returns the
-    settled `IngestJob` — raising `JobFailedError`/`SchemaMismatch` on a
-    FAILED job and `JobTimeoutError` when the wait gives up."""
+    `wait(timeout)` polls `ingestJob(id)` until the job settles and returns
+    the settled `IngestJob` — raising `JobFailedError` (or `SchemaMismatch`,
+    a subclass carrying the server's verbatim text, design D5) on a FAILED
+    job and `JobTimeoutError` when the wait gives up (the job may still
+    complete server-side)."""
 
     def __init__(self, client: "Client", job_id: str) -> None:
         self._client = client
         self.id = job_id
+
+    def wait(
+        self,
+        timeout: float | None = None,
+        *,
+        poll_interval: float = 1.0,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> IngestJob:
+        """Poll until the job settles; return the settled `IngestJob`.
+
+        `timeout` is seconds (None waits indefinitely); `poll_interval` the
+        gap between polls. `sleep` is a test seam. On FAILED, raises
+        `SchemaMismatch` when the server's error is a schema mismatch
+        (design D5) and `JobFailedError` otherwise — both carry the
+        verbatim server text. On timeout, raises `JobTimeoutError`."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            job = self._client.ingest_job(self.id)
+            if job.status is IngestJobStatus.FAILED:
+                text = job.error or "the server reported no error text"
+                if "schema mismatch" in text:
+                    raise SchemaMismatch(text)
+                raise JobFailedError(text)
+            if job.status.settled:
+                return job
+            if deadline is not None and time.monotonic() >= deadline:
+                raise JobTimeoutError(
+                    f"job {self.id} did not settle within {timeout}s "
+                    f"(last status {job.status.value}); it may still complete"
+                )
+            sleep(poll_interval)
 
     def __repr__(self) -> str:
         return f"JobHandle(id={self.id!r})"
