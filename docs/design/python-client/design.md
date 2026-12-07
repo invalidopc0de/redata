@@ -1,7 +1,7 @@
 # Python Reference Client & Message-Level Dedup (python-client) — Design Proposal
 
-Status: Draft (PDR round-1 feedback folded in 2026-12-07 — message-level
-dedup added per Mark's direction; round 2 pending)
+Status: Approved (PDR 2026-12-07 — rounds 1–2 folded in; implementation in
+progress on `feature/python-client`)
 Author: mark + Claude
 Date: 2026-12-07
 Design folder: `docs/design/python-client/` — this document and the frozen
@@ -569,5 +569,5 @@ is the required CDR artifact and is not copied here.
 
 | Review | Record   | Date | Outcome |
 | ------ | -------- | ---- | ------- |
-| PDR    | `pdr.md` |      | Round 1 (2026-12-07): two directives — caller-supplied source message ids with **message-level** server dedup (path B; chunk-level rejected on the umbilical-vs-RF rationale), and render-and-embed for d2 diagrams (applied to plot-link on develop; this doc embeds `dataflow.svg`). Round 2 (2026-12-07): slice-shape explanation requested; directive — message ids unique **per stream** (transmitter-counter example) → key becomes `(stream_id, msg_id)`, two-column MERGE spike-verified same day; uint64-vs-string raised → analysis keeps string (D11). Round-2 clarification (same day): stream = *logical* data stream (flight-computer IMU data / IMU health / GPS / motor-control example), not a transport path — umbilical/RF are delivery paths sharing one label; one session = one stream. Clarification 2 (same day): streams are unique per **system** — label convention `<device>.<stream>` (`fc1.imu_data`, `fc2.imu_data`); the same label denotes the same logical stream across runs of a system (identity — feeds phase-3 cross-run correlation; dedup scope stays per run table). **Slice shape decided: one slice** (server-first commits). Still pending: serialization (D14), fail-loud pre-checks (D13), reserved names + string type (D11), `deduplicatedRows` in v1 (D15) — and the verdict. |
+| PDR    | `pdr.md` |      | Round 1 (2026-12-07): two directives — caller-supplied source message ids with **message-level** server dedup (path B; chunk-level rejected on the umbilical-vs-RF rationale), and render-and-embed for d2 diagrams (applied to plot-link on develop; this doc embeds `dataflow.svg`). Round 2 (2026-12-07): slice-shape explanation requested; directive — message ids unique **per stream** (transmitter-counter example) → key becomes `(stream_id, msg_id)`, two-column MERGE spike-verified same day; uint64-vs-string raised → analysis keeps string (D11). Round-2 clarification (same day): stream = *logical* data stream (flight-computer IMU data / IMU health / GPS / motor-control example), not a transport path — umbilical/RF are delivery paths sharing one label; one session = one stream. Clarification 2 (same day): streams are unique per **system** — label convention `<device>.<stream>` (`fc1.imu_data`, `fc2.imu_data`); the same label denotes the same logical stream across runs of a system (identity — feeds phase-3 cross-run correlation; dedup scope stays per run table). **Slice shape decided: one slice** (server-first commits). Decisions confirmed at the verdict (Mark, 2026-12-07): serialization (D14), fail-loud pre-checks (D13), reserved names + string type (D11), `deduplicatedRows` in v1 (D15). **PDR passed 2026-12-07** — frozen record: `pdr.md`. |
 | CDR    | `cdr.md` |      |         |

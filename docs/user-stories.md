@@ -720,7 +720,7 @@ is one click with the run's context intact.
 - **Status:** implemented & verified — CDR 2026-12-06 (review records under
   `docs/design/plot-link/`)
 
-## Stories — Python client & message dedup (planned; design in progress)
+## Stories — Python client & message dedup (approved — PDR 2026-12-07; implementation starting)
 
 These stories cover the Python reference client (`redata`, `clients/python`) —
 the phase-2 foundation that is both the **recorder** (live telemetry push from
@@ -781,7 +781,7 @@ differently.
   (verbatim error).
 - **Derived requirements:** REQ-ts.message-dedup, REQ-ts.idempotent-chunk
   (composition: chunk_id = job-level retry, msg_id = row-level redundancy)
-- **Status:** planned (scope agreed 2026-12-07; design in progress)
+- **Status:** approved (PDR 2026-12-07; implementation starting on `feature/python-client`)
 
 ### US-ts.client-push: Push live telemetry from a test stand
 
@@ -826,7 +826,7 @@ connectivity, without me managing chunk ids, Parquet, or GraphQL.
 - **Derived requirements:** REQ-ts.python-client, REQ-ts.message-dedup,
   REQ-ts.idempotent-chunk,
   REQ-ts.ingest-paths (client-library path)
-- **Status:** planned (scope agreed 2026-12-07; design in progress)
+- **Status:** approved (PDR 2026-12-07; implementation starting on `feature/python-client`)
 
 ### US-ts.client-upload: Upload a recorded file or DataFrame to a run
 
@@ -858,7 +858,7 @@ immediately.
   (error surfaced).
 - **Derived requirements:** REQ-ts.python-client, REQ-api.upload,
   REQ-ts.async-job
-- **Status:** planned (scope agreed 2026-12-07; design in progress)
+- **Status:** approved (PDR 2026-12-07; implementation starting on `feature/python-client`)
 
 ### US-ts.client-query: Query runs, channels, and series without GraphQL
 
@@ -890,7 +890,7 @@ ever writing a GraphQL query.
   session state).
 - **Derived requirements:** REQ-ts.python-client, REQ-ts.plot-query,
   REQ-ts.channel-metadata, REQ-ts.browse-channels
-- **Status:** planned (scope agreed 2026-12-07; design in progress)
+- **Status:** approved (PDR 2026-12-07; implementation starting on `feature/python-client`)
 
 ## Verification mapping
 
