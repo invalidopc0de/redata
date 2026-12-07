@@ -740,24 +740,32 @@ guarantee, and the client stories carry `msg_id` through.
 
 As a test operator running redundant recorders (e.g. an umbilical telemetry
 path and an RF path), I want reData to store each source message exactly once
-— identified by the message id my recorder assigns — so that redundant
-uploaders never duplicate a run's data, even when they receive at different
-rates and their uploads chunk differently.
+— identified by the per-stream message id my recorder assigns, scoped by a
+stream label so two transmitters' independent counters never suppress each
+other — so that redundant uploaders never duplicate a run's data, even when
+they receive at different rates and their uploads chunk differently.
 
 - **Priority:** 1 (must ship)
 - **Interface:** server ingest pipeline + the upload contract (any uploader may
   carry the reserved `msg_id` column in its Parquet); the Python client
   surfaces it (US-ts.client-push).
 - **Acceptance criteria:**
-  - Given two uploads to the same run containing overlapping `msg_id`s with
-    different chunk boundaries, when both jobs settle, then each `msg_id`
-    appears exactly once in the run's data (first writer wins) and each job
-    reports how many rows it deduplicated.
+  - Given two uploads to the same run containing overlapping
+    `(stream_id, msg_id)` pairs with different chunk boundaries, when both
+    jobs settle, then each pair appears exactly once in the run's data (first
+    writer wins within a stream) and each job reports how many rows it
+    deduplicated.
+  - Given the same `msg_id` under different `stream_id`s (two transmitters
+    each counting from 1), then both messages ingest — uniqueness is
+    per-stream, not run-wide.
   - Given rows without a `msg_id` (NULL), then they are always ingested and
     never deduplicated.
-  - Given a single upload carrying the same non-NULL `msg_id` twice, then the
-    job fails with a verbatim error naming the duplicates (a source-contract
-    violation — fail loud, never guess).
+  - Given a single upload carrying the same non-NULL `(stream_id, msg_id)`
+    pair twice, then the job fails with a verbatim error naming the duplicate
+    keys (a source-contract violation — fail loud, never guess).
+  - Given a file carrying `msg_id` without `stream_id`, or rows with non-NULL
+    `msg_id` and NULL `stream_id`, then the job fails with a verbatim error
+    naming the contract violation (the single implicit stream uses `''`).
   - Given two uploads to the same run ingesting concurrently, then jobs are
     serialized per run: no duplicates and no conflict-failed jobs in normal
     operation (cross-run parallelism unchanged).
@@ -779,11 +787,12 @@ lands in the lakehouse exactly once across intermittent stand/launch-site
 connectivity, without me managing chunk ids, Parquet, or GraphQL.
 
 - **Priority:** 1 (must ship)
-- **Interface:** `redata` (sync). `client.session(run)` returns a `Session`;
-  `with session:` buffers `session.push(timestamp, {channel: value},
-  msg_id=None)` (plus a
-  batch form) and flushes the remainder on close. The server holds no session
-  state — `session_id` groups one source's flushes (a proto-stream).
+- **Interface:** `redata` (sync). `client.session(run, stream=...)` returns a
+  `Session` (the `stream` label, default `''`, stamps `stream_id` — session =
+  proto-stream); `with session:` buffers `session.push(timestamp, {channel:
+  value}, msg_id=None)` (plus a batch form) and flushes the remainder on
+  close. The server holds no session state — `session_id` groups one source's
+  flushes.
 - **Acceptance criteria:**
   - Given an open session on a run, when `push(t, values)` is called, then the
     sample is buffered client-side (no per-sample network call).
@@ -804,8 +813,9 @@ connectivity, without me managing chunk ids, Parquet, or GraphQL.
     `SchemaMismatch`.
   - Given a source-provided message id, when `push` is called with
     `msg_id=…`, then the id is stringified client-side, rides as the reserved
-    `msg_id` Parquet column, and the server dedups by it across redundant
-    uploaders (US-ts.redundant-upload).
+    `msg_id` Parquet column stamped with the session's `stream` label as
+    `stream_id`, and the server dedups by `(stream_id, msg_id)` across
+    redundant uploaders (US-ts.redundant-upload).
   - The v1 surface is **sync** (httpx sync client); there is no async API.
 - **States:** buffering / flushing / blocked (backpressure warning) / retrying
   / closed (remainder flushed).

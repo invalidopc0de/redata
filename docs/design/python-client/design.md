@@ -44,6 +44,13 @@ the repo already documents: *"exact-duplicate content without a shared chunkId
 duplicates data"* (test-plan risk area; REQ-ts.idempotent-chunk covers retries
 of one uploader's chunks, not redundancy across uploaders).
 
+**PDR round 2 (Mark, 2026-12-07)** refined the key: message ids are unique
+**per stream**, not globally — *"A single stream transmitter may keep a counter
+for example"* — so two transmitters counting independently from 1 must never
+suppress each other. The dedup key is therefore the pair `(stream_id, msg_id)`
+(spike-verified, D11/D12). Round 2 also raised uint64-vs-string for the id
+column; the analysis keeps string (D11).
+
 So this slice has **two halves**:
 
 1. **Server — message-level dedup:** the ingest pipeline learns a reserved
@@ -194,18 +201,20 @@ run = c.create_run("static-fire-1")
 run = c.run("static-fire-1")         # resolve by name or id
 
 # --- live push (recorder; US-ts.client-push) ---
-with c.session(run) as s:            # client-side buffering; no session state server-side
+with c.session(run, stream="umbilical") as s:  # session = proto-stream; the label stamps stream_id
     while rig.running:
         pkt = rig.read()
-        # msg_id = the source's own unique message id (stringified client-side).
-        # Omit it and rows ingest without dedup (unchanged legacy behavior).
+        # msg_id = the source's own per-stream message id (e.g. a counter);
+        # stringified client-side. Omit it and rows ingest without dedup
+        # (unchanged legacy behavior).
         s.push(pkt.t, {"thrust": pkt.thrust, "ego": pkt.ego}, msg_id=pkt.seq)
         # or s.push_many([(t, values), (t, values, msg_id), ...])
     # __exit__ → close() flushes the remainder
 
 # --- recorded file / DataFrame (US-ts.client-upload) ---
-job = c.upload_file(run, "recorded-2026-12-07.parquet")   # msg_id column passes through
-job = c.upload_dataframe(run, df)    # df may carry a `msg_id` column; pandas via the extra
+job = c.upload_file(run, "recorded-2026-12-07.parquet")   # msg_id + stream_id columns pass through
+job = c.upload_dataframe(run, df, stream_id="umbilical")  # df may carry msg_id/stream_id columns;
+# the parameter stamps rows lacking a stream_id column; pandas via the extra
 settled = job.wait(timeout=60)       # polls ingestJob(id); raises JobFailedError on FAILED
 settled.deduplicated_rows            # how many rows this job dropped as duplicates (D15)
 
@@ -217,10 +226,14 @@ wide = series.to_pandas()                          # DataFrame(ts, <channel>…)
 ```
 
 **Redundancy example (US-ts.redundant-upload):** the umbilical recorder and
-the RF recorder each run their own `Client`/`Session` against the same run,
-pushing the same source messages with their own `msg_id`s. Their chunks do not
-align (different rates); the server stores each message **once** (first-writer
-wins), and each job reports how much it deduplicated.
+the RF recorder each run their own `Client`/`Session` against the same run
+**with the same `stream` label** (one transmitter stream, two delivery paths),
+pushing the same source messages with their own per-stream `msg_id`s. Their
+chunks do not align (different rates); the server stores each
+`(stream_id, msg_id)` **once** (first-writer wins), and each job reports how
+much it deduplicated. A second transmitter streaming different channels uses a
+**different label** — its independent counter never suppresses the first
+stream's messages.
 
 ### Key design decisions — client
 
@@ -231,12 +244,14 @@ wins), and each job reports how much it deduplicated.
   `flush_interval`** (default 30s) elapsed, and always on `close()`. Each
   flush serializes a **snappy Parquet chunk** in the server's wide format
   (REQ-data.parquet: one timestamp column + numeric value columns — plus the
-  reserved `msg_id` column when samples carry ids, D11-server).
+  reserved `msg_id` + `stream_id` columns when samples carry ids, D11-server).
 - **D3 — fixed client-minted `chunk_id` per chunk (timeseries D11).** The
   `chunk_id` is minted when a chunk is cut and **reused across retries** of
   that chunk, so a network blip re-sends the same id and the server returns the
   existing job (200) instead of ingesting twice. `session_id` (one per
-  `Session`) groups a source's flushes — a proto-stream. **Composition:**
+  `Session`) groups a source's flushes — a proto-stream; the session's `stream`
+  label (D11-server) is the v1 binding of that proto-stream, stamped as
+  `stream_id` on every flush. **Composition:**
   `chunk_id` makes one uploader's retries idempotent; `msg_id` (server, D12)
   makes redundancy across uploaders idempotent. They are orthogonal and stack.
 - **D4 — blocking backpressure, never silent loss.** The buffer is bounded
@@ -258,7 +273,8 @@ wins), and each job reports how much it deduplicated.
   df)` converts the DataFrame to the wide Parquet chunk and uploads it via the
   same path as `upload_file`. pyarrow stays core; pandas is imported lazily so
   the **extra** is only required for this method (and `Series.to_pandas()`). A
-  `msg_id` column in the DataFrame passes through (stringified, D11-server).
+  `msg_id`/`stream_id` column in the DataFrame passes through (stringified);
+  the `stream_id` parameter (or column) stamps rows (D11-server).
 - **D8 — GraphQL fully hidden, sane defaults.** `series()` without an explicit
   range auto-derives it from the channel's `ts_min`/`ts_max`; buckets default
   to 1200 and are clamped per the server rule; `since="-1h"`-style relative
@@ -276,39 +292,59 @@ wins), and each job reports how much it deduplicated.
 
 ### Key design decisions — server message dedup (new in PDR round 1)
 
-- **D11 — reserved `msg_id` column.** An upload's Parquet may carry a column
-  named exactly `msg_id` (case-sensitive; no unit suffix). Contract: **string
-  (UTF8) values** — clients stringify (`str()`; int accepted, float/bool
-  rejected client-side with a clear error). Rationale: the dedup key must be
-  **type-stable across uploaders** (one uploader's `42` must equal another's
-  `"42"`). Discovery **excludes** the column from channels (not registered, not
-  unit-split, not counted in rowCount); the staging DDL carries it through
-  verbatim. A source column that resolves to the channel name `msg_id`
-  (including `msg_id [unit]` forms) is **rejected at ingest with a clear
-  error** — a reserved-name collision fails loudly, never silently remaps.
+- **D11 — reserved `msg_id` + `stream_id` columns; the dedup key is the pair.**
+  An upload's Parquet may carry columns named exactly `msg_id` and `stream_id`
+  (case-sensitive; no unit suffix). **Message ids are unique per stream, not
+  globally** (Mark, PDR round 2: *"A single stream transmitter may keep a
+  counter for example"*) — two transmitters counting independently must never
+  suppress each other, so the dedup key is `(stream_id, msg_id)`. Contract:
+  a file carrying `msg_id` must also carry `stream_id`; rows with non-NULL
+  `msg_id` must have non-NULL `stream_id` (violations fail the job loud at the
+  pre-check, D13); `stream_id = ''` denotes the single implicit stream
+  (run-wide scope — the simple one-transmitter case). **Type: string (UTF8)
+  for both** — clients stringify (`str()`; int accepted, float/bool rejected
+  client-side with a clear error). Type analysis (uint64 raised in round 2):
+  Parquet dictionary/delta encoding keeps sequential-counter strings compact
+  (bigint-territory storage), MERGE cost is scan-dominated either way, string
+  is **redundancy-forgiving** (uploader A's int `42` ≡ uploader B's `"42"` —
+  a forgiving key is exactly what cross-uploader dedup needs), and it covers
+  non-integer id spaces (UUIDs, hex frame ids). The column type is fixed per
+  table at the first msg_id ingest (the D5 schema-fix rule) — a semi-permanent
+  choice that favors the universal type. uint64 remains a valid opt-in if an
+  entire ID space is integer and maximum compactness is wanted. Discovery
+  **excludes** both columns from channels (not registered, not unit-split, not
+  counted in rowCount); the staging DDL carries them through verbatim. A
+  source column resolving to the channel name `msg_id`/`stream_id` (including
+  unit forms) is **rejected at ingest with a clear error** — a reserved-name
+  collision fails loudly, never silently remaps.
 - **D12 — MERGE-based dedup load path (spike-verified).** When the discovered
   schema carries `msg_id`, the worker loads with:
 
   ```sql
   MERGE INTO iceberg.telemetry.run_<hex> t
   USING staging.ingest.job_<hex> s
-  ON t.msg_id = s.msg_id
-  WHEN NOT MATCHED THEN INSERT (ts, msg_id, <channels>)
-  VALUES (s.ts, s.msg_id, <channels…>)
+  ON t.msg_id = s.msg_id AND t.stream_id = s.stream_id
+  WHEN NOT MATCHED THEN INSERT (ts, msg_id, stream_id, <channels>)
+  VALUES (s.ts, s.msg_id, s.stream_id, <channels…>)
   ```
 
-  Spike-verified semantics on Trino 484 + Iceberg v2 (2026-12-07): an existing
-  `msg_id` row is **skipped** (first-writer-wins; target values are never
-  updated), a new id is inserted, and **NULL-`msg_id` rows are always
-  inserted** (NULL never matches; stored as true NULL). Uploads **without**
-  `msg_id` take the plain-INSERT path — **existing behavior is unchanged** for
-  every current uploader.
-- **D13 — intra-chunk duplicate pre-check (fail loud).** Spike finding: MERGE
-  evaluates matches against the snapshot at start — **two rows sharing one new
-  `msg_id` inside a single chunk are both inserted**. A repeated id within one
-  upload is a source-contract violation, so the worker pre-checks the staging
-  table (`GROUP BY msg_id HAVING count(*) > 1` over non-null ids) and **fails
-  the job with a verbatim error naming up to N duplicate ids** before merging.
+  Spike-verified semantics on Trino 484 + Iceberg v2 (2026-12-07, including
+  the two-column ON): an existing `(stream_id, msg_id)` pair is **skipped**
+  (first-writer-wins; target values are never updated), a new pair inserts,
+  **the same `msg_id` under different `stream_id`s both insert** (per-stream
+  uniqueness), the `''` stream scope dedups run-wide, and **NULL-`msg_id` rows
+  are always inserted** (NULL never matches; stored as true NULL). Uploads
+  **without** `msg_id` take the plain-INSERT path — **existing behavior is
+  unchanged** for every current uploader.
+- **D13 — intra-chunk pre-checks (fail loud).** Spike finding: MERGE evaluates
+  matches against the snapshot at start — **two rows sharing one new
+  `(stream_id, msg_id)` pair inside a single chunk are both inserted**. A
+  repeated pair within one upload is a source-contract violation, so the
+  worker pre-checks the staging table before merging and **fails the job with
+  a verbatim error**: (1) duplicate pairs — `GROUP BY stream_id, msg_id
+  HAVING count(*) > 1` over non-null ids, naming up to N duplicate keys;
+  (2) contract violations — rows with `msg_id IS NOT NULL AND stream_id IS
+  NULL`.
 - **D14 — per-run ingest serialization.** Spike finding: two **concurrent**
   MERGEs inserting the same new id → Iceberg **detects the commit conflict**
   ("Found conflicting files that can contain records matching
@@ -365,7 +401,7 @@ commit-conflict failures should not occur in normal operation; if one appears
 | Contract | Direction | Definition | Status |
 | -------- | --------- | ---------- | ------ |
 | Python client package `redata` | exposes | `Client`, `Session` (`push(t, values, msg_id=None)`, `push_many`), models (`Run`, `RunChannel`, `IngestJob`, `Series`), exceptions; sync; pip git-install (`#subdirectory=clients/python`); pandas optional extra | proposed |
-| Message-dedup contract | exposes | Reserved `msg_id` column (exact name, string); MERGE dedup semantics (first-wins; NULL always ingested); intra-chunk dup → FAILED verbatim; per-run serialized ingest | proposed (mechanism spike-verified 2026-12-07) |
+| Message-dedup contract | exposes | Reserved `msg_id` + `stream_id` columns (exact names, string); dedup key `(stream_id, msg_id)` — per-stream uniqueness, `''` = single implicit stream; MERGE dedup semantics (first-wins per stream; NULL msg always ingested); intra-chunk dup pairs or contract violations → FAILED verbatim; per-run serialized ingest | proposed (mechanism spike-verified 2026-12-07, incl. two-column ON) |
 | `IngestJob.deduplicatedRows` | exposes | GraphQL field + `redata_ts_ingests.deduplicated_rows` (migration `00005`) | proposed (pending the D15 de-scope decision) |
 | REST upload | depends | `POST /api/v1/runs/{runId}/timeseries` (REQ-api.upload) — unchanged; msg_id rides inside the Parquet file | implemented (server) |
 | GraphQL queries | depends | `runs`, `run`, `runChannels`, `ingestJobs`, `ingestJob`, `series`, `createRun` | implemented (server) |
@@ -386,23 +422,23 @@ stand: "Test stand — redundant recorders (umbilical + RF)"
 ca: "redata Client A"
 cb: "redata Client B"
 buf: "Session buffers (per uploader)"
-pq: "Parquet chunks: ts + msg_id + channels"
+pq: "Parquet chunks: ts + msg_id + stream_id + channels"
 rest: "REST /api/v1/runs/{id}/timeseries"
 server: "reData server (chunk_id dedup: 202 new, 200 existing)"
 queue: "per-run ingest queue (one job at a time per run)"
 job: "Ingest worker"
 stg: "hive staging table"
-pre: "pre-check: intra-chunk duplicate msg_ids?"
+pre: "pre-check: intra-chunk duplicate pairs + contract violations?"
 fail: "job FAILED — verbatim error naming the dups"
-merge: "Trino MERGE INTO run USING staging ON msg_id"
+merge: "Trino MERGE INTO run USING staging ON (stream_id, msg_id)"
 lake: "Iceberg run table (msg_id varchar, format v2)"
 gql: "GraphQL /query"
 analyst: "Analyst (notebook / script)"
 
 stand -> ca: "same messages, different rates"
 stand -> cb: "same messages"
-ca -> buf: "push(t, values, msg_id)"
-cb -> buf: "push(t, values, msg_id)"
+ca -> buf: "push(t, values, msg_id); session stamps the stream label"
+cb -> buf: "push(t, values, msg_id); session stamps the stream label"
 buf -> pq: "flush (fixed chunk_id per chunk)"
 pq -> rest: "multipart upload"
 rest -> server: "stream to staging (job row)"
@@ -410,9 +446,9 @@ server -> queue: "enqueue"
 queue -> job: "serialized per run (no concurrent merges)"
 job -> stg: "external table over staged dir"
 job -> pre: "msg_id column present?"
-pre -> fail: "duplicates found"
+pre -> fail: "violations found"
 pre -> merge: "clean chunk"
-merge -> lake: "insert only rows whose msg_id is new (NULL always; first writer wins)"
+merge -> lake: "insert only rows whose (stream_id, msg_id) pair is new (NULL msg always; first writer wins per stream)"
 merge -> job: "inserted count becomes deduplicatedRows on the job"
 job -> lake: "msg_id absent: plain INSERT (unchanged)"
 analyst -> gql: "series(...)"
@@ -452,6 +488,7 @@ evidence is reproducible by re-running the same statements.
 | Unknown / risk | Spike performed? | Learning | Impact on design |
 | -------------- | ---------------- | -------- | ---------------- |
 | MERGE dedup on Trino 484 + Iceberg | **yes (2026-12-07)** | Dedup verified: an existing `msg_id` is skipped (first-wins; target row untouched), a new id inserts, NULL `msg_id` always inserts (stored as true NULL — `msg_id IS NULL` verified). Syntax: `MERGE … USING (…) AS s(cols) ON t.msg_id = s.msg_id WHEN NOT MATCHED THEN INSERT (cols) VALUES (s.…)`; a bare `INSERT *` is rejected by the parser | D12 confirmed; `insertSQL` grows a MERGE variant |
+| Stream-scoped dedup (two-column MERGE ON) | **yes (2026-12-07)** | `ON t.msg_id = s.msg_id AND t.stream_id = s.stream_id` verified: same pair skipped (first-wins); the same `msg_id` under different streams **both insert**; `''` scope dedups run-wide; NULL `msg_id` always inserts | D11/D12 per-stream pair key confirmed |
 | Iceberg format version on this stack | yes | Catalog default is **v2**; existing `run_*` tables verified `format_version = 2` | No format migration needed (MERGE requires v2) — D16 simplified |
 | Intra-chunk duplicate `msg_id`s | yes | MERGE inserted **both** rows (matches evaluate against the start snapshot) — no intra-batch dedup | D13 pre-check is required and fails the job loud |
 | `ALTER TABLE ADD COLUMN msg_id` | yes | Works on v2 tables (closes the timeseries design's unverified additive-evolution spike item) | D16: existing run tables adopt the column, no manual migration |
@@ -476,10 +513,13 @@ reviewer:
   pass-through (push arg, DataFrame column, stringification, None → NULL).
 - **Store/handler:** migration `00005`; `deduplicatedRows` resolver mapping.
 - **Integration (live stack, env-gated):** overlapping differently-chunked
-  uploads → each `msg_id` exactly once + counts reported; concurrent same-run
-  uploads → serialized, no conflict failures; NULL rows always ingested;
-  intra-chunk duplicates → FAILED verbatim; a pre-existing table adopts
-  `msg_id` via ALTER; plain-INSERT regression (no-msg_id uploads unchanged).
+  uploads → each `(stream_id, msg_id)` pair exactly once + counts reported;
+  **same `msg_id` under different streams → both ingest** (per-stream
+  uniqueness); concurrent same-run uploads → serialized, no conflict failures;
+  NULL-msg rows always ingested; intra-chunk dup pairs → FAILED verbatim;
+  msg_id without stream_id (or NULL stream_id with non-NULL msg_id) → FAILED
+  verbatim; a pre-existing table adopts the columns via ALTER; plain-INSERT
+  regression (no-msg_id uploads unchanged).
 - **Client integration:** push with `msg_id` → job COMPLETE → data queryable;
   `deduplicated_rows` visible on the handle.
 - **Highest-risk paths:** dedup correctness under redundancy + serialization
@@ -504,5 +544,5 @@ is the required CDR artifact and is not copied here.
 
 | Review | Record   | Date | Outcome |
 | ------ | -------- | ---- | ------- |
-| PDR    | `pdr.md` |      | Round 1 (2026-12-07): two directives — caller-supplied source message ids with **message-level** server dedup (path B; chunk-level rejected on the umbilical-vs-RF rationale), and render-and-embed for d2 diagrams (applied to plot-link on develop; this doc embeds `dataflow.svg`). Round 2 pending. |
+| PDR    | `pdr.md` |      | Round 1 (2026-12-07): two directives — caller-supplied source message ids with **message-level** server dedup (path B; chunk-level rejected on the umbilical-vs-RF rationale), and render-and-embed for d2 diagrams (applied to plot-link on develop; this doc embeds `dataflow.svg`). Round 2 (2026-12-07): slice-shape explanation requested; directive — message ids unique **per stream** (transmitter-counter example) → key becomes `(stream_id, msg_id)`, two-column MERGE spike-verified same day; uint64-vs-string raised → analysis keeps string (D11). Verdict pending. |
 | CDR    | `cdr.md` |      |         |
