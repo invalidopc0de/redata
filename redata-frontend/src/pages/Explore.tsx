@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from 'urql';
-import { useNavigate, useParams, useSearchParams } from 'react-router';
+import {
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router';
 import {
   ArrowClockwiseIcon,
   CameraIcon,
@@ -117,6 +122,15 @@ function Explore() {
   const plotRef = useRef<TimeseriesPlotHandle>(null);
   const plotPanelRef = useRef<HTMLElement>(null);
   const navigate = useNavigate();
+  // The latest location key (CR-3-3): capturePlot's async continuation
+  // needs it to tell whether the user navigated away DURING the capture
+  // mutation (the click-time closure key goes stale). Updated in an
+  // effect so it only ever reflects committed navigations.
+  const location = useLocation();
+  const locationKeyRef = useRef(location.key);
+  useEffect(() => {
+    locationKeyRef.current = location.key;
+  }, [location.key]);
 
   // --- Snapshot mode (plot-link, D4/D5) ----------------------------------------
   // The route carries the frozen definition's short code (`/explore/snapshot/
@@ -170,9 +184,13 @@ function Explore() {
         onFailure?: () => void;
         /**
          * True when the caller's state was superseded while the query was
-         * in flight (the seed's code changed mid-query, CR-2-1): every
-         * commit — success AND failure — is then dropped, so a stale lookup
-         * can never write over the newer code's route.
+         * in flight (the seed's code changed mid-query, CR-2-1; an op
+         * started before a route navigation, CR-3-2): every commit —
+         * success AND failure — is then dropped SILENTLY (no announce, no
+         * state mutation — the current route's state always wins), so a
+         * stale lookup or op can never write over the newer code's route.
+         * Adds commit only on success, so a dropped add simply commits
+         * nothing; a dropped remove must NOT roll back the new state.
          */
         isStale?: () => boolean;
       },
@@ -451,8 +469,13 @@ function Explore() {
       // there is no chip to remove it, and the idempotency guard above
       // would swallow the retry silently. On failure the error callout
       // explains, and adding again re-attempts.
+      // CR-3-2: the generation guard extends to the op paths (see
+      // loadSeries' isStale) — an add superseded by a route navigation is
+      // dropped silently; the current route's state always wins.
+      const gen = snapshotGenRef.current;
       void loadSeries(next, range, {
         successMessage: `Added ${channel.name} to plot`,
+        isStale: () => snapshotGenRef.current !== gen,
         onCommit: () => {
           setPlotChannels(next);
           setQueriedRange(range);
@@ -498,10 +521,17 @@ function Explore() {
       // otherwise leave the removed channel's chip behind with a dead
       // remove button (the guard above cannot find the target in
       // plotChannels anymore).
+      // CR-3-2: the generation guard extends to the op paths (see
+      // loadSeries' isStale). A removal superseded by a route navigation
+      // is dropped silently — and critically its onFailure never fires,
+      // so it can NOT roll back the new code's committed state (the
+      // optimistic commit above is overwritten by the seed that lands).
       setPlotChannels(next);
       setQueriedRange(range);
+      const gen = snapshotGenRef.current;
       void loadSeries(next, range, {
         successMessage: `Removed ${target.name} from plot`,
+        isStale: () => snapshotGenRef.current !== gen,
         onFailure: () => {
           setPlotChannels(prevChannels);
           setQueriedRange(prevRange);
@@ -540,8 +570,13 @@ function Explore() {
     // stale data. Capture freezes the (channels, range, buckets) triple and
     // the seeded session's first query uses exactly it, so the committed
     // state has to be consistent.
+    // CR-3-2: the generation guard extends to the op paths (see
+    // loadSeries' isStale) — a reload superseded by a route navigation is
+    // dropped silently (no range commit, no rollback, no announce).
+    const gen = snapshotGenRef.current;
     void loadSeries(plotChannels, range, {
       successMessage: 'Plot re-queried at the current range',
+      isStale: () => snapshotGenRef.current !== gen,
       onCommit: () => setQueriedRange(range),
       onFailure: () => setQueriedRange(prevRange),
     });
@@ -576,6 +611,12 @@ function Explore() {
     }
     setCapturing(true);
     setCaptureError(null);
+    // CR-3-3: the location key at capture start. Any navigation during
+    // the mutation (Back, Forward, a link) supersedes the post-mutation
+    // push — the user's move wins; the artifact still exists, so the
+    // clipboard copy and the announcement stay (the link can be pasted,
+    // and the strip's Copy-link field is the fallback).
+    const startLocationKey = location.key;
     try {
       // The captured range is the one IN EFFECT (design D7 — Mark,
       // 2026-12-06: "snapshots should not reset zoom — they should maintain
@@ -617,6 +658,12 @@ function Explore() {
           ? 'Snapshot created — link copied'
           : 'Snapshot created — copy the link from the snapshot strip',
       );
+      if (locationKeyRef.current !== startLocationKey) {
+        // Superseded (CR-3-3): the user navigated during the capture —
+        // skip the push (their Back/Forward wins). The snapshot exists:
+        // the copied link + the announcement above still serve it.
+        return;
+      }
       // Push: Back returns to the live session (plot state is ephemeral by
       // design under the snapshot-only model).
       navigate(`/explore/snapshot/${code}`);
@@ -636,6 +683,7 @@ function Explore() {
     queriedBuckets,
     announce,
     navigate,
+    location.key,
   ]);
 
   // --- Drag to plot (design D9: pointer events, not HTML5 DnD) ----------------

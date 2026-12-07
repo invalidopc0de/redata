@@ -475,6 +475,59 @@ describe('Explore snapshot capture (one click, D7)', () => {
       expect(locationText()).toBe('/explore/snapshot/retry123'),
     );
   });
+
+  it('keeps the clipboard copy + announcement but skips the push when a navigation supersedes the capture (CR-3-3)', async () => {
+    const user = userEvent.setup();
+    const writeText = stubClipboard();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+
+    // The mid-capture navigation lands on a clean seed (alpha01) — no
+    // not-found announcement to race the capture's in the status region.
+    mocks.snapshotByCode = { alpha01: { snapshot: SNAP_ALPHA } };
+
+    let resolveMutation: ((v: unknown) => void) | undefined;
+    mocks.clientMutation.mockImplementation(() => ({
+      toPromise: () =>
+        new Promise((resolve) => {
+          resolveMutation = resolve;
+        }),
+    }));
+
+    await user.click(snapshotButton());
+    expect(snapshotButton()).toBeDisabled(); // busy during the mutation
+
+    // The user moves (Back, Forward, a link — any navigation) DURING the
+    // capture mutation.
+    await user.click(screen.getByRole('button', { name: 'alpha' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/alpha01'),
+    );
+    await screen.findByRole('button', { name: 'Remove ego from plot' });
+
+    // The mutation resolves: the snapshot exists — the clipboard copy and
+    // the polite announcement stay (the artifact is useful: the link can
+    // be pasted) — but the post-mutation push is skipped: the user's
+    // navigation wins. Pre-fix the push overrode it (the Back intent was
+    // silently lost).
+    resolveMutation?.({
+      data: { createPlotSnapshot: { code: 'xyz789' } },
+      error: undefined,
+    });
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(
+        `${window.location.origin}/explore/snapshot/xyz789`,
+      ),
+    );
+    await waitFor(() =>
+      expect(statusRegion()).toHaveTextContent(
+        'Snapshot created — link copied',
+      ),
+    );
+    expect(locationText()).toBe('/explore/snapshot/alpha01');
+    expect(snapshotButton()).toBeEnabled(); // the busy window released
+  });
 });
 
 // --- Snapshot mode (seeding, D4) ------------------------------------------------
@@ -740,6 +793,55 @@ describe('Explore snapshot mode', () => {
     await waitFor(() =>
       expect(statusRegion()).toHaveTextContent('Snapshot renamed to unnamed'),
     );
+  });
+
+  it('rename survives Back/Forward — the re-applied record carries the new name, no refetch', async () => {
+    const user = userEvent.setup();
+    mocks.snapshotByCode = {
+      alpha01: { snapshot: SNAP_ALPHA },
+      beta01: { snapshot: SNAP_BETA },
+    };
+    renderExplore('/explore/snapshot/alpha01');
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    mocks.clientMutation.mockImplementation(
+      (_doc: { kind?: string }, vars: { code: string; name: string }) => ({
+        toPromise: () =>
+          Promise.resolve({
+            data: { renamePlotSnapshot: { code: vars.code, name: vars.name } },
+            error: undefined,
+          }),
+      }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Rename snapshot' }));
+    const input = screen.getByRole('textbox', { name: 'Snapshot name' });
+    await user.clear(input);
+    await user.type(input, 'renamed deck');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(strip()).toHaveTextContent('renamed deck'));
+
+    // Away and Back: the re-applied record carries the new name — the
+    // rename updated the stored outcome (the per-code record is the
+    // single source for re-apply), and the re-apply path reads it back.
+    await user.click(screen.getByRole('button', { name: 'beta' }));
+    await waitFor(() => expect(strip()).toHaveTextContent('beta deck'));
+    await user.click(screen.getByRole('button', { name: 'back' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/alpha01'),
+    );
+    await screen.findByRole('button', { name: 'Remove ego from plot' });
+    await waitFor(() => expect(strip()).toHaveTextContent('renamed deck'));
+
+    // No refetch loop: one lookup per code, one rename mutation — the
+    // re-apply never re-queries, and nothing re-triggers the rename.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(snapshotCallsFor('alpha01')).toHaveLength(1);
+    const renameCalls = mocks.clientMutation.mock.calls.filter(
+      ([doc]) => (doc as { kind?: string })?.kind === 'renameSnapshot',
+    );
+    expect(renameCalls).toHaveLength(1);
   });
 });
 
@@ -1225,5 +1327,71 @@ describe('Explore seed-failure rollback unification (CR-3-5)', () => {
     expect(
       screen.getByRole('button', { name: 'Reload at this range' }),
     ).toBeDisabled();
+  });
+});
+
+describe('Explore plot-op generation guard (CR-3-2)', () => {
+  it('an add started on bare /explore does not commit over a seeded code the user navigated to mid-query', async () => {
+    const user = userEvent.setup();
+    mocks.snapshotByCode = { alpha01: { snapshot: SNAP_ALPHA } };
+    // Two in-flight queries, keyed by shape: the add queries ONE channel,
+    // alpha01's seed queries TWO (SNAP_ALPHA = thrust + ego).
+    const pending = new Map<number, (v: SeriesResult[]) => void>();
+    mocks.fetchSeries.mockImplementation((channels: PlotChannel[]) => {
+      return new Promise<SeriesResult[]>((resolve) => {
+        pending.set(channels.length, resolve);
+      });
+    });
+    renderExplore();
+    await expandRunA(user);
+
+    // Add thrust on bare /explore — the query stays pending…
+    await user.click(
+      screen.getByRole('button', { name: 'Add thrust to plot' }),
+    );
+    await waitFor(() => expect(pending.has(1)).toBe(true));
+
+    // …and the user navigates to alpha01 before it resolves. The seed
+    // commits first (2-channel query, resolved here):
+    await user.click(screen.getByRole('button', { name: 'alpha' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/alpha01'),
+    );
+    await waitFor(() => expect(pending.has(2)).toBe(true));
+    pending.get(2)?.(seriesFor(SNAP_ALPHA.channels.map((c) => ({ ...c }))));
+    await screen.findByRole('button', { name: 'Remove ego from plot' });
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+
+    // Now the bare session's add resolves LATE. Its generation token is
+    // superseded (alpha01's seed claimed a new generation), so the commit
+    // is dropped silently: no state mutation, no announce — the current
+    // route's state always wins. (Adds commit only on success, so a
+    // dropped add simply commits nothing; a dropped remove must NOT roll
+    // back the new state.)
+    pending.get(1)?.(seriesFor([THRUST]));
+    // A macrotask boundary, then past the announce() 60ms delay: a dropped
+    // op announces nothing, ever.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    // alpha01's seeded state is untouched: both chips remain, the URL and
+    // the strip are alpha01's, and the add's announcement never fires
+    // under the wrong URL. Pre-fix the bare session's plot committed over
+    // the seeded state ("Added … to plot" announced over the wrong
+    // channels; the ego chip vanished).
+    expect(locationText()).toBe('/explore/snapshot/alpha01');
+    expect(strip()).toHaveTextContent('alpha deck');
+    expect(
+      screen.getByRole('button', { name: 'Remove ego from plot' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeInTheDocument();
+    const politeRegion = () =>
+      screen
+        .getAllByRole('status')
+        .find((el) => el.getAttribute('aria-live') === 'polite') as HTMLElement;
+    expect(politeRegion()).not.toHaveTextContent('Added thrust to plot');
   });
 });
