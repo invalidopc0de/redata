@@ -404,10 +404,13 @@ pattern, roving tabindex, lazy-load on expand:
   50 streams × 20 channels.
 - **Implicit stream (`''`) contributes no prefix** — its channels render directly
   under the run, so legacy single-stream runs look exactly as today.
-- **Leaf labels** show the channel's last segment (`altitude`); the full
-  qualified name is available (tooltip / `RunChannel.qualifiedName`). Selection
-  to Explore is unchanged (leaf channels are selectable; group nodes are not plot
-  series). The filter/keyboard model extends to the new levels.
+- **Leaf labels** show the channel's last segment (`altitude`) and its unit —
+  **not the row count** (Mark, PDR follow-up: a row count isn't useful to see
+  while browsing; it stays in the catalog and in plot-capture citations, it is
+  simply not surfaced in the tree). The full qualified name is available
+  (tooltip / `RunChannel.qualifiedName`). Selection to Explore is unchanged
+  (leaf channels are selectable; group nodes are not plot series). The
+  filter/keyboard model extends to the new levels.
 - **No node is both leaf and group:** ingest rejects a qualified path that is a
   dotted prefix of another (D3), so the trie is always unambiguous.
 
