@@ -142,7 +142,6 @@ def test_run_unknown_raises_not_found() -> None:
 def test_run_channels_parses() -> None:
     channel = {
         "id": "44444444-4444-4444-4444-444444444444",
-        "run": {"id": RUN_A["id"]},
         "name": "thrust",
         "unit": "lbf",
         "sourceColumn": "thrust [lbf]",

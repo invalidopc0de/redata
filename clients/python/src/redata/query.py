@@ -59,7 +59,6 @@ RUN_CHANNELS_QUERY = """
 query RunChannels($runId: ID!) {
   runChannels(runId: $runId) {
     id
-    run { id }
     name
     unit
     sourceColumn
@@ -75,7 +74,6 @@ INGEST_JOB_QUERY = """
 query IngestJob($id: ID!) {
   ingestJob(id: $id) {
     id
-    run { id }
     filename
     sizeBytes
     status
@@ -98,7 +96,6 @@ query Series($input: SeriesInput!) {
   series(input: $input) {
     channel {
       id
-      run { id }
       name
       unit
       sourceColumn
@@ -127,7 +124,6 @@ def parse_run(payload: dict, client: "Client") -> Run:
 def parse_run_channel(payload: dict) -> RunChannel:
     return RunChannel(
         id=payload["id"],
-        run_id=payload["run"]["id"],
         name=payload["name"],
         unit=payload.get("unit"),
         source_column=payload["sourceColumn"],
@@ -141,7 +137,6 @@ def parse_run_channel(payload: dict) -> RunChannel:
 def parse_ingest_job(payload: dict) -> IngestJob:
     return IngestJob(
         id=payload["id"],
-        run_id=payload["run"]["id"],
         filename=payload["filename"],
         size_bytes=payload["sizeBytes"],
         status=IngestJobStatus(payload["status"]),

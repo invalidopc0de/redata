@@ -61,7 +61,6 @@ def make_client(router: GqlRouter) -> Client:
 def channel(name: str = "thrust", ts_min=T_MIN, ts_max=T_MAX, cid: str | None = None) -> RunChannel:
     return RunChannel(
         id=cid or f"chan-{name}",
-        run_id="run-1",
         name=name,
         unit="lbf",
         source_column=f"{name} [lbf]",
@@ -75,7 +74,6 @@ def channel(name: str = "thrust", ts_min=T_MIN, ts_max=T_MAX, cid: str | None = 
 def channel_payload(name: str = "thrust") -> dict:
     return {
         "id": f"chan-{name}",
-        "run": {"id": "run-1"},
         "name": name,
         "unit": "lbf",
         "sourceColumn": f"{name} [lbf]",
@@ -89,7 +87,6 @@ def channel_payload(name: str = "thrust") -> dict:
 def job_payload(status: str, **over) -> dict:
     base = {
         "id": "job-1",
-        "run": {"id": "run-1"},
         "filename": "chunk.parquet",
         "sizeBytes": 100,
         "status": status,

@@ -60,10 +60,14 @@ class Run:
 class RunChannel:
     """One telemetry channel of a run (the catalog row the series query
     resolves). `ts_min`/`ts_max` bound the ingested data and drive
-    `Client.series`'s automatic range."""
+    `Client.series`'s automatic range.
+
+    No `run_id`: the caller always already holds the `Run` a channel
+    belongs to, and the server does not populate the schema's nested
+    `run` field (a pre-existing server gap — see the slice's review
+    register), so the client neither requests nor carries it."""
 
     id: str
-    run_id: str
     name: str
     unit: str | None
     source_column: str
@@ -111,7 +115,6 @@ class IngestJob:
     msg_id), 0 means the path ran and discarded nothing."""
 
     id: str
-    run_id: str
     filename: str
     size_bytes: int
     status: IngestJobStatus
