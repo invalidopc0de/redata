@@ -150,7 +150,15 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
 
       const observer = new ResizeObserver(() => {
         if (graphRef.current === graph) {
-          graph.resize(container.clientWidth, container.clientHeight);
+          // Zero-argument resize(): dygraphs reads the container's LIVE
+          // size and redraws. The two-argument form must NOT be used here:
+          // it sets inline px width/height on the container (dygraphs'
+          // maindiv_), which — on this `absolute inset-0` element — pins it
+          // (over-constrained box: the right/bottom insets are ignored), so
+          // the container stops tracking the pane and this observer never
+          // fires again on a pane/window resize (the round-6 defect: "the
+          // plot view isn't responsive to window resizes").
+          graph.resize();
         }
       });
       observer.observe(container);

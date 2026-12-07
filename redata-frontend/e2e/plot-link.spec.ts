@@ -774,6 +774,45 @@ test.describe('plot snapshots', () => {
     ).toEqual([]);
   });
 
+  test('the plot canvas reflows with the pane on window resize (round-6 regression)', async ({
+    page,
+  }) => {
+    // Regression for the round-6 defect ("the plot view isn't responsive to
+    // window resizes"): the two-argument graph.resize() pinned the
+    // absolute-positioned plot container with inline px sizes, so the
+    // container stopped tracking the pane — the ResizeObserver never fired
+    // again and the canvas kept its old dimensions. The canvas must follow
+    // the pane on every resize (zero-argument resize() reads the live
+    // container size and never pins).
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await gotoExplore(page);
+    await expandRun(page, runA.name);
+    await page
+      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+      .getByRole('button', { name: 'Add thrust to plot' })
+      .click();
+    const plot = page.getByRole('region', { name: 'Plot' });
+    const canvas = plot.locator('canvas').first(); // dygraphs renders two
+    await expect(canvas).toBeVisible();
+
+    // The invariant: the canvas fills the pane's width (dygraphs sizes to
+    // its container). Poll — the resize path is observer + redraw.
+    const gap = async () => {
+      const pane = (await plot.boundingBox())?.width ?? -1;
+      const drawn = (await canvas.boundingBox())?.width ?? -1;
+      return Math.abs(pane - drawn);
+    };
+    await expect.poll(gap, { timeout: 5_000 }).toBeLessThan(2);
+
+    // Shrink the window: the pane narrows and the canvas must follow.
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect.poll(gap, { timeout: 5_000 }).toBeLessThan(2);
+
+    // …and grow it back.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect.poll(gap, { timeout: 5_000 }).toBeLessThan(2);
+  });
+
   test('snapshot mode + not-found notice pass axe WCAG 2.x AA', async ({
     page,
   }) => {
