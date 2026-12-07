@@ -783,6 +783,48 @@ differently.
   (composition: chunk_id = job-level retry, msg_id = row-level redundancy)
 - **Status:** approved (PDR 2026-12-07; implementation starting on `feature/python-client`)
 
+### US-stream.hierarchy: Browse a vehicle's telemetry by stream
+
+As a test engineer reviewing a flight or test-vehicle campaign's data, I want
+reData to model a run the way the vehicle produced it — a set of **logical data
+streams** (a flight computer's IMU data, its GPS, motor control, health), each
+stream carrying its own channels — and to browse them as a **run → stream →
+channel** hierarchy, so I can view the vehicle's telemetry the way it was
+recorded and drill from the whole vehicle down to one stream's channels.
+
+- **Priority:** 2 (should ship)
+- **Interface:** server ingest pipeline + GraphQL (stream as a first-class
+  entity); the Explore channel tree; any uploader — the stream label is already
+  carried as the reserved `stream_id` column (US-ts.redundant-upload).
+- **Acceptance criteria:**
+  - Given a run ingesting several **disjoint** streams (e.g. 50 streams × 20
+    channels = 1000 channels), when all jobs settle, then every stream's
+    channels are present in the one run's data and each channel belongs to
+    exactly one stream.
+  - Given a stream's upload carrying channels the run's table does not yet
+    have, when the job settles, then those channels are **added** to the run's
+    table (additive evolution) without disturbing other streams' channels, and
+    each stream's channels carry correct row counts.
+  - Given the Explore page for a multi-stream run, when the channel tree is
+    expanded, then it shows **run → stream → channel** (streams under the run,
+    channels under their stream), lazy-loaded, keeping the keyboard/ARIA tree
+    model; selecting a stream's channels still plots them.
+  - Given a plain upload (no stream label), when the job settles, then its
+    channels land in the run's **implicit** stream (the run-wide `''` stream).
+  - Given a single upload carrying two distinct stream labels, when the job is
+    processed, then it fails with a verbatim error (one chunk is one stream's
+    aligned group) — fail loud, never guess.
+  - Given a channel whose type drifts between uploads of the same stream, when
+    the job is processed, then it fails with the server's verbatim
+    `SchemaMismatch` (evolution is additive, never a retype).
+  - Given channels ingested before this feature, then they belong to the run's
+    implicit stream (no re-hiving).
+- **States:** (tree) run / stream / channel levels; (job) unchanged.
+- **Derived requirements:** REQ-stream.model (realized by this slice),
+  REQ-stream.time-domains (compat constraint honored — multiple timestamps stay
+  unblocked, not implemented here)
+- **Status:** proposed (design: `docs/design/stream-hierarchy/`; PDR pending)
+
 ### US-ts.client-push: Push live telemetry from a test stand
 
 As a test-stand engineer, I want to push live telemetry samples to a run from
