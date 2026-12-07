@@ -80,9 +80,11 @@ input SeriesInput {
 # naming happens after capture via renamePlotSnapshot.
 input PlotSnapshotInput {
   channelIds: [ID!]! # the plotted channels, in plot order; <= series.MaxChannels (20)
-  from: String! # RFC3339 UTC - the queried range
-  to: String!
+  from: String! # RFC3339 UTC - the QUERIED range (identical for the capturing user
+  to: String! # and the snapshot - D7 zoom refinement)
   buckets: Int # optional; default 1200; clamped 1..10000 (series rules)
+  zoomFrom: String # optional RFC3339 UTC - the visible zoom window when the
+  zoomTo: String # user was zoomed; both-or-neither; absent when unzoomed
 }
 
 # One channel's server-side-downsampled series. Timestamps is the complete
@@ -111,8 +113,9 @@ type PlotSnapshotChannel {
 }
 
 # A frozen plot definition behind a short code: the channels, range, and
-# bucket count captured together. Plot content is immutable; the name is
-# the single editable field (D7).
+# bucket count captured together, plus the visible zoom window when the
+# capture was zoomed (null when unzoomed). Plot content is immutable; the
+# name is the single editable field (D7).
 type PlotSnapshot {
   code: String!
   name: String
@@ -120,6 +123,8 @@ type PlotSnapshot {
   from: String!
   to: String!
   buckets: Int!
+  zoomFrom: String
+  zoomTo: String
   channels: [PlotSnapshotChannel!]!
 }
 
