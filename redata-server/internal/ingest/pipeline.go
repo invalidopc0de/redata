@@ -300,8 +300,8 @@ func derefString(s *string) string {
 // adoptReservedColumns adds the reserved dedup columns to a pre-existing run
 // table that lacks them (design D16): the first msg_id-carrying ingest adopts
 // them via ALTER TABLE ADD COLUMN (spike-verified on Trino 484 + Iceberg v2).
-// Columns the table already has are left untouched. The returned map is a
-// copy — the caller's view is never mutated in place.
+// Columns the table already has are left untouched. The caller's map is never
+// mutated in place (a copy is returned when columns are added).
 func adoptReservedColumns(ctx context.Context, sql SQLBackend, cfg TrinoConfig, table string, existing map[string]string, schema FileSchema) (map[string]string, error) {
 	var missing []string
 	if schema.HasMsgID {
@@ -533,10 +533,10 @@ func checkSchemaMatch(table string, existing map[string]string, schema FileSchem
 		required[ch.IcebergColumn] = trino.NormalizeType(ch.SQLType)
 	}
 	if schema.HasMsgID {
-		required[ReservedMsgIDColumn] = ReservedColumnSQLType
+		required[ReservedMsgIDColumn] = trino.NormalizeType(ReservedColumnSQLType)
 	}
 	if schema.HasStreamID {
-		required[ReservedStreamIDColumn] = ReservedColumnSQLType
+		required[ReservedStreamIDColumn] = trino.NormalizeType(ReservedColumnSQLType)
 	}
 	for name, want := range required {
 		got, ok := existing[name]

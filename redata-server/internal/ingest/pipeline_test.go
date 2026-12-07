@@ -384,6 +384,101 @@ func TestRunJobAdoptsReservedColumns(t *testing.T) {
 	if jobs.status(jobID) != store.IngestStatusComplete {
 		t.Errorf("job status = %q, want complete", jobs.status(jobID))
 	}
+	// Adoption never mutates the caller's table view in place (the fake's
+	// static map is the caller's view).
+	sql.mu.Lock()
+	after := sql.tables["iceberg.telemetry.run_"+hex(runID)]
+	_, gotMsg := after["msg_id"]
+	sql.mu.Unlock()
+	if gotMsg {
+		t.Error("adoption mutated the caller's table map in place")
+	}
+}
+
+// TestRunJobPartialAdoption: the table carries msg_id but not stream_id —
+// only the missing column is adopted; the existing one is left untouched.
+func TestRunJobPartialAdoption(t *testing.T) {
+	runID, jobID := uuid.New(), uuid.New()
+	job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
+	jobs := newFakeJobs(job)
+	files := &fakeFiles{schema: reservedSchema()}
+	sql := &fakeSQL{tables: map[string]map[string]string{
+		"iceberg.telemetry.run_" + hex(runID): {
+			"ts": "timestamp(6)", "thrust": "double", "ego": "double", "pressure": "bigint",
+			"msg_id": "varchar", // already adopted by an earlier ingest
+		},
+	}}
+	svc := NewService(jobs, files, sql, testTrinoCfg, 1)
+
+	if err := svc.runJob(context.Background(), job); err != nil {
+		t.Fatalf("runJob with partial adoption: %v", err)
+	}
+
+	joined := sql.joined()
+	if strings.Contains(joined, "ADD COLUMN msg_id") {
+		t.Errorf("re-adopted msg_id the table already has:\n%s", joined)
+	}
+	if !strings.Contains(joined, "ALTER TABLE iceberg.telemetry.run_"+hex(runID)+" ADD COLUMN stream_id varchar") {
+		t.Errorf("missing adoption of stream_id:\n%s", joined)
+	}
+	if jobs.status(jobID) != store.IngestStatusComplete {
+		t.Errorf("job status = %q, want complete", jobs.status(jobID))
+	}
+}
+
+// TestRunJobAdoptionFailure pins the wrapped error when an ALTER fails; the
+// retry-adopts-only-the-remainder property is the same per-column check
+// TestRunJobPartialAdoption pins.
+func TestRunJobAdoptionFailure(t *testing.T) {
+	runID, jobID := uuid.New(), uuid.New()
+	job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
+	jobs := newFakeJobs(job)
+	files := &fakeFiles{schema: reservedSchema()}
+	// Exec order: 1 = CREATE SCHEMA iceberg.telemetry, 2 = the first
+	// ALTER (msg_id) — fail there.
+	sql := &fakeSQL{
+		tables: map[string]map[string]string{
+			"iceberg.telemetry.run_" + hex(runID): {
+				"ts": "timestamp(6)", "thrust": "double", "ego": "double", "pressure": "bigint",
+			},
+		},
+		failAt: 2,
+	}
+	svc := NewService(jobs, files, sql, testTrinoCfg, 1)
+
+	err := svc.runJob(context.Background(), job)
+	if err == nil || !strings.Contains(err.Error(), `adopting reserved column "msg_id"`) {
+		t.Fatalf("err = %v, want the wrapped adoption failure", err)
+	}
+	if strings.Contains(sql.joined(), "MERGE INTO") {
+		t.Errorf("MERGE ran despite the adoption failure:\n%s", sql.joined())
+	}
+}
+
+// TestRunJobReservedColumnTypeMismatch: a run table carrying msg_id as a
+// non-varchar column is a loud schema mismatch — adoption only fills in
+// missing columns, it never retypes existing ones.
+func TestRunJobReservedColumnTypeMismatch(t *testing.T) {
+	runID, jobID := uuid.New(), uuid.New()
+	job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
+	jobs := newFakeJobs(job)
+	files := &fakeFiles{schema: reservedSchema()}
+	sql := &fakeSQL{tables: map[string]map[string]string{
+		"iceberg.telemetry.run_" + hex(runID): {
+			"ts": "timestamp(6)", "thrust": "double", "ego": "double", "pressure": "bigint",
+			"msg_id": "integer", "stream_id": "varchar",
+		},
+	}}
+	svc := NewService(jobs, files, sql, testTrinoCfg, 1)
+
+	err := svc.runJob(context.Background(), job)
+	if err == nil || !strings.Contains(err.Error(), "schema mismatch") ||
+		!strings.Contains(err.Error(), `"msg_id"`) || !strings.Contains(err.Error(), "integer") {
+		t.Fatalf("err = %v, want a loud type-mismatch rejection", err)
+	}
+	if strings.Contains(sql.joined(), "ALTER TABLE") {
+		t.Errorf("unexpected ALTER against a mis-typed reserved column:\n%s", sql.joined())
+	}
 }
 
 // TestRunJobReservedColumnsAbsentFromFile is the other adoption direction:
@@ -416,6 +511,42 @@ func TestRunJobReservedColumnsAbsentFromFile(t *testing.T) {
 	}
 	if !strings.Contains(joined, "INSERT INTO iceberg.telemetry.run_"+hex(runID)+" (ts, thrust, ego, pressure)") {
 		t.Errorf("executed SQL missing the plain INSERT:\n%s", joined)
+	}
+	if jobs.status(jobID) != store.IngestStatusComplete {
+		t.Errorf("job status = %q, want complete", jobs.status(jobID))
+	}
+}
+
+// TestRunJobSteadyStateDedupTable is the common production path after the
+// first adoption: the table already carries both reserved columns and the
+// file carries them too — no ALTER, the MERGE loads straight through. This
+// is what every redundant upload after the first one does.
+func TestRunJobSteadyStateDedupTable(t *testing.T) {
+	runID, jobID := uuid.New(), uuid.New()
+	job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
+	jobs := newFakeJobs(job)
+	files := &fakeFiles{schema: reservedSchema()}
+	sql := &fakeSQL{
+		count: 2, // 3 staged rows, 1 pair already present
+		tables: map[string]map[string]string{
+			"iceberg.telemetry.run_" + hex(runID): {
+				"ts": "timestamp(6)", "thrust": "double", "ego": "double", "pressure": "bigint",
+				"msg_id": "varchar", "stream_id": "varchar",
+			},
+		},
+	}
+	svc := NewService(jobs, files, sql, testTrinoCfg, 1)
+
+	if err := svc.runJob(context.Background(), job); err != nil {
+		t.Fatalf("runJob against a steady-state dedup table: %v", err)
+	}
+
+	joined := sql.joined()
+	if strings.Contains(joined, "ALTER TABLE") {
+		t.Errorf("unexpected ALTER on a table that already has the reserved columns:\n%s", joined)
+	}
+	if !strings.Contains(joined, "MERGE INTO iceberg.telemetry.run_"+hex(runID)) {
+		t.Errorf("expected the MERGE dedup load:\n%s", joined)
 	}
 	if jobs.status(jobID) != store.IngestStatusComplete {
 		t.Errorf("job status = %q, want complete", jobs.status(jobID))

@@ -301,6 +301,70 @@ func TestDiscoverRejectsReservedNameCollisions(t *testing.T) {
 		!strings.Contains(err.Error(), "msg_id") {
 		t.Errorf("err = %v, want reserved-identifier rejection for Msg_id", err)
 	}
+
+	// A string-typed unit form: the collision must be named, not masked by
+	// the "must be numeric" type error (the reserved check runs before the
+	// type check for exactly this).
+	type stringUnitForm struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		MsgIDUnit string    `parquet:"msg_id [counts]"`
+		V         float64   `parquet:"v"`
+	}
+	data = writeParquetFixture(t, []stringUnitForm{{Timestamp: time.Unix(0, 0).UTC(), MsgIDUnit: "x", V: 1}})
+	_, err = discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), "reserved") ||
+		strings.Contains(err.Error(), "numeric") {
+		t.Errorf("err = %v, want the reserved collision named, not masked by the type error", err)
+	}
+
+	// The stream_id side of the identifier path (Stream_id sanitizes to
+	// stream_id).
+	type streamVariant struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		A         float64   `parquet:"Stream_id"`
+		V         float64   `parquet:"v"`
+	}
+	data = writeParquetFixture(t, []streamVariant{{Timestamp: time.Unix(0, 0).UTC(), A: 1, V: 1}})
+	_, err = discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), "reserved") ||
+		!strings.Contains(err.Error(), "stream_id") {
+		t.Errorf("err = %v, want reserved-identifier rejection for Stream_id", err)
+	}
+}
+
+func TestDiscoverRejectsDuplicateReservedColumns(t *testing.T) {
+	// Two columns named msg_id: the staging DDL declares each reserved
+	// column once, so a duplicate would map ambiguously — discovery
+	// rejects it. (The reflect writer accepts duplicate tags; the schema
+	// carries both.)
+	type dupRow struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		MsgID1    string    `parquet:"msg_id"`
+		MsgID2    string    `parquet:"msg_id"`
+		V         float64   `parquet:"v"`
+	}
+	data := writeParquetFixture(t, []dupRow{{Timestamp: time.Unix(0, 0).UTC(), MsgID1: "a", MsgID2: "b", V: 1}})
+	_, err := discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), "duplicate reserved column") ||
+		!strings.Contains(err.Error(), "msg_id") {
+		t.Errorf("err = %v, want duplicate-reserved rejection", err)
+	}
+}
+
+func TestDiscoverRejectsZeroChannels(t *testing.T) {
+	// ts + the reserved pair is three leaves — past the <2 guard — but
+	// there is no telemetry in it: without this rejection a job would
+	// complete with zero channels.
+	type idOnly struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		MsgID     string    `parquet:"msg_id"`
+		StreamID  string    `parquet:"stream_id"`
+	}
+	data := writeParquetFixture(t, []idOnly{{Timestamp: time.Unix(0, 0).UTC(), MsgID: "1", StreamID: "s"}})
+	_, err := discoverFixture(t, data, "")
+	if err == nil || !strings.Contains(err.Error(), "no value channels") {
+		t.Errorf("err = %v, want zero-channel rejection", err)
+	}
 }
 
 func TestDiscoverRejectsSecondTimestamp(t *testing.T) {

@@ -49,7 +49,9 @@ type FileSchema struct {
 	TsMin      *time.Time
 	TsMax      *time.Time
 	// HasMsgID / HasStreamID report the reserved dedup columns discovered
-	// in the file. They are excluded from Channels (not registered, not
+	// in the file. Discovery enforces both-or-neither (the dedup key is the
+	// pair), so the two are always set together; consumers may still branch
+	// on either. They are excluded from Channels (not registered, not
 	// unit-split) and carried through the staging DDL and load path.
 	HasMsgID    bool
 	HasStreamID bool
@@ -97,6 +99,12 @@ func DiscoverFileSchema(ra io.ReaderAt, size int64, timeColumnOverride string) (
 	channels, err := valueChannels(leaves, timeIdx)
 	if err != nil {
 		return FileSchema{}, err
+	}
+	if len(channels) == 0 {
+		// The <2-leaves guard above cannot catch this shape: ts + the two
+		// reserved columns is three leaves, but there is no telemetry in
+		// it. Fail loud rather than complete a job with zero channels.
+		return FileSchema{}, fmt.Errorf("file has no value channels: a telemetry file needs a time column plus at least one value channel (the reserved %s/%s columns are not channels)", ReservedMsgIDColumn, ReservedStreamIDColumn)
 	}
 
 	tsMin, tsMax := timeRange(f.Metadata(), timeIdx, leaves[timeIdx].Type())
@@ -188,16 +196,24 @@ func isTimestamp(t parquet.Type) bool {
 // reservedColumns detects the reserved dedup columns (design D11): exact
 // names, case-sensitive, and string-typed. The column type is fixed per run
 // table at the first msg_id ingest (the D5 schema-fix rule), so a non-string
-// reserved column is a clear discovery error, not something to coerce.
+// reserved column is a clear discovery error, not something to coerce. A
+// duplicated reserved name is rejected too — the staging DDL declares each
+// reserved column once, so two would map ambiguously.
 func reservedColumns(leaves []parquet.Field) (hasMsgID, hasStreamID bool, err error) {
 	for _, l := range leaves {
 		switch l.Name() {
 		case ReservedMsgIDColumn:
+			if hasMsgID {
+				return false, false, fmt.Errorf("duplicate reserved column %q: a file carries it at most once", ReservedMsgIDColumn)
+			}
 			if !isStringColumn(l.Type()) {
 				return false, false, fmt.Errorf("reserved column %q must be a string column (found %s): message ids are strings by contract", ReservedMsgIDColumn, l.Type())
 			}
 			hasMsgID = true
 		case ReservedStreamIDColumn:
+			if hasStreamID {
+				return false, false, fmt.Errorf("duplicate reserved column %q: a file carries it at most once", ReservedStreamIDColumn)
+			}
 			if !isStringColumn(l.Type()) {
 				return false, false, fmt.Errorf("reserved column %q must be a string column (found %s): stream labels are strings by contract", ReservedStreamIDColumn, l.Type())
 			}
@@ -241,6 +257,14 @@ func valueChannels(leaves []parquet.Field, timeIdx int) ([]ChannelSpec, error) {
 		if isReservedName(l.Name()) {
 			continue
 		}
+		// The reserved-name check runs before the type check so a
+		// reserved collision reports the collision, not an incidental type
+		// error (a string-typed "msg_id [counts]" would otherwise say
+		// "must be numeric" and mask the real problem).
+		name, unit := splitUnit(l.Name())
+		if isReservedName(name) {
+			return nil, fmt.Errorf("column %q maps to reserved channel name %q: %s and %s are reserved for the message-dedup columns (exact names, no unit suffix)", l.Name(), name, ReservedMsgIDColumn, ReservedStreamIDColumn)
+		}
 		sqlType, err := sqlTypeOf(l.Type())
 		if err != nil {
 			return nil, fmt.Errorf("column %q: %w", l.Name(), err)
@@ -252,10 +276,6 @@ func valueChannels(leaves []parquet.Field, timeIdx int) ([]ChannelSpec, error) {
 		// splitUnit only shortens, so the source name bounds name/unit/iceberg.)
 		if n := utf8.RuneCountInString(l.Name()); n > 255 {
 			return nil, fmt.Errorf("column at index %d: name exceeds the 255-character channel limit (%d characters); shorten it in the source file", i, n)
-		}
-		name, unit := splitUnit(l.Name())
-		if isReservedName(name) {
-			return nil, fmt.Errorf("column %q maps to reserved channel name %q: %s and %s are reserved for the message-dedup columns (exact names, no unit suffix)", l.Name(), name, ReservedMsgIDColumn, ReservedStreamIDColumn)
 		}
 		if src, dup := byName[name]; dup {
 			return nil, fmt.Errorf("columns %q and %q both map to channel name %q", src, l.Name(), name)
