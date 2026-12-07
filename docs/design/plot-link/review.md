@@ -231,8 +231,9 @@ loud-failure semantics), `docs/test-plan.md` (planned TEST-ts.plot-link)
     recorded as a known residual here** (with the no-timeout warts);
     the CR-3-1 closure stands for the tested interleavings. A future
     slice may settle stranded status in the bare branch. **Mark's CDR
-    decision (2026-12-06): fix directed** — follow-up slice off develop;
-    this residual stays recorded until the fix lands.
+    decision (2026-12-06): fix directed** — follow-up slice off develop.
+    **Landed: `9a20854`** (2026-12-07; see the follow-up section below —
+    residual closed).
   - **CR-6-1 (minor, test gap):** the prop-clearing discipline's
     negative half (no stale zoom on later recreations after a ZOOMED
     seed) was unpinned. **Fixed in `8ff4870`** — new Vitest: zoomed seed
@@ -254,6 +255,40 @@ loud-failure semantics), `docs/test-plan.md` (planned TEST-ts.plot-link)
   channels — D2's loud failure, live); post-disposition gates: go
   vet/test targeted PASS, Vitest **90/90**, plot-link e2e 7/7, lint 0
   errors, format, build.
+
+### Follow-up — CR-5-1 fix (2026-12-07; landed, reviewed, residual closed)
+
+- Fix: `9a20854` `fix(frontend): bare-entry settle releases a stranded
+  'loading' status (CR-5-1)` on `fix/cr-5-1-seed-stranding` (off develop
+  @ `dbf23ed`), ff-merged into develop after review.
+- Mechanism: a gated settle in the seed effect's bare branch — fires only
+  when `seriesStatus === 'loading'` AND the newest loader's generation
+  token (`lastLoadGenRef`, recorded in `loadSeries` beside the `'loading'`
+  set) is superseded by the current `snapshotGenRef` — meaning every
+  in-flight loader is stale and none can settle (the busy rule forbids a
+  newer op while stranded). Settle value: `series !== null ? 'ok' : 'idle'`
+  (what the surviving state shows). **CR-3-2's no-bump decision untouched**;
+  the CR-3-1 invariant comment restated truthfully (code route: the
+  superseding seed's landing settles; bare: the entry settle does).
+- Verification: three new Vitests reproduce the reviewer's exact interleave
+  — proven **red pre-fix by execution** (frozen overlay spinner / swallowed
+  re-add) and **green post-fix**; a naive status-only settle fails the
+  no-clobber guard test, so the generation gate is genuinely pinned.
+  Independent review re-ran the gates (Vitest **93/93**, eslint 0 errors,
+  prettier, build ✓) and walked all six claims — verdict: **ff-merge YES**
+  (0 blockers / 0 majors).
+- **Accepted residuals of the fix (record-only, reviewer nits N-1..N-3):**
+  - N-1: a dropped *optimistic remove* leaves the removed channel's chip
+    over the surviving series; its remove button is a silent no-op until
+    re-add or Reload-at-range (which re-queries the reduced set). The
+    settle cannot distinguish op types from the token to roll back
+    correctly; pre-fix state was a hard strand over the same residual.
+  - N-2: a dropped *first seed* (triple-navigation interleave) settles to
+    `'idle'` with invisible optimistic `plotChannels`; strictly better than
+    the permanent strand, self-heals on the first successful add.
+  - N-3: stranding out of status `'error'` settles to `'ok'` with the stale
+    `seriesError` callout until the next load clears it. Cosmetic,
+    self-healing.
 
 ## Gate
 
