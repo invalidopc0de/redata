@@ -2,7 +2,7 @@
 
 Status: Active — covers slices 1–2 (run management & properties; timeseries
 ingest) and carries planned checks for the roadmap slices (incl. plot-link /
-plot snapshots). Last updated: 2026-12-06.
+plot snapshots). Last updated: 2026-12-07.
 
 The executable test plan: an engineer who did not write the code should be
 able to bring up the environment described below, run every check, and confirm
@@ -88,6 +88,11 @@ How to bring up each environment, and what runs against it:
   (SeaweedFS dev).
 - **Live stack (smoke scripts)**: docker-compose (SeaweedFS :8333, Trino
   :8889, Postgres :5432, redata :18080) or a local `go run` (:18090).
+- **Python client suites** (planned): `clients/python` pytest — the unit layer
+  (mocked HTTP) runs anywhere; integration tests activate with
+  `REDATA_TEST_SERVER_URL` (a running stack: compose or skaffold) and skip
+  cleanly otherwise (REQ-testing.no-docker precedent). Exact variable name
+  confirmed at design time.
 - **Standing frontend-e2e environment**: the k8s stack deployed with
   `skaffold run` (namespace `redata`: Postgres, SeaweedFS, Trino, redata)
   plus `kubectl -n redata port-forward svc/redata 18090:8080`. Run the suite
@@ -169,7 +174,7 @@ CDRs and regenerated at release time.
 | REQ-ts.explore-page | test | TEST-ts.explore — Playwright `timeseries.spec.ts` (17 tests: tree lazy-load/filter/accident-guard, keyboard plot path, `+`/inspector adds, cross-run, drag drop path, series zoom re-query + chip remove, splitter keyboard/drag/persistence, inspector collapse, add/remove failure recovery, axe WCAG 2.x AA) + Vitest unit layer (`ChannelTree`, `Splitter`, `ExploreInspector`, `UploadTelemetryDialog`, `TelemetrySection`, `timeseries` transforms); run on both the dev path (vite → proxy) and the production path (Go-served `dist`) | — |
 | REQ-ts.runinfo-telemetry | test | TEST-ts.runinfo-telemetry — Playwright timeseries.spec.ts RunInfo tests (upload dialog focus/native validation/in-dialog error keeps file; fixture upload → job settles → channels table → "Explore these channels" navigation; FAILED job error + retry hint) + Vitest `UploadTelemetryDialog` unit tests | — |
 | REQ-ts.seaweedfs | test + demonstration | TEST-ts.seaweedfs — compose stack (SeaweedFS :8333 + Trino + Iceberg) exercised live by smoke_timeseries.py; ingest/s3_test.go `TestEnsureBucketsIdempotent` (gated on `REDATA_TEST_S3_*`); k8s/skaffold stack (`skaffold run`, namespace `redata`) — run the full ingest pipeline in-cluster (upload → COMPLETE → channels → bucketed series) | — |
-| REQ-ts.python-client | test (planned) | client integration tests (httpx + pyarrow against the live stack: session flush, retry dedup, recorded-file upload, query API) | check defined; cannot run until the client is implemented (not started) |
+| REQ-ts.python-client | test (planned) | pytest (`clients/python`, planned) — unit (mocked HTTP) + integration against the live stack, env-gated (skips cleanly when unset): session flush thresholds (rows/interval), fixed `chunk_id` retry dedup (repeat → 200, one job), blocking backpressure, `SchemaMismatch`, `upload_file`/`upload_dataframe` → job settle, `wait()` COMPLETE/FAILED + timeout, query API (runs/channels/series + pandas `.to_pandas()`) | checks planned for US-ts.client-push / -upload / -query (scope agreed 2026-12-07); cannot run until the client is implemented |
 | REQ-ts.idempotent-chunk | test | TEST-ts.chunk-dedup — store ts `TestIngestJobChunkDedup`, `TestIngestJobChunkReviveAfterFailure`; upload `TestUploadEarlyChunkDedup`, `TestUploadDedupWhenFieldsFollowFile`; smoke_timeseries.py dedup resubmit → 200 + existing job | — |
 | REQ-ts.plot-link | test | TEST-ts.plot-link — Go store tests (snapshot lifecycle; snapshot **fully immutable — no update path exists** (rename removed, round 6); zoom round-trip + sub-second timestamp echo; code-collision retry), graph resolver tests (create: happy path, unknown channel id → error naming the ids, empty ids, channel cap, range validation, zoom both-or-neither; plotSnapshot: unknown code → null), handler-over-GraphQL; smoke_timeseries.py round-trip (create → plotSnapshot metadata equality → delete run → definition still returned while the `series` query rejects the missing ids — the loud-failure proof); e2e baseline round-trip (one-click Snapshot → clipboard + capture popover → open in a fresh context → request capture asserts the `series` query carries the captured channelIds/from/to/buckets → chips show the frozen labels; **zoom capture**: zoom into a window first → the mutation carries the queried range as from/to AND the visible window as zoomFrom/zoomTo; capture navigates nowhere and re-queries nothing (URL + request count unchanged — non-mutating, repeatable); the recipient's seeded view opens zoomed to the frozen window and Reset zoom returns to the queried range; **freedom check**: add/remove from the seeded session with the snapshot row verified untouched server-side; **branch check**: re-capture from the modified session → new code, baseline unchanged; **resize reflow**: viewport resize → the plot canvas reflows (round-6 defect regression)); unknown code → normal Explore + notice; deleted-source callout + usable workspace; axe scans (snapshot mode + not-found notice) | checks implemented (Go/Vitest/Playwright/smoke); frozen evidence in `design/plot-link/cdr.md` (2026-12-06) |
 | REQ-ts.explore-deeplink | test | e2e: RunInfo "Explore these channels" → `/explore?run=<id>` → that run auto-expands in the tree (channels lazy-load; nothing auto-plotted); unknown run id ignored without an error state; Vitest: param-parse + auto-expand-once effect | checks implemented (`plot-link.spec.ts` deep-link spec; Explore Vitests); frozen evidence in `design/plot-link/cdr.md` |

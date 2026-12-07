@@ -1,7 +1,7 @@
 # reData — User Stories
 
 Status: Baseline 2026-12-05 (merged from the slice-1 and timeseries story docs)
-Last updated: 2026-12-06
+Last updated: 2026-12-07
 
 This is the authoritative user-level record of who wants what and why. The
 system-level requirement text lives in [`requirements.md`](requirements.md) —
@@ -720,6 +720,119 @@ is one click with the run's context intact.
 - **Status:** implemented & verified — CDR 2026-12-06 (review records under
   `docs/design/plot-link/`)
 
+## Stories — Python client (planned; design in progress)
+
+These stories cover the Python reference client (`redata`, `clients/python`) —
+the phase-2 foundation that is both the **recorder** (live telemetry push from
+stands/rigs over flaky connectivity) and the **analysis driver / phase-3 tool**
+(a GraphQL-hiding query API for the mechanical/ops persona in Context). v1 is
+**sync-only**; the scope round (Mark, 2026-12-07) settled the wait-for-job
+helper, DataFrame ingest, and the assumptions recorded against
+`REQ-ts.python-client` (in-memory buffer + blocking backpressure, no disk
+spool; sessions bind to an existing run; single time axis; plot-snapshot
+helpers out of v1; batch push included).
+
+### US-ts.client-push: Push live telemetry from a test stand
+
+As a test-stand engineer, I want to push live telemetry samples to a run from
+my DAQ code — buffered, flushed, and retried automatically — so that data
+lands in the lakehouse exactly once across intermittent stand/launch-site
+connectivity, without me managing chunk ids, Parquet, or GraphQL.
+
+- **Priority:** 1 (must ship)
+- **Interface:** `redata` (sync). `client.session(run)` returns a `Session`;
+  `with session:` buffers `session.push(timestamp, {channel: value})` (plus a
+  batch form) and flushes the remainder on close. The server holds no session
+  state — `session_id` groups one source's flushes (a proto-stream).
+- **Acceptance criteria:**
+  - Given an open session on a run, when `push(t, values)` is called, then the
+    sample is buffered client-side (no per-sample network call).
+  - Given the buffer crosses a flush threshold (≥ `flush_rows` rows, default
+    1,000,000, or ≥ `flush_interval` seconds, default 30) or the session
+    closes, then a snappy Parquet chunk is uploaded carrying a **fixed
+    client-minted `chunk_id`** cut with the chunk (REQ-ts.idempotent-chunk).
+  - Given a transient network failure, when the chunk is retried, then the same
+    `chunk_id` is reused and the server returns the existing job (200) without
+    duplicating data; retries use exponential backoff with jitter.
+  - Given the endpoint is unreachable past the bounded buffer
+    (`max_buffer_rows`), when `push` is called, then it **blocks with a
+    warning** rather than dropping samples — HITL correctness over liveness;
+    data never evaporates silently.
+  - Given the run's Iceberg schema is fixed by its first chunk, when a later
+    push uses a different channel set or an incompatible type, then the ingest
+    job fails with the server's verbatim error and the client raises
+    `SchemaMismatch`.
+  - The v1 surface is **sync** (httpx sync client); there is no async API.
+- **States:** buffering / flushing / blocked (backpressure warning) / retrying
+  / closed (remainder flushed).
+- **Derived requirements:** REQ-ts.python-client, REQ-ts.idempotent-chunk,
+  REQ-ts.ingest-paths (client-library path)
+- **Status:** planned (scope agreed 2026-12-07; design in progress)
+
+### US-ts.client-upload: Upload a recorded file or DataFrame to a run
+
+As a test engineer, I want to upload a recorded Parquet file or a pandas
+DataFrame to a run from a script — and know when it is queryable — so that
+previously recorded data lands without the browser UI and I can analyze it
+immediately.
+
+- **Priority:** 1 (must ship)
+- **Interface:** `redata` (sync). `client.upload_file(run, path)` and
+  `client.upload_dataframe(run, df)` both return an ingest-job handle with
+  `wait(timeout)` and status.
+- **Acceptance criteria:**
+  - Given a wide Parquet path, when `upload_file(run, path)` is called, then
+    the file is POSTed to the run's REST upload endpoint (REQ-api.upload) and
+    a job handle is returned.
+  - Given a wide DataFrame (timestamp column + numeric columns), when
+    `upload_dataframe(run, df)` is called, then the client converts it through
+    the same Parquet writer and uploads it (pandas via the optional extra).
+  - Given a job handle, when `wait(timeout)` is called, then the client polls
+    `ingestJob(id)` until the job is COMPLETE or FAILED (or the timeout
+    elapses) and returns the settled job.
+  - Given a FAILED job, then `wait()` surfaces the server's verbatim error (so
+    the caller knows why — e.g. a schema mismatch).
+  - Given a 4xx (not Parquet, oversize, unknown run) or a network/5xx failure,
+    then the client raises with the server's reason (or a generic failure),
+    matching the REST contract's 400/404/413/502 semantics.
+- **States:** uploading / waiting (polling) / settled (COMPLETE) / failed
+  (error surfaced).
+- **Derived requirements:** REQ-ts.python-client, REQ-api.upload,
+  REQ-ts.async-job
+- **Status:** planned (scope agreed 2026-12-07; design in progress)
+
+### US-ts.client-query: Query runs, channels, and series without GraphQL
+
+As a mechanical/ops analyst, I want to query runs, a run's channels, and
+downsampled series from Python — with sane defaults and optional pandas output
+— so that I can review and analyze test data in notebooks and scripts without
+ever writing a GraphQL query.
+
+- **Priority:** 1 (must ship)
+- **Interface:** `redata` (sync). `client.runs()`, `client.create_run(name)`,
+  `client.run(name_or_id)`, `run.channels()`,
+  `client.series(channel(s), from_, to, buckets)`.
+- **Acceptance criteria:**
+  - Given a client, when `runs()` is called, then the run list is returned —
+    GraphQL is fully hidden behind the call.
+  - Given a run, when `run.channels()` is called, then its ingested channels
+    (name, unit, row count, time range) are returned.
+  - Given channel id(s), when `series(...)` is called without an explicit
+    range, then the client applies sane defaults (auto range from the
+    channel's ts_min/ts_max; buckets clamped per the server rule, default
+    1200).
+  - Given a `series` result, then each channel maps to a `Series` with
+    `.timestamps` and `.values` (the dense grid; `None` for empty buckets).
+  - Given the pandas extra installed, when `.to_pandas()` is called on a
+    series result, then a wide `DataFrame(ts, <channel>…)` is returned.
+  - Given an unknown run or channel, then the client raises a clear error
+    rather than returning a silent empty.
+- **States:** querying / result / error (a call is synchronous; no persistent
+  session state).
+- **Derived requirements:** REQ-ts.python-client, REQ-ts.plot-query,
+  REQ-ts.channel-metadata, REQ-ts.browse-channels
+- **Status:** planned (scope agreed 2026-12-07; design in progress)
+
 ## Verification mapping
 
 **Slice 1 (in place):** every acceptance criterion above maps to the
@@ -765,7 +878,8 @@ the browser contract:
   drop-elsewhere negative case is not asserted — the select-never-plots
   accident guard covers the accidental-add class.
 - Python client integration tests cover the non-UI ingest/query paths end
-  to end (client not yet written; REQ-ts.python-client).
+  to end (US-ts.client-push / US-ts.client-upload / US-ts.client-query;
+  client not yet written — REQ-ts.python-client).
 
 Backend paths are verified by `scripts/smoke_timeseries.py`
 (stdlib-only live e2e against the compose stack — upload → job COMPLETE →
@@ -773,11 +887,19 @@ channels → exact bucket averages → gap nulls → chunk-id dedup → error
 paths) and the Go suites; checks and procedures live in `docs/test-plan.md`.
 Outcomes are frozen in the slice CDR, not recorded here.
 
-**Plot-link (planned):** US-ts.snapshot / US-ts.snapshot-explore /
-US-ts.runinfo-explore checks are *planned* in `docs/test-plan.md` (Go
+**Plot-link (implemented):** US-ts.snapshot / US-ts.snapshot-explore /
+US-ts.runinfo-explore checks are in `docs/test-plan.md` (Go
 store/resolver/handler tests, smoke round-trip incl. the deleted-source loud
-failure, e2e baseline round-trip + freedom/branch checks + axe); none can run
-until the slice is implemented.
+failure, e2e baseline round-trip + freedom/branch checks + axe); frozen
+evidence in `docs/design/plot-link/cdr.md` (2026-12-06).
+
+**Python client (planned):** US-ts.client-push / US-ts.client-upload /
+US-ts.client-query checks are *planned* in `docs/test-plan.md` (pytest: unit
+with mocked HTTP + integration against the live stack, env-gated) — session
+flush thresholds, fixed-`chunk_id` retry dedup, blocking backpressure,
+`SchemaMismatch`, `upload_file`/`upload_dataframe` → job settle, `wait()`,
+and the query API + pandas extra; none can run until the client is
+implemented.
 
 ## Process notes
 
