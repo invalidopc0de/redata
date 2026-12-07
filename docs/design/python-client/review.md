@@ -17,6 +17,7 @@ Reviewed against: design.md @ `b0e74b8` (Approved; PDR rounds 1–2 folded in),
 | Round | Date | Diff | New findings (B/M/m/N) | Open at round end |
 | ----- | ---- | ---- | ---------------------- | ----------------- |
 | 1 | 2026-12-07 | `b0e74b8..d072a6b` — first server commit, 1 commit: `d072a6b` feat(ingest) reserved-column discovery + DDL plumbing + ALTER adoption. Reviewer ran build/vet/tests on a clean `git archive` extraction (working tree held in-progress D12/D13 work), probed 7 edge cases against the committed tree, and verified the parquet-go string-annotation path in library source. | 0/0/3/3 (+7 gaps, 1 pre-existing) | all fixed same-day: minors/nits + gap tests in `c117ba8`; pre-existing P-1 in `a25abd4`. Closure verification rides round 2 (commits `7795457`, `e682fff`, + follow-ups). |
+| 2 | 2026-12-07 | `d072a6b..f6bca09` — server dedup commits, 6 commits: `7795457` MERGE load + pre-checks · `e682fff` deduplicatedRows persistence · `c117ba8` round-1 fixes · `a25abd4` vendor chore · `e19991a` register · `f6bca09` per-run serialization. Reviewer re-ran build/vet/gofmt/full suite fresh, race-detector on the concurrency tests, the store integration suite against real postgres:14, a fresh-archive build (P-1 re-verified), and checked the vendored driver's RowsAffected/UpdateCount path in source. All 14 round-1 items verified **fixed**. | 0/0/1/1 (+3 gaps, 3 pre-existing notes) | CR-2-1 + gap 3 + two pre-existing notes fixed in `16f449a`; CR-2-2 dispositioned won't-fix; gaps 1–2 dispositioned below. Closure verification rides round 3 (the client commits). |
 
 ## Findings
 
@@ -29,6 +30,8 @@ Reviewed against: design.md @ `b0e74b8` (Approved; PDR rounds 1–2 folded in),
 | CR-1-5 | 1 | nit | `pipeline.go` adoptReservedColumns | Comment over-promised "the returned map is a copy" — the no-missing path returns the caller's map unchanged (behavior safe, probe-confirmed). | — | fixed in `c117ba8`: comment matches the behavior; no-mutation now asserted by a test (G-2) | closed (closure rides round 2) |
 | CR-1-6 | 1 | nit | `pipeline.go` checkSchemaMatch | Reserved columns compared against the raw `ReservedColumnSQLType` while channel types go through `NormalizeType` — harmless today ("varchar" is already normalized), asymmetric for the future. | — | fixed in `c117ba8`: `NormalizeType` applied to the reserved requirement | closed (closure rides round 2) |
 | P-1 | 1 | pre-existing | `.gitignore:47` + `vendor/github.com/parquet-go/parquet-go/internal/debug/` | Fresh clones could not build: the repo-wide `debug/` ignore rule excluded the vendored parquet-go `internal/debug` package that the vendored code imports and `vendor/modules.txt` lists; local trees built because the files were on disk but never tracked (verified by `git archive` extraction; identical in parent `b0e74b8`). Not a finding against `d072a6b` (it touches no vendor files). | build hygiene | fixed in `a25abd4`: negation for the one path + the three files committed; fresh `git archive` extraction now builds/vets/tests clean under default `-mod=vendor` | closed |
+| CR-2-1 | 2 | minor | `pipeline_test.go` TestServiceSerializesSameRunJobs (gate; deferred cancel+Wait) | The D14 serialization test deadlocked its own teardown on any assertion failure: a worker blocked in a gated load ignores ctx, so the deferred `cancel(); svc.Wait()` hung the suite — exactly when the D14 invariant regressed, CI would time out instead of reporting the violation. | D14 test goal; test-plan serialization row | fixed in `16f449a`: the defer closes the gate first (sends only happen in the release loop, so close-on-defer is safe); verified by simulating the regression (route by job id) — the test fails with its diagnostic in 0.16s instead of hanging | closed (closure rides round 3) |
+| CR-2-2 | 2 | nit | `graph/convert.go` toModelIngestJob | `int(*job.DeduplicatedRows)` truncates on a 32-bit platform (gqlgen binds Int64 to Go int); unreachable in practice given the upload size cap. | D15 | dispositioned **won't-fix**: the repo already relies on the same 64-bit assumption for `SizeBytes`; 32-bit builds are out of scope for this project | closed (disposition recorded) |
 
 ## Gaps (round 1)
 
@@ -44,6 +47,22 @@ Test gaps the reviewer surfaced; all pinned by tests in `c117ba8` unless noted.
 | G-6 | Only msg_id collision variants tested; stream_id side unpinned. | fixed: `Stream_id` (sanitizes to `stream_id`) added to the collision test |
 | G-7 | The CR-1-1/CR-1-2 pathological shapes had no tests pinning intended behavior. | fixed: `TestDiscoverRejectsDuplicateReservedColumns`, `TestDiscoverRejectsZeroChannels` |
 
+## Gaps (round 2)
+
+| ID | Gap | Disposition |
+| -- | --- | ----------- |
+| R2-G-1 | Live-stack integration is not automated: the test-plan row for REQ-ts.message-dedup lists env-gated live checks (first-writer-wins, per-stream uniqueness, serialization, NULL-always-ingests, pre-check failures, ALTER adoption, plain-path regression); the committed tests are Go-unit + store/handler, and the live runs behind the commit messages are manual. | Two-track: (a) the client slice's env-gated integration suite (`REDATA_TEST_SERVER_URL`, design test strategy) covers the same behaviours end-to-end through the public API — committed with the client commits; (b) the manual server-side live runs (2026-12-07, dev stack: plain→msg_id→plain with ALTER adoption; redundant upload deduped to 0 with first-writer-wins values kept; both pre-checks failing loud; deduplicatedRows 0→3 over GraphQL; two concurrent redundant uploads serialized; per-stream uniqueness + per-run scope) are recorded here as the accepted rationale and cited at CDR. |
+| R2-G-2 | The contract-violation pre-check names the violation **count**, not individual rows ("2 row(s) carry msg_id without stream_id"); REQ-ts.message-dedup's wording ("naming the offending keys/rows") is ambiguous, while design D13 promises key-naming only for duplicate pairs (which the implementation does). | Interpretation recorded: the implementation follows the approved design (D13) — duplicate pairs name their keys; contract violations name the count. The REQ wording is looser than the design; flagged for the CDR to align the requirement text or accept the interpretation. |
+| R2-G-3 | The store integration test didn't pin the initial-NULL half of D15 (`deduplicated_rows` nil on a freshly created job). | fixed in `16f449a`: `TestIngestJobLifecycle` asserts nil on creation. |
+
+## Pre-existing notes (round 2; outside the gate unless fixed)
+
+| Note | Disposition |
+| ---- | ----------- |
+| `fakeJobs` kept the old `Error` when an update carried nil, while the real store applies it verbatim (nil clears) — latent fake/real divergence. | fixed in `16f449a`: the fake now applies Error verbatim. |
+| `MarkInterruptedJobs`'s comment ("re-ingesting … would duplicate data") became half-true with D12: msg_id-carrying files are data-safe on re-upload (MERGE dedup); plain files still duplicate. | fixed in `16f449a`: the comment says both. |
+| `cmd/server.go` has no graceful shutdown (ctx never canceled; kill → `MarkInterruptedJobs` at next startup = the documented D8 semantics); `Service.Wait` is test-only. | noted, out of scope — unchanged by this slice; graceful shutdown is a separate concern. |
+
 ## Notes for future rounds
 
 - Round 1 was run against a clean archive extraction because the working tree
@@ -51,3 +70,6 @@ Test gaps the reviewer surfaced; all pinned by tests in `c117ba8` unless noted.
 - The reviewer's probes (edge-case experiments run then deleted) are recorded
   in the round-1 output; their conclusions are folded into the dispositions
   above.
+- Round 3 (the client commits) should verify the closures claimed in
+  `16f449a` (CR-2-1's fail-not-hang teardown, R2-G-3's initial-NULL
+  assertion, the fakeJobs error fix, the MarkInterruptedJobs comment).
