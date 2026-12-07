@@ -175,8 +175,9 @@ loud-failure semantics), `docs/test-plan.md` (planned TEST-ts.plot-link)
   `StatementBegin/End` (repo convention); initial viewport via the typed
   `dateWindow` option rather than post-hoc `setDateWindow` (typings lack
   the method; same `dateWindow_` effect at creation); Reset-zoom parity
-  asserted with a 2.5 s tolerance in e2e (axis floors to 1 s bucket
-  boundaries); clipboard-refused fallback wording referenced the strip —
+  asserted with a 2.5 s tolerance in e2e (axis floors to bucket
+  boundaries; the fixture's buckets are ≈0.5 s — 599 s / 1200 — the
+  register's earlier "1 s" wording was off, corrected per CR-6-5); clipboard-refused fallback wording referenced the strip —
   mooted by round 6 (the popover carries the fallback).
 - **Directed round-6 changes (Mark, 2026-12-06, second demo pass):**
   (1) naming removed entirely — "maybe we just remove the naming
@@ -195,11 +196,69 @@ loud-failure semantics), `docs/test-plan.md` (planned TEST-ts.plot-link)
   docs commit; implementation rides the round-6 batch, then the closure
   review covers rounds 5+6 together.
 
+### Round 6 — naming removal, strip → popover, resize fix (implemented; closure review passed)
+
+- Implementation: `718a766` (naming removed end-to-end — schema/resolver/
+  store/codegen/docs-site/smoke; `name` gone from the GraphQL type + Go
+  model, 00003 column retained-but-unused; SnapshotStrip deleted; Radix
+  non-modal capture popover with the Copy-link fallback; recipient view
+  chrome-free) and `9531059` (resize fix). Vitest count moved 102 → 89:
+  the strip/rename tests were deleted with their behavior (the reviewer
+  verified the deletions correspond to deleted behavior, no coverage
+  holes).
+- **Resize root cause (verified against dygraphs 2.2.2 source):** the
+  observer callback used the two-argument `graph.resize(w, h)`, which
+  writes inline px sizes onto the container — on the plot's
+  `absolute inset-0` container that over-constrains the box and pins it,
+  so the observer never fired again and dygraphs' own zero-arg
+  window-resize handler no-opped on the pinned width. Fix: zero-argument
+  `graph.resize()`. Proven red→green (viewport 1280→800: pane 678→463 px,
+  canvas stuck at 678 pre-fix); the regression spec covers shrink AND
+  grow.
+- Closure review (rounds 5+6 together, fresh reviewer, all gates
+  re-run): **0 blockers, 0 new majors**; all eight verification areas
+  sound (zoom correctness, non-mutating capture, ms-precision incl.
+  truncation-verified and no missed echo path, naming-removal
+  cleanliness, popover a11y, resize root cause, register closures hold,
+  test quality). Findings + dispositions:
+  - **CR-5-1 (minor, pre-existing residual):** a double-navigation
+    interleave (in-flight query → navigate to code → navigate back to
+    bare before the lookup resolves) can strand `seriesStatus` at
+    `'loading'`; Escape is re-entering any code or reloading. Narrower
+    than the original CR-3-1 major and pre-dating rounds 5/6, but it
+    invalidates CR-3-1's invariant *comment* verbatim (a seed superseded
+    by navigation-to-bare is dropped without settling). **Disposition:
+    recorded as a known residual here** (with the no-timeout warts);
+    the CR-3-1 closure stands for the tested interleavings. A future
+    slice may settle stranded status in the bare branch.
+  - **CR-6-1 (minor, test gap):** the prop-clearing discipline's
+    negative half (no stale zoom on later recreations after a ZOOMED
+    seed) was unpinned. **Fixed in `8ff4870`** — new Vitest: zoomed seed
+    → user operation → last graph's `dateWindow` is null.
+  - **CR-6-2 (nit):** truncation-beyond-ms (`.1239` → `.123`) wasn't
+    pinned. **Fixed in `8ff4870`** — case added to
+    `TestPlotSnapshotsSubSecondTimestamps`.
+  - **CR-6-3 (nit):** stale "rename/capture paths" comments. **Fixed in
+    `8ff4870`** (capture/lookup).
+  - **CR-6-4 (nit):** `captureAndWaitUrl` misnomer post-round-5.
+    **Fixed in `8ff4870`** (`captureViaClipboard`).
+  - **CR-6-5 (nit):** "1 s bucket boundaries" wording wrong (≈0.5 s at
+    599 s / 1200). **Fixed in `8ff4870` + this register** (the round-5
+    deviation note above corrected).
+- Parent verification on the final tree (`8ff4870`): compose rebuilt;
+  **production-path e2e 24/24** (incl. zoom capture + resize regression);
+  smoke (port-patched, :8080) **ALL E2E CHECKS PASSED** (snapshot
+  `prkeg3s7wa` survived run deletion while `series` rejects the missing
+  channels — D2's loud failure, live); post-disposition gates: go
+  vet/test targeted PASS, Vitest **90/90**, plot-link e2e 7/7, lint 0
+  errors, format, build.
+
 ## Gate
 
-- [ ] All blockers fixed (or user-approved deferrals recorded)
-- [ ] All majors fixed, or deferred with rationale presented at CDR
-- [ ] All minors/nits dispositioned
+- [x] All blockers fixed (or user-approved deferrals recorded)
+- [x] All majors fixed, or deferred with rationale presented at CDR
+- [x] All minors/nits dispositioned (CR-5-1 recorded as a known
+  residual; CR-6-1..5 fixed in `8ff4870`)
 - Escalated to user: none
 
-**Gate passed:** — CDR may proceed.
+**Gate passed: 2026-12-06** (rounds 5+6 closure review) — CDR may proceed.
