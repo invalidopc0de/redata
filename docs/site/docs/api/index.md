@@ -86,10 +86,6 @@ mutation to attach, detach, or relink a run afterwards.
 
 ## Known limitations
 
-- `runProperties(runId:)` returns properties without populating their
-  `run` field (you already have the run you queried for). Selecting
-  `run { ... }` inside `runProperties` therefore errors; select it via
-  `run(id:)` instead.
 - There is no server-side search; the UI filters the (bounded) run list
   client-side.
 - Concurrent renames are last-writer-wins (no optimistic locking).

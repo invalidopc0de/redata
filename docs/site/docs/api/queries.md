@@ -125,9 +125,9 @@ query($runId: ID!) {
 
 - Unknown `runId` → `[]` (reads tolerate absence; writes don't — see
   [mutations](mutations.md)).
-- **Limitation:** the `run` field on `RunProperty` is not populated by this
-  query; selecting it errors. Use `run(id:)` if you need the run alongside
-  its properties.
+- Each property carries its parent `run` (`run { id name }` resolves — the
+  schema's non-null `RunProperty.run` is populated everywhere a property is
+  returned).
 
 ## Schema placeholders
 
