@@ -600,10 +600,13 @@ approved decisions:
    `RedataError` covers the wire-facing failures; the docstrings and README
    say so (CR-3-3).
 6. **Client drops `run_id` from `RunChannel`/`IngestJob`** (server gap S-1,
-   see the review register): the schema declares `run: Run!` but the server
-   never populates it, so selecting `run` fails; the field was redundant
-   anyway (a caller always holds the `Run`). A server-side fix is a
-   follow-up decision, not this slice's.
+   see the review register): the schema declared `run: Run!` but the server
+   deliberately left it nil, so selecting `run` failed; the field was
+   redundant anyway (a caller always holds the `Run`). Mark directed the
+   server fix folded into this slice (`95208dc`: the resolvers now populate
+   `run` on channels, jobs, and properties — the non-null contract kept, no
+   schema change). The client still omits the redundant field; the S-2/S-3
+   gaps stay recorded for a follow-up decision.
 
 ## Requirements traceability (see `docs/test-plan.md`)
 
