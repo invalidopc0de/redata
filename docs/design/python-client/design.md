@@ -353,6 +353,12 @@ counter never suppresses the IMU data's messages.
   VALUES (s.ts, s.msg_id, s.stream_id, <channels…>)
   ```
 
+  (Sketch is schematic on the staging side: staging columns keep the exact
+  parquet names — the time column is the source's own name, mapped onto the
+  run table's `ts` by the same rule as the plain INSERT. The literal
+  `s.ts` reading failed live during implementation — "Column 's.ts' cannot
+  be resolved" — and the fix is the mapping rule, not the semantics.)
+
   Spike-verified semantics on Trino 484 + Iceberg v2 (2026-12-07, including
   the two-column ON): an existing `(stream_id, msg_id)` pair is **skipped**
   (first-writer-wins; target values are never updated), a new pair inserts,

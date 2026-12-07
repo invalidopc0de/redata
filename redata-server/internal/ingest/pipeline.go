@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,14 @@ type FileStore interface {
 // SQLBackend is the query-engine slice the pipeline needs.
 type SQLBackend interface {
 	Exec(ctx context.Context, query string) error
+	// ExecCount runs a DML statement and returns the number of rows it
+	// wrote (Trino's updateCount). The MERGE dedup load uses it for the
+	// dedup count (design D15).
+	ExecCount(ctx context.Context, query string) (int64, error)
+	// QueryRows runs a SELECT and returns every row, each column decoded
+	// by the driver into its natural Go type (same contract as the series
+	// reader). The intra-chunk pre-checks (design D13) use it.
+	QueryRows(ctx context.Context, query string) ([][]any, error)
 	TableColumns(ctx context.Context, catalog, schema, table string) (columns map[string]string, present bool, err error)
 }
 
@@ -214,9 +223,30 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 			fmt.Sprintf("DROP TABLE IF EXISTS %s.ingest.%s", s.cfg.StagingCatalog, stagingTable))
 	}()
 
-	// 5. Load. Iceberg commits atomically; a failed INSERT leaves nothing
-	//    visible (snapshot isolation).
-	if err := s.sql.Exec(ctx, insertSQL(s.cfg, table, stagingTable, schema)); err != nil {
+	// 5. Load. Iceberg commits atomically; a failed load leaves nothing
+	//    visible (snapshot isolation). A msg_id-carrying file takes the
+	//    MERGE dedup path (design D12) behind the intra-chunk pre-checks
+	//    (D13); a file without msg_id takes the plain-INSERT path,
+	//    unchanged.
+	if schema.HasMsgID {
+		if err := s.precheckChunk(ctx, stagingTable); err != nil {
+			return err
+		}
+		// D15's dedup-count basis, logged until it is persisted on the
+		// job (observability commit): staged rows come from the Parquet
+		// footer, inserted rows from Trino's MERGE updateCount (the
+		// driver surfaces it through database/sql's RowsAffected).
+		inserted, err := s.sql.ExecCount(ctx, mergeSQL(s.cfg, table, stagingTable, schema))
+		if err != nil {
+			return fmt.Errorf("loading data: %w", err)
+		}
+		deduped := schema.RowCount - inserted
+		if deduped < 0 {
+			deduped = 0
+		}
+		log.Printf("redata-server: ingest job %s: MERGE inserted %d of %d staged rows (deduplicated %d)",
+			job.ID, inserted, schema.RowCount, deduped)
+	} else if err := s.sql.Exec(ctx, insertSQL(s.cfg, table, stagingTable, schema)); err != nil {
 		return fmt.Errorf("loading data: %w", err)
 	}
 
@@ -336,28 +366,129 @@ func createStagingTableSQL(cfg TrinoConfig, stagingTable, bucket string, jobID u
 }
 
 // insertSQL maps the staging table's exact parquet names onto the run
-// table's stable sanitized identifiers (time column: ts). The reserved dedup
-// columns ride through verbatim when the file carries them; v1 loads with a
-// plain INSERT — the MERGE dedup path lands with the load-path commit
-// (design D12).
+// table's stable sanitized identifiers (time column: ts). Used for the
+// plain-INSERT path — files without the reserved msg_id column (design
+// D12: "existing behavior is unchanged for every current uploader"). The
+// reserved columns never appear here: discovery's both-or-neither rule
+// means a plain file carries neither, and msg_id-carrying files load via
+// mergeSQL.
 func insertSQL(cfg TrinoConfig, table, stagingTable string, schema FileSchema) string {
-	targets := []string{"ts"}
-	sources := []string{quoteIdent(schema.TimeColumn)}
-	if schema.HasMsgID {
-		targets = append(targets, ReservedMsgIDColumn)
-		sources = append(sources, quoteIdent(ReservedMsgIDColumn))
-	}
-	if schema.HasStreamID {
-		targets = append(targets, ReservedStreamIDColumn)
-		sources = append(sources, quoteIdent(ReservedStreamIDColumn))
-	}
-	targets = append(targets, channelColumns(schema)...)
-	sources = append(sources, channelSources(schema)...)
+	targets := append([]string{"ts"}, channelColumns(schema)...)
+	sources := append([]string{quoteIdent(schema.TimeColumn)}, channelSources(schema)...)
 	return fmt.Sprintf("INSERT INTO %s.%s.%s (%s) SELECT %s FROM %s.ingest.%s",
 		cfg.Catalog, cfg.Namespace, table,
 		strings.Join(targets, ", "),
 		strings.Join(sources, ", "),
 		cfg.StagingCatalog, stagingTable)
+}
+
+// mergeSQL builds the dedup load (design D12; spike-verified on Trino 484 +
+// Iceberg v2): MERGE on the (stream_id, msg_id) pair, inserting only rows
+// whose pair is new — first-writer-wins, target rows are never updated. A
+// NULL msg_id never matches, so those rows always insert. The Trino parser
+// rejects a bare INSERT *, so the column list is explicit.
+//
+// The staging side keeps the exact parquet names (the staging DDL quotes
+// them; the time column is the source's own name, not the run table's "ts"
+// — the design's D12 sketch is schematic here, and the live check caught
+// the literal reading: "Column 's.ts' cannot be resolved"). The mapping
+// follows insertSQL's rule: run-table identifiers on the target side,
+// quoted source names on the staging side.
+func mergeSQL(cfg TrinoConfig, table, stagingTable string, schema FileSchema) string {
+	targets := []string{"ts", ReservedMsgIDColumn, ReservedStreamIDColumn}
+	sources := []string{
+		"s." + quoteIdent(schema.TimeColumn),
+		"s." + quoteIdent(ReservedMsgIDColumn),
+		"s." + quoteIdent(ReservedStreamIDColumn),
+	}
+	for _, ch := range schema.Channels {
+		targets = append(targets, ch.IcebergColumn)
+		sources = append(sources, "s."+quoteIdent(ch.SourceColumn))
+	}
+	return fmt.Sprintf(
+		"MERGE INTO %s.%s.%s t USING %s.ingest.%s s ON t.%s = s.%s AND t.%s = s.%s WHEN NOT MATCHED THEN INSERT (%s) VALUES (%s)",
+		cfg.Catalog, cfg.Namespace, table,
+		cfg.StagingCatalog, stagingTable,
+		ReservedMsgIDColumn, quoteIdent(ReservedMsgIDColumn),
+		ReservedStreamIDColumn, quoteIdent(ReservedStreamIDColumn),
+		strings.Join(targets, ", "),
+		strings.Join(sources, ", "))
+}
+
+// maxDuplicateKeysReported caps how many duplicate (stream_id, msg_id) keys
+// a failed job's error names (design D13: "naming up to N duplicate keys");
+// the count shown is bounded so a pathological chunk cannot inflate the
+// job's error text past the stored bound.
+const maxDuplicateKeysReported = 10
+
+// precheckChunk runs the intra-chunk pre-checks (design D13) against the
+// staging table before the MERGE load. Spike finding: MERGE evaluates
+// matches against the snapshot at start — two rows sharing one new pair
+// inside a single chunk would both insert. A repeated pair or a contract
+// violation is a source-contract breach, so the job fails loud with the
+// offending keys verbatim instead of double-ingesting silently.
+func (s *Service) precheckChunk(ctx context.Context, stagingTable string) error {
+	// (1) Contract violations: a row with msg_id but no stream_id has no
+	// dedup key (D11: non-NULL msg_id requires non-NULL stream_id).
+	contractSQL := fmt.Sprintf(
+		"SELECT count(*) FROM %s.ingest.%s WHERE %s IS NOT NULL AND %s IS NULL",
+		s.cfg.StagingCatalog, stagingTable,
+		quoteIdent(ReservedMsgIDColumn), quoteIdent(ReservedStreamIDColumn))
+	rows, err := s.sql.QueryRows(ctx, contractSQL)
+	if err != nil {
+		return fmt.Errorf("pre-checking the msg_id/stream_id contract: %w", err)
+	}
+	if len(rows) != 1 || len(rows[0]) != 1 {
+		return fmt.Errorf("pre-checking the msg_id/stream_id contract: unexpected result shape %v", rows)
+	}
+	violations, ok := rows[0][0].(int64)
+	if !ok {
+		return fmt.Errorf("pre-checking the msg_id/stream_id contract: unexpected count type %T", rows[0][0])
+	}
+	if violations > 0 {
+		return fmt.Errorf("%d row(s) carry %s without %s: the dedup key is the (%s, %s) pair — every message id needs a stream",
+			violations, ReservedMsgIDColumn, ReservedStreamIDColumn,
+			ReservedStreamIDColumn, ReservedMsgIDColumn)
+	}
+
+	// (2) Duplicate pairs within the chunk. NULL-msg_id rows are excluded:
+	// they always insert and are never deduped (and a NULL stream_id with
+	// a NULL msg_id is likewise not a dedup key).
+	dupsSQL := fmt.Sprintf(
+		"SELECT %s, %s, count(*) FROM %s.ingest.%s WHERE %s IS NOT NULL AND %s IS NOT NULL GROUP BY %s, %s HAVING count(*) > 1 ORDER BY %s, %s LIMIT %d",
+		quoteIdent(ReservedStreamIDColumn), quoteIdent(ReservedMsgIDColumn),
+		s.cfg.StagingCatalog, stagingTable,
+		quoteIdent(ReservedMsgIDColumn), quoteIdent(ReservedStreamIDColumn),
+		quoteIdent(ReservedStreamIDColumn), quoteIdent(ReservedMsgIDColumn),
+		quoteIdent(ReservedStreamIDColumn), quoteIdent(ReservedMsgIDColumn),
+		maxDuplicateKeysReported)
+	rows, err = s.sql.QueryRows(ctx, dupsSQL)
+	if err != nil {
+		return fmt.Errorf("pre-checking for duplicate (%s, %s) pairs: %w",
+			ReservedStreamIDColumn, ReservedMsgIDColumn, err)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if len(r) != 3 {
+			return fmt.Errorf("pre-checking for duplicate pairs: unexpected result shape %v", r)
+		}
+		stream, streamOK := r[0].(string)
+		msg, msgOK := r[1].(string)
+		n, nOK := r[2].(int64)
+		if !streamOK || !msgOK || !nOK {
+			return fmt.Errorf("pre-checking for duplicate pairs: unexpected row types %T/%T/%T", r[0], r[1], r[2])
+		}
+		keys = append(keys, fmt.Sprintf("(%q, %q) x%d", stream, msg, n))
+	}
+	more := ""
+	if len(keys) == maxDuplicateKeysReported {
+		more = fmt.Sprintf("; showing the first %d, there may be more", maxDuplicateKeysReported)
+	}
+	return fmt.Errorf("duplicate (%s, %s) pairs within one chunk%s: %s — a repeated pair inside a single upload is a source-contract violation",
+		ReservedStreamIDColumn, ReservedMsgIDColumn, more, strings.Join(keys, ", "))
 }
 
 func channelColumns(schema FileSchema) []string {

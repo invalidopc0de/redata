@@ -72,6 +72,23 @@ func (c *Client) Exec(ctx context.Context, query string) error {
 	return err
 }
 
+// ExecCount runs a DML statement and returns the number of rows it wrote.
+// The Trino driver surfaces the statement's updateCount through
+// database/sql's RowsAffected (verified in the vendored driver:
+// driverRows.rowsAffected = queryResponse.UpdateCount), which is how the
+// MERGE dedup load counts inserted rows (design D15).
+func (c *Client) ExecCount(ctx context.Context, query string) (int64, error) {
+	res, err := c.db.ExecContext(ctx, query)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("reading rows affected: %w", err)
+	}
+	return n, nil
+}
+
 // TableColumns returns a table's columns (name -> normalized type) via
 // SHOW COLUMNS. present is false when the table does not exist — checked
 // through the catalog's information_schema rather than sniffing error

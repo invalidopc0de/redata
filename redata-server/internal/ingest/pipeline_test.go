@@ -100,10 +100,15 @@ func (f *fakeFiles) StagingBucket() string { return "test-staging" }
 type fakeSQL struct {
 	mu       sync.Mutex
 	executed []string
+	queried  []string
 	tables   map[string]map[string]string
 	failAt   int // fail this 1-based Exec number; 0 = never
 	panicAt  int // panic on this 1-based Exec number; 0 = never
 	execs    int
+	// query, when set, answers QueryRows (tests steer the pre-checks by
+	// inspecting the query text); nil answers no rows.
+	count int64 // what ExecCount reports as rows written
+	query func(query string) ([][]any, error)
 }
 
 func (f *fakeSQL) Exec(_ context.Context, query string) error {
@@ -120,6 +125,35 @@ func (f *fakeSQL) Exec(_ context.Context, query string) error {
 	return nil
 }
 
+func (f *fakeSQL) ExecCount(_ context.Context, query string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.execs++
+	if f.panicAt > 0 && f.execs == f.panicAt {
+		panic("fakeSQL exploded")
+	}
+	if f.failAt > 0 && f.execs == f.failAt {
+		return 0, errors.New("trino exploded")
+	}
+	f.executed = append(f.executed, query)
+	return f.count, nil
+}
+
+func (f *fakeSQL) QueryRows(_ context.Context, query string) ([][]any, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queried = append(f.queried, query)
+	if f.query == nil {
+		// Realistic empty answers: count(*) always yields one row
+		// (zero violations); the duplicate-groups query yields no rows.
+		if strings.Contains(query, "GROUP BY") {
+			return nil, nil
+		}
+		return [][]any{{int64(0)}}, nil
+	}
+	return f.query(query)
+}
+
 func (f *fakeSQL) TableColumns(_ context.Context, catalog, schema, table string) (map[string]string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -131,6 +165,12 @@ func (f *fakeSQL) joined() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return strings.Join(f.executed, "\n")
+}
+
+func (f *fakeSQL) queriedJoined() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return strings.Join(f.queried, "\n")
 }
 
 // ---- helpers ----
@@ -212,6 +252,10 @@ func TestRunJobHappyPath(t *testing.T) {
 		}
 	}
 
+	if n := len(sql.queried); n != 0 {
+		t.Errorf("plain path ran %d pre-check queries:\n%s", n, sql.queriedJoined())
+	}
+
 	// The resolved time column was recorded on the job.
 	found := false
 	jobs.mu.Lock()
@@ -252,9 +296,9 @@ func TestRunJobExistingTableWithWidenedTimestampPasses(t *testing.T) {
 
 // TestRunJobWithReservedColumns covers the DDL plumbing for msg_id-carrying
 // files (design D11/D16): new run tables include the reserved varchar
-// columns, staging declares them verbatim, and the INSERT maps them through.
-// v1 still loads with a plain INSERT — the MERGE dedup path is the next
-// commit (D12).
+// columns, staging declares them verbatim, and the load maps them through
+// the MERGE dedup path (design D12; statement shape asserted in
+// TestRunJobMergeDedupPath).
 func TestRunJobWithReservedColumns(t *testing.T) {
 	runID, jobID := uuid.New(), uuid.New()
 	job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
@@ -272,7 +316,9 @@ func TestRunJobWithReservedColumns(t *testing.T) {
 	wantSQL := []string{
 		"CREATE TABLE " + runTable + " (ts timestamp(3), msg_id varchar, stream_id varchar, thrust double, ego double, pressure bigint)",
 		`CREATE TABLE ` + stagingTable + ` ("timestamp" timestamp(3), "msg_id" varchar, "stream_id" varchar, "thrust [lbf]" double, "ego" double, "pressure" bigint) WITH (external_location = 's3a://test-staging/uploads/` + jobID.String() + `/')`,
-		`INSERT INTO ` + runTable + ` (ts, msg_id, stream_id, thrust, ego, pressure) SELECT "timestamp", "msg_id", "stream_id", "thrust [lbf]", "ego", "pressure" FROM ` + stagingTable,
+		// The load is the MERGE dedup path (design D12); the exact
+		// statement shape is asserted in TestRunJobMergeDedupPath.
+		`MERGE INTO ` + runTable + ` t USING ` + stagingTable + ` s ON t.msg_id = s."msg_id" AND t.stream_id = s."stream_id"`,
 	}
 	joined := sql.joined()
 	for _, want := range wantSQL {
@@ -315,7 +361,7 @@ func TestRunJobAdoptsReservedColumns(t *testing.T) {
 	for _, want := range []string{
 		"ALTER TABLE " + runTable + " ADD COLUMN msg_id varchar",
 		"ALTER TABLE " + runTable + " ADD COLUMN stream_id varchar",
-		"INSERT INTO " + runTable + " (ts, msg_id, stream_id, thrust, ego, pressure)",
+		"MERGE INTO " + runTable + " t USING",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("executed SQL missing:\n  %q\ngot:\n%s", want, joined)
@@ -362,6 +408,113 @@ func TestRunJobReservedColumnsAbsentFromFile(t *testing.T) {
 	}
 	if jobs.status(jobID) != store.IngestStatusComplete {
 		t.Errorf("job status = %q, want complete", jobs.status(jobID))
+	}
+}
+
+// TestRunJobMergeDedupPath covers the D12 load path: a msg_id-carrying
+// file loads with a MERGE on the (stream_id, msg_id) pair — behind the
+// pre-checks — and never with the plain INSERT. The spike-verified shape:
+// explicit column list (a bare INSERT * is rejected by the Trino parser).
+func TestRunJobMergeDedupPath(t *testing.T) {
+	runID, jobID := uuid.New(), uuid.New()
+	job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
+	jobs := newFakeJobs(job)
+	files := &fakeFiles{schema: reservedSchema()}
+	sql := &fakeSQL{count: 2} // 3 staged rows, 1 pair already present
+	svc := NewService(jobs, files, sql, testTrinoCfg, 1)
+
+	if err := svc.runJob(context.Background(), job); err != nil {
+		t.Fatalf("runJob with MERGE dedup: %v", err)
+	}
+
+	runTable := "iceberg.telemetry.run_" + hex(runID)
+	stagingTable := "staging.ingest.job_" + hex(jobID)
+	wantSQL := []string{
+		`MERGE INTO ` + runTable + ` t USING ` + stagingTable + ` s ` +
+			`ON t.msg_id = s."msg_id" AND t.stream_id = s."stream_id" ` +
+			`WHEN NOT MATCHED THEN INSERT (ts, msg_id, stream_id, thrust, ego, pressure) ` +
+			`VALUES (s."timestamp", s."msg_id", s."stream_id", s."thrust [lbf]", s."ego", s."pressure")`,
+	}
+	joined := sql.joined()
+	for _, want := range wantSQL {
+		if !strings.Contains(joined, want) {
+			t.Errorf("executed SQL missing:\n  %q\ngot:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "INSERT INTO "+runTable) {
+		t.Errorf("msg_id file took the plain-INSERT path:\n%s", joined)
+	}
+	// Both pre-checks ran against the staging table before the MERGE.
+	queried := sql.queriedJoined()
+	for _, want := range []string{
+		`SELECT count(*) FROM ` + stagingTable + ` WHERE "msg_id" IS NOT NULL AND "stream_id" IS NULL`,
+		`GROUP BY "stream_id", "msg_id" HAVING count(*) > 1`,
+	} {
+		if !strings.Contains(queried, want) {
+			t.Errorf("pre-check query missing:\n  %q\ngot:\n%s", want, queried)
+		}
+	}
+	if jobs.status(jobID) != store.IngestStatusComplete {
+		t.Errorf("job status = %q, want complete", jobs.status(jobID))
+	}
+}
+
+// TestRunJobPrecheckContractViolation covers D13's second pre-check: rows
+// with msg_id but no stream_id have no dedup key, so the job fails loud
+// with the violation count instead of loading.
+func TestRunJobPrecheckContractViolation(t *testing.T) {
+	runID, jobID := uuid.New(), uuid.New()
+	job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
+	jobs := newFakeJobs(job)
+	files := &fakeFiles{schema: reservedSchema()}
+	sql := &fakeSQL{query: func(q string) ([][]any, error) {
+		if strings.Contains(q, "GROUP BY") {
+			t.Error("duplicate-pair check ran despite the contract violation")
+		}
+		return [][]any{{int64(3)}}, nil // 3 contract violations
+	}}
+	svc := NewService(jobs, files, sql, testTrinoCfg, 1)
+
+	err := svc.runJob(context.Background(), job)
+	if err == nil || !strings.Contains(err.Error(), "3 row(s)") ||
+		!strings.Contains(err.Error(), "msg_id") || !strings.Contains(err.Error(), "stream_id") {
+		t.Fatalf("err = %v, want a loud contract-violation failure naming the counts", err)
+	}
+	if strings.Contains(sql.joined(), "MERGE INTO") {
+		t.Errorf("MERGE ran despite the pre-check failure:\n%s", sql.joined())
+	}
+	if jobs.status(jobID) == store.IngestStatusComplete {
+		t.Error("job completed despite the pre-check failure")
+	}
+}
+
+// TestRunJobPrecheckDuplicatePairs covers D13's first pre-check: MERGE
+// evaluates against the start snapshot, so two rows sharing one new pair
+// inside a single chunk would both insert — the job fails loud naming the
+// duplicate keys verbatim instead.
+func TestRunJobPrecheckDuplicatePairs(t *testing.T) {
+	runID, jobID := uuid.New(), uuid.New()
+	job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
+	jobs := newFakeJobs(job)
+	files := &fakeFiles{schema: reservedSchema()}
+	sql := &fakeSQL{query: func(q string) ([][]any, error) {
+		if strings.Contains(q, "GROUP BY") {
+			return [][]any{
+				{"fc1.imu_data", "7", int64(2)},
+				{"fc2.gps", "1", int64(5)},
+			}, nil
+		}
+		return [][]any{{int64(0)}}, nil // no contract violations
+	}}
+	svc := NewService(jobs, files, sql, testTrinoCfg, 1)
+
+	err := svc.runJob(context.Background(), job)
+	if err == nil || !strings.Contains(err.Error(), `("fc1.imu_data", "7") x2`) ||
+		!strings.Contains(err.Error(), `("fc2.gps", "1") x5`) {
+		t.Fatalf("err = %v, want the duplicate keys named verbatim", err)
+	}
+	if strings.Contains(sql.joined(), "MERGE INTO") {
+		t.Errorf("MERGE ran despite the pre-check failure:\n%s", sql.joined())
 	}
 }
 
