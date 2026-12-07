@@ -265,20 +265,44 @@ PDR round 1: "the default should be one click capture, maybe with the option
 to add a name later." The quick-Slack story is the forcing function: no
 dialog, no fields.
 
-- **Capture is one click**: the toolbar's Snapshot button (enabled when the
-  plot is settled and non-empty — the toolbar's busy/disabled rules extend
-  to capture) fires the mutation directly; the button shows busy during it
-  (one-plot-operation-at-a-time). The captured range is **the one in effect
-  at capture** — the user's current zoom window if they have zoomed, else the
-  queried range (Mark, 2026-12-06: snapshots must not reset the zoom). On
-  success: the **link is copied to the
-  clipboard** (the click gesture satisfies the browser requirement; a
-  non-secure-origin fallback leaves the Copy-link button on the provenance
-  strip), a polite announcement fires ("Snapshot created — link copied"),
-  and the app navigates to the snapshot link (`/explore/snapshot/<code>` —
-  Explore seeded as the baseline, D4); the address bar becomes the shareable
-  link. On failure: an alert callout on the plot pane + announcement;
-  nothing is stored; retry is the same click.
+- **Capture is one click, non-mutating, repeatable**: the toolbar's Snapshot
+  button (enabled when the plot is settled and non-empty — the toolbar's
+  busy/disabled rules extend to capture) fires the mutation directly; the
+  button shows busy during it (one-plot-operation-at-a-time). The mutation
+  carries the plot's **definition**: the plotted channel ids (plot order),
+  the **queried range** (`from`/`to`), `queriedBuckets`, and — when the user
+  has zoomed — the **visible zoom window** as `zoomFrom`/`zoomTo` timestamps
+  (`getZoomedXRange()` gated on `isZoomed('x')` — the round-3 reviewer
+  verified that primitive against dygraphs source). On success: the **link
+  is copied to the clipboard** (the click gesture satisfies the browser
+  requirement; a non-secure-origin fallback leaves the Copy-link button on
+  the provenance strip) and a polite announcement fires ("Snapshot created —
+  link copied") — **and nothing else changes**: no navigation, no re-query,
+  no redraw, no zoom or reset-zoom change. The user stays on the current
+  page and can create and copy snapshots as many times as they like (Mark,
+  2026-12-06, playing with the demo: "the current user doesn't need to
+  navigate to the snapshot - they should be able to create and copy the
+  snapshot as many times as they'd like from the current page"). On failure:
+  an alert callout on the plot pane + announcement; nothing is stored; retry
+  is the same click.
+  This supersedes the round-2 navigate-on-success behavior (the address bar
+  no longer becomes the snapshot link — the link arrives via the clipboard)
+  and retires round-4's CR-3-3 push guard (the push goes away with the
+  navigation). The demo-playtest note that drives it: "The UI redraws the
+  graph when taking a snapshot. It shouldn't do this, since a snapshot is
+  just capturing metadata about the current view. it should not modify the
+  user's current view."
+- **The zoom window rides alongside the queried range, not instead of it**:
+  `from`/`to` stay the queried range — "the query range should be the same
+  after a snapshot for the current user and even for the snapshot" (Mark,
+  2026-12-06) — while the visible window is stored as nullable
+  `zoomFrom`/`zoomTo` so "the same graph is zoomed into the same times when
+  the user shares the snapshot." The recipient's seeded session (D4) opens
+  with the frozen zoom as its initial viewport, and **Reset zoom returns to
+  the queried range for both users** — zoom parity, not range replacement.
+  Unzoomed → the fields are absent → the recipient sees the plain queried
+  range. This supersedes the round-3 "freeze the visible window as
+  from/to" refinement (`5c95e17`), which conflated the two ranges.
 - **Capture works in snapshot mode**: from a baseline session (possibly
   modified), the same button captures the *current* state as a **new**
   snapshot under a new code — branching from a baseline, never editing it.
@@ -337,7 +361,7 @@ most).
 
 ## Proposed design
 
-### Postgres schema (migration `00003_plot_snapshots.sql`)
+### Postgres schema (migrations `00003_plot_snapshots.sql` + `00004_plot_snapshot_zoom.sql`)
 
 ```sql
 -- +goose Up
@@ -362,15 +386,31 @@ CREATE INDEX redata_plot_snapshots_created_idx ON redata_plot_snapshots (created
 DROP TABLE IF EXISTS redata_plot_snapshots;
 ```
 
+```sql
+-- +goose Up (00004_plot_snapshot_zoom.sql)
+-- The zoom window rides alongside the queried range (D7 zoom refinement,
+-- 2026-12-06): nullable = the capture was taken unzoomed. Additive, so
+-- databases that already applied 00003 (the dev volumes) gain the columns
+-- without a replay.
+ALTER TABLE redata_plot_snapshots
+    ADD COLUMN zoom_from timestamptz,
+    ADD COLUMN zoom_to   timestamptz;
+-- +goose Down
+ALTER TABLE redata_plot_snapshots
+    DROP COLUMN IF EXISTS zoom_from,
+    DROP COLUMN IF EXISTS zoom_to;
+```
+
 ### GraphQL surface (REQ-api.graphql-snapshots detail)
 
 ```graphql
 input PlotSnapshotInput {
   channelIds: [ID!]!   # the plotted channels, in plot order; ≤ 20 (series.MaxChannels)
-  from: String!        # RFC3339 UTC — the range in effect at capture: the visible
-                       # window when the user has zoomed, else the queried range
-  to: String!
+  from: String!        # RFC3339 UTC — the QUERIED range (identical for the
+  to: String!          # capturing user and the snapshot — D7 zoom refinement)
   buckets: Int         # optional; default 1200; clamped 1..10000 (series rules)
+  zoomFrom: String     # optional RFC3339 UTC — the visible zoom window when the
+  zoomTo: String       # user was zoomed; both-or-neither; absent when unzoomed
   # No `name`: capture is one click (D7); naming happens after capture.
 }
 
@@ -397,6 +437,8 @@ type PlotSnapshot {
   from: String!
   to: String!
   buckets: Int!
+  zoomFrom: String
+  zoomTo: String
   channels: [PlotSnapshotChannel!]!
 }
 
@@ -459,27 +501,28 @@ the view renders it as a loud, attributed callout (D2).
 
 - **Explore toolbar**: "Snapshot" button (Phosphor camera icon), enabled
   when `plotChannels.length > 0 && seriesStatus === 'ok'` (settled rule);
-  one click → `createPlotSnapshot(ids in plot order, the range in effect at
-  capture, queriedBuckets)`: the range is the dygraphs **visible window when
-  the user has zoomed** — `getZoomedXRange()`, gated on dygraphs' typed
-  `isZoomed('x')` (`xAxisRange()` never returns null, so the visible range
-  alone can't detect zoom — CR-3-4) — with the same ms→RFC3339 conversion
-  `reloadAtRange` uses; else `queriedRange`; the buckets are the count that
-  produced the current series. Mark, 2026-12-06, playing with the feature:
-  "snapshots should not reset zoom - they should maintain the same range that
-  user is currently zoomed into" — capture freezes what the user is looking
-  at, so the post-capture navigation and any recipient see the same window.
-  On success:
-  clipboard copy of the snapshot URL (best-effort), announcement, then
-  `navigate('/explore/snapshot/<code>')` (push — Back returns to the live
-  session; live plot state is ephemeral by design under the snapshot-only
-  model). On failure: plot-pane alert callout + announcement; nothing
+  one click → `createPlotSnapshot(ids in plot order, queriedRange,
+  queriedBuckets, zoomFrom/zoomTo when zoomed)` — the zoom window comes from
+  `getZoomedXRange()` gated on dygraphs' typed `isZoomed('x')`
+  (`xAxisRange()` never returns null, so the visible range alone can't
+  detect zoom — CR-3-4), with the same ms→RFC3339 conversion `reloadAtRange`
+  uses. On success:
+  clipboard copy of the snapshot URL (best-effort) + polite announcement —
+  **no navigation, no state change** (D7's non-mutating capture; the earlier
+  push to `/explore/snapshot/<code>` and its location-key guard are removed
+  — CR-3-3 superseded). Repeatable: each click mints a new snapshot. On
+  failure: plot-pane alert callout + announcement; nothing
   stored; the same click retries.
 - **Explore in snapshot mode** (route `explore/snapshot/:code` renders the
   Explore page with a code): on mount, one-shot imperative fetch of
   `plotSnapshot(code)`; on success, seed `plotChannels`/`queriedRange` from
   the frozen definition and run the normal load-and-commit path with the
-  captured buckets; a slim **provenance strip** appears above the plot
+  captured buckets; when the definition carries `zoomFrom`/`zoomTo`, the
+  seeded plot's **initial viewport is the frozen zoom window** (applied
+  after graph creation — dygraphs recreates the graph on series change,
+  which clears `dateWindow_`; subsequent user ops behave as a normal
+  session, and Reset zoom returns to the queried range — parity with the
+  capturing user); a slim **provenance strip** appears above the plot
   (Badge "Snapshot" · name-or-unhinted · captured UTC · channel count ·
   **Copy link** · **rename** pencil). The workspace is otherwise the ordinary
   Explore page — tree, inspector, plotting, zoom all live; edits never write
@@ -507,7 +550,7 @@ the view renders it as a loud, attributed callout (D2).
 | Path | Behavior |
 | ---- | -------- |
 | Capture: unknown channel id | GraphQL error naming the ids; plot-pane callout + announcement; nothing stored; plot + URL unchanged; same click retries |
-| Capture: validation (empty/oversized ids, range) | same — callout, nothing stored |
+| Capture: validation (empty/oversized ids, range, zoom fields half-specified) | same — callout, nothing stored |
 | Capture: store failure | GraphQL error; nothing stored; retry available |
 | Open: unknown/malformed code | `null` → "Snapshot not found — exploring live data" callout; the session is a normal, fully usable Explore |
 | Open: series failure (deleted run / lakehouse down) | existing plot-pane callout with the server's message (names the missing channels where the server does); strip stays; workspace usable; no silent partial plot |
@@ -542,12 +585,12 @@ clipboard: "Clipboard: snapshot URL"
 errCap: "Error: unknown id / cap / validation — callout, nothing captured"
 
 engineer -> live: "plots channels; zoom / re-query"
-live -> mutation: "Snapshot click — zoom-aware range (visible window if zoomed); enabled when settled + non-empty; busy during"
-mutation -> resolve: "validate (non-empty, ≤20 ids, from<to; clamp buckets)"
+live -> mutation: "Snapshot click — queried range + zoom window when zoomed; enabled when settled + non-empty; busy during"
+mutation -> resolve: "validate (non-empty, ≤20 ids, from<to, zoom both-or-neither; clamp buckets)"
 resolve -> errCap: "any id missing"
 resolve -> mutation: "frozen catalog rows + run names"
 mutation -> table: "INSERT frozen definition (code; collision → regenerate, retry)"
-table -> live: "PlotSnapshot{code} → copy link → navigate to snapshot link (Explore seeded)"
+table -> live: "PlotSnapshot{code} → copy link + announce — user stays (non-mutating, repeatable capture)"
 ```
 
 Open / replay (the recipient gets a baseline, then explores freely):
@@ -572,10 +615,10 @@ route -> explore: "mount"
 explore -> query: "plotSnapshot(code)"
 query -> table: "lookup by code"
 table -> notice: "unknown code → null"
-table -> explore: "frozen definition (channels + labels + range + buckets)"
+table -> explore: "frozen definition (channels + labels + queried range + buckets + zoom window)"
 explore -> seriesQ: "seed → re-query with the captured parameters"
 seriesQ -> trino: "bucketed query"
-seriesQ -> explore: "series → plot (chips labeled from the frozen rows)"
+seriesQ -> explore: "series → plot (chips labeled from the frozen rows; initial viewport = frozen zoom window when present)"
 seriesQ -> seriesErr: "failure (deleted run / lakehouse down) — workspace stays usable"
 explore -> strip: "baseline provenance"
 explore -> branch: "recipient explores from the baseline"
@@ -583,29 +626,34 @@ explore -> branch: "recipient explores from the baseline"
 
 ### Flow description
 
-1. **Capture (one click):** the engineer's settled plot (channels + the
-   range in effect — the zoom window if zoomed — + buckets) → mutation →
-   server validates, resolves the ids to
+1. **Capture (one click, non-mutating, repeatable):** the engineer's settled
+   plot (channels + queried range + buckets + the zoom window when zoomed) →
+   mutation → server validates, resolves the ids to
    frozen catalog rows (missing ids abort with nothing stored), and INSERTs
    the definition under a fresh short code — the lakehouse is never touched
-   → the link is copied to the clipboard and the app navigates to the
-   snapshot link (Explore seeded as the baseline, D4); the address bar is
-   now the shareable link.
+   → the link is copied to the clipboard and announced; **the user stays on
+   the current page** (no navigation, no re-query, no redraw — D7), and may
+   capture again as often as they like, each click minting a new snapshot.
 2. **Open / replay:** any browser opens the code → Explore mounts in
    snapshot-seed mode → `plotSnapshot(code)` returns the frozen definition →
    the session seeds and re-queries the `series` query with the captured
    parameters → chips render with the **captured labels** (renames after
    capture don't leak in) over the **current lakehouse data** at the captured
-   range/resolution, with the provenance strip naming the baseline. The
-   recipient then explores freely — add/remove/zoom/re-query, all local,
-   nothing writes back. Unknown codes leave a "snapshot not found" callout
-   over a normal Explore session; a deleted source run fails loudly through
-   the series error path — the baseline never loads as if it had.
+   queried range/resolution, and — when the capture was zoomed — the
+   **initial viewport is the frozen zoom window**: the recipient sees "the
+   same graph zoomed into the same times," and Reset zoom returns to the
+   queried range (parity with the capturing user). The provenance strip
+   names the baseline. The recipient then explores freely — add/remove/zoom/
+   re-query, all local, nothing writes back. Unknown codes leave a
+   "snapshot not found" callout over a normal Explore session; a deleted
+   source run fails loudly through the series error path — the baseline
+   never loads as if it had.
 3. **Name later:** the strip's rename affordance edits the single mutable
    field (`renamePlotSnapshot`); plot content is untouched.
 4. **Branch from a baseline:** capturing from a modified session creates a
-   **new** snapshot under a new code (the address bar becomes the new
-   link) — baselines are reset points, never edited in place.
+   **new** snapshot under a new code (the link arrives via the clipboard;
+   the user stays on the current page) — baselines are reset points, never
+   edited in place.
 5. **Error/edge paths:** every capture failure is a callout with nothing
    stored (retry is safe — a failed capture creates no row); the `?run=`
    hint ignores unknown runs; refreshing a snapshot URL re-seeds from the
@@ -641,11 +689,16 @@ dygraphs rendering) already exists and is tested in slices 1–2.
   series query rejects the missing ids** (the live proof of D2's loud
   failure).
 - **Frontend e2e (Playwright):** the baseline round-trip — plot fixture
-  channels → one-click Snapshot → assert the URL + clipboard content → open
-  the snapshot URL in a fresh context → **request capture asserts the
+  channels → one-click Snapshot → assert clipboard content + **the user
+  stays** (no navigation, no new series requests — non-mutating; capture
+  twice → two codes, view unchanged) → open the snapshot URL in a fresh
+  context → **request capture asserts the
   `series` query carries exactly the captured channelIds/from/to/buckets** →
-  chips show the frozen labels + the provenance strip renders; **freedom
-  check**: from the seeded session add another channel and remove one (the
+  chips show the frozen labels + the provenance strip renders; **zoom
+  capture**: zoom into a window first → the mutation's from/to = the queried
+  range AND zoomFrom/zoomTo = the visible window; the recipient's seeded
+  view opens zoomed to that window; Reset zoom returns to the queried range;
+  **freedom check**: from the seeded session add another channel and remove one (the
   session is live; the snapshot row is untouched — verified server-side);
   **branch check**: capture from the modified session → a new code, the
   baseline unchanged; unknown code → normal Explore + callout;
@@ -654,10 +707,13 @@ dygraphs rendering) already exists and is tested in slices 1–2.
   (pencil → input → Enter → strip updates; Esc cancels); `?run=` auto-expand
   (and unknown-id ignore); axe scans (snapshot mode + not-found notice).
 - **Vitest:** Explore snapshot-mode seeding effect (frozen rows →
-  plotChannels/queriedRange/buckets → load path), one-click capture button
+  plotChannels/queriedRange/buckets → load path; **initial-viewport zoom
+  applied when the definition carries a zoom window; Reset-zoom parity**),
+  one-click capture button
   enablement + busy rule (including capture-in-snapshot-mode → new code;
-  zoom-aware range: the visible window when zoomed, `queriedRange` as
-  fallback),
+  **non-mutating capture: no navigation; the mutation carries queriedRange +
+  queriedBuckets + zoomFrom/zoomTo when zoomed; half-specified zoom
+  rejected**),
   provenance-strip states + rename inline-edit behavior, `?run=`
   parse/expand-once effect, and the `reloadAtRange` rollback fix.
 - **Docs contract:** `yarn sync-schema` after the schema delta; a docs-site

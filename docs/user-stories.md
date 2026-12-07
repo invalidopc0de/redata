@@ -593,21 +593,26 @@ slide or a Slack message in seconds.
   - Given a click on the enabled button, then the capture runs (button busy;
     one-plot-operation-at-a-time extends to capture) with **no dialog and no
     fields** — the server freezes the plot definition (channels with resolved
-    labels, the time range in effect at capture, bucket count) under a short
-    code; the lakehouse is not queried at capture time.
-  - Given the user has zoomed into a window (dygraphs drag-zoom, before any
-    re-query), then the snapshot freezes **that visible window** — a
-    snapshot never resets the user's zoom, and the recipient (and the
-    post-capture navigation) sees the same range they were looking at (Mark,
-    2026-12-06: "snapshots should not reset zoom - they should maintain the
-    same range that user is currently zoomed into"). Given no zoom, the
-    range is the queried range.
+    labels, the queried range, bucket count, and — when the user has zoomed —
+    the visible zoom window as timestamps) under a short code; the lakehouse
+    is not queried at capture time.
+  - **Capture changes nothing about the current view**: no navigation, no
+    re-query, no redraw, no zoom or reset-zoom change — the user stays
+    exactly where they are (Mark, 2026-12-06: "it should not modify the
+    user's current view"), and may capture again as often as they like —
+    each click mints a new snapshot and copies its link ("create and copy
+    the snapshot as many times as they'd like from the current page").
+  - Given the user has zoomed into a window (dygraphs drag-zoom), then the
+    snapshot stores the queried range AND the zoom window's timestamps — the
+    user's zoom and Reset-zoom behavior stay untouched, and a recipient's
+    graph opens zoomed to the same times (Mark, 2026-12-06: "store the zoom
+    timestamps so that the same graph is zoomed into the same times when the
+    user shares the snapshot"). Given no zoom, the zoom fields are absent.
   - Given capture succeeds, then the snapshot URL is copied to the clipboard
-    (best-effort — the provenance strip's Copy-link button is the fallback),
-    a polite live-region announcement fires ("Snapshot created — link
-    copied"), and the app navigates to the snapshot link
-    (`/explore/snapshot/<code>` — Explore seeded as the baseline) — the
-    address bar becomes the shareable link.
+    (best-effort — the provenance strip's Copy-link button is the fallback)
+    and a polite live-region announcement fires ("Snapshot created — link
+    copied"). No navigation: the address bar keeps showing the user's current
+    page.
   - Given a server error (unknown channel id, over the channel cap, backend
     failure), an alert-role callout renders on the plot pane with the
     announcement; nothing is stored; the plot and URL are unchanged; the same
@@ -615,15 +620,15 @@ slide or a Slack message in seconds.
   - Given the session was opened from a snapshot baseline
     (US-ts.snapshot-explore), capture creates a **new** snapshot of the
     current state under a new code — the baseline itself is never modified.
-  - A snapshot's plot content (channels, range, buckets) can never be
-    modified afterwards; its optional name is the single editable field
-    (US-ts.snapshot-explore).
+  - A snapshot's plot content (channels, range, buckets, zoom window) can
+    never be modified afterwards; its optional name is the single editable
+    field (US-ts.snapshot-explore).
   - Keyboard parity is a hard constraint (inherited): the button is
     Tab-reachable and Enter/Space operable (WCAG 2.2 AA).
 - **States:** idle / capturing (busy, disabled) / error (plot-pane callout) /
-  success (copied + navigate).
-- **Entry/exit:** Explore toolbar; exits to the seeded Explore session
-  (US-ts.snapshot-explore).
+  success (copied + announced; the view is unchanged).
+- **Entry/exit:** Explore toolbar; the user stays on the current page
+  (recipients reach the snapshot via US-ts.snapshot-explore).
 - **Derived requirements:** REQ-ts.plot-link, REQ-api.graphql-snapshots,
   REQ-db.migration-snapshots
 - **Status:** PDR approved 2026-12-06 (rounds 1–2 incorporated: one-click
@@ -644,9 +649,13 @@ of sharing the link over a screenshot).
   - Given a valid code, when Explore mounts it fetches the frozen definition
     and seeds the plot — channels with **labels as captured** (renames after
     capture do not leak in), the queried range, the captured buckets — through
-    the normal load-and-commit path, then renders: chips, canvas series,
-    caption, and a **provenance strip** ("Snapshot" · name or unhinted ·
-    capture date, UTC · channel count · Copy link · rename pencil).
+    the normal load-and-commit path, and — when the snapshot captured one —
+    applies the frozen zoom window as the **initial viewport**: the recipient's
+    graph opens zoomed to the same times the sender was looking at, and Reset
+    zoom returns to the queried range (parity with the capturing user). Then
+    it renders: chips, canvas series, caption, and a **provenance strip**
+    ("Snapshot" · name or unhinted · capture date, UTC · channel count ·
+    Copy link · rename pencil).
   - The seeded session is **fully live**: the recipient adds/removes
     channels, zooms, and re-queries freely — all local; no edit ever writes
     back to the snapshot.
@@ -665,7 +674,8 @@ of sharing the link over a screenshot).
     snapshot's only mutable field.
   - Given Capture from this (possibly modified) session, then a **new**
     snapshot is created under a new code (US-ts.snapshot) — the baseline is
-    untouched; the address bar becomes the new link.
+    untouched; the new link is copied to the clipboard (the user stays on
+    the current page — capture is non-mutating).
   - Refreshing the URL re-seeds from the code (the URL is the durable
     artifact); the `?run=` hint applies to the bare `/explore` route only.
   - Screen readers: the provenance strip is labeled; callouts use the
