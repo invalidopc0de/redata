@@ -24,13 +24,17 @@ func TestTsChannelUpsertAndList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRun: %v", err)
 	}
+	stream, err := p.ResolveStream(ctx, run.ID, "")
+	if err != nil {
+		t.Fatalf("ResolveStream: %v", err)
+	}
 
 	tsMin := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	tsMax := tsMin.Add(time.Hour)
 
 	ch, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
-		RunID: run.ID, Name: "thrust", Unit: sptr("lbf"),
-		SourceColumn: "thrust", IcebergColumn: "thrust",
+		RunID: run.ID, StreamID: stream.ID, Name: "thrust", QualifiedName: "thrust",
+		Unit: sptr("lbf"), SourceColumn: "thrust", IcebergColumn: "thrust",
 		RowCount: i64ptr(10000), TsMin: tptr(tsMin), TsMax: tptr(tsMax),
 	})
 	if err != nil {
@@ -50,13 +54,14 @@ func TestTsChannelUpsertAndList(t *testing.T) {
 	// id; stats accumulate — row_count sums, ts range unions; unit is
 	// last-writer-wins, cleared when the upsert has none).
 	if _, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
-		RunID: run.ID, Name: "ego", SourceColumn: "ego", IcebergColumn: "ego",
+		RunID: run.ID, StreamID: stream.ID, Name: "ego", QualifiedName: "ego",
+		SourceColumn: "ego", IcebergColumn: "ego",
 	}); err != nil {
 		t.Fatalf("UpsertTsChannel(ego): %v", err)
 	}
 	newMax := tsMax.Add(time.Minute)
 	updated, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
-		RunID: run.ID, Name: "thrust",
+		RunID: run.ID, StreamID: stream.ID, Name: "thrust", QualifiedName: "thrust",
 		SourceColumn: "thrust [lbf]", IcebergColumn: "thrust",
 		RowCount: i64ptr(20000), TsMin: tptr(tsMin), TsMax: tptr(newMax),
 	})
@@ -106,6 +111,129 @@ func TestTsChannelUpsertUnknownRun(t *testing.T) {
 	}
 }
 
+func TestStreamResolveAndList(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+	run, err := p.CreateRun(ctx, "streams run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+
+	// ResolveStream creates the implicit stream; a repeat resolve returns the
+	// same row (idempotent — resolving is a lookup, not a mutation).
+	implicit, err := p.ResolveStream(ctx, run.ID, "")
+	if err != nil {
+		t.Fatalf("ResolveStream(''): %v", err)
+	}
+	again, err := p.ResolveStream(ctx, run.ID, "")
+	if err != nil {
+		t.Fatalf("ResolveStream('') again: %v", err)
+	}
+	if implicit.ID != again.ID || implicit.Label != "" {
+		t.Errorf("ResolveStream('') not idempotent/implicit: %+v vs %+v", implicit, again)
+	}
+	gps, err := p.ResolveStream(ctx, run.ID, "fc1.gps1")
+	if err != nil {
+		t.Fatalf("ResolveStream(fc1.gps1): %v", err)
+	}
+	if gps.ID == implicit.ID {
+		t.Fatalf("labeled stream collides with the implicit stream")
+	}
+
+	for _, in := range []TsChannelUpsert{
+		{RunID: run.ID, StreamID: implicit.ID, Name: "heartbeat", QualifiedName: "heartbeat", SourceColumn: "heartbeat", IcebergColumn: "heartbeat"},
+		{RunID: run.ID, StreamID: implicit.ID, Name: "battery", QualifiedName: "battery", SourceColumn: "battery", IcebergColumn: "battery"},
+		{RunID: run.ID, StreamID: gps.ID, Name: "altitude", QualifiedName: "fc1.gps1.altitude", SourceColumn: "altitude", IcebergColumn: "fc1_gps1_altitude"},
+	} {
+		if _, err := p.UpsertTsChannel(ctx, in); err != nil {
+			t.Fatalf("UpsertTsChannel(%s): %v", in.QualifiedName, err)
+		}
+	}
+
+	streams, err := p.ListStreams(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("ListStreams: %v", err)
+	}
+	if len(streams) != 2 {
+		t.Fatalf("ListStreams returned %d streams, want 2", len(streams))
+	}
+	if streams[0].Label != "" || streams[1].Label != "fc1.gps1" {
+		t.Errorf("ListStreams not ordered by label (implicit first): %q, %q", streams[0].Label, streams[1].Label)
+	}
+	if streams[0].ChannelCount != 2 || streams[1].ChannelCount != 1 {
+		t.Errorf("channel counts = %d, %d; want 2, 1", streams[0].ChannelCount, streams[1].ChannelCount)
+	}
+}
+
+func TestStreamSameBareNameDistinctStreams(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+	run, err := p.CreateRun(ctx, "same-name run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	gps1, err := p.ResolveStream(ctx, run.ID, "fc1.gps1")
+	if err != nil {
+		t.Fatalf("ResolveStream(fc1.gps1): %v", err)
+	}
+	gps2, err := p.ResolveStream(ctx, run.ID, "fc1.gps2")
+	if err != nil {
+		t.Fatalf("ResolveStream(fc1.gps2): %v", err)
+	}
+	// Both streams carry an "altitude" channel: distinct qualified names, so
+	// both land. The old UNIQUE (run_id, name) would have rejected the second.
+	for _, in := range []TsChannelUpsert{
+		{RunID: run.ID, StreamID: gps1.ID, Name: "altitude", QualifiedName: "fc1.gps1.altitude", SourceColumn: "altitude", IcebergColumn: "fc1_gps1_altitude"},
+		{RunID: run.ID, StreamID: gps2.ID, Name: "altitude", QualifiedName: "fc1.gps2.altitude", SourceColumn: "altitude", IcebergColumn: "fc1_gps2_altitude"},
+	} {
+		if _, err := p.UpsertTsChannel(ctx, in); err != nil {
+			t.Fatalf("UpsertTsChannel(%s): %v", in.QualifiedName, err)
+		}
+	}
+	channels, err := p.ListTsChannelsByStream(ctx, run.ID, gps1.ID)
+	if err != nil {
+		t.Fatalf("ListTsChannelsByStream(gps1): %v", err)
+	}
+	if len(channels) != 1 || channels[0].QualifiedName != "fc1.gps1.altitude" {
+		t.Errorf("gps1 channels = %+v, want just fc1.gps1.altitude", channels)
+	}
+}
+
+func TestStreamQualifiedCollisionFails(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+	run, err := p.CreateRun(ctx, "collision run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	// Stream "fc1" carries a channel named "gps1.altitude" → qualified
+	// "fc1.gps1.altitude".
+	fc1, err := p.ResolveStream(ctx, run.ID, "fc1")
+	if err != nil {
+		t.Fatalf("ResolveStream(fc1): %v", err)
+	}
+	if _, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: run.ID, StreamID: fc1.ID, Name: "gps1.altitude", QualifiedName: "fc1.gps1.altitude",
+		SourceColumn: "gps1.altitude", IcebergColumn: "fc1_gps1_altitude",
+	}); err != nil {
+		t.Fatalf("UpsertTsChannel(fc1 gps1.altitude): %v", err)
+	}
+	// Stream "fc1.gps1" carries a channel named "altitude" → the SAME
+	// qualified name. The run already has it under a different stream, so the
+	// upsert must reject rather than merge one stream's data into the other's.
+	fc1gps1, err := p.ResolveStream(ctx, run.ID, "fc1.gps1")
+	if err != nil {
+		t.Fatalf("ResolveStream(fc1.gps1): %v", err)
+	}
+	_, err = p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: run.ID, StreamID: fc1gps1.ID, Name: "altitude", QualifiedName: "fc1.gps1.altitude",
+		SourceColumn: "altitude", IcebergColumn: "fc1_gps1_altitude",
+	})
+	if err == nil || !strings.Contains(err.Error(), "different stream") {
+		t.Errorf("err = %v, want a qualified-name collision rejection", err)
+	}
+}
+
 func TestTsChannelCascadeDelete(t *testing.T) {
 	p := openTestStore(t)
 	ctx := context.Background()
@@ -114,8 +242,13 @@ func TestTsChannelCascadeDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRun: %v", err)
 	}
+	stream, err := p.ResolveStream(ctx, run.ID, "")
+	if err != nil {
+		t.Fatalf("ResolveStream: %v", err)
+	}
 	if _, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
-		RunID: run.ID, Name: "thrust", SourceColumn: "thrust", IcebergColumn: "thrust",
+		RunID: run.ID, StreamID: stream.ID, Name: "thrust", QualifiedName: "thrust",
+		SourceColumn: "thrust", IcebergColumn: "thrust",
 	}); err != nil {
 		t.Fatalf("UpsertTsChannel: %v", err)
 	}
@@ -460,12 +593,16 @@ func TestGetTsChannel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateRun: %v", err)
 	}
+	stream, err := p.ResolveStream(ctx, run.ID, "")
+	if err != nil {
+		t.Fatalf("ResolveStream: %v", err)
+	}
 	unit := "lbf"
 	rows := int64(42)
 	tsMin := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	created, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
-		RunID: run.ID, Name: "thrust", Unit: &unit,
-		SourceColumn: "thrust [lbf]", IcebergColumn: "thrust",
+		RunID: run.ID, StreamID: stream.ID, Name: "thrust", QualifiedName: "thrust",
+		Unit: &unit, SourceColumn: "thrust [lbf]", IcebergColumn: "thrust",
 		RowCount: &rows, TsMin: &tsMin,
 	})
 	if err != nil {
@@ -476,7 +613,8 @@ func TestGetTsChannel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetTsChannel: %v", err)
 	}
-	if got.Name != "thrust" || got.Unit == nil || *got.Unit != "lbf" ||
+	if got.Name != "thrust" || got.QualifiedName != "thrust" || got.StreamID != stream.ID ||
+		got.Unit == nil || *got.Unit != "lbf" ||
 		got.RowCount == nil || *got.RowCount != 42 {
 		t.Errorf("channel = %+v, want the upserted metadata", got)
 	}

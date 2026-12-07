@@ -6,12 +6,13 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // tsChannelColumns is the shared projection for channel reads; the order
 // matches scanTsChannel.
-const tsChannelColumns = `channel_id, run_id, name, unit, source_column,
-	iceberg_column, row_count, ts_min, ts_max, created_at, updated_at`
+const tsChannelColumns = `channel_id, run_id, stream_id, name, qualified_name, unit,
+	source_column, iceberg_column, row_count, ts_min, ts_max, created_at, updated_at`
 
 // ingestJobColumns is the shared projection for ingest job reads; the order
 // matches scanIngestJob.
@@ -20,9 +21,9 @@ const ingestJobColumns = `ingest_id, run_id, filename, size_bytes, status, error
 
 func scanTsChannel(scan func(dest ...any) error) (TsChannel, error) {
 	var ch TsChannel
-	if err := scan(&ch.ID, &ch.RunID, &ch.Name, &ch.Unit, &ch.SourceColumn,
-		&ch.IcebergColumn, &ch.RowCount, &ch.TsMin, &ch.TsMax,
-		&ch.CreatedAt, &ch.UpdatedAt); err != nil {
+	if err := scan(&ch.ID, &ch.RunID, &ch.StreamID, &ch.Name, &ch.QualifiedName,
+		&ch.Unit, &ch.SourceColumn, &ch.IcebergColumn, &ch.RowCount, &ch.TsMin,
+		&ch.TsMax, &ch.CreatedAt, &ch.UpdatedAt); err != nil {
 		return TsChannel{}, mapErr(err)
 	}
 	return ch, nil
@@ -42,20 +43,28 @@ func scanIngestJob(scan func(dest ...any) error) (IngestJob, error) {
 	return job, nil
 }
 
-// UpsertTsChannel inserts or updates (on run_id + name) a channel's metadata
-// from an ingested file's footer statistics. Stats accumulate across uploads —
-// row_count sums, the ts range unions (Postgres LEAST/GREATEST skip NULLs, so
-// a first-side NULL simply takes the new value) — so a run's channels table
-// describes ALL of the run's landed data: multi-chunk store-and-forward runs
-// show cumulative totals, not the last chunk's. Metadata (unit, source/iceberg
-// column) is last-writer-wins. ErrNotFound if the run does not exist (foreign
-// key).
+// UpsertTsChannel inserts or updates (on run_id + qualified_name) a channel's
+// metadata from an ingested file's footer statistics. Stats accumulate across
+// uploads — row_count sums, the ts range unions (Postgres LEAST/GREATEST skip
+// NULLs, so a first-side NULL simply takes the new value) — so a run's channels
+// table describes ALL of the run's landed data: multi-chunk store-and-forward
+// runs show cumulative totals, not the last chunk's. Metadata (unit,
+// source/iceberg column) is last-writer-wins. ErrNotFound if the run does not
+// exist (foreign key).
+//
+// The conflict target is the qualified name, so two streams may each carry an
+// "altitude" channel (distinct qualified names). The DO UPDATE is guarded on
+// the stream matching: a re-upload of the same channel updates it, but a
+// qualified name that already exists in the run under a DIFFERENT stream is a
+// collision — the guard rejects the update (no rows come back) and the call
+// fails loud rather than silently merging one stream's data into another's
+// channel.
 func (p *Postgres) UpsertTsChannel(ctx context.Context, in TsChannelUpsert) (TsChannel, error) {
 	row := p.pool.QueryRow(ctx,
 		`INSERT INTO redata_ts_channels
-		 (run_id, name, unit, source_column, iceberg_column, row_count, ts_min, ts_max)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		 ON CONFLICT (run_id, name) DO UPDATE SET
+		 (run_id, stream_id, name, qualified_name, unit, source_column, iceberg_column, row_count, ts_min, ts_max)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		 ON CONFLICT (run_id, qualified_name) DO UPDATE SET
 		  unit = EXCLUDED.unit,
 		  source_column = EXCLUDED.source_column,
 		  iceberg_column = EXCLUDED.iceberg_column,
@@ -63,10 +72,20 @@ func (p *Postgres) UpsertTsChannel(ctx context.Context, in TsChannelUpsert) (TsC
 		  ts_min = LEAST(redata_ts_channels.ts_min, EXCLUDED.ts_min),
 		  ts_max = GREATEST(redata_ts_channels.ts_max, EXCLUDED.ts_max),
 		  updated_at = now()
+		 WHERE redata_ts_channels.stream_id = EXCLUDED.stream_id
 		 RETURNING `+tsChannelColumns,
-		in.RunID, in.Name, in.Unit, in.SourceColumn, in.IcebergColumn,
-		in.RowCount, in.TsMin, in.TsMax)
-	return scanTsChannel(row.Scan)
+		in.RunID, in.StreamID, in.Name, in.QualifiedName, in.Unit, in.SourceColumn,
+		in.IcebergColumn, in.RowCount, in.TsMin, in.TsMax)
+	var ch TsChannel
+	if err := row.Scan(&ch.ID, &ch.RunID, &ch.StreamID, &ch.Name, &ch.QualifiedName,
+		&ch.Unit, &ch.SourceColumn, &ch.IcebergColumn, &ch.RowCount, &ch.TsMin,
+		&ch.TsMax, &ch.CreatedAt, &ch.UpdatedAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return TsChannel{}, fmt.Errorf("qualified name %q already exists in this run under a different stream: the fully qualified channel name must be unique per run", in.QualifiedName)
+		}
+		return TsChannel{}, mapErr(err)
+	}
+	return ch, nil
 }
 
 // ListTsChannels returns a run's channels ordered by name. An unknown run
@@ -77,6 +96,34 @@ func (p *Postgres) ListTsChannels(ctx context.Context, runID uuid.UUID) ([]TsCha
 		 FROM redata_ts_channels
 		 WHERE run_id = $1
 		 ORDER BY name`, runID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+
+	var channels []TsChannel
+	for rows.Next() {
+		ch, err := scanTsChannel(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		channels = append(channels, ch)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapErr(err)
+	}
+	return channels, nil
+}
+
+// ListTsChannelsByStream returns one stream's channels ordered by name — the
+// tree's lazy-load when a stream node expands. An unknown run or stream yields
+// an empty list, not an error (same convention as ListTsChannels).
+func (p *Postgres) ListTsChannelsByStream(ctx context.Context, runID uuid.UUID, streamID uuid.UUID) ([]TsChannel, error) {
+	rows, err := p.pool.Query(ctx,
+		`SELECT `+tsChannelColumns+`
+		 FROM redata_ts_channels
+		 WHERE run_id = $1 AND stream_id = $2
+		 ORDER BY name`, runID, streamID)
 	if err != nil {
 		return nil, mapErr(err)
 	}

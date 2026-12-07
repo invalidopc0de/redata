@@ -93,14 +93,52 @@ type PropertyStore interface {
 	ListProperties(ctx context.Context, runID uuid.UUID) ([]RunProperty, error)
 }
 
+// Stream is a logical data stream within a run — the flight/test-vehicle
+// shape of one run (design D1). Its Label IS the dedup stream_id value: the
+// same string stamped on the run table's rows and used as the dedup scope, so
+// hierarchy and dedup are one concept. Labels are generic dotted paths
+// (fc1.gps1, or deeper), opaque to the server — no level means anything the
+// schema assumes. The empty label ” is the implicit run-wide stream plain
+// uploads land in.
+type Stream struct {
+	ID    uuid.UUID
+	RunID uuid.UUID
+	Label string
+	// ChannelCount is the number of the stream's channels. Only ListStreams
+	// populates it (a grouped count); ResolveStream leaves it zero.
+	ChannelCount int
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// StreamStore persists a run's logical data streams.
+type StreamStore interface {
+	// ResolveStream gets or creates the run's stream with the given label
+	// (the dedup stream_id value; '' is the implicit run-wide stream). This is
+	// how ingest binds a file's stream label to a stream entity — the stream
+	// appears on the first ingest of its label (no pre-registration). The
+	// (run_id, label) pair is unique. ErrNotFound if the run does not exist.
+	ResolveStream(ctx context.Context, runID uuid.UUID, label string) (Stream, error)
+	// ListStreams returns a run's streams ordered by label (the implicit
+	// '' stream sorts first), each with its channel count. An unknown run
+	// yields an empty list, not an error.
+	ListStreams(ctx context.Context, runID uuid.UUID) ([]Stream, error)
+}
+
 // TsChannel is telemetry channel metadata for a run. The samples themselves
 // live in Iceberg (Trino-managed); this row is the catalog entry the channel
-// tree and the plot queries resolve channel ids against. (run_id, name) is
-// unique — repeated uploads of the same channel name update this row.
+// tree and the plot queries resolve channel ids against. A channel belongs to
+// exactly one stream (StreamID); its identity is the qualified name
+// (QualifiedName = <stream label>.<within-stream name>, the bare name for the
+// implicit stream), unique per run — (run_id, qualified_name) is unique, so
+// repeated uploads of the same channel update this row and two streams may
+// each carry an "altitude" channel.
 type TsChannel struct {
 	ID            uuid.UUID
 	RunID         uuid.UUID
+	StreamID      uuid.UUID
 	Name          string
+	QualifiedName string
 	Unit          *string
 	SourceColumn  string
 	IcebergColumn string
@@ -112,10 +150,13 @@ type TsChannel struct {
 }
 
 // TsChannelUpsert is the input for UpsertTsChannel: metadata discovered
-// from an ingested Parquet file's footer.
+// from an ingested Parquet file's footer, plus the stream the file's rows are
+// labeled with and the channel's qualified name within it.
 type TsChannelUpsert struct {
 	RunID         uuid.UUID
+	StreamID      uuid.UUID
 	Name          string
+	QualifiedName string
 	Unit          *string
 	SourceColumn  string
 	IcebergColumn string
@@ -191,12 +232,17 @@ type IngestJobUpdate struct {
 
 // TsChannelStore persists telemetry channel metadata.
 type TsChannelStore interface {
-	// UpsertTsChannel inserts or updates (on run_id + name) a channel's
-	// metadata from an ingest. ErrNotFound if the run does not exist.
+	// UpsertTsChannel inserts or updates (on run_id + qualified_name) a
+	// channel's metadata from an ingest. ErrNotFound if the run does not
+	// exist.
 	UpsertTsChannel(ctx context.Context, in TsChannelUpsert) (TsChannel, error)
 	// ListTsChannels returns a run's channels ordered by name. An unknown
 	// run yields an empty list, not an error.
 	ListTsChannels(ctx context.Context, runID uuid.UUID) ([]TsChannel, error)
+	// ListTsChannelsByStream returns one stream's channels ordered by name —
+	// the tree's lazy-load when a stream node expands. An unknown run or
+	// stream yields an empty list, not an error.
+	ListTsChannelsByStream(ctx context.Context, runID uuid.UUID, streamID uuid.UUID) ([]TsChannel, error)
 	// GetTsChannel returns one channel by id. ErrNotFound if missing (the
 	// series query resolves plot channel ids through this).
 	GetTsChannel(ctx context.Context, id uuid.UUID) (TsChannel, error)
@@ -309,6 +355,7 @@ var (
 	_ SystemStore       = (*Postgres)(nil)
 	_ RunStore          = (*Postgres)(nil)
 	_ PropertyStore     = (*Postgres)(nil)
+	_ StreamStore       = (*Postgres)(nil)
 	_ TsChannelStore    = (*Postgres)(nil)
 	_ IngestStore       = (*Postgres)(nil)
 	_ PlotSnapshotStore = (*Postgres)(nil)

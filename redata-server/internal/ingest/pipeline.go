@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -21,6 +22,10 @@ type JobStore interface {
 	GetIngestJob(ctx context.Context, id uuid.UUID) (store.IngestJob, error)
 	UpdateIngestJobStatus(ctx context.Context, id uuid.UUID, up store.IngestJobUpdate) (store.IngestJob, error)
 	UpsertTsChannel(ctx context.Context, in store.TsChannelUpsert) (store.TsChannel, error)
+	// ResolveStream gets or creates the run's stream for a file's stream
+	// label (design D2): the pipeline binds every ingested file to its stream,
+	// creating the stream on the file's first ingest of that label.
+	ResolveStream(ctx context.Context, runID uuid.UUID, label string) (store.Stream, error)
 }
 
 // FileStore is the object-store slice the pipeline needs.
@@ -211,35 +216,21 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 		return err
 	}
 
-	// 3. Ensure the Iceberg namespace and the run's table. An existing
-	//    table is checked against the file's schema — v1 fixes a run's
-	//    schema at its first upload (design: session schema rule), with the
-	//    reserved dedup columns adopted additively (design D16).
+	// 3. Ensure the Iceberg namespace.
 	table := RunTableName(job.RunID)
 	if err := s.sql.Exec(ctx, fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s.%s", s.cfg.Catalog, s.cfg.Namespace)); err != nil {
 		return fmt.Errorf("creating iceberg namespace: %w", err)
 	}
-	existing, present, err := s.sql.TableColumns(ctx, s.cfg.Catalog, s.cfg.Namespace, table)
-	if err != nil {
-		return fmt.Errorf("inspecting run table: %w", err)
-	}
-	if present {
-		existing, err = adoptReservedColumns(ctx, s.sql, s.cfg, table, existing, schema)
-		if err != nil {
-			return err
-		}
-		if err := checkSchemaMatch(table, existing, schema); err != nil {
-			return err
-		}
-	} else if err := s.sql.Exec(ctx, createRunTableSQL(s.cfg, table, schema)); err != nil {
-		return fmt.Errorf("creating run table: %w", err)
-	}
 
-	// 4. Stage the uploaded file as a hive external table. Column names are
-	//    the exact parquet names, quoted (they may contain case, spaces, or
-	//    brackets); the time column is declared timestamp(3) per the
-	//    spike's precision rule (REQ-data.ms-precision). Dropped on every exit path after
-	//    successful creation — the staged S3 bytes are kept for diagnosis.
+	// 4. Stage the uploaded file as a hive external table. Staging comes
+	//    before the run table is created or evolved because the run table's
+	//    columns are the channels' QUALIFIED names, and a file's stream label
+	//    — the prefix of every qualified name — lives in the staged rows, not
+	//    the footer (design D2/D3). Column names are the exact parquet names,
+	//    quoted (they may contain case, spaces, or brackets); the time column
+	//    is declared timestamp(3) per the spike's precision rule
+	//    (REQ-data.ms-precision). Dropped on every exit path after successful
+	//    creation — the staged S3 bytes are kept for diagnosis.
 	if err := s.sql.Exec(ctx, fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s.ingest", s.cfg.StagingCatalog)); err != nil {
 		return fmt.Errorf("creating staging namespace: %w", err)
 	}
@@ -252,7 +243,42 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 			fmt.Sprintf("DROP TABLE IF EXISTS %s.ingest.%s", s.cfg.StagingCatalog, stagingTable))
 	}()
 
-	// 5. Load. Iceberg commits atomically; a failed load leaves nothing
+	// 5. Resolve the file's stream. The label is the file's stream_id value
+	//    (design D2): a plain file (no stream_id column) lands in the run's
+	//    implicit '' stream; rows carrying two distinct non-null labels break
+	//    the one-chunk-one-stream contract and fail loud.
+	label, err := s.resolveStreamLabel(ctx, stagingTable, schema)
+	if err != nil {
+		return err
+	}
+	stream, err := s.jobs.ResolveStream(ctx, job.RunID, label)
+	if err != nil {
+		return fmt.Errorf("resolving stream %q: %w", label, err)
+	}
+
+	// 6. Qualify the channels: each becomes <stream label>.<name> and the run
+	//    table's column is the sanitized qualified name (design D3).
+	if err := qualifyChannels(label, schema); err != nil {
+		return err
+	}
+
+	// 7. Create or evolve the run table. An existing table grows additively
+	//    (design D4): the channels this file adds are ALTERed in, shared
+	//    channels keep compatible types (drift fails loud), and the columns
+	//    other streams have already added are left alone.
+	existing, present, err := s.sql.TableColumns(ctx, s.cfg.Catalog, s.cfg.Namespace, table)
+	if err != nil {
+		return fmt.Errorf("inspecting run table: %w", err)
+	}
+	if present {
+		if _, err := evolveRunTable(ctx, s.sql, s.cfg, table, existing, schema); err != nil {
+			return err
+		}
+	} else if err := s.sql.Exec(ctx, createRunTableSQL(s.cfg, table, schema)); err != nil {
+		return fmt.Errorf("creating run table: %w", err)
+	}
+
+	// 8. Load. Iceberg commits atomically; a failed load leaves nothing
 	//    visible (snapshot isolation). A msg_id-carrying file takes the
 	//    MERGE dedup path (design D12) behind the intra-chunk pre-checks
 	//    (D13); a file without msg_id takes the plain-INSERT path,
@@ -282,10 +308,10 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 		return fmt.Errorf("loading data: %w", err)
 	}
 
-	// 6. Register channels (upsert on (run_id, name); stats accumulate
-	//    across chunks — row_count sums, the ts range unions). After the
-	//    load, not before: a job that fails before its data lands must
-	//    leave no channel stats behind, and a revived retry must not
+	// 9. Register channels (upsert on (run_id, qualified_name); stats
+	//    accumulate across chunks — row_count sums, the ts range unions).
+	//    After the load, not before: a job that fails before its data lands
+	//    must leave no channel stats behind, and a revived retry must not
 	//    double-count.
 	rowCount := schema.RowCount
 	for _, ch := range schema.Channels {
@@ -295,7 +321,9 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 		}
 		if _, err := s.jobs.UpsertTsChannel(ctx, store.TsChannelUpsert{
 			RunID:         job.RunID,
+			StreamID:      stream.ID,
 			Name:          ch.Name,
+			QualifiedName: ch.QualifiedName,
 			Unit:          unit,
 			SourceColumn:  ch.SourceColumn,
 			IcebergColumn: ch.IcebergColumn,
@@ -303,11 +331,11 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 			TsMin:         schema.TsMin,
 			TsMax:         schema.TsMax,
 		}); err != nil {
-			return fmt.Errorf("registering channel %q: %w", ch.Name, err)
+			return fmt.Errorf("registering channel %q: %w", ch.QualifiedName, err)
 		}
 	}
 
-	// 7. Complete.
+	// 10. Complete.
 	count := len(schema.Channels)
 	if _, err := s.jobs.UpdateIngestJobStatus(ctx, job.ID, store.IngestJobUpdate{
 		Status:           store.IngestStatusComplete,
@@ -326,38 +354,137 @@ func derefString(s *string) string {
 	return *s
 }
 
-// adoptReservedColumns adds the reserved dedup columns to a pre-existing run
-// table that lacks them (design D16): the first msg_id-carrying ingest adopts
-// them via ALTER TABLE ADD COLUMN (spike-verified on Trino 484 + Iceberg v2).
-// Columns the table already has are left untouched. The caller's map is never
-// mutated in place (a copy is returned when columns are added).
-func adoptReservedColumns(ctx context.Context, sql SQLBackend, cfg TrinoConfig, table string, existing map[string]string, schema FileSchema) (map[string]string, error) {
-	var missing []string
+// evolveRunTable grows a pre-existing run table to hold every channel the file
+// provides — additive channel evolution (design D4), generalizing the D16
+// reserved-column adoption. A run's one flat Iceberg table is where disjoint
+// streams converge: each stream contributes its own (qualified) columns, and
+// the table widens as they arrive.
+//
+//   - Columns the table lacks — the reserved dedup columns and/or the file's
+//     new channels — are added one ALTER TABLE ADD COLUMN at a time (the D16
+//     mechanism, spike-verified on Trino 484 + Iceberg v2).
+//   - Columns the table already has must keep compatible types: type drift
+//     fails loud with a schema-mismatch error (evolution is additive, never a
+//     retype). Timestamps compare by precision, as before.
+//   - Extra table columns — channels other streams have already added — are
+//     allowed: this file simply does not provide them and its rows carry null
+//     there. This is the relaxation that lets disjoint streams share a run
+//     (the old checkSchemaMatch demanded an identical channel set per upload).
+//
+// Returns the widened column map; the caller's map is never mutated in place.
+func evolveRunTable(ctx context.Context, sql SQLBackend, cfg TrinoConfig, table string, existing map[string]string, schema FileSchema) (map[string]string, error) {
+	type column struct{ name, sqlType string }
+	required := make([]column, 0, len(schema.Channels)+3)
+	required = append(required, column{"ts", "timestamp(3)"})
 	if schema.HasMsgID {
-		if _, ok := existing[ReservedMsgIDColumn]; !ok {
-			missing = append(missing, ReservedMsgIDColumn)
-		}
+		required = append(required, column{ReservedMsgIDColumn, ReservedColumnSQLType})
 	}
 	if schema.HasStreamID {
-		if _, ok := existing[ReservedStreamIDColumn]; !ok {
-			missing = append(missing, ReservedStreamIDColumn)
-		}
+		required = append(required, column{ReservedStreamIDColumn, ReservedColumnSQLType})
 	}
-	if len(missing) == 0 {
-		return existing, nil
+	for _, ch := range schema.Channels {
+		required = append(required, column{ch.IcebergColumn, ch.SQLType})
 	}
-	cols := make(map[string]string, len(existing)+len(missing))
+
+	cols := make(map[string]string, len(existing)+len(required))
 	for k, v := range existing {
 		cols[k] = v
 	}
-	for _, name := range missing {
-		if err := sql.Exec(ctx, fmt.Sprintf("ALTER TABLE %s.%s.%s ADD COLUMN %s %s",
-			cfg.Catalog, cfg.Namespace, table, name, ReservedColumnSQLType)); err != nil {
-			return nil, fmt.Errorf("adopting reserved column %q into run table %s: %w", name, table, err)
+	for _, r := range required {
+		got, ok := cols[r.name]
+		if !ok {
+			if err := sql.Exec(ctx, fmt.Sprintf("ALTER TABLE %s.%s.%s ADD COLUMN %s %s",
+				cfg.Catalog, cfg.Namespace, table, r.name, r.sqlType)); err != nil {
+				return nil, fmt.Errorf("adding column %q to run table %s: %w", r.name, table, err)
+			}
+			cols[r.name] = r.sqlType
+			continue
 		}
-		cols[name] = ReservedColumnSQLType
+		if !typesCompatible(trino.NormalizeType(r.sqlType), trino.NormalizeType(got)) {
+			return nil, fmt.Errorf("schema mismatch: column %q is %s in run table %s but this file provides %s", r.name, got, table, r.sqlType)
+		}
 	}
 	return cols, nil
+}
+
+// resolveStreamLabel reads the file's stream label from the staged rows
+// (design D2). The label is the file's stream_id value — the same string
+// stamped on the rows for dedup, so hierarchy and dedup stay one concept. A
+// file without the reserved stream_id column is plain: its channels belong to
+// the run's implicit ” stream. A file whose rows carry two distinct non-null
+// stream_id values violates the one-chunk-one-stream contract (a chunk is one
+// stream's aligned group) and fails loud rather than guessing.
+func (s *Service) resolveStreamLabel(ctx context.Context, stagingTable string, schema FileSchema) (string, error) {
+	if !schema.HasStreamID {
+		return "", nil
+	}
+	q := fmt.Sprintf("SELECT %s FROM %s.ingest.%s WHERE %s IS NOT NULL GROUP BY %s LIMIT 2",
+		quoteIdent(ReservedStreamIDColumn), s.cfg.StagingCatalog, stagingTable,
+		quoteIdent(ReservedStreamIDColumn), quoteIdent(ReservedStreamIDColumn))
+	rows, err := s.sql.QueryRows(ctx, q)
+	if err != nil {
+		return "", fmt.Errorf("reading the file's stream label: %w", err)
+	}
+	switch len(rows) {
+	case 0:
+		// The column is present but every value is null: treat as plain.
+		return "", nil
+	case 1:
+		label, ok := rows[0][0].(string)
+		if !ok {
+			return "", fmt.Errorf("reading the file's stream label: unexpected %s type %T", ReservedStreamIDColumn, rows[0][0])
+		}
+		if n := utf8.RuneCountInString(label); n > 255 {
+			return "", fmt.Errorf("stream label exceeds the 255-character limit (%d characters); shorten it", n)
+		}
+		return label, nil
+	default:
+		return "", fmt.Errorf("file carries rows from multiple streams: one upload mixed at least two distinct %s values, but a chunk is one stream's aligned group — split it into one file per stream", ReservedStreamIDColumn)
+	}
+}
+
+// qualifyChannels turns each discovered channel into its qualified identity
+// (design D3): QualifiedName = <stream label>.<Name> (the bare Name for the
+// implicit ” stream), and IcebergColumn = SanitizeColumn(QualifiedName), so
+// the flat run table holds a distinct column per qualified channel and
+// same-named channels under different streams never collide. Fails loud on a
+// qualified name that overflows the catalog column, sanitizes to a reserved
+// identifier, collides with another channel's identifier, or is a dotted
+// prefix of another (the channel tree would then need a node that is both a
+// leaf channel and a group).
+func qualifyChannels(label string, schema FileSchema) error {
+	qualified := make([]string, len(schema.Channels))
+	byIceberg := map[string]string{} // sanitized identifier -> qualified name
+	for i := range schema.Channels {
+		ch := &schema.Channels[i]
+		q := ch.Name
+		if label != "" {
+			q = label + "." + ch.Name
+		}
+		if n := utf8.RuneCountInString(q); n > 255 {
+			return fmt.Errorf("channel %q: qualified name exceeds the 255-character channel limit (%d characters); shorten the stream label or the channel name", ch.Name, n)
+		}
+		iceberg := SanitizeColumn(q)
+		if isReservedName(iceberg) {
+			return fmt.Errorf("channel %q: qualified name %q sanitizes to reserved identifier %q, which is reserved for the message-dedup columns", ch.Name, q, iceberg)
+		}
+		if prev, dup := byIceberg[iceberg]; dup {
+			return fmt.Errorf("channels %q and %q sanitize to the same identifier %q; rename them so channels stay distinguishable", prev, q, iceberg)
+		}
+		byIceberg[iceberg] = q
+		qualified[i] = q
+		ch.QualifiedName = q
+		ch.IcebergColumn = iceberg
+	}
+	// Dotted-prefix check: no qualified path may prefix another.
+	for i, a := range qualified {
+		for j, b := range qualified {
+			if i != j && strings.HasPrefix(b, a+".") {
+				return fmt.Errorf("channel %q is a dotted prefix of channel %q: the channel tree would need a node that is both a leaf and a group; rename one", a, b)
+			}
+		}
+	}
+	return nil
 }
 
 // createRunTableSQL builds the Iceberg DDL for a run's table: a fixed
@@ -544,49 +671,6 @@ func channelSources(schema FileSchema) []string {
 // doubled). Staging columns keep their exact parquet names this way.
 func quoteIdent(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
-}
-
-// checkSchemaMatch compares an existing run table's columns against the
-// file's discovered schema. v1 rule: the channel set and types must match
-// exactly. Timestamps compare by precision — Iceberg/Trino widened the
-// spike stack's declared timestamp(3) to timestamp(6), and an existing
-// precision >= the required one is a lossless widening, not a mismatch.
-// The reserved dedup columns (design D11) are exempt in one direction: a run
-// table may carry msg_id/stream_id that this file does not provide (plain
-// uploads keep ingesting; their rows' msg_id stays NULL). Columns the file
-// does provide must exist — adoptReservedColumns has already added them when
-// missing.
-func checkSchemaMatch(table string, existing map[string]string, schema FileSchema) error {
-	required := map[string]string{"ts": "timestamp(3)"}
-	for _, ch := range schema.Channels {
-		required[ch.IcebergColumn] = trino.NormalizeType(ch.SQLType)
-	}
-	if schema.HasMsgID {
-		required[ReservedMsgIDColumn] = trino.NormalizeType(ReservedColumnSQLType)
-	}
-	if schema.HasStreamID {
-		required[ReservedStreamIDColumn] = trino.NormalizeType(ReservedColumnSQLType)
-	}
-	for name, want := range required {
-		got, ok := existing[name]
-		if !ok {
-			return fmt.Errorf("schema mismatch: run table %s is missing column %q; a run's schema is fixed by its first upload", table, name)
-		}
-		if !typesCompatible(want, got) {
-			return fmt.Errorf("schema mismatch: column %q is %s in run table %s but this file provides %s", name, got, table, want)
-		}
-	}
-	for name := range existing {
-		if _, ok := required[name]; !ok {
-			if isReservedName(name) {
-				// Reserved dedup columns the file does not carry: fine,
-				// the new rows' msg_id stays NULL.
-				continue
-			}
-			return fmt.Errorf("schema mismatch: run table %s has column %q that this file does not provide; channels must stay consistent within a run", table, name)
-		}
-	}
-	return nil
 }
 
 // typesCompatible compares normalized type strings. timestamp(p) types are

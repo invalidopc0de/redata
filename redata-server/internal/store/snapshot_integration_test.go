@@ -19,20 +19,25 @@ func snapshotFixture(t *testing.T, p *Postgres) (Run, TsChannel, TsChannel) {
 	if err != nil {
 		t.Fatalf("CreateRun: %v", err)
 	}
+	stream, err := p.ResolveStream(ctx, run.ID, "")
+	if err != nil {
+		t.Fatalf("ResolveStream: %v", err)
+	}
 	tsMin := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	tsMax := tsMin.Add(time.Hour)
 	unit := "lbf"
 	rowCount := int64(600)
 	thrust, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
-		RunID: run.ID, Name: "thrust", Unit: &unit,
-		SourceColumn: "thrust [lbf]", IcebergColumn: "thrust",
+		RunID: run.ID, StreamID: stream.ID, Name: "thrust", QualifiedName: "thrust",
+		Unit: &unit, SourceColumn: "thrust [lbf]", IcebergColumn: "thrust",
 		RowCount: &rowCount, TsMin: &tsMin, TsMax: &tsMax,
 	})
 	if err != nil {
 		t.Fatalf("UpsertTsChannel(thrust): %v", err)
 	}
 	temp, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
-		RunID: run.ID, Name: "temp", SourceColumn: "temp", IcebergColumn: "temp",
+		RunID: run.ID, StreamID: stream.ID, Name: "temp", QualifiedName: "temp",
+		SourceColumn: "temp", IcebergColumn: "temp",
 	})
 	if err != nil {
 		t.Fatalf("UpsertTsChannel(temp): %v", err)

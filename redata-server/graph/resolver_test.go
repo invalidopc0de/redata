@@ -660,6 +660,19 @@ func (f *fakeChannelStore) ListTsChannels(_ context.Context, runID uuid.UUID) ([
 	return f.byRun[runID], nil
 }
 
+func (f *fakeChannelStore) ListTsChannelsByStream(_ context.Context, runID uuid.UUID, streamID uuid.UUID) ([]store.TsChannel, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	var out []store.TsChannel
+	for _, ch := range f.byRun[runID] {
+		if ch.StreamID == streamID {
+			out = append(out, ch)
+		}
+	}
+	return out, nil
+}
+
 type fakeIngestStore struct {
 	jobs []store.IngestJob
 	err  error

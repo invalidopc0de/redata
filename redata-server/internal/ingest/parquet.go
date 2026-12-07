@@ -17,10 +17,18 @@ import (
 
 // ChannelSpec is one telemetry channel discovered in an uploaded file.
 type ChannelSpec struct {
-	SourceColumn  string // parquet column name as written
-	Name          string // display name (unit stripped, design D6b)
-	Unit          string // "" when absent
-	IcebergColumn string // sanitized Trino/Iceberg identifier
+	SourceColumn string // parquet column name as written
+	Name         string // display name within the stream (unit stripped, design D6b)
+	Unit         string // "" when absent
+	// QualifiedName is <stream label>.<Name> (the bare Name for the implicit
+	// '' stream). Discovery leaves it empty; the pipeline's qualification step
+	// fills it once the file's stream label is known (design D3).
+	QualifiedName string
+	// IcebergColumn is the sanitized Trino/Iceberg identifier. Discovery sets
+	// it to SanitizeColumn(Name); the pipeline overwrites it with
+	// SanitizeColumn(QualifiedName) so the flat run table holds a distinct
+	// column per qualified channel (design D3).
+	IcebergColumn string
 	SQLType       string // Trino type for the generated DDL
 }
 

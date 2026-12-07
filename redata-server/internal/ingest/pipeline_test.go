@@ -21,10 +21,13 @@ type fakeJobs struct {
 	jobs     map[uuid.UUID]store.IngestJob
 	updates  []store.IngestJobUpdate
 	channels []store.TsChannelUpsert
+	// streams keys a resolved stream by "runID/label" (design D2's
+	// resolve-or-create); the value's ID is what UpsertTsChannel receives.
+	streams map[string]store.Stream
 }
 
 func newFakeJobs(jobs ...store.IngestJob) *fakeJobs {
-	f := &fakeJobs{jobs: map[uuid.UUID]store.IngestJob{}}
+	f := &fakeJobs{jobs: map[uuid.UUID]store.IngestJob{}, streams: map[string]store.Stream{}}
 	for _, j := range jobs {
 		f.jobs[j.ID] = j
 	}
@@ -68,6 +71,18 @@ func (f *fakeJobs) UpsertTsChannel(_ context.Context, in store.TsChannelUpsert) 
 	defer f.mu.Unlock()
 	f.channels = append(f.channels, in)
 	return store.TsChannel{ID: uuid.New(), RunID: in.RunID, Name: in.Name}, nil
+}
+
+func (f *fakeJobs) ResolveStream(_ context.Context, runID uuid.UUID, label string) (store.Stream, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := runID.String() + "/" + label
+	if s, ok := f.streams[key]; ok {
+		return s, nil
+	}
+	s := store.Stream{ID: uuid.New(), RunID: runID, Label: label}
+	f.streams[key] = s
+	return s, nil
 }
 
 func (f *fakeJobs) status(id uuid.UUID) store.IngestJobStatus {
@@ -463,32 +478,34 @@ func TestRunJobPartialAdoption(t *testing.T) {
 	}
 }
 
-// TestRunJobAdoptionFailure pins the wrapped error when an ALTER fails; the
-// retry-adopts-only-the-remainder property is the same per-column check
-// TestRunJobPartialAdoption pins.
+// TestRunJobAdoptionFailure pins the wrapped error when an ALTER fails during
+// additive evolution; the retry-adopts-only-the-remainder property is the
+// same per-column check TestRunJobPartialAdoption pins.
 func TestRunJobAdoptionFailure(t *testing.T) {
 	runID, jobID := uuid.New(), uuid.New()
 	job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
 	jobs := newFakeJobs(job)
 	files := &fakeFiles{schema: reservedSchema()}
-	// Exec order: 1 = CREATE SCHEMA iceberg.telemetry, 2 = the first
-	// ALTER (msg_id) — fail there.
+	// Exec order: 1 = CREATE SCHEMA iceberg.telemetry, 2 = CREATE SCHEMA
+	// staging.ingest, 3 = CREATE TABLE staging, 4 = the first ALTER (msg_id)
+	// — fail there. (Staging precedes evolution now: the run table's columns
+	// are the channels' qualified names, which need the file's stream label.)
 	sql := &fakeSQL{
 		tables: map[string]map[string]string{
 			"iceberg.telemetry.run_" + hex(runID): {
 				"ts": "timestamp(6)", "thrust": "double", "ego": "double", "pressure": "bigint",
 			},
 		},
-		failAt: 2,
+		failAt: 4,
 	}
 	svc := NewService(jobs, files, sql, testTrinoCfg, 1)
 
 	err := svc.runJob(context.Background(), job)
-	if err == nil || !strings.Contains(err.Error(), `adopting reserved column "msg_id"`) {
-		t.Fatalf("err = %v, want the wrapped adoption failure", err)
+	if err == nil || !strings.Contains(err.Error(), `adding column "msg_id"`) {
+		t.Fatalf("err = %v, want the wrapped evolution failure", err)
 	}
 	if strings.Contains(sql.joined(), "MERGE INTO") {
-		t.Errorf("MERGE ran despite the adoption failure:\n%s", sql.joined())
+		t.Errorf("MERGE ran despite the evolution failure:\n%s", sql.joined())
 	}
 }
 
@@ -655,10 +672,17 @@ func TestRunJobPrecheckContractViolation(t *testing.T) {
 	jobs := newFakeJobs(job)
 	files := &fakeFiles{schema: reservedSchema()}
 	sql := &fakeSQL{query: func(q string) ([][]any, error) {
-		if strings.Contains(q, "GROUP BY") {
+		// The duplicate-pair check (HAVING) must not run — the contract
+		// violation fails the job first. The contract check is the count(*)
+		// query; the stream-label read is a GROUP BY without count(*), and
+		// yields no rows here (the file resolves to the implicit stream).
+		if strings.Contains(q, "HAVING") {
 			t.Error("duplicate-pair check ran despite the contract violation")
 		}
-		return [][]any{{int64(3)}}, nil // 3 contract violations
+		if strings.Contains(q, "count(*)") {
+			return [][]any{{int64(3)}}, nil // 3 contract violations
+		}
+		return nil, nil
 	}}
 	svc := NewService(jobs, files, sql, testTrinoCfg, 1)
 
@@ -685,13 +709,20 @@ func TestRunJobPrecheckDuplicatePairs(t *testing.T) {
 	jobs := newFakeJobs(job)
 	files := &fakeFiles{schema: reservedSchema()}
 	sql := &fakeSQL{query: func(q string) ([][]any, error) {
-		if strings.Contains(q, "GROUP BY") {
+		switch {
+		case strings.Contains(q, "HAVING"):
+			// The duplicate-pair check.
 			return [][]any{
 				{"fc1.imu_data", "7", int64(2)},
 				{"fc2.gps", "1", int64(5)},
 			}, nil
+		case strings.Contains(q, "GROUP BY"):
+			// The stream-label read: no rows → implicit stream.
+			return nil, nil
+		default:
+			// The contract check: no violations.
+			return [][]any{{int64(0)}}, nil
 		}
-		return [][]any{{int64(0)}}, nil // no contract violations
 	}}
 	svc := NewService(jobs, files, sql, testTrinoCfg, 1)
 
@@ -705,7 +736,12 @@ func TestRunJobPrecheckDuplicatePairs(t *testing.T) {
 	}
 }
 
-func TestRunJobSchemaMismatch(t *testing.T) {
+// TestRunJobAdditiveEvolution pins design D4's relaxed schema rule: the run
+// table grows to hold the file's channels (a column the table lacks is
+// ALTERed in), type drift still fails loud, and columns other streams have
+// already added are left alone — the relaxation that lets disjoint streams
+// share one run.
+func TestRunJobAdditiveEvolution(t *testing.T) {
 	base := map[string]string{"ts": "timestamp(6)", "thrust": "double", "ego": "double", "pressure": "bigint"}
 	// withOverrides copies base and applies the overrides; an empty value
 	// deletes the key.
@@ -723,33 +759,179 @@ func TestRunJobSchemaMismatch(t *testing.T) {
 		}
 		return m
 	}
-	cases := []struct {
-		name     string
-		existing map[string]string
-		want     string
-	}{
-		{"missing column", withOverrides(map[string]string{"pressure": ""}), `missing column "pressure"`},
-		{"type mismatch", withOverrides(map[string]string{"pressure": "integer"}), `column "pressure" is integer`},
-		{"extra column", withOverrides(map[string]string{"spam": "double"}), `column "spam"`},
+	newJob := func(t *testing.T) (store.IngestJob, *fakeJobs, *fakeSQL) {
+		t.Helper()
+		runID, jobID := uuid.New(), uuid.New()
+		job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
+		jobs := newFakeJobs(job)
+		sql := &fakeSQL{tables: map[string]map[string]string{}}
+		return job, jobs, sql
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			runID, jobID := uuid.New(), uuid.New()
-			job := store.IngestJob{ID: jobID, RunID: runID, Status: store.IngestStatusReceived}
-			jobs := newFakeJobs(job)
-			files := &fakeFiles{schema: wideSchema()}
-			sql := &fakeSQL{tables: map[string]map[string]string{
-				"iceberg.telemetry.run_" + hex(runID): tc.existing,
-			}}
-			svc := NewService(jobs, files, sql, testTrinoCfg, 1)
 
-			err := svc.runJob(context.Background(), job)
-			if err == nil || !strings.Contains(err.Error(), "schema mismatch") ||
-				!strings.Contains(err.Error(), tc.want) {
-				t.Errorf("err = %v, want schema mismatch mentioning %s", err, tc.want)
-			}
-		})
+	// A type drift is still a loud failure — evolution is additive, never a
+	// retype.
+	t.Run("type mismatch fails loud", func(t *testing.T) {
+		job, jobs, sql := newJob(t)
+		sql.tables["iceberg.telemetry.run_"+hex(job.RunID)] = withOverrides(map[string]string{"pressure": "integer"})
+		svc := NewService(jobs, &fakeFiles{schema: wideSchema()}, sql, testTrinoCfg, 1)
+
+		err := svc.runJob(context.Background(), job)
+		if err == nil || !strings.Contains(err.Error(), "schema mismatch") ||
+			!strings.Contains(err.Error(), `column "pressure" is integer`) {
+			t.Errorf("err = %v, want a loud type-mismatch rejection", err)
+		}
+	})
+
+	// A channel the table lacks is added — the file's schema grows the run
+	// table — and the job completes.
+	t.Run("missing column is added", func(t *testing.T) {
+		job, jobs, sql := newJob(t)
+		sql.tables["iceberg.telemetry.run_"+hex(job.RunID)] = withOverrides(map[string]string{"pressure": ""})
+		svc := NewService(jobs, &fakeFiles{schema: wideSchema()}, sql, testTrinoCfg, 1)
+
+		if err := svc.runJob(context.Background(), job); err != nil {
+			t.Fatalf("runJob = %v, want success (the column is added)", err)
+		}
+		if !strings.Contains(sql.joined(), "ADD COLUMN pressure bigint") {
+			t.Errorf("the missing column was not added:\n%s", sql.joined())
+		}
+		if jobs.status(job.ID) != store.IngestStatusComplete {
+			t.Errorf("job status = %q, want complete", jobs.status(job.ID))
+		}
+	})
+
+	// A column from another stream (in the table, not in this file) is
+	// allowed — this file's rows simply carry null there.
+	t.Run("extra column from another stream is allowed", func(t *testing.T) {
+		job, jobs, sql := newJob(t)
+		sql.tables["iceberg.telemetry.run_"+hex(job.RunID)] = withOverrides(map[string]string{"spam": "double"})
+		svc := NewService(jobs, &fakeFiles{schema: wideSchema()}, sql, testTrinoCfg, 1)
+
+		if err := svc.runJob(context.Background(), job); err != nil {
+			t.Fatalf("runJob = %v, want success (other streams' columns are allowed)", err)
+		}
+		if jobs.status(job.ID) != store.IngestStatusComplete {
+			t.Errorf("job status = %q, want complete", jobs.status(job.ID))
+		}
+	})
+}
+
+// TestQualifyChannels pins design D3's qualified-name derivation: the stream
+// label prefixes each channel's qualified name, the Iceberg column is the
+// sanitized qualified name, the implicit stream contributes no prefix, and
+// the collision / prefix / reserved guards fail loud.
+func TestQualifyChannels(t *testing.T) {
+	t.Run("labeled stream qualifies each channel", func(t *testing.T) {
+		schema := FileSchema{Channels: []ChannelSpec{
+			{SourceColumn: "altitude [m]", Name: "altitude", Unit: "m", IcebergColumn: "altitude", SQLType: "double"},
+		}}
+		if err := qualifyChannels("fc1.gps1", schema); err != nil {
+			t.Fatalf("qualifyChannels: %v", err)
+		}
+		ch := schema.Channels[0]
+		if ch.QualifiedName != "fc1.gps1.altitude" {
+			t.Errorf("QualifiedName = %q, want fc1.gps1.altitude", ch.QualifiedName)
+		}
+		if ch.IcebergColumn != "fc1_gps1_altitude" {
+			t.Errorf("IcebergColumn = %q, want fc1_gps1_altitude", ch.IcebergColumn)
+		}
+	})
+
+	t.Run("implicit stream contributes no prefix", func(t *testing.T) {
+		schema := FileSchema{Channels: []ChannelSpec{
+			{SourceColumn: "altitude", Name: "altitude", IcebergColumn: "altitude", SQLType: "double"},
+		}}
+		if err := qualifyChannels("", schema); err != nil {
+			t.Fatalf("qualifyChannels: %v", err)
+		}
+		if schema.Channels[0].QualifiedName != "altitude" || schema.Channels[0].IcebergColumn != "altitude" {
+			t.Errorf("implicit stream: %+v, want the bare name", schema.Channels[0])
+		}
+	})
+
+	t.Run("dotted within-stream name nests in the qualified name", func(t *testing.T) {
+		schema := FileSchema{Channels: []ChannelSpec{
+			{SourceColumn: "position.altitude", Name: "position.altitude", IcebergColumn: "position_altitude", SQLType: "double"},
+		}}
+		if err := qualifyChannels("fc1.gps1", schema); err != nil {
+			t.Fatalf("qualifyChannels: %v", err)
+		}
+		if schema.Channels[0].QualifiedName != "fc1.gps1.position.altitude" {
+			t.Errorf("QualifiedName = %q, want fc1.gps1.position.altitude", schema.Channels[0].QualifiedName)
+		}
+		if schema.Channels[0].IcebergColumn != "fc1_gps1_position_altitude" {
+			t.Errorf("IcebergColumn = %q, want fc1_gps1_position_altitude", schema.Channels[0].IcebergColumn)
+		}
+	})
+
+	t.Run("sanitize collision fails loud", func(t *testing.T) {
+		// "fc1.a.b" and "fc1.a_b" both sanitize to fc1_a_b.
+		schema := FileSchema{Channels: []ChannelSpec{
+			{SourceColumn: "a.b", Name: "a.b", SQLType: "double"},
+			{SourceColumn: "a_b", Name: "a_b", SQLType: "double"},
+		}}
+		err := qualifyChannels("fc1", schema)
+		if err == nil || !strings.Contains(err.Error(), "sanitize to the same identifier") {
+			t.Errorf("err = %v, want a sanitize-collision rejection", err)
+		}
+	})
+
+	t.Run("dotted prefix fails loud", func(t *testing.T) {
+		// "altitude" is a dotted prefix of "altitude.foo": the tree would
+		// need a node that is both a leaf channel and a group.
+		schema := FileSchema{Channels: []ChannelSpec{
+			{SourceColumn: "altitude", Name: "altitude", SQLType: "double"},
+			{SourceColumn: "altitude.foo", Name: "altitude.foo", SQLType: "double"},
+		}}
+		err := qualifyChannels("fc1.gps1", schema)
+		if err == nil || !strings.Contains(err.Error(), "dotted prefix") {
+			t.Errorf("err = %v, want a dotted-prefix rejection", err)
+		}
+	})
+}
+
+// TestResolveStreamLabel pins design D2's stream-label resolution: the label
+// is read from the staged rows, a plain file is the implicit stream, and
+// mixed labels fail loud.
+func TestResolveStreamLabel(t *testing.T) {
+	resolve := func(t *testing.T, hasStreamID bool, query func(string) ([][]any, error)) (string, error) {
+		t.Helper()
+		sql := &fakeSQL{query: query}
+		svc := NewService(newFakeJobs(), &fakeFiles{}, sql, testTrinoCfg, 1)
+		return svc.resolveStreamLabel(context.Background(), "jobx", FileSchema{HasStreamID: hasStreamID})
 	}
+
+	t.Run("plain file is the implicit stream", func(t *testing.T) {
+		label, err := resolve(t, false, nil)
+		if err != nil || label != "" {
+			t.Errorf("label = %q, err = %v; want '', nil", label, err)
+		}
+	})
+
+	t.Run("a single distinct label is the stream", func(t *testing.T) {
+		label, err := resolve(t, true, func(string) ([][]any, error) {
+			return [][]any{{"fc1.gps1"}}, nil
+		})
+		if err != nil || label != "fc1.gps1" {
+			t.Errorf("label = %q, err = %v; want fc1.gps1, nil", label, err)
+		}
+	})
+
+	t.Run("the column present but all null is the implicit stream", func(t *testing.T) {
+		label, err := resolve(t, true, func(string) ([][]any, error) { return nil, nil })
+		if err != nil || label != "" {
+			t.Errorf("label = %q, err = %v; want '', nil", label, err)
+		}
+	})
+
+	t.Run("mixed labels fail loud", func(t *testing.T) {
+		_, err := resolve(t, true, func(string) ([][]any, error) {
+			return [][]any{{"fc1.gps1"}, {"fc2.gps"}}, nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "multiple streams") {
+			t.Errorf("err = %v, want a mixed-label rejection", err)
+		}
+	})
 }
 
 func TestRunJobInsertFailureStillDropsStaging(t *testing.T) {
