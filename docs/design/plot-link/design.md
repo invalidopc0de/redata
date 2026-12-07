@@ -52,7 +52,8 @@ revision:
   lakehouse when the snapshot is opened.
 - **One-click capture** is the default (the Slack/Teams story is the forcing
   function); naming happens **after** capture — the name is the single
-  mutable field, plot content stays immutable.
+  mutable field, plot content stays immutable. *(Superseded 2026-12-06,
+  round 6: naming is removed entirely — D7; snapshots are fully immutable.)*
 - PDR round 2 (Mark, 2026-12-06) set the receiving end: a snapshot **opens
   in the Explore workspace** — "the purpose of the snapshot is to setup the
   data the same as the original user, but the receiving user should be free
@@ -72,7 +73,7 @@ and the session remains normally usable.
 | Story / requirement IDs implemented | Notes |
 | ----------------------------------- | ----- |
 | US-ts.snapshot, US-ts.snapshot-explore, US-ts.runinfo-explore | stories added 2026-12-06; motivating workflows (design-review deck, quick Slack/Teams share) recorded in the stories section intro; US-ts.snapshot-explore renamed from US-ts.snapshot-view in PDR round 2 (D4 revision — the snapshot opens Explore, there is no separate view) |
-| REQ-ts.plot-link (revised: scope round, PDR round 1, PDR round 2) | functional; frozen-metadata snapshots; the link seeds an Explore baseline; name editable, plot content immutable |
+| REQ-ts.plot-link (revised: scope round, PDR rounds 1–2, round-5 zoom refinement, round-6 naming removal) | functional; frozen-metadata snapshots; the link seeds an Explore baseline; snapshots fully immutable (naming removed — round 6) |
 | REQ-ts.explore-deeplink | functional; RunInfo `?run=` entry hint |
 | REQ-db.migration-snapshots, REQ-api.graphql-snapshots | interface requirements (schema + GraphQL delta); REQ-api text revised in PDR round 1 (no series in the payload) |
 
@@ -219,12 +220,13 @@ definition**: on mount, Explore fetches `plotSnapshot(code)`, seeds
 load-and-commit path — the recipient lands on the original user's plot
 (labels as captured) with the full workspace live: tree, inspector, add /
 remove, zoom, re-query all work. The session is independent — edits are
-local and **never write back** to the snapshot. A slim provenance strip in
-the plot pane (visible only in snapshot mode) names the baseline: name (or
-unhinted), capture date, channel count, **Copy link**, and the **rename**
-affordance (D7). Capturing from a modified baseline session creates a
-**new** snapshot under a new code — branching from a baseline, never
-editing it; the new capture's link replaces the address bar.
+local and **never write back** to the snapshot. The seeded session carries
+**no snapshot-specific chrome** — it is indistinguishable from one the
+recipient built themselves (Mark, 2026-12-06, round 6: "it's actually fine
+if it's indistinguishible from the one they built themselves… It's more
+like a 'hey look at this!'"); the URL in the address bar is the only
+provenance. Capturing from a baseline session creates a **new** snapshot
+under a new code — branching from a baseline, never editing it.
 
 This also resolves the round-1 draft's objection to workspace seeding: the
 address bar names the *baseline you started from*, and diverging from it is
@@ -259,7 +261,7 @@ alternatives: pre-plot all of a run's channels (unusable plots, violates the
 deliberate-plot philosophy); `location.state`-only handoff (not refresh-
 safe, not shareable).
 
-### D7: Capture UX — one-click + copy, name later (chosen; PDR round 1)
+### D7: Capture UX — one-click + copy + popover confirm; no naming (chosen; PDR round 1; round-5 zoom refinement; round-6 naming removed)
 
 PDR round 1: "the default should be one click capture, maybe with the option
 to add a name later." The quick-Slack story is the forcing function: no
@@ -275,10 +277,12 @@ dialog, no fields.
   (`getZoomedXRange()` gated on `isZoomed('x')` — the round-3 reviewer
   verified that primitive against dygraphs source). On success: the **link
   is copied to the clipboard** (the click gesture satisfies the browser
-  requirement; a non-secure-origin fallback leaves the Copy-link button on
-  the provenance strip) and a polite announcement fires ("Snapshot created —
-  link copied") — **and nothing else changes**: no navigation, no re-query,
-  no redraw, no zoom or reset-zoom change. The user stays on the current
+  requirement; a non-secure-origin fallback leaves the popover's Copy-link
+  row), a polite announcement fires ("Snapshot created — link copied"), and
+  a small **popover** anchored near the button confirms it (round 6 —
+  replacing the provenance strip, which is removed) — **and the plot view
+  is untouched**: no navigation, no re-query, no redraw, no zoom or
+  reset-zoom change. The user stays on the current
   page and can create and copy snapshots as many times as they like (Mark,
   2026-12-06, playing with the demo: "the current user doesn't need to
   navigate to the snapshot - they should be able to create and copy the
@@ -306,20 +310,24 @@ dialog, no fields.
 - **Capture works in snapshot mode**: from a baseline session (possibly
   modified), the same button captures the *current* state as a **new**
   snapshot under a new code — branching from a baseline, never editing it.
-- **Naming happens after capture**: the provenance strip (D4) carries the
-  rename affordance (pencil; aria-labeled) → inline input (focus first,
-  Enter saves, Esc cancels) → `renamePlotSnapshot` mutation → strip updates
-  + announcement. With no auth at this stage anyone holding the link can
-  rename; the auth slice gates it (noted, not designed here).
-- **The immutability boundary, stated precisely**: a snapshot's *plot
-  content* — channels, range, buckets — is immutable (no mutation exists
-  that touches it); the *name* is the single editable field. This keeps
-  "no way to change the plot after it's been snapshot" true of the plot
-  itself while allowing the label to catch up.
-- Alternative considered: a capture dialog with an optional name (the round-
-  1 draft) — rejected: a dialog step contradicts the one-click/quick-share
-  story, and "name later" serves both workflows (the deck author names the
-  snapshot when the slide is finalized; the Slack sharer never needs to).
+- **Naming is removed entirely (round 6).** Mark, 2026-12-06: "maybe we
+  just remove the naming functionality all together? because once a user
+  start editing it, it's not even the same snapshot anyway." A snapshot has
+  **no mutable fields**: `renamePlotSnapshot`, the `name` field on
+  `PlotSnapshot`, and the strip's rename UI are deleted (the 00003 `name`
+  **column** stays — 00003 is already applied on dev DBs; it is unused).
+  The capture success confirmation becomes the small **popover** near the
+  Snapshot button (D4/D7): "✓ Snapshot created — link copied" + a Copy-link
+  row (the clipboard-refused fallback), dismissed by click-away/Escape —
+  replacing the provenance strip, which is removed with it.
+- **The immutability boundary, stated precisely**: a snapshot is **fully
+  immutable** — no mutation exists that touches it in any way. This keeps
+  "no way to change the plot after it's been snapshot" true without
+  exceptions.
+- Alternative considered and dropped in round 6: naming after capture (the
+  strip's rename). The quick-share story never needed it, and a label one
+  could edit made the shared artifact feel less like *the snapshot* Mark
+  was sharing.
 
 ### D8: Short code — random, unambiguous, collision-retried (unchanged; no objection raised)
 
@@ -337,7 +345,7 @@ revisits if snapshots ever need confidentiality.
 
 No expiration (review documents; prior art rejects it for this use), no
 delete mutation, no management UI — write-once plot content, read-by-code,
-name editable (D7). The table has **no FK to runs/channels**: deleting a run
+no mutable fields at all (D7, round 6). The table has **no FK to runs/channels**: deleting a run
 never cascades to snapshots (a deleted source fails loudly at open — D2 —
 rather than silently erasing the citation). Operator-level SQL remains the
 management path until a management slice exists.
@@ -374,7 +382,7 @@ most).
 -- nothing queries inside the payload; it is a frozen catalog snapshot.
 CREATE TABLE redata_plot_snapshots (
     code        varchar(16) PRIMARY KEY,   -- short link code (D8)
-    name        varchar(255),              -- editable label; the ONLY mutable field (D7)
+    name        varchar(255),              -- RETIRED (round 6): naming removed; unused, kept because 00003 is already applied
     created_at  timestamptz NOT NULL DEFAULT now(),
     range_from  timestamptz NOT NULL,
     range_to    timestamptz NOT NULL,
@@ -411,7 +419,7 @@ input PlotSnapshotInput {
   buckets: Int         # optional; default 1200; clamped 1..10000 (series rules)
   zoomFrom: String     # optional RFC3339 UTC — the visible zoom window when the
   zoomTo: String       # user was zoomed; both-or-neither; absent when unzoomed
-  # No `name`: capture is one click (D7); naming happens after capture.
+  # No `name`: capture is one click (D7); naming removed entirely (round 6).
 }
 
 # Frozen catalog rows — labels/units/run identity as captured. The view
@@ -432,7 +440,6 @@ type PlotSnapshotChannel {
 
 type PlotSnapshot {
   code: String!
-  name: String
   createdAt: String!
   from: String!
   to: String!
@@ -444,12 +451,10 @@ type PlotSnapshot {
 
 type Mutation {
   # Captures the plot definition: resolves ids, freezes the catalog rows,
-  # stores under a fresh short code. Never touches the lakehouse.
+  # stores under a fresh short code. Never touches the lakehouse. This is
+  # the ONLY snapshot mutation — snapshots are fully immutable (D7, round
+  # 6; renamePlotSnapshot was removed).
   createPlotSnapshot(input: PlotSnapshotInput!): PlotSnapshot!
-  # The ONLY mutation that touches an existing snapshot, and only its label
-  # (D7's immutability boundary). Null name clears it; null result =
-  # unknown code (run-not-found convention).
-  renamePlotSnapshot(code: String!, name: String): PlotSnapshot
 }
 
 type Query {
@@ -507,12 +512,15 @@ the view renders it as a loud, attributed callout (D2).
   (`xAxisRange()` never returns null, so the visible range alone can't
   detect zoom — CR-3-4), with the same ms→RFC3339 conversion `reloadAtRange`
   uses. On success:
-  clipboard copy of the snapshot URL (best-effort) + polite announcement —
-  **no navigation, no state change** (D7's non-mutating capture; the earlier
-  push to `/explore/snapshot/<code>` and its location-key guard are removed
-  — CR-3-3 superseded). Repeatable: each click mints a new snapshot. On
-  failure: plot-pane alert callout + announcement; nothing
-  stored; the same click retries.
+  clipboard copy of the snapshot URL (best-effort), a polite announcement,
+  and a small **popover** anchored near the button — "✓ Snapshot created —
+  link copied" plus a **Copy link** row as the clipboard-refused fallback
+  (non-secure origins); click-away/Escape dismiss — **no navigation, no
+  view change** (D7's non-mutating capture; the earlier push to
+  `/explore/snapshot/<code>` and its location-key guard are removed —
+  CR-3-3 superseded). Repeatable: each click mints a new snapshot (the
+  popover re-anchors to the latest). On failure: plot-pane alert callout +
+  announcement; nothing stored; the same click retries.
 - **Explore in snapshot mode** (route `explore/snapshot/:code` renders the
   Explore page with a code): on mount, one-shot imperative fetch of
   `plotSnapshot(code)`; on success, seed `plotChannels`/`queriedRange` from
@@ -522,18 +530,24 @@ the view renders it as a loud, attributed callout (D2).
   after graph creation — dygraphs recreates the graph on series change,
   which clears `dateWindow_`; subsequent user ops behave as a normal
   session, and Reset zoom returns to the queried range — parity with the
-  capturing user); a slim **provenance strip** appears above the plot
-  (Badge "Snapshot" · name-or-unhinted · captured UTC · channel count ·
-  **Copy link** · **rename** pencil). The workspace is otherwise the ordinary
-  Explore page — tree, inspector, plotting, zoom all live; edits never write
-  back. Unknown code → the notice "Snapshot not found — exploring live data"
-  (alert callout; the session is a normal Explore, never a dead end). Series
-  failure → the existing plot-pane callout with the server's message (D2's
-  loud failure); the strip stays, the workspace stays usable.
-- **Rename affordance**: pencil button in the provenance strip (aria-label
-  "Rename snapshot") → inline input replacing the label (focus first, Enter
-  saves via `renamePlotSnapshot`, Esc cancels) → strip updates + polite
-  announcement. Keyboard-complete (WCAG 2.2 AA inherited).
+  capturing user). The workspace is the ordinary
+  Explore page with **no snapshot-specific chrome** — indistinguishable
+  from a self-built session (round 6: "it's actually fine if it's
+  indistinguishible from the one they built themselves"); tree, inspector,
+  plotting, zoom all live; edits never write back. Unknown code → the
+  notice "Snapshot not found — exploring live data" (alert callout; the
+  session is a normal Explore, never a dead end). Series failure → the
+  existing plot-pane callout with the server's message (D2's loud failure);
+  the workspace stays usable.
+- **SnapshotStrip removed (round 6)**: the provenance strip (badge ·
+  capture date · channel count · Copy link · rename) is deleted along with
+  naming — the recipient view is a plain Explore session and the capture
+  popover (above) is the only snapshot UI.
+- **Plot resize reflow (round-6 defect fix)**: the plot must reflow when
+  the window resizes (Mark, 2026-12-06: "the plot view isn't responsive to
+  window resizes"). `TimeseriesPlot` already observes its container and
+  calls `graph.resize(...)`; the defect is reproduced first (viewport-resize
+  check), root-caused, fixed, and pinned by a regression test.
 - **Explore `?run=` handling** (bare `/explore` route only): read the search
   param once per mount; when it matches a loaded run, auto-expand it
   (existing lazy-fetch path); unknown id → ignore silently. Nothing is
@@ -553,8 +567,7 @@ the view renders it as a loud, attributed callout (D2).
 | Capture: validation (empty/oversized ids, range, zoom fields half-specified) | same — callout, nothing stored |
 | Capture: store failure | GraphQL error; nothing stored; retry available |
 | Open: unknown/malformed code | `null` → "Snapshot not found — exploring live data" callout; the session is a normal, fully usable Explore |
-| Open: series failure (deleted run / lakehouse down) | existing plot-pane callout with the server's message (names the missing channels where the server does); strip stays; workspace usable; no silent partial plot |
-| Rename: unknown code | `null` → callout "snapshot not found" |
+| Open: series failure (deleted run / lakehouse down) | existing plot-pane callout with the server's message (names the missing channels where the server does); workspace usable; no silent partial plot |
 | `?run=` unknown id | ignored; Explore loads normally |
 | Refresh on a snapshot URL | the URL *is* the durable baseline — reload re-seeds from the code (nothing ephemeral to lose) |
 
@@ -563,10 +576,10 @@ the view renders it as a loud, attributed callout (D2).
 | Contract | Direction | Definition | Status |
 | -------- | --------- | ---------- | ------ |
 | REQ-db.migration-snapshots | exposes | migration `00003`: `redata_plot_snapshots` (DDL above; no FKs by design; metadata only) | proposed (PDR round 1 revision) |
-| REQ-api.graphql-snapshots | exposes | `createPlotSnapshot(input)` / `renamePlotSnapshot(code, name)` / `plotSnapshot(code)` + `PlotSnapshotInput`, `PlotSnapshot`, `PlotSnapshotChannel` (schema above) | proposed (PDR round 1 revision) |
+| REQ-api.graphql-snapshots | exposes | `createPlotSnapshot(input)` / `plotSnapshot(code)` + `PlotSnapshotInput`, `PlotSnapshot`, `PlotSnapshotChannel` (schema above; `renamePlotSnapshot` removed — round 6) | proposed (PDR round 1 revision) |
 | store: resolve channels by ids | internal | `GetTsChannelsByIDs(ids)` → rows + run names; missing ids reported | proposed |
 | existing `series` query + `fetchSeries` | depends | the open-time re-query path (parameters, clamps, error semantics) — reused as-is | implemented (slice 2) |
-| frontend route `/explore/snapshot/:code` | exposes | Explore in snapshot-seed mode (seeded baseline + provenance strip; degrades to normal Explore on unknown code / series failure) | proposed (PDR round 2 revision) |
+| frontend route `/explore/snapshot/:code` | exposes | Explore in snapshot-seed mode (seeded baseline, no snapshot-specific chrome; degrades to normal Explore on unknown code / series failure) | proposed (PDR round 2 revision) |
 | frontend entry hint `/explore?run=:id` | exposes | auto-expand entry hint (D6) | proposed |
 
 ## Data flow
@@ -606,7 +619,6 @@ table: "redata_plot_snapshots"
 notice: "Snapshot-not-found callout — session continues as normal Explore"
 seriesQ: "Existing series query (fetchSeries, captured params)"
 trino: "Trino / Iceberg"
-strip: "Provenance strip (name · captured · Copy link · rename)"
 seriesErr: "Loud callout: server message (e.g. deleted run names the missing channels)"
 branch: "Free exploration — add/remove/zoom/re-query (local; never writes back) · re-capture → new code"
 
@@ -620,8 +632,7 @@ explore -> seriesQ: "seed → re-query with the captured parameters"
 seriesQ -> trino: "bucketed query"
 seriesQ -> explore: "series → plot (chips labeled from the frozen rows; initial viewport = frozen zoom window when present)"
 seriesQ -> seriesErr: "failure (deleted run / lakehouse down) — workspace stays usable"
-explore -> strip: "baseline provenance"
-explore -> branch: "recipient explores from the baseline"
+explore -> branch: "recipient explores from the baseline — view indistinguishable from a self-built session"
 ```
 
 ### Flow description
@@ -642,14 +653,16 @@ explore -> branch: "recipient explores from the baseline"
    queried range/resolution, and — when the capture was zoomed — the
    **initial viewport is the frozen zoom window**: the recipient sees "the
    same graph zoomed into the same times," and Reset zoom returns to the
-   queried range (parity with the capturing user). The provenance strip
-   names the baseline. The recipient then explores freely — add/remove/zoom/
-   re-query, all local, nothing writes back. Unknown codes leave a
+   queried range (parity with the capturing user). The session carries no
+   snapshot-specific chrome — it is indistinguishable from a self-built
+   one; the URL is the only provenance. The recipient then explores freely
+   — add/remove/zoom/re-query, all local, nothing writes back. Unknown codes leave a
    "snapshot not found" callout over a normal Explore session; a deleted
    source run fails loudly through the series error path — the baseline
    never loads as if it had.
-3. **Name later:** the strip's rename affordance edits the single mutable
-   field (`renamePlotSnapshot`); plot content is untouched.
+3. **Confirm:** a popover near the Snapshot button confirms the capture
+   ("link copied" + Copy-link fallback); the page itself is untouched.
+   Naming does not exist (round 6) — snapshots are fully immutable.
 4. **Branch from a baseline:** capturing from a modified session creates a
    **new** snapshot under a new code (the link arrives via the clipboard;
    the user stays on the current page) — baselines are reset points, never
@@ -668,7 +681,7 @@ explore -> branch: "recipient explores from the baseline"
 | Code collisions | no (analysis) | 31^10 ≈ 2^49 space; retry on PK insert | D8; collision-retry test planned |
 | First JSONB column in the schema | no | Postgres-native; nothing queries inside the payload; validates on write; holds catalog metadata only (convention intact) | D2 — noted in the migration comment |
 | Frozen-label rendering | no | `fetchSeries` returns per-channel series; the view joins by channel id to the frozen rows for labels — no plot-component changes (`TimeseriesPlot` is reused as-is) | replay is render + existing query; e2e asserts request parameters + labels |
-| Clipboard on one-click capture | no | the click gesture satisfies the browser's user-activation requirement for async clipboard; non-secure origins (http on a LAN IP) need the fallback | D7 auto-copy with the strip's Copy-link fallback |
+| Clipboard on one-click capture | no | the click gesture satisfies the browser's user-activation requirement for async clipboard; non-secure origins (http on a LAN IP) need the fallback | D7 auto-copy with the popover's Copy-link fallback |
 | Seeding Explore from frozen rows | no | the frozen rows carry every `PlotChannel` field (id/name/unit/sourceColumn/rowCount/tsMin/tsMax/runId/runName) — seeding reuses the existing load-and-commit path; no extra resolution, no `location.state` handoff needed | D4's seed is a thin wrapper over existing machinery; refresh re-seeds from the code |
 
 No spike is needed: every mechanism (series service + clamps, `fetchSeries`
@@ -678,13 +691,14 @@ dygraphs rendering) already exists and is tested in slices 1–2.
 ## Test strategy (see `docs/test-plan.md`)
 
 - **Go unit/integration:** store snapshot lifecycle — create/get, **no
-  mutation touches plot content** (the only update path is the name), rename
-  semantics (set/clear/unknown code), code-collision retry; resolver
-  validation (unknown ids named in the error, caps, clamp, range);
-  handler-over-GraphQL create/plotSnapshot/rename; migration 00003 applies
-  under the store integration-test convention.
+  mutation touches a snapshot at all** (rename removed — round 6), zoom
+  round-trip (00004), sub-second timestamp echo, code-collision retry;
+  resolver validation (unknown ids named in the error, caps, clamp, range,
+  zoom both-or-neither); handler-over-GraphQL create/plotSnapshot;
+  migrations 00003 + 00004 apply under the store integration-test
+  convention.
 - **Live e2e (smoke_timeseries.py extension):** create → `plotSnapshot`
-  metadata equality (channels/range/buckets) → rename → name updated →
+  metadata equality (channels/range/buckets) →
   **delete the run → `plotSnapshot` still returns the definition while the
   series query rejects the missing ids** (the live proof of D2's loud
   failure).
@@ -694,7 +708,7 @@ dygraphs rendering) already exists and is tested in slices 1–2.
   twice → two codes, view unchanged) → open the snapshot URL in a fresh
   context → **request capture asserts the
   `series` query carries exactly the captured channelIds/from/to/buckets** →
-  chips show the frozen labels + the provenance strip renders; **zoom
+  chips show the frozen labels; the capture popover appears near the button; **zoom
   capture**: zoom into a window first → the mutation's from/to = the queried
   range AND zoomFrom/zoomTo = the visible window; the recipient's seeded
   view opens zoomed to that window; Reset zoom returns to the queried range;
@@ -703,8 +717,9 @@ dygraphs rendering) already exists and is tested in slices 1–2.
   **branch check**: capture from the modified session → a new code, the
   baseline unchanged; unknown code → normal Explore + callout;
   deleted-source callout (delete the fixture run via the API, open the
-  snapshot, assert the loud failure + a usable workspace); rename journey
-  (pencil → input → Enter → strip updates; Esc cancels); `?run=` auto-expand
+  snapshot, assert the loud failure + a usable workspace); **resize
+  reflow**: resizing the viewport reflows the plot canvas (round-6 defect
+  fix — regression check); `?run=` auto-expand
   (and unknown-id ignore); axe scans (snapshot mode + not-found notice).
 - **Vitest:** Explore snapshot-mode seeding effect (frozen rows →
   plotChannels/queriedRange/buckets → load path; **initial-viewport zoom
@@ -714,7 +729,8 @@ dygraphs rendering) already exists and is tested in slices 1–2.
   **non-mutating capture: no navigation; the mutation carries queriedRange +
   queriedBuckets + zoomFrom/zoomTo when zoomed; half-specified zoom
   rejected**),
-  provenance-strip states + rename inline-edit behavior, `?run=`
+  capture popover behavior (confirm + Copy-link fallback; click-away/Escape
+  dismiss), `?run=`
   parse/expand-once effect, and the `reloadAtRange` rollback fix.
 - **Docs contract:** `yarn sync-schema` after the schema delta; a docs-site
   page only when the feature is implemented and verified (REQ-docs.contract).
@@ -735,11 +751,10 @@ Recorded per Phase 4 (backend chunk, commits `8cdd0a1`–`e7475ba`):
    implementation honors the explicit exclusion list (readability is the
    point of the exclusions; the space is ~2^49, still a non-event). D8 and
    the spikes table are corrected to match.
-2. **`name ≤ 255` validation lives only on `renamePlotSnapshot`.** Capture
-   has no name input (D7 one-click), so the length check exists where a name
-   can first arrive. Rename additionally trims and rejects empty/whitespace-
-   only names, following the repo's existing name-mutation convention (the
-   design defined only `null` = clear).
+2. **~~`name ≤ 255` validation lives only on `renamePlotSnapshot`.~~**
+   Moot — round 6 removed naming entirely (`renamePlotSnapshot` and the
+   `name` field are deleted; the unused `name` column stays because 00003
+   is already applied).
 3. **`GetTsChannelsByIDs` hangs off the existing `TsChannelStore`
    interface.** The design did not name an interface for it; the store's
    naming family, catalog-read character, and the resolver's existing

@@ -153,6 +153,48 @@ loud-failure semantics), `docs/test-plan.md` (planned TEST-ts.plot-link)
   (the capture path's batched query is better); the smoke script's
   hardcoded `localhost:18090` + `/tmp/fixture600.parquet`.
 
+### Round 5 — zoom-viewport batch (implemented + gates green; closure review pending)
+
+- Implementation (post-rebase, on top of the docs commit `52f5a41`):
+  `d1a0968` (server: migration `00004`, store + GraphQL `zoomFrom`/`zoomTo`,
+  resolver validation — both-or-neither, ordered, within `[from,to]`),
+  `f3cc554` (docs-site schema resync), `c66f396` (frontend: capture pushes
+  removed — CR-3-3 retired with them; queried range + zoom window sent
+  separately; seeded initial viewport via dygraphs' typed `dateWindow`
+  constructor option), `e4be6d9` (ms-echo fix: replay boundaries rendered
+  at millisecond precision — the deferred round-3 nit, directed fixed by
+  Mark 2026-12-06; `createdAt` deliberately kept at display precision).
+- Gates: go build/vet/test ✓; integration tests **8/8** against the
+  recreated `redata-test-pg` container (the container had been lost with the
+  machine; recreated per the documented `docker run` in
+  `postgres_integration_test.go`); `TestPlotSnapshotZoomRoundTrip` proves
+  00004 applies; frontend lint 0 errors, format ✓, build ✓, Vitest
+  **102/102** ✓. Playwright e2e + compose redeploy ride with the round-6
+  batch (parent runs them on the final tree).
+- Deviations recorded by the implementer: 00004 wraps its ALTER in goose
+  `StatementBegin/End` (repo convention); initial viewport via the typed
+  `dateWindow` option rather than post-hoc `setDateWindow` (typings lack
+  the method; same `dateWindow_` effect at creation); Reset-zoom parity
+  asserted with a 2.5 s tolerance in e2e (axis floors to 1 s bucket
+  boundaries); clipboard-refused fallback wording referenced the strip —
+  mooted by round 6 (the popover carries the fallback).
+- **Directed round-6 changes (Mark, 2026-12-06, second demo pass):**
+  (1) naming removed entirely — "maybe we just remove the naming
+  functionality all together? because one a user start editing it, it's not
+  even the same snapshot anyway" → snapshots fully immutable;
+  `renamePlotSnapshot` + the `name` field deleted (unused 00003 column
+  stays); (2) the provenance strip / "header that appears with the
+  snapshot" is replaced by a small **popover** near the Snapshot button
+  (confirm + Copy-link fallback; the link is already on the clipboard); the
+  recipient view is **indistinguishable** from a self-built session —
+  "It's more like a 'hey look at this!' and then be able to get to the same
+  view"; (3) defect: "the plot view isn't responsive to window resizes" —
+  reproduce, root-cause, fix, regression-test (TimeseriesPlot already has
+  the ResizeObserver + `graph.resize` machinery, so the cause is
+  subtler). Requirements/stories/design/test-plan updated in the round-6
+  docs commit; implementation rides the round-6 batch, then the closure
+  review covers rounds 5+6 together.
+
 ## Gate
 
 - [ ] All blockers fixed (or user-approved deferrals recorded)

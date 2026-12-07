@@ -429,6 +429,10 @@ without one, and never fires by accident while I'm browsing.
     renders an alert-role callout and plots nothing.
   - Given a range with no samples, then the plot shows its no-data state
     rather than a blank canvas with no explanation.
+  - Given the window is resized, then the plot reflows to the new viewport
+    (canvas and axes redraw at the container's size) at any zoom level —
+    round-6 defect fix (Mark, 2026-12-06: "the plot view isn't responsive
+    to window resizes").
 - **States:** plot empty ("Drag a channel here, or select one and press +") /
   loading (spinner over panel) / error (callout) / success (canvas).
 - **Entry/exit:** tree/inspector actions; exits stay on Explore.
@@ -609,10 +613,12 @@ slide or a Slack message in seconds.
     timestamps so that the same graph is zoomed into the same times when the
     user shares the snapshot"). Given no zoom, the zoom fields are absent.
   - Given capture succeeds, then the snapshot URL is copied to the clipboard
-    (best-effort — the provenance strip's Copy-link button is the fallback)
-    and a polite live-region announcement fires ("Snapshot created — link
-    copied"). No navigation: the address bar keeps showing the user's current
-    page.
+    (best-effort), a polite live-region announcement fires ("Snapshot
+    created — link copied"), and a small **popover** appears near the
+    button confirming it with a **Copy link** row as the clipboard-refused
+    fallback (click-away/Escape dismiss). No navigation and no view change:
+    the address bar keeps showing the user's current page and the plot is
+    untouched.
   - Given a server error (unknown channel id, over the channel cap, backend
     failure), an alert-role callout renders on the plot pane with the
     announcement; nothing is stored; the plot and URL are unchanged; the same
@@ -620,13 +626,14 @@ slide or a Slack message in seconds.
   - Given the session was opened from a snapshot baseline
     (US-ts.snapshot-explore), capture creates a **new** snapshot of the
     current state under a new code — the baseline itself is never modified.
-  - A snapshot's plot content (channels, range, buckets, zoom window) can
-    never be modified afterwards; its optional name is the single editable
-    field (US-ts.snapshot-explore).
+  - A snapshot is **fully immutable** — channels, range, buckets, and zoom
+    window can never be modified, and there is no name to edit (naming
+    removed by direction, 2026-12-06: "once a user start editing it, it's
+    not even the same snapshot anyway").
   - Keyboard parity is a hard constraint (inherited): the button is
     Tab-reachable and Enter/Space operable (WCAG 2.2 AA).
 - **States:** idle / capturing (busy, disabled) / error (plot-pane callout) /
-  success (copied + announced; the view is unchanged).
+  success (copied + announced + popover; the view is unchanged).
 - **Entry/exit:** Explore toolbar; the user stays on the current page
   (recipients reach the snapshot via US-ts.snapshot-explore).
 - **Derived requirements:** REQ-ts.plot-link, REQ-api.graphql-snapshots,
@@ -653,9 +660,12 @@ of sharing the link over a screenshot).
     applies the frozen zoom window as the **initial viewport**: the recipient's
     graph opens zoomed to the same times the sender was looking at, and Reset
     zoom returns to the queried range (parity with the capturing user). Then
-    it renders: chips, canvas series, caption, and a **provenance strip**
-    ("Snapshot" · name or unhinted · capture date, UTC · channel count ·
-    Copy link · rename pencil).
+    it renders like **any self-built session** — chips, canvas series,
+    caption — with **no snapshot-specific chrome**: the recipient view is
+    indistinguishable from one they built themselves (Mark, 2026-12-06:
+    "it's actually fine if it's indistinguishible from the one they built
+    themselves… It's more like a 'hey look at this!'"); the URL in the
+    address bar is the only provenance.
   - The seeded session is **fully live**: the recipient adds/removes
     channels, zooms, and re-queries freely — all local; no edit ever writes
     back to the snapshot.
@@ -668,19 +678,15 @@ of sharing the link over a screenshot).
   - Given an unknown or malformed code, a "Snapshot not found — exploring
     live data" callout is shown and the session is a normal Explore — never
     a dead end.
-  - Given the rename affordance (pencil, aria-labeled), then an inline input
-    edits the snapshot's name (focus first, Enter saves, Esc cancels); the
-    strip updates and the change is announced politely. The name is the
-    snapshot's only mutable field.
   - Given Capture from this (possibly modified) session, then a **new**
     snapshot is created under a new code (US-ts.snapshot) — the baseline is
     untouched; the new link is copied to the clipboard (the user stays on
     the current page — capture is non-mutating).
   - Refreshing the URL re-seeds from the code (the URL is the durable
     artifact); the `?run=` hint applies to the bare `/explore` route only.
-  - Screen readers: the provenance strip is labeled; callouts use the
-    alert/alertdialog roles as established; axe scans cover snapshot mode +
-    the not-found notice.
+  - Screen readers: callouts use the alert/alertdialog roles as
+    established; the capture popover is keyboard-dismissable; axe scans
+    cover snapshot mode + the not-found notice.
 - **States:** seeding (loading) / baseline live / not-found notice /
   series-error callout (the workspace stays usable in the last two).
 - **Entry/exit:** shared links (slides, Slack/Teams, browser); exits via
