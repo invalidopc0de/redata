@@ -97,7 +97,7 @@ server), then the auth slice, then the phase-2 objects.
 
 **Phase 2 — automated review** ("CI for data")
 
-- [ ] Python client v1 — live-push recording + query API; the phase-2/3
+- [x] Python client v1 — live-push recording + query API; the phase-2/3
       foundation, recorder *and* analysis-driver (REQ-ts.python-client)
 - [ ] Raw file artifacts per run — upload/store/list/download
       (REQ-artifact.manage; grows the "Blob data" item below)
