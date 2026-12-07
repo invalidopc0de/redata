@@ -216,6 +216,10 @@ function Explore() {
   // double-effect must not cancel the one lookup the ref guard allows — the
   // ref makes re-runs no-ops, and the generation guard (CR-2-1) drops the
   // commits of any lookup whose code was superseded while in flight.
+  // Invariant (CR-3-1): every exit path from a seed settles the series
+  // status — found hands it to its loadSeries (which always commits or
+  // rolls back), and the not-found/error landings settle it themselves;
+  // a stale drop is only ever possible when a superseding seed settles.
   useEffect(() => {
     if (code === undefined) {
       // Leaving snapshot mode: the ref reset makes an in-flight lookup's
@@ -271,8 +275,6 @@ function Explore() {
       }
       return;
     }
-    const prevChannels = plotChannels;
-    const prevRange = queriedRange;
     void client
       .query(plotSnapshotQuery, { code })
       .toPromise()
@@ -283,6 +285,29 @@ function Explore() {
         // never writes its state over the session it navigated away from.
         if (snapshotGenRef.current !== gen || snapshotFetchRef.current !== code)
           return;
+        // EVERY exit path from a seed settles the status (CR-3-1). If the
+        // previous route left a series query in flight (seriesStatus
+        // 'loading'), that query is now stale — this seed's generation
+        // claim supersedes it — and its commit is dropped silently. Without
+        // a settle here the workspace strands in permanent 'loading':
+        // frozen spinner, Reload/Snapshot/chip-remove disabled, re-adds
+        // swallowed by the idempotency guard. The not-found/error landings
+        // below roll the abandoned seed's optimistic plot state back to
+        // EMPTY and release the status; a SETTLED previous state is left
+        // alone — the user's plot survives a not-found detour (the CR-2-2
+        // seed window). The closure's seriesStatus is the landing-time
+        // truth: plot operations are blocked while a seed is in flight, and
+        // an abandoned query can never commit as non-stale, so the status
+        // cannot change mid-window.
+        const settleAbandonedSeed = () => {
+          if (seriesStatus !== 'loading') return;
+          setPlotChannels([]);
+          setQueriedRange(null);
+          setSeries(null);
+          setSeriesStatus('idle');
+          setSeriesError(null);
+          setQueriedBuckets(DEFAULT_BUCKETS);
+        };
         if (result.error) {
           const message = result.error.message;
           setSnapshotOutcomes((prev) => ({
@@ -293,6 +318,7 @@ function Explore() {
           // paths' announce-both pattern; the Alert's role="alert" is
           // assertive, the live region polite).
           announce(message);
+          settleAbandonedSeed();
           return;
         }
         const snap = result.data?.plotSnapshot;
@@ -304,6 +330,7 @@ function Explore() {
             [code]: { kind: 'not-found' },
           }));
           announce('Snapshot not found — exploring live data');
+          settleAbandonedSeed();
           return;
         }
         setSnapshotOutcomes((prev) => ({
@@ -319,23 +346,23 @@ function Explore() {
           isStale: () => snapshotGenRef.current !== gen,
           onFailure: () => {
             // The loud-failure path (a frozen channel's run was deleted):
-            // the series callout names the problem; the strip stays and the
-            // workspace returns to a normal, empty Explore.
-            setPlotChannels(prevChannels);
-            setQueriedRange(prevRange);
+            // the series callout names the problem and the strip stays.
+            // Roll back to EMPTY, not to the prior state (CR-3-5 — the
+            // re-apply path's rationale, now shared by both seed-failure
+            // paths): the prior state can be another session's — or another
+            // code's — plot state under this URL. The workspace lands on a
+            // clean, fully usable Explore.
+            setPlotChannels([]);
+            setQueriedRange(null);
+            setSeries(null);
+            setQueriedBuckets(DEFAULT_BUCKETS);
           },
         });
       });
-    // The ref guard makes re-runs no-ops; the plot-state deps keep the
-    // rollback closure honest (and exhaustive-deps happy).
-  }, [
-    code,
-    snapshotOutcomes,
-    loadSeries,
-    plotChannels,
-    queriedRange,
-    announce,
-  ]);
+    // The ref guard makes re-runs no-ops; seriesStatus feeds the CR-3-1
+    // settle (the status is frozen while a seed is in flight, so this
+    // effect-run's closure is the landing-time truth).
+  }, [code, snapshotOutcomes, loadSeries, seriesStatus, announce]);
 
   // --- ?run= entry hint (bare /explore only, D6) --------------------------------
   // One run uuid as an entry hint: auto-expand that run in the tree (the

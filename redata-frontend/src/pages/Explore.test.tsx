@@ -1110,3 +1110,120 @@ describe('Explore reloadAtRange rollback', () => {
     expect(caption()).not.toContain('00:02:00');
   });
 });
+
+// --- Round-4: the stale-drop status release + the unified seed-failure
+// rollback (CR-3-1, CR-3-5). Adapted from the round-3 reviewer's repro
+// (scratch copy, "REPRO"): the real-history navigation and the
+// released-pending-promise mechanics are the point — a re-render with a
+// new param would not exercise the refs, the generation guard, or the
+// interleaving. -----------------------------------------------------------------
+
+describe('Explore stale-drop status release (CR-3-1)', () => {
+  it('a stale seed-series drop after a first-seed not-found landing settles the status — the workspace stays a normal, usable Explore', async () => {
+    const user = userEvent.setup();
+    mocks.snapshotByCode = { alpha01: { snapshot: SNAP_ALPHA } };
+    // alpha01's series query stays pending until the test releases it.
+    let resolveAlpha: ((v: SeriesResult[]) => void) | undefined;
+    mocks.fetchSeries.mockImplementation(
+      () =>
+        new Promise<SeriesResult[]>((resolve) => {
+          resolveAlpha = resolve;
+        }),
+    );
+    renderExplore('/explore/snapshot/alpha01');
+    // alpha01's lookup commits (strip shows) while its series query is in
+    // flight: the channels are committed optimistically, seriesStatus is
+    // 'loading', and no series has landed yet.
+    await screen.findByRole('group', { name: 'Snapshot' });
+
+    // Navigate to beta01 — no stored answer, default mocks.snapshot = null
+    // → first-seed not-found landing — WHILE alpha01's series is in flight.
+    await user.click(screen.getByRole('button', { name: 'beta' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Snapshot not found',
+    );
+
+    // Release alpha01's in-flight series query: beta01's seed claimed a new
+    // generation, so the commit is stale and is dropped without committing
+    // status. The not-found landing must have settled the status already —
+    // every exit path from a seed settles it.
+    resolveAlpha?.(seriesFor([THRUST]));
+    // A macrotask boundary: every pending microtask (the .then chain) has run.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // No stranded spinner: the polite region is the ONLY status element,
+    // the empty-state placeholder is back, and the not-found callout still
+    // names the detour. (Pre-fix: the dropped commit left seriesStatus at
+    // 'loading' over the abandoned seed's channels — frozen spinner, no
+    // placeholder, Reload/Snapshot disabled, surviving navigation to bare
+    // /explore.)
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(
+      screen.getByText('Drag a channel here, or select one and press +'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Snapshot not found — exploring live data',
+    );
+    expect(screen.queryByText('plotted:')).toBeNull();
+
+    // The idempotency guard no longer swallows a re-add: the abandoned
+    // seed's channels were rolled back, so adding thrust queries again
+    // (2 calls: the dropped seed + this add) and the chip lands.
+    mocks.fetchSeries.mockImplementation(async (channels: PlotChannel[]) =>
+      seriesFor(channels),
+    );
+    await user.click(
+      screen.getByRole('button', { name: `Expand ${RUN_A.name}` }),
+    );
+    await screen.findByRole('button', { name: 'Add thrust to plot' });
+    await user.click(
+      screen.getByRole('button', { name: 'Add thrust to plot' }),
+    );
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(2);
+    expect(
+      await screen.findByRole('button', {
+        name: 'Remove thrust (lbf) from plot',
+      }),
+    ).toBeInTheDocument();
+
+    // The abandoned code's record is intact: Back re-applies alpha01 —
+    // no second lookup, its chips return. The settle rolled back the
+    // shared plot state, not the per-code outcome records.
+    await user.click(screen.getByRole('button', { name: 'back' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/alpha01'),
+    );
+    await screen.findByRole('button', { name: 'Remove ego from plot' });
+    expect(strip()).toHaveTextContent('alpha deck');
+    expect(snapshotCallsFor('alpha01')).toHaveLength(1);
+  });
+});
+
+describe('Explore seed-failure rollback unification (CR-3-5)', () => {
+  it('series failure on a first seed rolls back to EMPTY, not the prior state', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+
+    // The prior session's plot: thrust, settled (seriesStatus 'ok').
+    mocks.snapshotByCode = { alpha01: { snapshot: SNAP_ALPHA } };
+    mocks.fetchSeries.mockRejectedValue(new Error('boom'));
+    await user.click(screen.getByRole('button', { name: 'alpha' }));
+
+    // The loud callout names the problem and the strip stays (the citation
+    // exists even though the data doesn't)…
+    expect(await screen.findByRole('alert')).toHaveTextContent('boom');
+    expect(strip()).toHaveTextContent('alpha deck');
+    // …but the rollback lands on EMPTY, not the prior state: a failed seed
+    // must never strand another session's — or another code's — plot state
+    // under this URL. The workspace is a clean, fully usable Explore
+    // (same semantics as the re-apply path's rollback).
+    expect(
+      screen.getByText('Drag a channel here, or select one and press +'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Reload at this range' }),
+    ).toBeDisabled();
+  });
+});
