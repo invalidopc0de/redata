@@ -1,5 +1,9 @@
 """Benchmark stress test for the redata Python client.
 
+A release-time check, not a per-commit one (test plan → automation policy):
+it needs a live full stack and takes minutes, so it stays out of the pytest
+suites and runs as part of the release verification.
+
 Loads a realistic campaign-scale stream fleet through the client's public
 API and verifies the result end to end:
 
