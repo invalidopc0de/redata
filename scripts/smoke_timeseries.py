@@ -3,8 +3,8 @@
 
 Against the compose stack on :18090: create run -> upload parquet ->
 poll ingestJobs -> runChannels -> series downsample assertions ->
-plot snapshot round-trip (capture, metadata equality, rename, and the
-deleted-run resistance check).
+plot snapshot round-trip (capture, metadata equality, and the
+deleted-run resistance check — snapshots are fully immutable).
 """
 import json
 import time
@@ -138,7 +138,7 @@ def main():
     # while the series query rejects the now-missing channels.
     snap_create = """mutation ($input: PlotSnapshotInput!) {
       createPlotSnapshot(input: $input) {
-        code name buckets
+        code buckets
         channels { id name unit sourceColumn rowCount tsMin tsMax runId runName }
       }
     }"""
@@ -147,11 +147,10 @@ def main():
     print(f"snapshot: {code}")
     assert len(code) == 10, code
     assert not set(code) & set("ilo01"), code  # unambiguous alphabet (D8)
-    assert snap["name"] is None, snap
 
     snap_query = """query ($code: String!) {
       plotSnapshot(code: $code) {
-        code name createdAt from to buckets
+        code createdAt from to buckets
         channels { id name unit sourceColumn rowCount tsMin tsMax runId runName }
       }
     }"""
@@ -182,17 +181,11 @@ def main():
         assert frozen["runName"] == "wp3-series-e2e", frozen
     print("snapshot metadata equality, OK")
 
-    # Rename: the label is the single mutable field (D7); a null name
-    # clears it; an unknown code is a null result, not an error.
-    rename = """mutation ($code: String!, $name: String) {
-      renamePlotSnapshot(code: $code, name: $name) { code name }
-    }"""
-    renamed = gql(rename, {"code": code, "name": "smoke snapshot"})["renamePlotSnapshot"]
-    assert renamed["name"] == "smoke snapshot", renamed
-    cleared = gql(rename, {"code": code, "name": None})["renamePlotSnapshot"]
-    assert cleared["name"] is None, cleared
+    # Unknown code: a null result, not an error (run-not-found convention).
+    # Snapshots are fully immutable (round 6) — naming was removed, so
+    # there is no rename step to check.
     assert gql(snap_query, {"code": "nosuchcod"})["plotSnapshot"] is None
-    print("snapshot rename + unknown-code null, OK")
+    print("snapshot unknown-code null, OK")
 
     # Deletion resistance (the no-FK guarantee): the run goes away, the
     # citation stays, and the series query fails loudly on the missing ids.

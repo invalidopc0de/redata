@@ -70,7 +70,7 @@ input SeriesInput {
 
 # Snapshot capture input: the plotted channels in plot order plus the
 # queried range and resolution. No `name`: capture is one click (D7);
-# naming happens after capture via renamePlotSnapshot.
+# naming removed entirely (round 6).
 input PlotSnapshotInput {
   channelIds: [ID!]! # the plotted channels, in plot order; <= series.MaxChannels (20)
   from: String! # RFC3339 UTC - the QUERIED range (identical for the capturing user
@@ -107,11 +107,10 @@ type PlotSnapshotChannel {
 
 # A frozen plot definition behind a short code: the channels, range, and
 # bucket count captured together, plus the visible zoom window when the
-# capture was zoomed (null when unzoomed). Plot content is immutable; the
-# name is the single editable field (D7).
+# capture was zoomed (null when unzoomed). A snapshot is FULLY IMMUTABLE
+# (D7, round 6): no field can be modified, and there is no name.
 type PlotSnapshot {
   code: String!
-  name: String
   createdAt: String!
   from: String!
   to: String!
@@ -186,10 +185,8 @@ type Mutation {
   updateRunProperty(input: UpdateRunProperty!): RunProperty!
   deleteRunProperty(id: ID!): Boolean!
   # Captures the plot definition: resolves ids, freezes the catalog rows,
-  # stores under a fresh short code. Never touches the lakehouse.
+  # stores under a fresh short code. Never touches the lakehouse. This is
+  # the ONLY snapshot mutation — snapshots are fully immutable (D7, round
+  # 6; renamePlotSnapshot was removed).
   createPlotSnapshot(input: PlotSnapshotInput!): PlotSnapshot!
-  # The ONLY mutation that touches an existing snapshot, and only its label
-  # (D7's immutability boundary). Null name clears it; null result =
-  # unknown code (run-not-found convention).
-  renamePlotSnapshot(code: String!, name: String): PlotSnapshot
 }

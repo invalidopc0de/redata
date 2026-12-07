@@ -66,7 +66,6 @@ vi.mock('@/api/operations', () => ({
   seriesQuery: { kind: 'series' },
   plotSnapshotQuery: { kind: 'snapshot' },
   createPlotSnapshotDocument: { kind: 'createSnapshot' },
-  renamePlotSnapshotDocument: { kind: 'renameSnapshot' },
 }));
 
 vi.mock('@/api/client', () => ({
@@ -360,6 +359,20 @@ describe('Explore snapshot capture (one click, D7)', () => {
         'Snapshot created — link copied',
       ),
     );
+    // The confirmation popover (round 6 — replaces the provenance strip):
+    // it appears anchored to the button with the Copy-link row…
+    const popover = await screen.findByRole('dialog', {
+      name: 'Snapshot captured',
+    });
+    expect(popover).toHaveTextContent('Snapshot created — link copied');
+    // …and the row re-copies the URL (the convenience path; the refused-
+    // clipboard fallback is its own test).
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    expect(writeText).toHaveBeenNthCalledWith(
+      2,
+      `${window.location.origin}/explore/snapshot/abc234def`,
+    );
     // NON-MUTATING (Mark, 2026-12-06): the user stays exactly where they
     // are — the address bar keeps showing the live page, no seed lookup
     // fires for the captured code, and no series re-query runs.
@@ -412,6 +425,55 @@ describe('Explore snapshot capture (one click, D7)', () => {
     // re-query attributable to the captures.
     expect(locationText()).toBe('/explore');
     expect(mocks.fetchSeries).toHaveBeenCalledTimes(seriesCallsBeforeCapture);
+
+    // The popover re-shows with the LATEST capture: its Copy-link row
+    // re-copies the second link (round 6 — "re-anchors to the latest").
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(3));
+    expect(writeText).toHaveBeenNthCalledWith(
+      3,
+      `${window.location.origin}/explore/snapshot/code0002`,
+    );
+  });
+
+  it('the confirmation popover dismisses on Escape and on click-away', async () => {
+    const user = userEvent.setup();
+    stubClipboard();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    mocks.clientMutation.mockImplementation(() => ({
+      toPromise: () =>
+        Promise.resolve({
+          data: { createPlotSnapshot: { code: 'disp0001' } },
+          error: undefined,
+        }),
+    }));
+
+    await user.click(snapshotButton());
+    const popover = await screen.findByRole('dialog', {
+      name: 'Snapshot captured',
+    });
+    expect(popover).toBeVisible();
+
+    // Escape dismisses (focus had moved into the popover on open).
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Snapshot captured' }),
+      ).toBeNull(),
+    );
+
+    // A repeat capture re-shows it; a click-away (any pointerdown outside
+    // the popover) dismisses it too.
+    await user.click(snapshotButton());
+    await screen.findByRole('dialog', { name: 'Snapshot captured' });
+    await user.click(screen.getByRole('region', { name: 'Plot' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Snapshot captured' }),
+      ).toBeNull(),
+    );
   });
 
   it('zoomed capture carries the QUERIED range + the visible window as zoomFrom/zoomTo', async () => {
@@ -464,7 +526,7 @@ describe('Explore snapshot capture (one click, D7)', () => {
     expect(locationText()).toBe('/explore');
   });
 
-  it('falls back to the strip wording when the clipboard refuses', async () => {
+  it('clipboard refused: the popover wording + the Copy-link row are the fallback', async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockRejectedValue(new Error('denied'));
     Object.defineProperty(navigator, 'clipboard', {
@@ -485,8 +547,27 @@ describe('Explore snapshot capture (one click, D7)', () => {
     await user.click(snapshotButton());
     await waitFor(() =>
       expect(statusRegion()).toHaveTextContent(
-        'Snapshot created — copy the link from the snapshot strip',
+        'Snapshot created — use Copy link in the popover',
       ),
+    );
+    // The popover confirms WITHOUT the "link copied" wording, and the
+    // Copy-link row is the fallback: clicking it retries the write —
+    // refused again, so the URL drops into a selectable read-only field
+    // (the strip's fallback idiom, carried over).
+    const popover = await screen.findByRole('dialog', {
+      name: 'Snapshot captured',
+    });
+    expect(popover).toHaveTextContent('Snapshot created');
+    expect(popover).not.toHaveTextContent('link copied');
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    const field = await screen.findByRole('textbox', {
+      name: 'Snapshot link',
+    });
+    expect(field).toHaveValue(
+      `${window.location.origin}/explore/snapshot/zz99`,
+    );
+    await waitFor(() =>
+      expect(statusRegion()).toHaveTextContent('Copy unavailable'),
     );
     // Still non-mutating: the user stays on the live page.
     expect(locationText()).toBe('/explore');
@@ -592,7 +673,6 @@ describe('Explore snapshot capture (one click, D7)', () => {
 
 const FROZEN: Snapshot = {
   code: 'frozen01',
-  name: 'deck baseline',
   createdAt: '2026-12-05T08:00:00.000Z',
   from: '2026-12-01T00:00:00Z',
   to: '2026-12-01T00:09:59Z',
@@ -668,11 +748,10 @@ describe('Explore snapshot mode', () => {
     expect(caption?.textContent).toContain('300 buckets');
     expect(caption?.textContent).toContain('00:00:00 → 00:09:59 UTC');
 
-    // The provenance strip names the baseline.
-    const strip = screen.getByRole('group', { name: 'Snapshot' });
-    expect(strip).toHaveTextContent('deck baseline');
-    expect(strip).toHaveTextContent('captured 2026-12-05 08:00:00 UTC');
-    expect(strip).toHaveTextContent('2 channels');
+    // Round 6: NO snapshot-specific chrome — the seeded view is
+    // indistinguishable from a self-built session (the URL in the address
+    // bar is the only provenance). The strip is gone; nothing replaces it.
+    expect(screen.queryByRole('group', { name: 'Snapshot' })).toBeNull();
 
     // Unzoomed capture: no initial viewport is applied — every graph
     // created opens on the plain queried range (the zoom fields are
@@ -826,7 +905,7 @@ describe('Explore snapshot mode', () => {
     expect(mocks.fetchSeries).not.toHaveBeenCalled();
   });
 
-  it('series failure on seed: loud callout, strip stays, plot rolls back to empty', async () => {
+  it('series failure on seed: loud callout, plot rolls back to empty', async () => {
     mocks.snapshot = FROZEN;
     mocks.fetchSeries.mockRejectedValue(
       new Error('channel not found: ch-thrust'),
@@ -837,8 +916,6 @@ describe('Explore snapshot mode', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'channel not found: ch-thrust',
     );
-    // The strip stays (the citation exists even though the data doesn't).
-    expect(screen.getByRole('group', { name: 'Snapshot' })).toBeInTheDocument();
     // The seeded channels roll back — no stranded, unremovable chips.
     expect(
       screen.getByText('Drag a channel here, or select one and press +'),
@@ -881,150 +958,15 @@ describe('Explore snapshot mode', () => {
         },
       },
     );
-    // The baseline session is untouched: the user stays on it, strip and
-    // chips intact (the branch exists as a new snapshot, never an edit).
+    // The baseline session is untouched: the user stays on it, chips
+    // intact (the branch exists as a new snapshot, never an edit). The
+    // popover confirms the new capture — the baseline page keeps its own
+    // (chrome-free) look.
     expect(locationText()).toBe('/explore/snapshot/frozen01');
-    expect(strip()).toHaveTextContent('deck baseline');
     expect(
       screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
     ).toBeVisible();
-  });
-
-  it('rename journey: pencil → input → Enter saves via renamePlotSnapshot', async () => {
-    const user = userEvent.setup();
-    mocks.snapshot = FROZEN;
-    renderExplore('/explore/snapshot/frozen01');
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
-    mocks.clientMutation.mockImplementation(
-      (_doc: { kind?: string }, vars: { code: string; name: string }) => ({
-        toPromise: () =>
-          Promise.resolve({
-            data: {
-              renamePlotSnapshot: { code: vars.code, name: vars.name },
-            },
-            error: undefined,
-          }),
-      }),
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Rename snapshot' }));
-    const input = screen.getByRole('textbox', { name: 'Snapshot name' });
-    expect(input).toHaveFocus();
-    await user.clear(input);
-    await user.type(input, 'review deck v2');
-    await user.keyboard('{Enter}');
-
-    await waitFor(() =>
-      expect(mocks.clientMutation).toHaveBeenCalledWith(
-        { kind: 'renameSnapshot' },
-        { code: 'frozen01', name: 'review deck v2' },
-      ),
-    );
-    // The strip updates and the change is announced politely.
-    await waitFor(() =>
-      expect(screen.getByRole('group', { name: 'Snapshot' })).toHaveTextContent(
-        'review deck v2',
-      ),
-    );
-    await waitFor(() =>
-      expect(statusRegion()).toHaveTextContent(
-        'Snapshot renamed to review deck v2',
-      ),
-    );
-  });
-
-  it('rename: an empty draft clears the name via null (CR-2-4)', async () => {
-    const user = userEvent.setup();
-    mocks.snapshot = FROZEN;
-    renderExplore('/explore/snapshot/frozen01');
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
-    mocks.clientMutation.mockImplementation(
-      (
-        _doc: { kind?: string },
-        vars: { code: string; name: string | null },
-      ) => ({
-        toPromise: () =>
-          Promise.resolve({
-            data: { renamePlotSnapshot: { code: vars.code, name: vars.name } },
-            error: undefined,
-          }),
-      }),
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Rename snapshot' }));
-    const input = screen.getByRole('textbox', { name: 'Snapshot name' });
-    await user.clear(input);
-    await user.keyboard('{Enter}');
-
-    // The mutation carries null — the resolver's clear semantics — and the
-    // strip + announcement fall back to "unnamed".
-    await waitFor(() =>
-      expect(mocks.clientMutation).toHaveBeenCalledWith(
-        { kind: 'renameSnapshot' },
-        { code: 'frozen01', name: null },
-      ),
-    );
-    await waitFor(() =>
-      expect(screen.getByRole('group', { name: 'Snapshot' })).toHaveTextContent(
-        'unnamed',
-      ),
-    );
-    await waitFor(() =>
-      expect(statusRegion()).toHaveTextContent('Snapshot renamed to unnamed'),
-    );
-  });
-
-  it('rename survives Back/Forward — the re-applied record carries the new name, no refetch', async () => {
-    const user = userEvent.setup();
-    mocks.snapshotByCode = {
-      alpha01: { snapshot: SNAP_ALPHA },
-      beta01: { snapshot: SNAP_BETA },
-    };
-    renderExplore('/explore/snapshot/alpha01');
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
-    mocks.clientMutation.mockImplementation(
-      (_doc: { kind?: string }, vars: { code: string; name: string }) => ({
-        toPromise: () =>
-          Promise.resolve({
-            data: { renamePlotSnapshot: { code: vars.code, name: vars.name } },
-            error: undefined,
-          }),
-      }),
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Rename snapshot' }));
-    const input = screen.getByRole('textbox', { name: 'Snapshot name' });
-    await user.clear(input);
-    await user.type(input, 'renamed deck');
-    await user.keyboard('{Enter}');
-    await waitFor(() => expect(strip()).toHaveTextContent('renamed deck'));
-
-    // Away and Back: the re-applied record carries the new name — the
-    // rename updated the stored outcome (the per-code record is the
-    // single source for re-apply), and the re-apply path reads it back.
-    await user.click(screen.getByRole('button', { name: 'beta' }));
-    await waitFor(() => expect(strip()).toHaveTextContent('beta deck'));
-    await user.click(screen.getByRole('button', { name: 'back' }));
-    await waitFor(() =>
-      expect(locationText()).toBe('/explore/snapshot/alpha01'),
-    );
-    await screen.findByRole('button', { name: 'Remove ego from plot' });
-    await waitFor(() => expect(strip()).toHaveTextContent('renamed deck'));
-
-    // No refetch loop: one lookup per code, one rename mutation — the
-    // re-apply never re-queries, and nothing re-triggers the rename.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(snapshotCallsFor('alpha01')).toHaveLength(1);
-    const renameCalls = mocks.clientMutation.mock.calls.filter(
-      ([doc]) => (doc as { kind?: string })?.kind === 'renameSnapshot',
-    );
-    expect(renameCalls).toHaveLength(1);
+    expect(screen.queryByRole('group', { name: 'Snapshot' })).toBeNull();
   });
 });
 
@@ -1033,16 +975,13 @@ describe('Explore snapshot mode', () => {
 const SNAP_ALPHA: Snapshot = {
   ...FROZEN,
   code: 'alpha01',
-  name: 'alpha deck',
 };
 const SNAP_BETA: Snapshot = {
   ...FROZEN,
   code: 'beta01',
-  name: 'beta deck',
   channels: [{ ...EGO_ROW, runId: RUN_A.id, runName: RUN_A.name }],
 };
 
-const strip = () => screen.getByRole('group', { name: 'Snapshot' });
 const snapshotCallsFor = (code: string) =>
   mocks.clientQuery.mock.calls.filter(
     ([doc, vars]) =>
@@ -1059,18 +998,16 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
     };
     renderExplore('/explore/snapshot/alpha01');
 
-    // A seeds: its strip and its chips (thrust + ego).
+    // A seeds: its chips (thrust + ego).
     await screen.findByRole('button', {
       name: 'Remove thrust (lbf) from plot',
     });
-    expect(strip()).toHaveTextContent('alpha deck');
 
     // → B (push): B seeds with its own single-channel definition.
     await user.click(screen.getByRole('button', { name: 'beta' }));
     await waitFor(() =>
       expect(locationText()).toBe('/explore/snapshot/beta01'),
     );
-    await waitFor(() => expect(strip()).toHaveTextContent('beta deck'));
     // B's series landed: A's thrust chip is gone, B's ego chip remains.
     await waitFor(() =>
       expect(
@@ -1083,10 +1020,10 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
       screen.getByRole('button', { name: 'Remove ego from plot' }),
     ).toBeInTheDocument();
 
-    // Back: A's stored record re-applies — the strip names A and A's chips
-    // return (no permanent "loading", no B's channels under A's URL), and
-    // NO second lookup happens: the fetch guard keys "currently handling
-    // code X", never "ever fetched X".
+    // Back: A's stored record re-applies — A's chips return (no permanent
+    // "loading", no B's channels under A's URL), and NO second lookup
+    // happens: the fetch guard keys "currently handling code X", never
+    // "ever fetched X".
     await user.click(screen.getByRole('button', { name: 'back' }));
     await waitFor(() =>
       expect(locationText()).toBe('/explore/snapshot/alpha01'),
@@ -1094,7 +1031,6 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
     await screen.findByRole('button', {
       name: 'Remove thrust (lbf) from plot',
     });
-    await waitFor(() => expect(strip()).toHaveTextContent('alpha deck'));
     expect(
       screen.getByRole('button', { name: 'Remove ego from plot' }),
     ).toBeInTheDocument();
@@ -1104,7 +1040,13 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
     await waitFor(() =>
       expect(locationText()).toBe('/explore/snapshot/beta01'),
     );
-    await waitFor(() => expect(strip()).toHaveTextContent('beta deck'));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', {
+          name: 'Remove thrust (lbf) from plot',
+        }),
+      ).toBeNull(),
+    );
 
     // One lookup per code, ever — Back/Forward re-apply the record.
     expect(snapshotCallsFor('alpha01')).toHaveLength(1);
@@ -1147,14 +1089,16 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
     await screen.findByRole('button', {
       name: 'Remove thrust (lbf) from plot',
     });
-    await waitFor(() => expect(strip()).toHaveTextContent('alpha deck'));
 
     // B's late commit lands now — the generation guard drops it: A's route
     // and state are untouched.
     pending[0]?.({ data: { plotSnapshot: SNAP_BETA }, error: undefined });
     expect(locationText()).toBe('/explore/snapshot/alpha01');
-    expect(strip()).toHaveTextContent('alpha deck');
-    expect(screen.queryByText('beta deck')).toBeNull();
+    // A's chips are intact (thrust + ego — B's single-channel state never
+    // landed).
+    expect(
+      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeInTheDocument();
     // No single-channel ego query: B's series was never committed.
     expect(
       mocks.fetchSeries.mock.calls.filter(
@@ -1170,7 +1114,6 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
     );
     await waitFor(() => expect(pending).toHaveLength(2));
     pending[1]?.({ data: { plotSnapshot: SNAP_BETA }, error: undefined });
-    await waitFor(() => expect(strip()).toHaveTextContent('beta deck'));
     await waitFor(() =>
       expect(
         screen.queryByRole('button', {
@@ -1213,14 +1156,13 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
     await user.click(screen.getByRole('button', { name: 'bare' }));
     await waitFor(() => expect(locationText()).toBe('/explore'));
 
-    // B's late commit lands now — the latest-code guard drops it: no strip,
-    // no single-channel ego query, A's chips untouched.
+    // B's late commit lands now — the latest-code guard drops it: no
+    // single-channel ego query, A's chips untouched.
     resolveBeta?.({ data: { plotSnapshot: SNAP_BETA }, error: undefined });
     // A macrotask boundary: every pending microtask (the .then chain) has
     // run by the assertions below.
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(locationText()).toBe('/explore');
-    expect(screen.queryByText('beta deck')).toBeNull();
     expect(
       screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
     ).toBeInTheDocument();
@@ -1235,7 +1177,14 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
     await user.click(screen.getByRole('button', { name: 'beta' }));
     await waitFor(() => expect(snapshotCallsFor('beta01')).toHaveLength(2));
     resolveBeta?.({ data: { plotSnapshot: SNAP_BETA }, error: undefined });
-    await waitFor(() => expect(strip()).toHaveTextContent('beta deck'));
+    // B's single-channel state lands: A's thrust chip is gone.
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', {
+          name: 'Remove thrust (lbf) from plot',
+        }),
+      ).toBeNull(),
+    );
   });
 });
 
@@ -1410,10 +1359,13 @@ describe('Explore stale-drop status release (CR-3-1)', () => {
         }),
     );
     renderExplore('/explore/snapshot/alpha01');
-    // alpha01's lookup commits (strip shows) while its series query is in
-    // flight: the channels are committed optimistically, seriesStatus is
-    // 'loading', and no series has landed yet.
-    await screen.findByRole('group', { name: 'Snapshot' });
+    // alpha01's lookup commits — its series query starts and stays pending
+    // — while the channels are committed optimistically: seriesStatus is
+    // 'loading', and no series has landed yet. (The strip used to be the
+    // visible commit signal; round 6 removed it — the in-flight query is
+    // the synchronization point now: fetchSeries having been called means
+    // the lookup's .then ran every state commit before loadSeries.)
+    await waitFor(() => expect(resolveAlpha).toBeDefined());
 
     // Navigate to beta01 — no stored answer, default mocks.snapshot = null
     // → first-seed not-found landing — WHILE alpha01's series is in flight.
@@ -1473,7 +1425,9 @@ describe('Explore stale-drop status release (CR-3-1)', () => {
       expect(locationText()).toBe('/explore/snapshot/alpha01'),
     );
     await screen.findByRole('button', { name: 'Remove ego from plot' });
-    expect(strip()).toHaveTextContent('alpha deck');
+    expect(
+      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeInTheDocument();
     expect(snapshotCallsFor('alpha01')).toHaveLength(1);
   });
 });
@@ -1490,10 +1444,8 @@ describe('Explore seed-failure rollback unification (CR-3-5)', () => {
     mocks.fetchSeries.mockRejectedValue(new Error('boom'));
     await user.click(screen.getByRole('button', { name: 'alpha' }));
 
-    // The loud callout names the problem and the strip stays (the citation
-    // exists even though the data doesn't)…
+    // The loud callout names the problem…
     expect(await screen.findByRole('alert')).toHaveTextContent('boom');
-    expect(strip()).toHaveTextContent('alpha deck');
     // …but the rollback lands on EMPTY, not the prior state: a failed seed
     // must never strand another session's — or another code's — plot state
     // under this URL. The workspace is a clean, fully usable Explore
@@ -1552,13 +1504,12 @@ describe('Explore plot-op generation guard (CR-3-2)', () => {
     // op announces nothing, ever.
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    // alpha01's seeded state is untouched: both chips remain, the URL and
-    // the strip are alpha01's, and the add's announcement never fires
-    // under the wrong URL. Pre-fix the bare session's plot committed over
-    // the seeded state ("Added … to plot" announced over the wrong
-    // channels; the ego chip vanished).
+    // alpha01's seeded state is untouched: both chips remain, the URL is
+    // alpha01's, and the add's announcement never fires under the wrong
+    // URL. Pre-fix the bare session's plot committed over the seeded
+    // state ("Added … to plot" announced over the wrong channels; the ego
+    // chip vanished).
     expect(locationText()).toBe('/explore/snapshot/alpha01');
-    expect(strip()).toHaveTextContent('alpha deck');
     expect(
       screen.getByRole('button', { name: 'Remove ego from plot' }),
     ).toBeInTheDocument();

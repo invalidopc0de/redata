@@ -54,7 +54,6 @@ type NewSystem struct {
 
 type PlotSnapshot struct {
 	Code      string                 `json:"code"`
-	Name      *string                `json:"name,omitempty"`
 	CreatedAt string                 `json:"createdAt"`
 	From      string                 `json:"from"`
 	To        string                 `json:"to"`

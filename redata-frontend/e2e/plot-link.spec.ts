@@ -19,8 +19,11 @@ import {
 // Covers the plot-link slice of docs/user-stories.md:
 //   US-ts.snapshot        (one-click capture — the round-trip below)
 //   US-ts.snapshot-explore (Explore in snapshot mode: seeding, freedom,
-//                          branching, not-found, deleted source, rename)
-// plus the axe scans the stories require (snapshot mode + not-found notice).
+//                          branching, not-found, deleted source)
+// plus the axe scans the stories require (snapshot mode + not-found notice
+// + the capture popover). Round 6: naming removed (snapshots fully
+// immutable), the provenance strip replaced by the capture popover, and the
+// recipient view is chrome-free.
 //
 // The upload/poll helpers mirror timeseries.spec.ts (same fixture Parquet,
 // same job-settling contract); the fixture's two channels (thrust [lbf],
@@ -267,9 +270,10 @@ test.describe('plot snapshots', () => {
 
     // One click: the link lands in the clipboard (the click gesture
     // satisfies the browser requirement) — and NOTHING else changes: the
-    // address bar keeps showing the live page, no strip appears, and no
-    // series query fires (capture is non-mutating and repeatable, Mark
-    // 2026-12-06 — "it should not modify the user's current view").
+    // address bar keeps showing the live page, and no series query fires
+    // (capture is non-mutating and repeatable, Mark 2026-12-06 — "it should
+    // not modify the user's current view"). The confirmation is the popover
+    // anchored to the button (round 6 — it replaced the provenance strip).
     const seriesBeforeCapture = seriesInputs.length;
     await snapshotToolButton(page).click();
     await expect(page.getByRole('status')).toContainText(
@@ -283,7 +287,13 @@ test.describe('plot snapshots', () => {
     );
     const code = snapshotUrl.slice('/explore/snapshot/'.length);
     expect(page).toHaveURL(/\/explore$/); // the user stays put
-    expect(page.getByRole('group', { name: 'Snapshot' })).toHaveCount(0); // no strip — no navigation happened
+    // The capture popover: confirmation + the Copy-link row.
+    const popover = page.getByRole('dialog', { name: 'Snapshot captured' });
+    await expect(popover).toBeVisible();
+    await expect(popover).toContainText('Snapshot created — link copied');
+    await expect(
+      popover.getByRole('button', { name: 'Copy link' }),
+    ).toBeVisible();
     expect(seriesInputs.length).toBe(seriesBeforeCapture); // no re-query
 
     // Repeatable: a second click mints a NEW code and copies its link —
@@ -298,6 +308,9 @@ test.describe('plot snapshots', () => {
     expect(secondUrl.slice('/explore/snapshot/'.length)).not.toBe(code);
     expect(page).toHaveURL(/\/explore$/);
     expect(seriesInputs.length).toBe(seriesBeforeCapture);
+    // The popover re-shows with the latest capture (one popover, not two).
+    await expect(popover).toBeVisible();
+    await expect(popover).toHaveCount(1);
 
     // A recipient's fresh context opens the shared link: the seeded session
     // re-queries through the series path with EXACTLY the frozen triple.
@@ -316,9 +329,12 @@ test.describe('plot snapshots', () => {
         exact: true,
       }),
     ).toBeVisible();
+    // Round 6: the recipient's view is INDISTINGUISHABLE from a self-built
+    // session — no snapshot chrome of any kind (the URL is the only
+    // provenance); the strip is gone and nothing replaced it.
     await expect(
       recipient.getByRole('group', { name: 'Snapshot' }),
-    ).toContainText('2 channels');
+    ).toHaveCount(0);
     const seeded = seededInputs[seededInputs.length - 1];
     expect(seeded.channelIds).toEqual(captured.channelIds);
     // The range round-trips through Postgres timestamptz + RFC3339
@@ -382,9 +398,14 @@ test.describe('plot snapshots', () => {
     );
     expect(branchUrl).toMatch(SNAPSHOT_URL_RE);
     expect(branchUrl.slice('/explore/snapshot/'.length)).not.toBe(code);
+    // The branch capture confirms in the popover on the recipient's page;
+    // the baseline itself stays chrome-free (round 6).
+    await expect(
+      recipient.getByRole('dialog', { name: 'Snapshot captured' }),
+    ).toBeVisible();
     await expect(
       recipient.getByRole('group', { name: 'Snapshot' }),
-    ).toBeVisible(); // the baseline's strip is untouched
+    ).toHaveCount(0);
 
     // The branch froze the MODIFIED triple, not the baseline's: open the
     // branch URL in a fresh context and request-capture its seeded view's
@@ -396,14 +417,13 @@ test.describe('plot snapshots', () => {
     const branch = await branchContext.newPage();
     const branchInputs = captureSeriesInputs(branch);
     await branch.goto(branchUrl);
-    await expect(branch.getByRole('group', { name: 'Snapshot' })).toBeVisible({
-      timeout: 60_000,
-    });
+    // The seed lands as ordinary chips — no snapshot chrome to wait on
+    // (round 6): the cross-run thrust chip IS the seeded-state signal.
     await expect(
       branch.getByRole('button', {
         name: new RegExp(`Remove thrust \\(lbf\\) — ${runB.name} from plot`),
       }),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: 60_000 });
     const branchSeeded = branchInputs[branchInputs.length - 1];
     expect(branchSeeded.channelIds).toEqual([ids.thrust, idsB.thrust]);
     // The modified session's queried range (the fixture's full span — the
@@ -700,8 +720,12 @@ test.describe('plot snapshots', () => {
       await expect(plot.getByRole('alert')).toContainText('channel not found', {
         timeout: 60_000,
       });
-      // The strip stays and the workspace returns to a normal, usable state.
-      await expect(page.getByRole('group', { name: 'Snapshot' })).toBeVisible();
+      // Round 6: no snapshot chrome — the seeded view is chrome-free even
+      // in failure (the callout is an alert, not provenance chrome); the
+      // workspace returns to a normal, usable state.
+      await expect(page.getByRole('group', { name: 'Snapshot' })).toHaveCount(
+        0,
+      );
       await expect(
         plot.getByText('Drag a channel here, or select one and press +'),
       ).toBeVisible();
@@ -711,63 +735,6 @@ test.describe('plot snapshots', () => {
     } finally {
       if (!runDeleted) await deleteRunById(page.request, runId);
     }
-  });
-
-  test('rename journey: pencil → input → Enter persists across reload; Esc cancels', async ({
-    page,
-  }) => {
-    const consoleErrors = watchConsoleErrors(page);
-    await gotoExplore(page);
-    await expandRun(page, runA.name);
-    await page
-      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
-      .getByRole('button', { name: 'Add thrust to plot' })
-      .click();
-    await expect(
-      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeVisible();
-    // Capture is non-mutating (the link arrives via the clipboard); open
-    // the code to land in the seeded baseline the rename journey needs.
-    const snapshotUrl = await captureAndWaitUrl(page);
-    await page.goto(snapshotUrl);
-
-    const strip = page.getByRole('group', { name: 'Snapshot' });
-    await expect(strip).toContainText('unnamed');
-
-    // Esc cancels: the editor closes, focus returns to the pencil, nothing saved.
-    await strip.getByRole('button', { name: 'Rename snapshot' }).click();
-    const input = page.getByRole('textbox', { name: 'Snapshot name' });
-    await expect(input).toBeFocused();
-    await input.fill('throwaway');
-    await page.keyboard.press('Escape');
-    await expect(input).toHaveCount(0);
-    await expect(strip).toContainText('unnamed');
-    await expect(
-      strip.getByRole('button', { name: 'Rename snapshot' }),
-    ).toBeFocused();
-
-    // Enter saves via renamePlotSnapshot; the strip updates…
-    await strip.getByRole('button', { name: 'Rename snapshot' }).click();
-    const editor = page.getByRole('textbox', { name: 'Snapshot name' });
-    await expect(editor).toBeFocused();
-    await editor.fill('review deck v2');
-    await page.keyboard.press('Enter');
-    await expect(strip).toContainText('review deck v2');
-
-    // …and persists across a reload (the name is the mutable field; the
-    // plot content re-seeds from the code as captured).
-    await page.reload();
-    await expect(page.getByRole('group', { name: 'Snapshot' })).toContainText(
-      'review deck v2',
-    );
-    await expect(
-      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeVisible({ timeout: 60_000 });
-
-    expect(
-      consoleErrors,
-      `console errors: ${consoleErrors.join(' | ')}`,
-    ).toEqual([]);
   });
 
   test('?run= deep-link: the RunInfo link opens Explore with the run expanded; unknown id ignored', async ({
@@ -815,7 +782,8 @@ test.describe('plot snapshots', () => {
     await expect(page.getByRole('alert')).toContainText('Snapshot not found');
     await expectNoViolations(page, 'snapshot not-found notice');
 
-    // Snapshot mode: a seeded baseline with the strip, plot, and chips.
+    // Snapshot mode: a seeded baseline — chrome-free (round 6) with the
+    // plot and chips.
     await gotoExplore(page);
     await expandRun(page, runA.name);
     await page
@@ -829,15 +797,18 @@ test.describe('plot snapshots', () => {
     // the code to land in the seeded baseline.
     const snapshotUrl = await captureAndWaitUrl(page);
     await page.goto(snapshotUrl);
-    await expect(page.getByRole('group', { name: 'Snapshot' })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeVisible({ timeout: 60_000 }); // the seed landed (chips = state)
     await expect(page.locator('canvas').first()).toBeVisible();
     await expectNoViolations(page, 'snapshot mode');
 
-    // The rename editor's open state (inline input replacing the label).
-    await page.getByRole('button', { name: 'Rename snapshot' }).click();
+    // The capture popover's open state (round 6 — it replaced the strip and
+    // the rename editor as the snapshot surface).
+    await captureAndWaitUrl(page);
     await expect(
-      page.getByRole('textbox', { name: 'Snapshot name' }),
-    ).toBeFocused();
-    await expectNoViolations(page, 'snapshot rename editor');
+      page.getByRole('dialog', { name: 'Snapshot captured' }),
+    ).toBeVisible();
+    await expectNoViolations(page, 'capture popover');
   });
 });

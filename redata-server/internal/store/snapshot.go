@@ -73,15 +73,17 @@ func insertPlotSnapshotWithRetry(insert func(code string) error) error {
 }
 
 // plotSnapshotColumns is the shared projection for snapshot reads; the
-// order matches scanPlotSnapshot.
-const plotSnapshotColumns = `code, name, created_at, range_from, range_to, buckets, zoom_from, zoom_to, channels`
+// order matches scanPlotSnapshot. The retired `name` column (round 6:
+// naming removed — snapshots are fully immutable) is deliberately NOT
+// selected; it stays in the table because 00003 is already applied.
+const plotSnapshotColumns = `code, created_at, range_from, range_to, buckets, zoom_from, zoom_to, channels`
 
 func scanPlotSnapshot(scan func(dest ...any) error) (PlotSnapshot, error) {
 	var (
 		snap    PlotSnapshot
 		payload []byte
 	)
-	if err := scan(&snap.Code, &snap.Name, &snap.CreatedAt, &snap.RangeFrom,
+	if err := scan(&snap.Code, &snap.CreatedAt, &snap.RangeFrom,
 		&snap.RangeTo, &snap.Buckets, &snap.ZoomFrom, &snap.ZoomTo, &payload); err != nil {
 		return PlotSnapshot{}, mapErr(err)
 	}
@@ -128,18 +130,6 @@ func (p *Postgres) CreatePlotSnapshot(ctx context.Context, in PlotSnapshotCreate
 func (p *Postgres) GetPlotSnapshot(ctx context.Context, code string) (PlotSnapshot, error) {
 	row := p.pool.QueryRow(ctx,
 		`SELECT `+plotSnapshotColumns+` FROM redata_plot_snapshots WHERE code = $1`, code)
-	return scanPlotSnapshot(row.Scan)
-}
-
-// RenamePlotSnapshot sets (non-nil name) or clears (nil) the snapshot's
-// name — the only update path on a snapshot; the plot content (channels,
-// range, buckets, zoom window) is immutable (design D7). ErrNotFound if
-// the code is unknown.
-func (p *Postgres) RenamePlotSnapshot(ctx context.Context, code string, name *string) (PlotSnapshot, error) {
-	row := p.pool.QueryRow(ctx,
-		`UPDATE redata_plot_snapshots SET name = $2 WHERE code = $1
-		 RETURNING `+plotSnapshotColumns,
-		code, name)
 	return scanPlotSnapshot(row.Scan)
 }
 

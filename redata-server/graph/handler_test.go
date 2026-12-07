@@ -272,7 +272,7 @@ func TestPlotSnapshotsOverGraphQL(t *testing.T) {
 	zoomTo := "2026-01-01T00:20:00.000Z"
 	data := execGraphQL(t, r, fmt.Sprintf(`mutation {
 		createPlotSnapshot(input: {channelIds: ["%s"], from: "%s", to: "%s", buckets: 10, zoomFrom: "%s", zoomTo: "%s"}) {
-			code name createdAt from to buckets zoomFrom zoomTo
+			code createdAt from to buckets zoomFrom zoomTo
 			channels { id name unit sourceColumn rowCount tsMin tsMax runId runName }
 		}
 	}`, ch.ID.String(), from, to, zoomFrom, zoomTo))
@@ -280,9 +280,6 @@ func TestPlotSnapshotsOverGraphQL(t *testing.T) {
 	code := snap["code"].(string)
 	if code == "" {
 		t.Fatal("empty snapshot code")
-	}
-	if snap["name"] != nil {
-		t.Errorf("name = %v, want null on capture", snap["name"])
 	}
 	if int(snap["buckets"].(float64)) != 10 {
 		t.Errorf("buckets = %v, want 10", snap["buckets"])
@@ -336,28 +333,10 @@ func TestPlotSnapshotsOverGraphQL(t *testing.T) {
 		}
 	}
 
-	// Rename sets the name; a null name clears it.
-	data = execGraphQL(t, r, fmt.Sprintf(`mutation {
-		renamePlotSnapshot(code: %q, name: "deck slide 3") { code name }
-	}`, code))
-	if data["renamePlotSnapshot"].(map[string]any)["name"] != "deck slide 3" {
-		t.Errorf("rename = %v, want the new name", data["renamePlotSnapshot"])
-	}
-	data = execGraphQL(t, r, fmt.Sprintf(`mutation {
-		renamePlotSnapshot(code: %q, name: null) { code name }
-	}`, code))
-	if data["renamePlotSnapshot"].(map[string]any)["name"] != nil {
-		t.Errorf("clear = %v, want null name", data["renamePlotSnapshot"])
-	}
-
-	// Unknown codes are null results, not errors (query and rename).
+	// Unknown codes are null results, not errors (query).
 	data = execGraphQL(t, r, `query { plotSnapshot(code: "nosuchcode") { code } }`)
 	if data["plotSnapshot"] != nil {
 		t.Errorf("plotSnapshot(unknown) = %v, want null", data["plotSnapshot"])
-	}
-	data = execGraphQL(t, r, `mutation { renamePlotSnapshot(code: "nosuchcode", name: "x") { code } }`)
-	if data["renamePlotSnapshot"] != nil {
-		t.Errorf("renamePlotSnapshot(unknown) = %v, want null", data["renamePlotSnapshot"])
 	}
 
 	// Error paths: unknown channel ids are named; nothing is stored.

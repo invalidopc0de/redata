@@ -24,9 +24,8 @@ const (
 // Plot-snapshot bounds (design D10). The channel cap is the series query's
 // own MaxChannels (review round 1, CR-1-1): a snapshot with more channels
 // than one series query can replay could be created but never opened, so
-// capture and replay share one bound. The name cap matches the schema's
-// varchar(255).
-const maxSnapshotNameLen = 255
+// capture and replay share one bound. (The name cap went with naming —
+// round 6 removed it; snapshots are fully immutable.)
 
 // internalError logs the underlying cause server-side and returns a generic
 // client-facing error, so internals never leak into GraphQL responses.
@@ -195,10 +194,6 @@ func toModelPlotSnapshot(snap store.PlotSnapshot) *model.PlotSnapshot {
 		To:        snap.RangeTo.UTC().Format(snapshotTimeLayout),
 		Buckets:   int32(snap.Buckets),
 		Channels:  make([]*model.PlotSnapshotChannel, 0, len(snap.Channels)),
-	}
-	if snap.Name != nil {
-		name := *snap.Name
-		m.Name = &name
 	}
 	// The zoom window rides alongside the queried range (D7's zoom
 	// refinement): nil for an unzoomed capture — absent on the wire.

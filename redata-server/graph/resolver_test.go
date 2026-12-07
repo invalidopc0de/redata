@@ -611,19 +611,6 @@ func (f *fakeSnapshotStore) GetPlotSnapshot(_ context.Context, code string) (sto
 	return store.PlotSnapshot{}, store.ErrNotFound
 }
 
-func (f *fakeSnapshotStore) RenamePlotSnapshot(_ context.Context, code string, name *string) (store.PlotSnapshot, error) {
-	if f.err != nil {
-		return store.PlotSnapshot{}, f.err
-	}
-	for i := range f.snapshots {
-		if f.snapshots[i].Code == code {
-			f.snapshots[i].Name = name
-			return f.snapshots[i], nil
-		}
-	}
-	return store.PlotSnapshot{}, store.ErrNotFound
-}
-
 // fakeSeriesReader feeds the real series.Service canned rows.
 type fakeSeriesReader struct {
 	rows [][]any
@@ -872,9 +859,6 @@ func TestCreatePlotSnapshotHappyPath(t *testing.T) {
 	// The returned model carries the same definition.
 	if got.Code == "" {
 		t.Error("snapshot has no code")
-	}
-	if got.Name != nil {
-		t.Errorf("name = %q, want nil on capture", *got.Name)
 	}
 	if got.Buckets != series.DefaultBuckets {
 		t.Errorf("model buckets = %d, want %d", got.Buckets, series.DefaultBuckets)
@@ -1142,73 +1126,5 @@ func TestPlotSnapshotUnknownIsNull(t *testing.T) {
 	got, err := r.Query().PlotSnapshot(context.Background(), "nosuchcode")
 	if err != nil || got != nil {
 		t.Errorf("PlotSnapshot(unknown) = (%v, %v), want (nil, nil)", got, err)
-	}
-}
-
-func TestRenamePlotSnapshot(t *testing.T) {
-	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
-	_, ch := tsChannelFixture(r)
-	from := time.Unix(0, 0).UTC()
-	created, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
-		ChannelIds: []string{ch.ID.String()},
-		From:       from.Format(time.RFC3339),
-		To:         from.Add(time.Hour).Format(time.RFC3339),
-	})
-	if err != nil {
-		t.Fatalf("CreatePlotSnapshot: %v", err)
-	}
-
-	// Setting the name (trimmed, per the name-mutation convention).
-	renamed, err := r.Mutation().RenamePlotSnapshot(context.Background(), created.Code, strPtr("  deck slide 3  "))
-	if err != nil {
-		t.Fatalf("RenamePlotSnapshot: %v", err)
-	}
-	if renamed.Name == nil || *renamed.Name != "deck slide 3" {
-		t.Errorf("name = %v, want trimmed %q", renamed.Name, "deck slide 3")
-	}
-
-	// A null name clears it.
-	cleared, err := r.Mutation().RenamePlotSnapshot(context.Background(), created.Code, nil)
-	if err != nil {
-		t.Fatalf("RenamePlotSnapshot(clear): %v", err)
-	}
-	if cleared.Name != nil {
-		t.Errorf("name = %q after clear, want nil", *cleared.Name)
-	}
-
-	// An unknown code is a null result, not an error (run-not-found
-	// convention).
-	got, err := r.Mutation().RenamePlotSnapshot(context.Background(), "nosuchcode", strPtr("x"))
-	if err != nil || got != nil {
-		t.Errorf("RenamePlotSnapshot(unknown) = (%v, %v), want (nil, nil)", got, err)
-	}
-
-	// Empty and over-long names are rejected; the stored snapshot is
-	// untouched by the rejected renames.
-	if _, err := r.Mutation().RenamePlotSnapshot(context.Background(), created.Code, strPtr("   ")); err == nil ||
-		!strings.Contains(err.Error(), "must not be empty") {
-		t.Errorf("empty name err = %v, want empty-name error", err)
-	}
-	long := strings.Repeat("x", maxSnapshotNameLen+1)
-	if _, err := r.Mutation().RenamePlotSnapshot(context.Background(), created.Code, &long); err == nil ||
-		!strings.Contains(err.Error(), "255") {
-		t.Errorf("over-long name err = %v, want length error", err)
-	}
-	again, err := r.Query().PlotSnapshot(context.Background(), created.Code)
-	if err != nil || again.Name != nil {
-		t.Errorf("snapshot after rejected renames = (%+v, %v), want name still nil", again, err)
-	}
-}
-
-func TestRenamePlotSnapshotInternalErrorDoesNotLeak(t *testing.T) {
-	boom := errors.New("dial tcp 10.0.0.5:5432: connect: connection refused (internal)")
-	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
-	r.SnapshotStore = &fakeSnapshotStore{err: boom}
-	_, err := r.Mutation().RenamePlotSnapshot(context.Background(), "abc", strPtr("x"))
-	if err == nil {
-		t.Fatal("err = nil, want generic internal error")
-	}
-	if strings.Contains(err.Error(), "10.0.0.5") || strings.Contains(err.Error(), "connection refused") {
-		t.Errorf("internal details leaked into client error: %v", err)
 	}
 }

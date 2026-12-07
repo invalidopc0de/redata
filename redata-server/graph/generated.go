@@ -75,7 +75,6 @@ type ComplexityRoot struct {
 		CreateSystem       func(childComplexity int, input model.NewSystem) int
 		DeleteRun          func(childComplexity int, id string) int
 		DeleteRunProperty  func(childComplexity int, id string) int
-		RenamePlotSnapshot func(childComplexity int, code string, name *string) int
 		SetRunProperty     func(childComplexity int, input model.NewRunProperty) int
 		UpdateRun          func(childComplexity int, input model.UpdateRun) int
 		UpdateRunProperty  func(childComplexity int, input model.UpdateRunProperty) int
@@ -87,7 +86,6 @@ type ComplexityRoot struct {
 		Code      func(childComplexity int) int
 		CreatedAt func(childComplexity int) int
 		From      func(childComplexity int) int
-		Name      func(childComplexity int) int
 		To        func(childComplexity int) int
 		ZoomFrom  func(childComplexity int) int
 		ZoomTo    func(childComplexity int) int
@@ -172,7 +170,6 @@ type MutationResolver interface {
 	UpdateRunProperty(ctx context.Context, input model.UpdateRunProperty) (*model.RunProperty, error)
 	DeleteRunProperty(ctx context.Context, id string) (bool, error)
 	CreatePlotSnapshot(ctx context.Context, input model.PlotSnapshotInput) (*model.PlotSnapshot, error)
-	RenamePlotSnapshot(ctx context.Context, code string, name *string) (*model.PlotSnapshot, error)
 }
 type QueryResolver interface {
 	Systems(ctx context.Context) ([]*model.System, error)
@@ -377,18 +374,6 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.Mutation.DeleteRunProperty(childComplexity, args["id"].(string)), true
 
-	case "Mutation.renamePlotSnapshot":
-		if e.complexity.Mutation.RenamePlotSnapshot == nil {
-			break
-		}
-
-		args, err := ec.field_Mutation_renamePlotSnapshot_args(context.TODO(), rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.complexity.Mutation.RenamePlotSnapshot(childComplexity, args["code"].(string), args["name"].(*string)), true
-
 	case "Mutation.setRunProperty":
 		if e.complexity.Mutation.SetRunProperty == nil {
 			break
@@ -459,13 +444,6 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.PlotSnapshot.From(childComplexity), true
-
-	case "PlotSnapshot.name":
-		if e.complexity.PlotSnapshot.Name == nil {
-			break
-		}
-
-		return e.complexity.PlotSnapshot.Name(childComplexity), true
 
 	case "PlotSnapshot.to":
 		if e.complexity.PlotSnapshot.To == nil {
@@ -1086,47 +1064,6 @@ func (ec *executionContext) field_Mutation_deleteRun_argsID(
 	}
 
 	var zeroVal string
-	return zeroVal, nil
-}
-
-func (ec *executionContext) field_Mutation_renamePlotSnapshot_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := ec.field_Mutation_renamePlotSnapshot_argsCode(ctx, rawArgs)
-	if err != nil {
-		return nil, err
-	}
-	args["code"] = arg0
-	arg1, err := ec.field_Mutation_renamePlotSnapshot_argsName(ctx, rawArgs)
-	if err != nil {
-		return nil, err
-	}
-	args["name"] = arg1
-	return args, nil
-}
-func (ec *executionContext) field_Mutation_renamePlotSnapshot_argsCode(
-	ctx context.Context,
-	rawArgs map[string]any,
-) (string, error) {
-	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("code"))
-	if tmp, ok := rawArgs["code"]; ok {
-		return ec.unmarshalNString2string(ctx, tmp)
-	}
-
-	var zeroVal string
-	return zeroVal, nil
-}
-
-func (ec *executionContext) field_Mutation_renamePlotSnapshot_argsName(
-	ctx context.Context,
-	rawArgs map[string]any,
-) (*string, error) {
-	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("name"))
-	if tmp, ok := rawArgs["name"]; ok {
-		return ec.unmarshalOString2ᚖstring(ctx, tmp)
-	}
-
-	var zeroVal *string
 	return zeroVal, nil
 }
 
@@ -2707,8 +2644,6 @@ func (ec *executionContext) fieldContext_Mutation_createPlotSnapshot(ctx context
 			switch field.Name {
 			case "code":
 				return ec.fieldContext_PlotSnapshot_code(ctx, field)
-			case "name":
-				return ec.fieldContext_PlotSnapshot_name(ctx, field)
 			case "createdAt":
 				return ec.fieldContext_PlotSnapshot_createdAt(ctx, field)
 			case "from":
@@ -2735,78 +2670,6 @@ func (ec *executionContext) fieldContext_Mutation_createPlotSnapshot(ctx context
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_createPlotSnapshot_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Mutation_renamePlotSnapshot(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	fc, err := ec.fieldContext_Mutation_renamePlotSnapshot(ctx, field)
-	if err != nil {
-		return graphql.Null
-	}
-	ctx = graphql.WithFieldContext(ctx, fc)
-	defer func() {
-		if r := recover(); r != nil {
-			ec.Error(ctx, ec.Recover(ctx, r))
-			ret = graphql.Null
-		}
-	}()
-	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
-		ctx = rctx // use context from middleware stack in children
-		return ec.resolvers.Mutation().RenamePlotSnapshot(rctx, fc.Args["code"].(string), fc.Args["name"].(*string))
-	})
-	if err != nil {
-		ec.Error(ctx, err)
-		return graphql.Null
-	}
-	if resTmp == nil {
-		return graphql.Null
-	}
-	res := resTmp.(*model.PlotSnapshot)
-	fc.Result = res
-	return ec.marshalOPlotSnapshot2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshot(ctx, field.Selections, res)
-}
-
-func (ec *executionContext) fieldContext_Mutation_renamePlotSnapshot(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Mutation",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "code":
-				return ec.fieldContext_PlotSnapshot_code(ctx, field)
-			case "name":
-				return ec.fieldContext_PlotSnapshot_name(ctx, field)
-			case "createdAt":
-				return ec.fieldContext_PlotSnapshot_createdAt(ctx, field)
-			case "from":
-				return ec.fieldContext_PlotSnapshot_from(ctx, field)
-			case "to":
-				return ec.fieldContext_PlotSnapshot_to(ctx, field)
-			case "buckets":
-				return ec.fieldContext_PlotSnapshot_buckets(ctx, field)
-			case "zoomFrom":
-				return ec.fieldContext_PlotSnapshot_zoomFrom(ctx, field)
-			case "zoomTo":
-				return ec.fieldContext_PlotSnapshot_zoomTo(ctx, field)
-			case "channels":
-				return ec.fieldContext_PlotSnapshot_channels(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type PlotSnapshot", field.Name)
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Mutation_renamePlotSnapshot_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -2845,47 +2708,6 @@ func (ec *executionContext) _PlotSnapshot_code(ctx context.Context, field graphq
 }
 
 func (ec *executionContext) fieldContext_PlotSnapshot_code(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "PlotSnapshot",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _PlotSnapshot_name(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshot) (ret graphql.Marshaler) {
-	fc, err := ec.fieldContext_PlotSnapshot_name(ctx, field)
-	if err != nil {
-		return graphql.Null
-	}
-	ctx = graphql.WithFieldContext(ctx, fc)
-	defer func() {
-		if r := recover(); r != nil {
-			ec.Error(ctx, ec.Recover(ctx, r))
-			ret = graphql.Null
-		}
-	}()
-	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
-		ctx = rctx // use context from middleware stack in children
-		return obj.Name, nil
-	})
-	if err != nil {
-		ec.Error(ctx, err)
-		return graphql.Null
-	}
-	if resTmp == nil {
-		return graphql.Null
-	}
-	res := resTmp.(*string)
-	fc.Result = res
-	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
-}
-
-func (ec *executionContext) fieldContext_PlotSnapshot_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "PlotSnapshot",
 		Field:      field,
@@ -4189,8 +4011,6 @@ func (ec *executionContext) fieldContext_Query_plotSnapshot(ctx context.Context,
 			switch field.Name {
 			case "code":
 				return ec.fieldContext_PlotSnapshot_code(ctx, field)
-			case "name":
-				return ec.fieldContext_PlotSnapshot_name(ctx, field)
 			case "createdAt":
 				return ec.fieldContext_PlotSnapshot_createdAt(ctx, field)
 			case "from":
@@ -8075,10 +7895,6 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
-		case "renamePlotSnapshot":
-			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
-				return ec._Mutation_renamePlotSnapshot(ctx, field)
-			})
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -8118,8 +7934,6 @@ func (ec *executionContext) _PlotSnapshot(ctx context.Context, sel ast.Selection
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
-		case "name":
-			out.Values[i] = ec._PlotSnapshot_name(ctx, field, obj)
 		case "createdAt":
 			out.Values[i] = ec._PlotSnapshot_createdAt(ctx, field, obj)
 			if out.Values[i] == graphql.Null {

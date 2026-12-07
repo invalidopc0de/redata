@@ -13,7 +13,6 @@ import {
   runChannelsQuery,
   createPlotSnapshotDocument,
   plotSnapshotQuery,
-  renamePlotSnapshotDocument,
 } from '@/api/operations';
 import { client } from '@/api/client';
 import {
@@ -36,8 +35,8 @@ import {
   type RunNodeData,
   type TreeSelection,
 } from '@/components/ChannelTree';
+import { CapturePopover } from '@/components/CapturePopover';
 import { ExploreInspector, InspectorRail } from '@/components/ExploreInspector';
-import { SnapshotStrip } from '@/components/SnapshotStrip';
 import { Splitter } from '@/components/Splitter';
 import { usePersistedWidth } from '@/lib/usePersistedWidth';
 import TimeseriesPlot, {
@@ -129,6 +128,15 @@ function Explore() {
   const [announcement, setAnnouncement] = useState('');
   const [capturing, setCapturing] = useState(false);
   const [captureError, setCaptureError] = useState<string | null>(null);
+  // The capture confirmation popover (round 6 — replaces the provenance
+  // strip): set on every successful capture (re-shows/re-anchors on
+  // repeats), dismissed by click-away/Escape. `copied` records whether the
+  // automatic clipboard write succeeded — the popover's wording and its
+  // Copy-link fallback row follow.
+  const [captureConfirm, setCaptureConfirm] = useState<{
+    url: string;
+    copied: boolean;
+  } | null>(null);
   const plotRef = useRef<TimeseriesPlotHandle>(null);
   const plotPanelRef = useRef<HTMLElement>(null);
 
@@ -141,8 +149,6 @@ function Explore() {
   const [snapshotOutcomes, setSnapshotOutcomes] = useState<
     Record<string, SnapshotOutcome>
   >({});
-  // Rename/capture-adjacent action failure (callout on the plot pane).
-  const [actionError, setActionError] = useState<string | null>(null);
   // The code the seed effect last handled (CR-2-1's guards, both needed):
   // - StrictMode's double-effect and dep re-runs no-op against it (the
   //   toggleExpand precedent — no cancellation-on-cleanup);
@@ -428,48 +434,6 @@ function Explore() {
     }
   }, [code, searchParams, runsState, runs, expandedRuns, toggleExpand]);
 
-  // Rename is the snapshot's single mutable field (D7). The mutation's null
-  // result is an unknown code (run-not-found convention), not an error. A
-  // null name clears the label (CR-2-4 — the resolver rejects an empty
-  // string; null is the wire's clear semantics).
-  const renameSnapshot = useCallback(
-    async (name: string | null) => {
-      if (code === undefined) return;
-      setActionError(null);
-      try {
-        const result = await client
-          .mutation(renamePlotSnapshotDocument, { code, name })
-          .toPromise();
-        if (result.error) throw new Error(result.error.message);
-        const renamed = result.data?.renamePlotSnapshot;
-        if (!renamed) {
-          const message = 'Snapshot not found';
-          setActionError(message);
-          announce(message);
-          return;
-        }
-        setSnapshotOutcomes((prev) => {
-          const current = prev[code];
-          return current && current.kind === 'found'
-            ? {
-                ...prev,
-                [code]: {
-                  kind: 'found',
-                  snapshot: { ...current.snapshot, name: renamed.name },
-                },
-              }
-            : prev;
-        });
-        announce(`Snapshot renamed to ${renamed.name ?? 'unnamed'}`);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        setActionError(message);
-        announce(message);
-      }
-    },
-    [code, announce],
-  );
-
   const addChannel = useCallback(
     (channel: PlotChannel) => {
       if (plotChannels.some((c) => c.id === channel.id)) return; // idempotent
@@ -629,12 +593,14 @@ function Explore() {
   // plot definition (channels + the QUERIED range + buckets, plus the
   // visible zoom window when the user is zoomed — D7's zoom refinement)
   // under a fresh short code, copies the link (best-effort — the click
-  // gesture satisfies the browser's user-activation requirement), and
-  // announces it. Capture is NON-MUTATING and repeatable (Mark,
-  // 2026-12-06, playing with the demo): no navigation, no re-query, no
-  // redraw, no zoom change — the user stays on the current page and may
-  // capture as often as they like, each click minting a new snapshot.
-  // Failure is a callout with nothing stored, and the same click retries.
+  // gesture satisfies the browser's user-activation requirement),
+  // announces it, and confirms in the popover anchored to the button
+  // (round 6 — the Copy-link row is the clipboard-refused fallback).
+  // Capture is NON-MUTATING and repeatable (Mark, 2026-12-06, playing with
+  // the demo): no navigation, no re-query, no redraw, no zoom change — the
+  // user stays on the current page and may capture as often as they like,
+  // each click minting a new snapshot. Failure is a callout with nothing
+  // stored, and the same click retries.
   const capturePlot = useCallback(async () => {
     if (
       capturing ||
@@ -685,17 +651,19 @@ function Explore() {
         }
       } catch {
         // Clipboard refused (permissions, non-secure origin) — the
-        // provenance strip's Copy-link field is the fallback.
+        // popover's Copy-link row is the fallback.
       }
       announce(
         copied
           ? 'Snapshot created — link copied'
-          : 'Snapshot created — copy the link from the snapshot strip',
+          : 'Snapshot created — use Copy link in the popover',
       );
-      // Nothing else changes: no navigation, no re-query, no redraw, no
-      // zoom/reset-zoom change (D7's non-mutating capture — the earlier
-      // push to the snapshot URL and its location-key guard are retired
-      // with it). The user stays and can capture again.
+      // Confirm in the popover anchored to the button (round 6). Nothing
+      // else changes: no navigation, no re-query, no redraw, no
+      // zoom/reset-zoom change (D7's non-mutating capture). The user stays
+      // and can capture again — each success re-shows the popover with the
+      // latest link.
+      setCaptureConfirm({ url, copied });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setCaptureError(message);
@@ -944,24 +912,34 @@ function Explore() {
               )}
               Reload at this range
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void capturePlot()}
-              disabled={
-                capturing ||
-                seeding ||
-                plotChannels.length === 0 ||
-                seriesStatus !== 'ok'
-              }
+            <CapturePopover
+              open={captureConfirm !== null}
+              onOpenChange={(open) => {
+                if (!open) setCaptureConfirm(null);
+              }}
+              url={captureConfirm?.url ?? ''}
+              copied={captureConfirm?.copied ?? false}
+              announce={announce}
             >
-              {capturing ? (
-                <Spinner data-icon="inline-start" aria-hidden="true" />
-              ) : (
-                <CameraIcon aria-hidden="true" data-icon="inline-start" />
-              )}
-              Snapshot
-            </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void capturePlot()}
+                disabled={
+                  capturing ||
+                  seeding ||
+                  plotChannels.length === 0 ||
+                  seriesStatus !== 'ok'
+                }
+              >
+                {capturing ? (
+                  <Spinner data-icon="inline-start" aria-hidden="true" />
+                ) : (
+                  <CameraIcon aria-hidden="true" data-icon="inline-start" />
+                )}
+                Snapshot
+              </Button>
+            </CapturePopover>
           </div>
 
           {snapshot?.kind === 'not-found' && (
@@ -978,12 +956,6 @@ function Explore() {
               <AlertDescription>{snapshot.message}</AlertDescription>
             </Alert>
           )}
-          {actionError && (
-            <Alert variant="destructive" className="mx-2 mt-2 shrink-0">
-              <WarningOctagonIcon aria-hidden="true" />
-              <AlertDescription>{actionError}</AlertDescription>
-            </Alert>
-          )}
           {captureError && (
             <Alert variant="destructive" className="mx-2 mt-2 shrink-0">
               <WarningOctagonIcon aria-hidden="true" />
@@ -992,13 +964,10 @@ function Explore() {
               </AlertDescription>
             </Alert>
           )}
-          {snapshot?.kind === 'found' && (
-            <SnapshotStrip
-              snapshot={snapshot.snapshot}
-              onRename={renameSnapshot}
-              announce={announce}
-            />
-          )}
+          {/* Round 6: no snapshot-specific chrome in the seeded view —
+              the recipient's session is indistinguishable from a
+              self-built one; the URL is the only provenance. The capture
+              popover (above) is the only snapshot UI. */}
 
           {chips.length > 0 && (
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1">

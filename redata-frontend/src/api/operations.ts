@@ -16,8 +16,6 @@ import type {
   IngestJobsQueryVariables,
   PlotSnapshotQuery,
   PlotSnapshotQueryVariables,
-  RenamePlotSnapshotMutation,
-  RenamePlotSnapshotMutationVariables,
   RunChannelsQuery,
   RunChannelsQueryVariables,
   RunQuery,
@@ -216,6 +214,9 @@ export const seriesQuery: TypedDocumentNode<SeriesQuery, SeriesQueryVariables> =
 // run-not-found convention → the not-found notice). zoomFrom/zoomTo carry
 // the visible zoom window when the capture was zoomed (null when unzoomed)
 // — the seeded session opens with that window as its initial viewport.
+// The session carries NO snapshot-specific chrome (round 6): the seeded
+// view is indistinguishable from a self-built session; the URL is the only
+// provenance.
 export const plotSnapshotQuery: TypedDocumentNode<
   PlotSnapshotQuery,
   PlotSnapshotQueryVariables
@@ -223,7 +224,6 @@ export const plotSnapshotQuery: TypedDocumentNode<
   query PlotSnapshot($code: String!) {
     plotSnapshot(code: $code) {
       code
-      name
       createdAt
       from
       to
@@ -250,7 +250,8 @@ export const plotSnapshotQuery: TypedDocumentNode<
 // QUERIED range as from/to plus zoomFrom/zoomTo when the user was zoomed
 // (D7's zoom refinement — both-or-neither). Only the code comes back — the
 // link it addresses is all the UI needs; opening it re-fetches the full
-// definition.
+// definition. This is the ONLY snapshot mutation: snapshots are fully
+// immutable (round 6 — naming was removed).
 export const createPlotSnapshotDocument: TypedDocumentNode<
   CreatePlotSnapshotMutation,
   CreatePlotSnapshotMutationVariables
@@ -258,20 +259,6 @@ export const createPlotSnapshotDocument: TypedDocumentNode<
   mutation CreatePlotSnapshot($input: PlotSnapshotInput!) {
     createPlotSnapshot(input: $input) {
       code
-    }
-  }
-`;
-
-// The ONLY mutation that touches an existing snapshot, and only its label
-// (D7's immutability boundary). Null result = unknown code.
-export const renamePlotSnapshotDocument: TypedDocumentNode<
-  RenamePlotSnapshotMutation,
-  RenamePlotSnapshotMutationVariables
-> = gql`
-  mutation RenamePlotSnapshot($code: String!, $name: String) {
-    renamePlotSnapshot(code: $code, name: $name) {
-      code
-      name
     }
   }
 `;

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/invalidopc0de/redata-server/graph/model"
@@ -245,34 +244,6 @@ func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.P
 	})
 	if err != nil {
 		return nil, internalError("createPlotSnapshot", err)
-	}
-	return toModelPlotSnapshot(snap), nil
-}
-
-// RenamePlotSnapshot is the resolver for the renamePlotSnapshot field: the
-// only mutation that touches an existing snapshot, and only its label
-// (design D7's immutability boundary). A null name clears it; an unknown
-// code is a null result, not an error (the run-not-found convention).
-func (r *mutationResolver) RenamePlotSnapshot(ctx context.Context, code string, name *string) (*model.PlotSnapshot, error) {
-	var storeName *string
-	if name != nil {
-		trimmed := strings.TrimSpace(*name)
-		if trimmed == "" {
-			return nil, errors.New("snapshot name must not be empty")
-		}
-		// varchar(255) counts characters, not bytes.
-		if utf8.RuneCountInString(trimmed) > maxSnapshotNameLen {
-			return nil, fmt.Errorf("snapshot name must not exceed %d characters", maxSnapshotNameLen)
-		}
-		storeName = &trimmed
-	}
-	snap, err := r.SnapshotStore.RenamePlotSnapshot(ctx, code, storeName)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			// An unknown code is a null result, not a GraphQL error.
-			return nil, nil
-		}
-		return nil, internalError("renamePlotSnapshot", err)
 	}
 	return toModelPlotSnapshot(snap), nil
 }

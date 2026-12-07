@@ -80,9 +80,6 @@ func TestPlotSnapshotLifecycle(t *testing.T) {
 	if len(snap.Code) != codeLength {
 		t.Errorf("code %q has length %d, want %d", snap.Code, len(snap.Code), codeLength)
 	}
-	if snap.Name != nil {
-		t.Errorf("new snapshot name = %q, want nil", *snap.Name)
-	}
 	if snap.CreatedAt.IsZero() {
 		t.Error("created_at not initialized")
 	}
@@ -172,16 +169,6 @@ func TestPlotSnapshotZoomRoundTrip(t *testing.T) {
 		t.Errorf("range = [%v, %v], want the queried range [%v, %v]",
 			got.RangeFrom, got.RangeTo, from, to)
 	}
-	// The zoom window is plot content: the rename path leaves it untouched.
-	name := "deck slide 3"
-	renamed, err := p.RenamePlotSnapshot(ctx, zoomed.Code, &name)
-	if err != nil {
-		t.Fatalf("RenamePlotSnapshot: %v", err)
-	}
-	if renamed.ZoomFrom == nil || !renamed.ZoomFrom.Equal(quarter) ||
-		renamed.ZoomTo == nil || !renamed.ZoomTo.Equal(half) {
-		t.Errorf("rename disturbed the zoom window: (%v, %v)", renamed.ZoomFrom, renamed.ZoomTo)
-	}
 
 	// Unzoomed capture: both columns NULL.
 	plain, err := p.CreatePlotSnapshot(ctx, PlotSnapshotCreate{
@@ -197,52 +184,6 @@ func TestPlotSnapshotZoomRoundTrip(t *testing.T) {
 	if gotPlain.ZoomFrom != nil || gotPlain.ZoomTo != nil {
 		t.Errorf("unzoomed capture stored a zoom window: (%v, %v)",
 			gotPlain.ZoomFrom, gotPlain.ZoomTo)
-	}
-}
-
-func TestPlotSnapshotRename(t *testing.T) {
-	p := openTestStore(t)
-	ctx := context.Background()
-
-	_, thrust, temp := snapshotFixture(t, p)
-	frozen := freezeResolved(t, p, []uuid.UUID{thrust.ID, temp.ID})
-	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	snap, err := p.CreatePlotSnapshot(ctx, PlotSnapshotCreate{
-		RangeFrom: from, RangeTo: from.Add(time.Hour), Buckets: 10, Channels: frozen,
-	})
-	if err != nil {
-		t.Fatalf("CreatePlotSnapshot: %v", err)
-	}
-
-	// Setting the name is the only update path — and it touches nothing
-	// else: the plot content is untouched (design D7's immutability).
-	name := "deck slide 3"
-	renamed, err := p.RenamePlotSnapshot(ctx, snap.Code, &name)
-	if err != nil {
-		t.Fatalf("RenamePlotSnapshot(set): %v", err)
-	}
-	if renamed.Name == nil || *renamed.Name != name {
-		t.Errorf("name = %v, want %q", renamed.Name, name)
-	}
-	if !renamed.RangeFrom.Equal(from) || renamed.Buckets != 10 ||
-		len(renamed.Channels) != 2 || renamed.Channels[0].ID != thrust.ID {
-		t.Errorf("rename disturbed the plot content: %+v", renamed)
-	}
-
-	// A nil name clears it.
-	cleared, err := p.RenamePlotSnapshot(ctx, snap.Code, nil)
-	if err != nil {
-		t.Fatalf("RenamePlotSnapshot(clear): %v", err)
-	}
-	if cleared.Name != nil {
-		t.Errorf("name = %q after clear, want nil", *cleared.Name)
-	}
-	if len(cleared.Channels) != 2 {
-		t.Errorf("channels after clear = %+v, want the frozen rows", cleared.Channels)
-	}
-
-	if _, err := p.RenamePlotSnapshot(ctx, "nosuchcode", &name); !errors.Is(err, ErrNotFound) {
-		t.Errorf("RenamePlotSnapshot(unknown) = %v, want ErrNotFound", err)
 	}
 }
 

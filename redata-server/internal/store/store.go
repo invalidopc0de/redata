@@ -266,13 +266,14 @@ type PlotSnapshotCreate struct {
 	Channels  []PlotSnapshotChannel
 }
 
-// PlotSnapshot is a frozen plot definition behind a short code. Name is
-// the single mutable field (design D7); the plot content — channels, range,
-// buckets, zoom window — is immutable. ZoomFrom/ZoomTo are nil for an
-// unzoomed capture.
+// PlotSnapshot is a frozen plot definition behind a short code. A snapshot
+// is FULLY IMMUTABLE (design D7, round 6): no field can be modified and
+// there is no name — createPlotSnapshot is the only snapshot mutation.
+// (The `name` DB column from 00003 stays — 00003 is already applied on
+// dev volumes — but the store neither reads nor writes it.) ZoomFrom/ZoomTo
+// are nil for an unzoomed capture.
 type PlotSnapshot struct {
 	Code      string
-	Name      *string
 	CreatedAt time.Time
 	RangeFrom time.Time
 	RangeTo   time.Time
@@ -283,9 +284,9 @@ type PlotSnapshot struct {
 }
 
 // PlotSnapshotStore persists plot snapshots. Deliberately there is no
-// delete and no content update: snapshots are write-once citations read by
-// code (design D9), and RenamePlotSnapshot is the only update path — it
-// touches the label and nothing else (D7's immutability boundary).
+// delete and no update of any kind: snapshots are fully immutable
+// write-once citations read by code (design D7/D9, round 6 — naming was
+// removed, so no mutation exists that touches a snapshot after capture).
 type PlotSnapshotStore interface {
 	// CreatePlotSnapshot inserts a definition under a fresh server-generated
 	// code; on a primary-key collision the code is regenerated and the
@@ -295,10 +296,6 @@ type PlotSnapshotStore interface {
 	// code is unknown (the resolver turns that into a null result — the
 	// run-not-found convention).
 	GetPlotSnapshot(ctx context.Context, code string) (PlotSnapshot, error)
-	// RenamePlotSnapshot sets (non-nil name) or clears (nil) the snapshot's
-	// name — the only mutation that touches an existing snapshot.
-	// ErrNotFound if the code is unknown.
-	RenamePlotSnapshot(ctx context.Context, code string, name *string) (PlotSnapshot, error)
 }
 
 // Compile-time checks that the PostgreSQL store satisfies the interfaces.
