@@ -16,7 +16,13 @@ from typing import Any, Callable, Sequence
 import httpx
 
 from . import query
-from .errors import ApiError, NotFoundError, RedataConnectionError, RedataError
+from .errors import (
+    ApiError,
+    NotFoundError,
+    RedataConnectionError,
+    RedataError,
+    RedataHTTPError,
+)
 from .models import IngestJob, Run, RunChannel, Series, parse_time
 from .session import Session
 from .upload import JobHandle, upload_parquet
@@ -90,8 +96,10 @@ class Client:
         """POST one GraphQL operation; return `data` or raise a typed error.
 
         Transport failures and malformed answers become
-        `RedataConnectionError`; an `errors` array becomes `ApiError` with
-        the server's messages joined (the GraphQL convention: 200 + errors).
+        `RedataConnectionError`; a non-2xx answer becomes `RedataHTTPError`
+        carrying the status and body (design "Error handling"); an `errors`
+        array becomes `ApiError` with the server's messages joined (the
+        GraphQL convention: 200 + errors).
         """
         try:
             resp = self._http.post(
@@ -102,9 +110,9 @@ class Client:
             # requests after close()); every failure exits typed.
             raise RedataConnectionError(f"cannot reach {self._base_url}: {exc}") from exc
         if resp.status_code != 200:
-            raise RedataConnectionError(
-                f"{self._base_url}/query answered HTTP {resp.status_code}"
-            )
+            # A status-bearing answer is an HTTP error, not a connection
+            # error: callers branch on `status`/`body`, not on message text.
+            raise RedataHTTPError(resp.status_code, resp.text)
         try:
             payload = resp.json()
         except ValueError as exc:
@@ -191,7 +199,14 @@ class Client:
         (`"-1h"`, `"-30m"`, `"-2d"` — s/m/h/d/w) or an absolute RFC3339
         instant. `buckets` (default 1200) is clamped to the server's 1..10000
         rule. The result is a wide `Series` (`.to_pandas()` needs the pandas
-        extra)."""
+        extra).
+
+        Two range/error notes: a channel whose data is a single sample
+        (`ts_min == ts_max`) makes the auto range empty — pass explicit
+        `since`/`until` bounds for such channels. And an unknown channel id
+        surfaces as `ApiError` (the server's GraphQL error text, "channel not
+        found"), while unknown run/job references raise `NotFoundError`.
+        """
         ch_list = [channels] if isinstance(channels, RunChannel) else list(channels)
         if not ch_list:
             raise ValueError("series needs at least one channel")

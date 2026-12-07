@@ -6,7 +6,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from redata import Client, UploadError
+from redata import Client, RedataHTTPError, UploadError
 from redata.upload import upload_parquet
 
 from helpers import field, file_part
@@ -82,9 +82,22 @@ def test_upload_4xx_fails_loud_without_retry() -> None:
         httpx.Response(409, json={"error": "chunkId already used by a different run"}),
     ] * 5)
     c = make_client(router)
-    with pytest.raises(UploadError, match="HTTP 409"):
+    # A permanent rejection exits typed with the status and body — callers
+    # can branch on them (409 conflict vs 413 too-large vs 400 bad-request)
+    # instead of matching on message text.
+    with pytest.raises(RedataHTTPError) as excinfo:
         do_upload(c)
+    assert excinfo.value.status == 409
+    assert "already used by a different run" in excinfo.value.body
     assert len(router.requests) == 1  # no retry on a permanent client error
+
+
+def test_upload_rejects_zero_attempts() -> None:
+    # max_attempts=0 would previously reach an assert (vanishing under
+    # `python -O`); the policy is validated up front instead.
+    c = make_client(UploadRouter([]))
+    with pytest.raises(ValueError, match="max_attempts"):
+        do_upload(c, max_attempts=0)
 
 
 def test_upload_5xx_retries_with_fixed_chunk_id() -> None:

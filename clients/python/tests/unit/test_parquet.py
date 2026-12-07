@@ -63,6 +63,23 @@ def test_stringify_msg_id() -> None:
         stringify_msg_id(True)
 
 
+def test_stringify_msg_id_accepts_numpy_integers() -> None:
+    # Telemetry code runs on numpy; np.int64 is not an `int` subclass, so
+    # the acceptance is numbers.Integral (minus bool) — the digits are the
+    # same either way (CR-3-5).
+    import numpy as np
+
+    assert stringify_msg_id(np.int64(42)) == "42"
+    assert stringify_msg_id(np.uint8(7)) == "7"
+    assert stringify_msg_id(np.int32(-1)) == "-1"
+    # np.float64 subclasses float (rejected as before); np.bool_ is neither
+    # bool nor Integral — it falls to the final "int, a string, or None".
+    with pytest.raises(ValueError, match="float"):
+        stringify_msg_id(np.float64(1.5))
+    with pytest.raises(ValueError, match="int, a string"):
+        stringify_msg_id(np.bool_(True))
+
+
 # -- build_chunk -----------------------------------------------------------------
 
 
@@ -104,6 +121,26 @@ def test_build_chunk_type_inference_and_nulls() -> None:
     # All-int column -> int64.
     data = build_chunk([T0, T0.replace(second=1)], ["v"], {"v": [1, 2]})
     assert read(data).schema.field("v").type == pa.int64()
+
+
+def test_build_chunk_accepts_numpy_scalars() -> None:
+    # numpy integer/float scalars count as int/float (CR-3-5): an all-numpy-
+    # integer column is int64, numpy floats float64; a numpy ARRAY is not a
+    # scalar and is rejected.
+    import numpy as np
+
+    data = build_chunk(
+        [T0, T0.replace(second=1)], ["v"], {"v": [np.int64(1), np.int32(2)]}
+    )
+    table = read(data)
+    assert table.schema.field("v").type == pa.int64()
+    assert table.column("v").to_pylist() == [1, 2]
+
+    data = build_chunk([T0], ["v"], {"v": [np.float64(1.5)]})
+    assert read(data).schema.field("v").type == pa.float64()
+
+    with pytest.raises(ValueError, match="not numeric"):
+        build_chunk([T0], ["v"], {"v": [np.array([1.0])]})
 
 
 def test_build_chunk_rejects_bool_and_bad_lengths() -> None:
@@ -200,3 +237,21 @@ def test_dataframe_rejects_bad_shapes() -> None:
     # Not a DataFrame at all.
     with pytest.raises(ValueError, match="DataFrame"):
         dataframe_to_chunk([1, 2, 3])  # type: ignore[arg-type]
+
+
+def test_dataframe_rejects_zero_value_channels() -> None:
+    # Mirrors the server's discovery guard ("file has no value channels"):
+    # a timestamp-only file fails the job server-side, so fail client-side.
+    import pandas as pd
+
+    df = pd.DataFrame({"timestamp": pd.to_datetime(["2026-12-01T00:00:00Z"])})
+    with pytest.raises(ValueError, match="no value channels"):
+        dataframe_to_chunk(df)
+    # Reserved columns alone don't make channels either.
+    df2 = pd.DataFrame({
+        "timestamp": pd.to_datetime(["2026-12-01T00:00:00Z"]),
+        "msg_id": [1],
+        "stream_id": ["fc1.imu_data"],
+    })
+    with pytest.raises(ValueError, match="no value channels"):
+        dataframe_to_chunk(df2)

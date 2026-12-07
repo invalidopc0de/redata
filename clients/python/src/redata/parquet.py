@@ -11,6 +11,7 @@ session and the upload paths own the wire details."""
 from __future__ import annotations
 
 import io
+import numbers
 from datetime import datetime, timezone
 from typing import Any, Sequence
 
@@ -40,8 +41,9 @@ def to_epoch_ms(t: datetime) -> int:
 
 def stringify_msg_id(value: Any) -> str | None:
     """msg_id → the string the server stores (design D11-server: clients
-    stringify; int accepted, float/bool rejected with a clear error — a
-    forgiving key is what cross-uploader dedup needs). None stays None."""
+    stringify; integers are accepted — Python ints and numpy integer scalars
+    alike — float/bool rejected with a clear error: a forgiving key is what
+    cross-uploader dedup needs). None stays None."""
     if value is None:
         return None
     if isinstance(value, bool):
@@ -49,9 +51,11 @@ def stringify_msg_id(value: Any) -> str | None:
             f"msg_id must not be a bool (got {value!r}): stringify message "
             "ids at the source (int or string only)"
         )
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, float):
+    if isinstance(value, numbers.Integral):
+        # int(value) normalizes numpy integer scalars (np.int64 & friends)
+        # to the digits Python's str() would render.
+        return str(int(value))
+    if isinstance(value, numbers.Real):
         raise ValueError(
             f"msg_id must not be a float (got {value!r}): float ids are "
             "ambiguous across uploaders — stringify at the source"
@@ -64,21 +68,23 @@ def stringify_msg_id(value: Any) -> str | None:
 
 
 def _numeric_array(values: Sequence[Any], channel: str) -> pa.Array:
-    """One channel's column: all-int (bool-free) → int64, otherwise float64;
-    None becomes a parquet null. Type stability across a session's chunks is
-    the caller's responsibility — the server fixes a run's column types at
-    its first upload and fails loud on drift (design D5)."""
+    """One channel's column: all-integral (bool-free) → int64, otherwise
+    float64; None becomes a parquet null. numpy integer/float scalars count
+    as int/float (telemetry code runs on numpy; np.int64 is not an `int`
+    subclass). Type stability across a session's chunks is the caller's
+    responsibility — the server fixes a run's column types at its first
+    upload and fails loud on drift (design D5)."""
     non_null = [v for v in values if v is not None]
     n = len(values)
     if not non_null:
         return pa.array([None] * n, type=pa.float64())
     for v in non_null:
-        if isinstance(v, bool) or not isinstance(v, (int, float)):
+        if isinstance(v, bool) or not isinstance(v, numbers.Real):
             raise ValueError(
                 f"channel {channel!r}: value {v!r} is not numeric — telemetry "
                 "channels are numbers (booleans are not accepted)"
             )
-    if all(isinstance(v, int) for v in non_null):
+    if all(isinstance(v, numbers.Integral) for v in non_null):
         return pa.array(list(values), type=pa.int64())
     return pa.array(list(values), type=pa.float64())
 
@@ -136,7 +142,9 @@ def dataframe_to_chunk(df: Any, *, stream_id: str | None = None) -> bytes:
       axis);
     - every other column is a numeric channel, or the reserved `msg_id` /
       `stream_id` columns (stringified: int/string accepted, float/bool
-      rejected — design D11-server); anything else is rejected by name;
+      rejected — design D11-server); anything else is rejected by name; a
+      frame left with no value channels (only the time column and/or the
+      reserved columns) is rejected — the server requires at least one;
     - `stream_id`: a DataFrame column wins; the parameter stamps rows when
       the DataFrame lacks the column. A `msg_id` column with no stream_id
       anywhere is a contract violation (the dedup key is the pair) and fails
@@ -189,6 +197,15 @@ def dataframe_to_chunk(df: Any, *, stream_id: str | None = None) -> bytes:
         channels.append(col)
         columns[col] = series.tolist()
 
+    if not channels:
+        # Mirrors the server's discovery guard ("file has no value
+        # channels"): a timestamp-only file fails the job there, so fail
+        # here — loud, early, client-side.
+        raise ValueError(
+            "DataFrame has no value channels (only the time column and/or "
+            "the reserved msg_id/stream_id columns) — the server requires a "
+            "time column plus at least one value channel"
+        )
     if msg_ids is not None and df_stream_id is None and stream_id is None:
         raise ValueError(
             "DataFrame carries msg_id but no stream_id (column or parameter): "

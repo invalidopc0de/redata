@@ -90,6 +90,12 @@ class Session:
             raise ValueError("flush_rows must be >= 1")
         if max_buffer_rows < 1:
             raise ValueError("max_buffer_rows must be >= 1")
+        if flush_interval < 0:
+            raise ValueError("flush_interval must be >= 0")
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be >= 1")
+        if backoff_base < 0 or backoff_cap < 0:
+            raise ValueError("backoff_base and backoff_cap must be >= 0")
         self._client = client
         self._run = run
         #: The logical stream's label, stamped as stream_id on every flush
@@ -137,6 +143,13 @@ class Session:
         (unchanged legacy behavior)."""
         if self._closed:
             raise RuntimeError("session is closed")
+        if not values:
+            # The server's discovery rejects timestamp-only files ("file has
+            # no value channels"); fail here instead of feeding a doomed job.
+            raise ValueError(
+                "push needs at least one value channel — a timestamp-only "
+                "chunk is rejected by the server at discovery"
+            )
         names = list(values)
         if self._channels is None:
             self._channels = names
@@ -194,12 +207,16 @@ class Session:
 
     def close(self) -> None:
         """Flush the remainder and end the session. Idempotent; raises
-        `UploadError` when the remainder cannot be delivered."""
+        `UploadError` when the remainder cannot be delivered. On failure the
+        session stays OPEN: a later `close()`/`flush()` retries the drain
+        under the same fixed `chunk_id`, so data is never stranded behind a
+        closed flag (design D4: nothing is dropped silently — and nothing is
+        unreachable, either)."""
         if self._closed:
             return
-        self._closed = True
         self._drain()
         self._raise_if_stuck("close")
+        self._closed = True
 
     def __enter__(self) -> "Session":
         return self
@@ -303,6 +320,7 @@ class Session:
         if stuck:
             raise UploadError(
                 f"{action}: {stuck} row(s) could not be delivered after the "
-                f"retry policy (session {self._session_id}); the data stays on "
-                "the session object"
+                f"retry policy (session {self._session_id}); the data stays "
+                "buffered and the session stays open — a later flush()/close() "
+                "retries the drain under the same fixed chunk_id"
             )

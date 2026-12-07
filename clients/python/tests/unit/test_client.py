@@ -14,6 +14,7 @@ from redata import (
     NotFoundError,
     RedataConnectionError,
     RedataError,
+    RedataHTTPError,
     Run,
 )
 
@@ -200,12 +201,17 @@ def test_graphql_errors_surface_as_api_error() -> None:
         c.runs()
 
 
-def test_non_200_and_malformed_json_are_connection_errors() -> None:
+def test_non_200_is_an_http_error_and_malformed_json_a_connection_error() -> None:
+    # A status-bearing answer is RedataHTTPError (design "Error handling"):
+    # callers branch on status/body, not on message text.
     router = Router({"runs(limit": httpx.Response(502, text="bad gateway")})
     c = make_client(router)
-    with pytest.raises(RedataConnectionError, match="HTTP 502"):
+    with pytest.raises(RedataHTTPError) as excinfo:
         c.runs()
+    assert excinfo.value.status == 502
+    assert excinfo.value.body == "bad gateway"
 
+    # Unreachable or malformed is still a connection error.
     router2 = Router({"runs(limit": httpx.Response(200, text="<html>not json</html>")})
     c2 = make_client(router2)
     with pytest.raises(RedataConnectionError, match="malformed JSON"):

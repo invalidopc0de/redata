@@ -8,8 +8,9 @@ optional `sessionId` grouping tag.
 
 Retries (design D4): transport failures and 5xx answers retry with
 exponential backoff + equal jitter; 4xx answers are permanent client errors
-and fail loud immediately. Retries never mint a new chunk_id — that is the
-whole point of D3."""
+and fail loud immediately as a `RedataHTTPError` carrying the status and
+body. Retries never mint a new chunk_id — that is the whole point of
+D3."""
 from __future__ import annotations
 
 import logging
@@ -19,7 +20,13 @@ from typing import TYPE_CHECKING, Callable
 
 import httpx
 
-from .errors import JobFailedError, JobTimeoutError, SchemaMismatch, UploadError
+from .errors import (
+    JobFailedError,
+    JobTimeoutError,
+    RedataHTTPError,
+    SchemaMismatch,
+    UploadError,
+)
 from .models import IngestJob, IngestJobStatus
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -51,9 +58,12 @@ def upload_parquet(
 
     202 (new job) and 200 (the chunk_id was already accepted — the retry
     landed on the server's idempotency) are both successes. Raises
-    `UploadError` when the endpoint rejects the upload (4xx) or the retries
-    are exhausted (5xx/transport); the caller's data stays wherever it was —
-    nothing is dropped silently."""
+    `RedataHTTPError` when the endpoint rejects the upload outright (4xx —
+    permanent; carries `status` and `body`) and `UploadError` when the
+    retries are exhausted (5xx/transport); the caller's data stays wherever
+    it was — nothing is dropped silently."""
+    if max_attempts < 1:
+        raise ValueError(f"max_attempts must be >= 1 (got {max_attempts})")
     url = f"/api/v1/runs/{run_id}/timeseries"
     last_error: UploadError | None = None
 
@@ -80,11 +90,9 @@ def upload_parquet(
             if 400 <= resp.status_code < 500:
                 # Permanent client error (run unknown, chunk belongs to
                 # another run, file too large, bad request): retrying will
-                # not help — fail loud with the server's text.
-                raise UploadError(
-                    f"server rejected the upload (HTTP {resp.status_code}): "
-                    f"{resp.text[:200]}"
-                )
+                # not help — fail loud with the status and the server's text
+                # so callers can branch programmatically.
+                raise RedataHTTPError(resp.status_code, resp.text)
             last_error = UploadError(
                 f"upload attempt {attempt}/{max_attempts} failed: "
                 f"HTTP {resp.status_code}"
@@ -96,7 +104,9 @@ def upload_parquet(
             # many uploaders decorrelate without losing the bound.
             sleep(delay / 2 + random.random() * delay / 2)
 
-    assert last_error is not None  # the loop either returned or raised
+    if last_error is None:  # pragma: no cover — every loop path returns or
+        # raises first; the guard survives `python -O`, where asserts vanish.
+        raise UploadError("upload ended without a result")
     raise last_error
 
 

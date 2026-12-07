@@ -8,7 +8,8 @@ Public surface (design: docs/design/python-client/design.md):
     run = c.run("static-fire-1")
     ...
 
-Everything a caller catches is a `RedataError` subclass (see `errors`)."""
+Everything a caller catches off the wire is a `RedataError` subclass (see
+`errors`); input validation raises the usual `ValueError`/`RuntimeError`."""
 from __future__ import annotations
 
 from .client import Client
@@ -19,6 +20,7 @@ from .errors import (
     NotFoundError,
     RedataConnectionError,
     RedataError,
+    RedataHTTPError,
     SchemaMismatch,
     UploadError,
 )
@@ -39,6 +41,7 @@ __all__ = [
     "Session",
     "RedataError",
     "RedataConnectionError",
+    "RedataHTTPError",
     "NotFoundError",
     "ApiError",
     "UploadError",

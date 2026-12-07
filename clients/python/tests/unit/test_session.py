@@ -140,6 +140,56 @@ def test_close_with_a_dead_endpoint_raises_loud() -> None:
         s.close()
 
 
+def test_failed_close_stays_open_and_retries() -> None:
+    # A failed close() must not strand the data: the session stays open and
+    # a later close()/flush() retries the drain under the SAME chunk_id
+    # (design D4 — nothing dropped, and nothing made unreachable).
+    router = SessionRouter([httpx.Response(500)] * 5)
+    s = make_session(router, flush_rows=100)
+    s.push(T0, {"v": 1.0})
+
+    with pytest.raises(UploadError, match="could not be delivered"):
+        s.close()
+    assert s.buffered_rows == 1  # the row is still here
+    assert len(router.requests) == 5  # attempts exhausted, then it stopped
+
+    # The endpoint recovers. The session is still open (push works), and
+    # the retry close() re-sends the pending chunk under its original
+    # chunk_id before flushing the new row as its own chunk.
+    router.outcomes.clear()
+    stuck_chunk_id = field(router.requests[0], "chunkId")
+    s.push(T0.replace(second=1), {"v": 2.0})
+    s.close()
+
+    assert s.buffered_rows == 0
+    assert len(router.requests) == 7  # chunk A retried once + chunk B
+    assert field(router.requests[5], "chunkId") == stuck_chunk_id
+    assert field(router.requests[6], "chunkId") != stuck_chunk_id
+    assert chunk_of(router, 5).read().column("v").to_pylist() == [1.0]
+    assert chunk_of(router, 6).read().column("v").to_pylist() == [2.0]
+
+
+def test_failed_flush_leaves_rows_retryable() -> None:
+    # The flush() analogue of the close() retry: a failed flush keeps the
+    # rows pending; a later flush retries them under the same chunk_id.
+    router = SessionRouter([httpx.Response(503)] * 5)
+    s = make_session(router, flush_rows=100)
+    s.push(T0, {"v": 1.0})
+
+    with pytest.raises(UploadError, match="could not be delivered"):
+        s.flush()
+    assert s.buffered_rows == 1  # rows stay pending, not dropped
+
+    router.outcomes.clear()
+    stuck_chunk_id = field(router.requests[0], "chunkId")
+    handle = s.flush()
+
+    assert isinstance(handle, JobHandle)
+    assert s.buffered_rows == 0
+    assert len(router.requests) == 6
+    assert field(router.requests[5], "chunkId") == stuck_chunk_id  # same id, now accepted
+
+
 def test_context_manager_flushes_on_exit() -> None:
     router = SessionRouter()
     run = types.SimpleNamespace(id=RUN_ID)
@@ -159,6 +209,16 @@ def test_channel_set_is_fixed_by_the_first_push() -> None:
     # fine (dropouts become parquet nulls).
     s.push(T0.replace(second=1), {"thrust": None})
     assert s.buffered_rows == 2
+
+
+def test_push_rejects_empty_values() -> None:
+    # A timestamp-only chunk is guaranteed to fail the server's discovery
+    # ("file has no value channels") — reject it client-side instead of
+    # feeding a doomed job (the slice's fail-loud-early stance).
+    s = make_session(SessionRouter())
+    with pytest.raises(ValueError, match="value channel"):
+        s.push(T0, {})
+    assert s.buffered_rows == 0
 
 
 def test_msg_id_stringification_and_stream_stamp() -> None:
@@ -210,6 +270,17 @@ def test_push_after_close_raises() -> None:
     s.close()
     with pytest.raises(RuntimeError, match="closed"):
         s.push(T0, {"v": 1.0})
+
+
+def test_session_rejects_bad_flush_and_retry_policy() -> None:
+    # The constructor validates the whole policy up front: max_attempts=0
+    # used to reach an assert in the upload loop (vanishing under `python -O`).
+    with pytest.raises(ValueError, match="max_attempts"):
+        make_session(SessionRouter(), max_attempts=0)
+    with pytest.raises(ValueError, match="flush_interval"):
+        make_session(SessionRouter(), flush_interval=-1.0)
+    with pytest.raises(ValueError, match="backoff"):
+        make_session(SessionRouter(), backoff_base=-1.0)
 
 
 def test_flush_returns_handle_only_for_what_it_delivers() -> None:

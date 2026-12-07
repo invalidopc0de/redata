@@ -1,8 +1,11 @@
 """Error hierarchy for the reData client.
 
-Every failure the client raises is a `RedataError`, so callers can catch the
-family instead of guessing at httpx/JSON internals (design D8: unknown runs
-and channels raise typed errors, never silent empties)."""
+Failures that cross the wire — transport problems, non-2xx answers, GraphQL
+errors, upload rejections, job outcomes — raise `RedataError` subclasses, so
+callers can catch the family instead of guessing at httpx/JSON internals
+(design D8: unknown runs and channels raise typed errors, never silent
+empties). Input validation stays Pythonic: bad arguments raise `ValueError`,
+and using a closed session raises `RuntimeError`."""
 from __future__ import annotations
 
 
@@ -12,9 +15,23 @@ class RedataError(Exception):
 
 class RedataConnectionError(RedataError):
     """The server could not be reached, or answered with something that is
-    not a usable GraphQL response (transport failures, non-200, malformed
-    JSON). Upload retries surface this once their backoff is exhausted
-    (wrapped in `UploadError` there)."""
+    not a usable GraphQL response (transport failures, malformed JSON). A
+    non-2xx answer is a `RedataHTTPError` instead — it carries the status.
+    Upload retries surface this once their backoff is exhausted (wrapped in
+    `UploadError` there)."""
+
+
+class RedataHTTPError(RedataError):
+    """The server answered with a non-2xx HTTP status (design "Error
+    handling": maps REST 400/404/413/502 and GraphQL error semantics).
+    `status` and `body` ride along so callers can branch programmatically —
+    409 chunk-conflict vs 413 too-large vs 400 bad-request — instead of
+    matching on message text."""
+
+    def __init__(self, status: int, body: str) -> None:
+        super().__init__(f"HTTP {status}: {body[:200]}")
+        self.status = status
+        self.body = body
 
 
 class NotFoundError(RedataError):
@@ -27,10 +44,11 @@ class ApiError(RedataError):
 
 
 class UploadError(RedataError):
-    """A Parquet chunk or file could not be uploaded: the REST endpoint
-    answered with a client error, or retries with exponential backoff were
-    exhausted (design D4 — the data stays buffered; nothing is dropped
-    silently)."""
+    """A Parquet chunk could not be uploaded: retries with exponential
+    backoff were exhausted (5xx/transport), or a session's buffer could not
+    be drained. A direct 4xx rejection from the endpoint is a
+    `RedataHTTPError` carrying the status. Design D4 — the data stays
+    buffered; nothing is dropped silently."""
 
 
 class JobFailedError(RedataError):

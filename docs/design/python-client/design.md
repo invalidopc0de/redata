@@ -561,9 +561,49 @@ reviewer:
 
 ## Implementation deviations
 
-<!-- Filled in during/after Phase 4. -->
+Implementation followed the design; the recorded deviations are refinements
+made during review round 3 (CR-3) and the server-gap work, not retreats from
+approved decisions:
 
-_None yet — implementation has not started._
+1. **Error hierarchy (design "Error handling")** — implemented as named:
+   `RedataConnectionError` (transport/malformed only), `RedataHTTPError(status,
+   body)` (every non-2xx on both endpoints; `status`/`body` exposed for
+   programmatic branching), `NotFoundError`, `SchemaMismatch`, `JobFailedError`.
+   Three classes the design's list did not name were added, all under
+   `RedataError`: `ApiError` (HTTP-200 GraphQL `errors` arrays — the design
+   folds "GraphQL error semantics" into `RedataHTTPError`, but GraphQL errors
+   arrive without a non-2xx status, so they need their own class), `UploadError`
+   (the upload/session-facing aggregate: retries exhausted, or a buffer that
+   could not be drained), and `JobTimeoutError` (D6 describes the behavior;
+   the class names it). An unknown *channel* in `series()` surfaces as
+   `ApiError` (the server's GraphQL "channel not found"), while unknown
+   run/job references raise `NotFoundError` — the split is documented in
+   `Client.series`.
+2. **`close()` failure keeps the session open** (D4 refinement): a `close()`
+   whose drain fails raises `UploadError` but leaves the session open — a
+   later `close()`/`flush()` retries the drain under the same fixed
+   `chunk_id` (retry-until-success idempotency). The original reading stranded
+   data behind a closed flag the error message implied was recoverable
+   (CR-3-1); the message now says the data stays buffered and the session
+   open.
+3. **numpy scalars accepted for `msg_id` and channel values** (D11/D7):
+   `numbers.Integral` (minus bool) for `msg_id`, `numbers.Real` (minus bool)
+   for values — telemetry code runs on numpy, and `np.int64` is not an `int`
+   subclass (CR-3-5). The pandas path was always safe (`tolist()` converts).
+4. **Zero-channel chunks rejected client-side** (D13's fail-loud-early
+   stance): `Session.push` rejects an empty `values` dict and
+   `dataframe_to_chunk` rejects a DataFrame with no value channels — both
+   mirror the server's discovery guard ("file has no value channels") so the
+   mistake fails before the upload instead of as a doomed job (CR-3-6).
+5. **Input validation stays Pythonic**: argument validation raises
+   `ValueError` (closed-session use `RuntimeError`), not `RedataError` —
+   `RedataError` covers the wire-facing failures; the docstrings and README
+   say so (CR-3-3).
+6. **Client drops `run_id` from `RunChannel`/`IngestJob`** (server gap S-1,
+   see the review register): the schema declares `run: Run!` but the server
+   never populates it, so selecting `run` fails; the field was redundant
+   anyway (a caller always holds the `Run`). A server-side fix is a
+   follow-up decision, not this slice's.
 
 ## Requirements traceability (see `docs/test-plan.md`)
 

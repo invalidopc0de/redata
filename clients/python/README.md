@@ -99,15 +99,16 @@ client change; the server is open in v1). Use as a context manager, or call
 | `session(run, *, stream="")` | `Session` | Context manager; one session = one logical stream. |
 | `upload_file(run, path, *, time_column=None)` | `JobHandle` | Recorded Parquet; `msg_id`/`stream_id` columns pass through. |
 | `upload_dataframe(run, df, *, stream_id=None)` | `JobHandle` | pandas DataFrame (needs the extra); `stream_id` stamps rows lacking the column. |
-| `series(channels, *, buckets=1200, since=None, until=None)` | `Series` | Auto range from `ts_min`/`ts_max`; `since`/`until` take `"-1h"`-style offsets or RFC3339; `buckets` clamped to 1..10000. |
+| `series(channels, *, buckets=1200, since=None, until=None)` | `Series` | Auto range from `ts_min`/`ts_max`; `since`/`until` take `"-1h"`-style offsets or RFC3339; `buckets` clamped to 1..10000. A single-sample channel (`ts_min == ts_max`) needs explicit bounds — the auto range would be empty. |
 
 ### `Session`
 
 `push(t, values, msg_id=None)` buffers one sample (`t` a datetime — naive is
-UTC; `values` maps channel names to numbers; `msg_id` is stringified, int
-accepted, float/bool rejected). `push_many(rows)` takes `(t, values)` or
-`(t, values, msg_id)` rows. The channel set is fixed by the first push (one
-session = one stream).
+UTC; `values` maps channel names to numbers — Python or numpy scalars; at
+least one channel is required; `msg_id` is stringified, int accepted —
+Python or numpy integers — float/bool rejected). `push_many(rows)` takes
+`(t, values)` or `(t, values, msg_id)` rows. The channel set is fixed by the
+first push (one session = one stream).
 
 Flush policy (design D2): a flush serializes the buffer into one snappy
 Parquet chunk and uploads it when the row threshold (default 1,000,000) or the
@@ -117,7 +118,8 @@ retries re-send the same id, so the server's job idempotency makes a network
 blip safe. Past the buffer cap (default 2,000,000 rows), `push()` **blocks
 with a warning rather than dropping samples** (design D4). `flush()` returns
 the `JobHandle` for what it delivered; `close()` raises `UploadError` rather
-than lose data silently.
+than lose data silently — and the session stays open when it does, so a
+later `close()`/`flush()` retries the drain under the same fixed `chunk_id`.
 
 ### `JobHandle`
 
@@ -144,10 +146,14 @@ still complete server-side).
 
 ### Errors
 
-Every failure is a `RedataError` subclass — catch the family, not httpx
-internals: `RedataConnectionError`, `NotFoundError`, `ApiError` (a GraphQL
-`errors` array), `UploadError`, `JobFailedError`, `SchemaMismatch` (a
-`JobFailedError`), `JobTimeoutError`.
+Failures that cross the wire are `RedataError` subclasses — catch the family,
+not httpx internals: `RedataConnectionError` (unreachable, malformed JSON),
+`RedataHTTPError` (a non-2xx answer — carries `status` and `body` for
+programmatic branching), `NotFoundError`, `ApiError` (a GraphQL `errors`
+array), `UploadError`, `JobFailedError`, `SchemaMismatch` (a
+`JobFailedError`), `JobTimeoutError`. Input validation stays Pythonic: bad
+arguments raise `ValueError`, and using a closed session raises
+`RuntimeError`.
 
 ## Testing
 
