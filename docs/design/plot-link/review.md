@@ -18,7 +18,7 @@ loud-failure semantics), `docs/test-plan.md` (planned TEST-ts.plot-link)
 | ----- | ---- | ---- | ---------------------- | ----------------- |
 | 1 | 2026-12-06 | `41adf2c..3bf1ba7` — backend chunk, 4 commits: `8cdd0a1` feat(store) migration 00003 + frozen-definition store + resolve-by-ids · `e7475ba` feat(graph) GraphQL surface (capture/get/rename + validation) · `1d0405c` chore(scripts) smoke round-trip (unrun by design; CDR runs it) · `3bf1ba7` docs(site) regenerated schema page | 0/0/1/2 | all three dispositioned and fixed same-day in `0c5b4c5`; closure re-verification rides the next round (frontend batch) |
 | 2 | 2026-12-06 | `ecaf190..32243ce` — frontend chunk, 4 commits: `9db8c48` ops+codegen · `e76260e` one-click capture · `f75885b` Explore snapshot mode + strip + rename + e2e specs · `32243ce` `?run=` deep-link + reloadAtRange fix — plus closure verification of CR-1-1/2/3 (`0c5b4c5`) | 0/1/4/3 | all 8 findings dispositioned into the round-3 fix batch (plus the directed zoom-capture refinement); CR-1-x closures verified in code |
-| 3 | planned | round-3 fix batch (CR-2-1..8 + zoom-capture refinement) + closure verification of round-2 findings | pending | — |
+| 3 | 2026-12-06 | `a8dc94a..fba2d3b` — round-3 fix batch, 7 commits: `b8a6a73` CR-2-1/2/8 seed state machine + busy windows + announce · `5c95e17` zoom-aware capture (directed refinement) · `6bf1166` CR-2-4/6 name-clear + IME guard · `c4485d6` CR-2-7/5 call count + branch frozen-triple assertions · `654b013` CR-2-3 schema cap comment + regenerated schema page · `876b88e` CR-2-1 hardening (bare-/explore abandonment) · `fba2d3b` e2e echo-precision comparison | pending | — |
 
 ## Findings
 
@@ -27,14 +27,14 @@ loud-failure semantics), `docs/test-plan.md` (planned TEST-ts.plot-link)
 | CR-1-1 | 1 | minor (gap) | `graph/convert.go` (`maxSnapshotChannels = 100`) vs `internal/series/series.go` (`MaxChannels = 20`) | The snapshot cap exceeded the series replay bound: a 21–100-channel snapshot could be created but never replayed (the open-time re-query is one `series` call, which rejects >20). UI cannot produce one (capture requires a successful series query); reachable only via direct API use. Design-level gap — D10 chose 100 without discussing the open path. | D10, D2, REQ-ts.plot-link; US-ts.snapshot-explore | fixed in `0c5b4c5`: cap aligned to `series.MaxChannels`; design D10 rewritten with the rationale (an unsplottable snapshot is now structurally impossible) | closed |
 | CR-1-2 | 1 | nit | `scripts/smoke_timeseries.py` (metadata-equality ts assertions) | String comparison across two converters with different UTC normalization (`RunChannel.tsMin` pre-existing without `.UTC()`; `PlotSnapshotChannel` normalizes) — same instant can render differently on a non-UTC stack → spurious smoke failure. | smoke script; REQ-testing conventions | fixed in `0c5b4c5`: compares parsed instants (`parse_ts` helper) | closed |
 | CR-1-3 | 1 | nit | `graph/convert.go` (`clampSnapshotBuckets`) | Clamp rules duplicated from the series package; a future policy change there would silently diverge capture from replay, breaking D10's "open-time re-query is identical to what was captured" guarantee. | D10 | fixed in `0c5b4c5`: `series.ClampBuckets` exported and shared by the query path and capture | closed |
-| CR-2-1 | 2 | major | `src/pages/Explore.tsx:122-139, 199-243` | The seed state machine doesn't survive code changes: one `snapshotOutcome` slot + unguarded async commits → Back/Forward to a previously-fetched code strands the view in permanent "loading" over the wrong plot; a stale in-flight lookup can commit over the current code's state (capture → Back mid-seed). No test covers Back/Forward between codes; the code comment claims the opposite of the implementation. | D4/D7; US-ts.snapshot-explore | fix in round-3 batch: per-code outcome record + latest-code guard on async commits + re-apply stored state or re-seed on code change + Vitest Back/Forward-between-codes | open |
-| CR-2-2 | 2 | minor | `Explore.tsx:319-322, 344-349, 386-389, 416-423` | Busy rules miss the capture/seed transition windows: plot operations stay enabled during a transition that will overwrite them → a stranded unremovable chip (removeChannel's `!target` silent no-op) or a silently swallowed add. Narrow windows, reload-recoverable. | US-ts.snapshot busy rule; repo convention | fix in round-3 batch: include `capturing` and the seeding state in the add/remove/reload guards | open |
-| CR-2-3 | 2 | minor | `redata-server/graph/schemas/schema.graphqls:75`; `design.md` GraphQL block + server flow; `docs/site/docs/api/schema.md:82` | CR-1-1's cap alignment left the contract docs stale: schema comment and design blocks still say ≤ 100 while the resolver rejects > 20 — a client would believe 21–100 channels are acceptable. | CR-1-1; D10; REQ-api.graphql-snapshots | design.md fixed in this docs commit; schema comment + `yarn sync-schema` regeneration in the round-3 batch | open |
-| CR-2-4 | 2 | minor (gap) | `src/components/SnapshotStrip.tsx:72-77`; `schema.resolvers.go:228-241` | The design-defined null-clears-name semantics have no UI path: an empty draft is rejected by the resolver, so a named snapshot can never return to "unnamed" through the UI — the journey fails loudly and dead-ends. | design.md D7 + deviation #2 | fix in round-3 batch: trimmed-empty draft submits `null` (clear) with a visible affordance | open |
-| CR-2-5 | 2 | minor (test gap) | `e2e/plot-link.spec.ts:319-329` | The branch check never asserts the branch snapshot's frozen content — a buggy capture that froze the baseline instead of the modified session would pass. "Baseline unchanged" is verified only before the branch, not after. | test-plan branch check; D4 branching; US-ts.snapshot | fix in round-3 batch: open branchUrl fresh + assert the modified triple; re-open the original code after the branch | open |
-| CR-2-6 | 2 | nit | `SnapshotStrip.tsx:106-114` | Rename Enter handler lacks an IME-composition guard (`isComposing`) — Enter confirming a CJK candidate submits the pre-composition draft. | WCAG 2.2 AA input-method practice | fix in round-3 batch | open |
-| CR-2-7 | 2 | nit | `Explore.test.tsx:395-401` | Seed test's comment claims "ran once" but asserts `toHaveBeenCalledWith` without a call count — a StrictMode double-fetch would pass. | — | fix in round-3 batch (mirror the `?run=` call-count idiom) | open |
-| CR-2-8 | 2 | nit | `Explore.tsx:208-220, 719-732` | The not-found and lookup-error callouts get no polite `announce()` (the rename and capture paths announce both). Mitigated: Alert renders role="alert" (assertive) — consistent with the repo's callout pattern. | US-ts.snapshot-explore a11y | fix in round-3 batch (consistency) | open |
+| CR-2-1 | 2 | major | `src/pages/Explore.tsx:122-139, 199-243` | The seed state machine doesn't survive code changes: one `snapshotOutcome` slot + unguarded async commits → Back/Forward to a previously-fetched code strands the view in permanent "loading" over the wrong plot; a stale in-flight lookup can commit over the current code's state (capture → Back mid-seed). No test covers Back/Forward between codes; the code comment claims the opposite of the implementation. | D4/D7; US-ts.snapshot-explore | fixed in `b8a6a73` (+ hardening `876b88e`): per-code outcome record, generation-guarded async commits, re-apply-or-reseed on code change, Back/Forward + race Vitests — round-3 closure verification pending | open |
+| CR-2-2 | 2 | minor | `Explore.tsx:319-322, 344-349, 386-389, 416-423` | Busy rules miss the capture/seed transition windows: plot operations stay enabled during a transition that will overwrite them → a stranded unremovable chip (removeChannel's `!target` silent no-op) or a silently swallowed add. Narrow windows, reload-recoverable. | US-ts.snapshot busy rule; repo convention | fixed in `b8a6a73`: `capturing` + derived `seeding` guard add/remove/reload/capture; buttons disable over the same windows — round-3 verification pending | open |
+| CR-2-3 | 2 | minor | `redata-server/graph/schemas/schema.graphqls:75`; `design.md` GraphQL block + server flow; `docs/site/docs/api/schema.md:82` | CR-1-1's cap alignment left the contract docs stale: schema comment and design blocks still say ≤ 100 while the resolver rejects > 20 — a client would believe 21–100 channels are acceptable. | CR-1-1; D10; REQ-api.graphql-snapshots | design.md fixed in `a8dc94a`; schema comment + regenerated docs-site page in `654b013` — round-3 verification pending | open |
+| CR-2-4 | 2 | minor (gap) | `src/components/SnapshotStrip.tsx:72-77`; `schema.resolvers.go:228-241` | The design-defined null-clears-name semantics have no UI path: an empty draft is rejected by the resolver, so a named snapshot can never return to "unnamed" through the UI — the journey fails loudly and dead-ends. | design.md D7 + deviation #2 | fixed in `6bf1166`: trimmed-empty draft submits `null` (clear) + "Empty clears the name" placeholder; unit-tested at strip and Explore level — round-3 verification pending | open |
+| CR-2-5 | 2 | minor (test gap) | `e2e/plot-link.spec.ts:319-329` | The branch check never asserts the branch snapshot's frozen content — a buggy capture that froze the baseline instead of the modified session would pass. "Baseline unchanged" is verified only before the branch, not after. | test-plan branch check; D4 branching; US-ts.snapshot | fixed in `c4485d6`: branchUrl opened fresh, modified triple asserted via request-capture, baseline re-asserted after the branch — round-3 verification pending | open |
+| CR-2-6 | 2 | nit | `SnapshotStrip.tsx:106-114` | Rename Enter handler lacks an IME-composition guard (`isComposing`) — Enter confirming a CJK candidate submits the pre-composition draft. | WCAG 2.2 AA input-method practice | fixed in `6bf1166` (+ unit test) — round-3 verification pending | open |
+| CR-2-7 | 2 | nit | `Explore.test.tsx:395-401` | Seed test's comment claims "ran once" but asserts `toHaveBeenCalledWith` without a call count — a StrictMode double-fetch would pass. | — | fixed in `c4485d6`: call-count assertion mirroring the `?run=` idiom — round-3 verification pending | open |
+| CR-2-8 | 2 | nit | `Explore.tsx:208-220, 719-732` | The not-found and lookup-error callouts get no polite `announce()` (the rename and capture paths announce both). Mitigated: Alert renders role="alert" (assertive) — consistent with the repo's callout pattern. | US-ts.snapshot-explore a11y | fixed in `b8a6a73`: polite announce on not-found/lookup-error landings (stale commits never announce) + tests — round-3 verification pending | open |
 
 ## Notes
 
@@ -51,8 +51,33 @@ loud-failure semantics), `docs/test-plan.md` (planned TEST-ts.plot-link)
   capture must maintain the user's current zoom window — "snapshots should
   not reset zoom - they should maintain the same range that user is
   currently zoomed into." Recorded in REQ-ts.plot-link (change log),
-  US-ts.snapshot, and design.md (D7 / capture flow / diagrams); rides the
-  round-3 fix batch.
+  US-ts.snapshot, and design.md (D7 / capture flow / diagrams); implemented
+  in `5c95e17` (e2e-proven) with the round-3 batch.
+- **Round-3 author notes (2026-12-06):**
+  - **Deviation — zoom detection:** the reviewer's suggested
+    "getVisibleXRange returns null when unzoomed" does not hold —
+    dygraphs `xAxisRange()` never returns null (unzoomed it is the data
+    extent, which for a bucketed axis ≠ queriedRange). The author added
+    `getZoomedXRange()` to the plot handle via the typed public
+    `isZoomed('x')` (`dateWindow_`); `getVisibleXRange`/`reloadAtRange`
+    untouched. Round-3 reviewer: assess.
+  - **Deferred nit (author-flagged) — sub-second echo:** pixel drags
+    produce ms-precision capture ranges, but `toModelPlotSnapshot`
+    serializes `from`/`to` with `time.RFC3339` (second precision), so the
+    open-time re-query replays the window to within ≤1s per edge
+    (visually irrelevant; storage keeps full timestamptz precision).
+    Deferral rationale: repo-wide second-precision rendering convention
+    (tsMin/tsMax likewise); e2e compares floored-to-second (`fba2d3b`).
+    A ms-precision echo is a one-line fix if the owner wants it — surface
+    at CDR for acceptance.
+  - **Hardening beyond the register (`876b88e`):** the stale-commit guard
+    also drops lookups abandoned by navigating to bare `/explore` (a
+    hijack window present since the round-2 implementation).
+  - **Gates at batch head:** lint 0 errors (2 pre-existing warnings),
+    format ✓, build ✓, unit **82/82** (71 existing + 11 new), e2e
+    **24/24** dev-path against the live compose stack (:8080). The first
+    e2e run caught the echo-precision quirk above (23/24 → fixed in
+    `fba2d3b`). Production-path e2e runs post-redeploy (coordinator).
 - Frontend-chunk test items (Playwright baseline round-trip, Vitest
   seeding/rename/`?run=`, axe scans, the `reloadAtRange` rollback fix) are
   absent by scope — they belong to round 2's diff.
