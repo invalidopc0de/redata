@@ -720,7 +720,7 @@ is one click with the run's context intact.
 - **Status:** implemented & verified — CDR 2026-12-06 (review records under
   `docs/design/plot-link/`)
 
-## Stories — Python client (planned; design in progress)
+## Stories — Python client & message dedup (planned; design in progress)
 
 These stories cover the Python reference client (`redata`, `clients/python`) —
 the phase-2 foundation that is both the **recorder** (live telemetry push from
@@ -730,7 +730,46 @@ stands/rigs over flaky connectivity) and the **analysis driver / phase-3 tool**
 helper, DataFrame ingest, and the assumptions recorded against
 `REQ-ts.python-client` (in-memory buffer + blocking backpressure, no disk
 spool; sessions bind to an existing run; single time axis; plot-snapshot
-helpers out of v1; batch push included).
+helpers out of v1; batch push included). PDR round 1 (Mark, 2026-12-07)
+added **message-level dedup**: redundant uploaders (umbilical vs RF) receive
+at different rates and chunk differently, so the dedup unit is the source's
+*message*, not the chunk — US-ts.redundant-upload is the server-side
+guarantee, and the client stories carry `msg_id` through.
+
+### US-ts.redundant-upload: Record the same telemetry through multiple paths without duplicates
+
+As a test operator running redundant recorders (e.g. an umbilical telemetry
+path and an RF path), I want reData to store each source message exactly once
+— identified by the message id my recorder assigns — so that redundant
+uploaders never duplicate a run's data, even when they receive at different
+rates and their uploads chunk differently.
+
+- **Priority:** 1 (must ship)
+- **Interface:** server ingest pipeline + the upload contract (any uploader may
+  carry the reserved `msg_id` column in its Parquet); the Python client
+  surfaces it (US-ts.client-push).
+- **Acceptance criteria:**
+  - Given two uploads to the same run containing overlapping `msg_id`s with
+    different chunk boundaries, when both jobs settle, then each `msg_id`
+    appears exactly once in the run's data (first writer wins) and each job
+    reports how many rows it deduplicated.
+  - Given rows without a `msg_id` (NULL), then they are always ingested and
+    never deduplicated.
+  - Given a single upload carrying the same non-NULL `msg_id` twice, then the
+    job fails with a verbatim error naming the duplicates (a source-contract
+    violation — fail loud, never guess).
+  - Given two uploads to the same run ingesting concurrently, then jobs are
+    serialized per run: no duplicates and no conflict-failed jobs in normal
+    operation (cross-run parallelism unchanged).
+  - Given a run table created before this feature, then a `msg_id`-carrying
+    upload adopts the column automatically (no manual migration).
+  - Given an upload without any `msg_id` column, then the ingest path is
+    unchanged legacy behavior (plain append).
+- **States:** (job-level) ingesting / settled with a dedup count / failed
+  (verbatim error).
+- **Derived requirements:** REQ-ts.message-dedup, REQ-ts.idempotent-chunk
+  (composition: chunk_id = job-level retry, msg_id = row-level redundancy)
+- **Status:** planned (scope agreed 2026-12-07; design in progress)
 
 ### US-ts.client-push: Push live telemetry from a test stand
 
@@ -741,7 +780,8 @@ connectivity, without me managing chunk ids, Parquet, or GraphQL.
 
 - **Priority:** 1 (must ship)
 - **Interface:** `redata` (sync). `client.session(run)` returns a `Session`;
-  `with session:` buffers `session.push(timestamp, {channel: value})` (plus a
+  `with session:` buffers `session.push(timestamp, {channel: value},
+  msg_id=None)` (plus a
   batch form) and flushes the remainder on close. The server holds no session
   state — `session_id` groups one source's flushes (a proto-stream).
 - **Acceptance criteria:**
@@ -762,10 +802,15 @@ connectivity, without me managing chunk ids, Parquet, or GraphQL.
     push uses a different channel set or an incompatible type, then the ingest
     job fails with the server's verbatim error and the client raises
     `SchemaMismatch`.
+  - Given a source-provided message id, when `push` is called with
+    `msg_id=…`, then the id is stringified client-side, rides as the reserved
+    `msg_id` Parquet column, and the server dedups by it across redundant
+    uploaders (US-ts.redundant-upload).
   - The v1 surface is **sync** (httpx sync client); there is no async API.
 - **States:** buffering / flushing / blocked (backpressure warning) / retrying
   / closed (remainder flushed).
-- **Derived requirements:** REQ-ts.python-client, REQ-ts.idempotent-chunk,
+- **Derived requirements:** REQ-ts.python-client, REQ-ts.message-dedup,
+  REQ-ts.idempotent-chunk,
   REQ-ts.ingest-paths (client-library path)
 - **Status:** planned (scope agreed 2026-12-07; design in progress)
 
@@ -898,8 +943,11 @@ US-ts.client-query checks are *planned* in `docs/test-plan.md` (pytest: unit
 with mocked HTTP + integration against the live stack, env-gated) — session
 flush thresholds, fixed-`chunk_id` retry dedup, blocking backpressure,
 `SchemaMismatch`, `upload_file`/`upload_dataframe` → job settle, `wait()`,
-and the query API + pandas extra; none can run until the client is
-implemented.
+and the query API + pandas extra; US-ts.redundant-upload adds the
+server-side dedup checks (overlapping differently-chunked uploads → each
+message once with counts reported; concurrent same-run uploads serialized;
+intra-chunk duplicates fail the job loudly; NULL rows always ingested;
+legacy no-msg_id path unchanged); none can run until the slice is implemented.
 
 ## Process notes
 

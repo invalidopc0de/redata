@@ -1,6 +1,7 @@
-# Python Reference Client (python-client) — Design Proposal
+# Python Reference Client & Message-Level Dedup (python-client) — Design Proposal
 
-Status: Draft (PDR pending)
+Status: Draft (PDR round-1 feedback folded in 2026-12-07 — message-level
+dedup added per Mark's direction; round 2 pending)
 Author: mark + Claude
 Date: 2026-12-07
 Design folder: `docs/design/python-client/` — this document and the frozen
@@ -26,100 +27,138 @@ The audience is decisive here: *"mechanical/ops people won't know how to query
 GraphQL"* (requirements, REQ-ts.python-client source). The query abstraction is
 first-class, not an afterthought.
 
+**PDR round 1 (Mark, 2026-12-07) widened the slice.** The client must accept
+**caller-supplied message ids from the telemetry source**, and dedup must
+happen **at the message level, at the server**:
+
+> "There's a world where different uploaders might be listening to data
+> received at different rates, for example receiving telemetry over umbilical
+> vs over RF. So a full 'chunk' might look differently, but the messages being
+> dedupped is the important part."
+
+Redundant recorders (umbilical + RF) deliver the **same messages** with
+**different rates and different chunk boundaries**. A chunk-level dedup key
+cannot catch cross-uploader duplicates when the chunks don't align — and the
+current design (random-UUID `chunk_id` per flush) has exactly that hole, which
+the repo already documents: *"exact-duplicate content without a shared chunkId
+duplicates data"* (test-plan risk area; REQ-ts.idempotent-chunk covers retries
+of one uploader's chunks, not redundancy across uploaders).
+
+So this slice has **two halves**:
+
+1. **Server — message-level dedup:** the ingest pipeline learns a reserved
+   `msg_id` column and dedups messages by it at load time.
+2. **Client — the `redata` package:** the recorder/analyst surface that
+   carries those ids and hides REST/GraphQL.
+
 Today the server pipeline, REST upload, and browser upload UI are implemented
 (REQ-ts.ingest-paths paths b and c), but **path (a) — client-library streaming
-— is unimplemented** (REQ-ts.ingest-paths status: "client-library streaming
-pending (REQ-ts.python-client)"). There is no supported way for a stand's DAQ
-code to push live data, or for an analyst to query runs/channels/series from
-Python, short of hand-writing GraphQL and multipart requests.
-
-This slice builds that client: `clients/python`, package `redata`.
+— is unimplemented**, and there is no message-level dedup at all.
 
 ## Requirements (see `docs/user-stories.md` and `docs/requirements.md`)
 
 | Story / requirement IDs implemented | Notes |
 | ----------------------------------- | ----- |
-| US-ts.client-push, US-ts.client-upload, US-ts.client-query | The three user-level stories (written this slice) |
-| REQ-ts.python-client | Umbrella requirement (scope agreed 2026-12-07) |
-| REQ-ts.idempotent-chunk, REQ-ts.ingest-paths | Client-library streaming is ingest path (a) |
-| REQ-api.upload, REQ-ts.async-job | REST upload contract + async job the client drives |
+| US-ts.client-push, US-ts.client-upload, US-ts.client-query | The three client stories (phase 1 of this slice) |
+| US-ts.redundant-upload | **New (PDR round 1)** — the server-side guarantee: each source message stored exactly once across redundant uploaders |
+| REQ-ts.python-client | Umbrella (scope agreed 2026-12-07; msg_id support added in round 1) |
+| REQ-ts.message-dedup | **New (PDR round 1)** — reserved `msg_id` column, MERGE dedup path, intra-chunk pre-check, per-run serialization, dedup-count observability |
+| REQ-ts.idempotent-chunk, REQ-ts.ingest-paths | `chunk_id` = job-level retry idempotency; `msg_id` = row-level redundancy dedup — they compose (D3 + D12) |
+| REQ-api.upload, REQ-ts.async-job | The upload contract (msg_id rides **inside the Parquet file** — no endpoint change) and the async-job machinery the dedup loads into |
 | REQ-ts.plot-query, REQ-ts.channel-metadata, REQ-ts.browse-channels | The query API hides these GraphQL surfaces |
-| REQ-auth.enforcement | Auth-aware hook ships against the still-open server |
+| REQ-auth.enforcement | Auth-provider hook ships against the still-open server |
 
-Out-of-scope items live in `docs/requirements.md` under "Out of scope"
-(CSV ingest, PyPI publication, streams/multi-time-domain, plot-snapshot
-helpers — see below).
+**Scope change vs. round 0:** this is **no longer a client-only slice** — the
+server ingest pipeline changes (that is the dedup work). One slice vs. two is a
+PDR question (see "Scope & slice shape" below).
 
 ## Existing context
 
-- **The server contract is stable and implemented.** This is a **client-only
-  slice**: no Go/GraphQL/schema changes are expected. The client depends on
-  - REST upload: `POST /api/v1/runs/{runId}/timeseries`, multipart
-    (`file`, optional `timeColumn`, `chunkId`, `sessionId`) → `202`+`{id,
-    status}` for a new job, `200`+existing job for a repeated `chunkId`,
-    `400/404/413/502` error semantics (REQ-api.upload).
-  - GraphQL: `runs`, `run(id)`, `runChannels(runId)`, `ingestJobs(runId)`,
-    `ingestJob(id)`, `series(input)`, `createRun(input)` (REQ-api.graphql +
-    REQ-api.graphql-timeseries).
-- **Two decisions are already made** and this slice implements them rather than
-  re-litigating:
-  - **D11 (timeseries design): chunk idempotency.** Every flush carries a
-    client-minted UUID `chunk_id`; the server dedups on it (a repeat returns
-    the existing job, 200). Rejected: content hashing (costly at GB scale) and
-    server-minted ids (useless across a dead connection).
-  - **D12 (timeseries design): client shape.** One Python package in the
-    monorepo, package `redata`, core deps `httpx` + `pyarrow`, pandas an
-    optional extra; ingest **and** query API; git-install first, PyPI deferred.
-- **Prior art in-repo:** `scripts/smoke_timeseries.py` already exercises the
-  exact wire patterns the client must generalize — multipart upload with
-  `chunkId`, `ingestJobs` polling to settle, `runChannels`, and `series`
-  bucket assertions. It is the reference for "what a correct caller does."
+Server-pipeline internals the dedup work touches
+(`redata-server/internal/ingest/pipeline.go`):
+
+- `createRunTableSQL` — `CREATE TABLE iceberg.telemetry.run_<hex>
+  (ts timestamp(3), <channel cols>)`, no WITH clause; the catalog default
+  applies (spike-verified: existing run tables are **format_version = 2**).
+- `insertSQL` — plain `INSERT INTO run (ts, …) SELECT … FROM
+  staging.ingest.job_<hex>` (append).
+- Staging: one hive external table per job over the staged parquet directory.
+- Bounded worker pool (default 2); job lifecycle RECEIVED → INGESTING →
+  COMPLETE/FAILED; server restart marks in-flight jobs FAILED "interrupted"
+  (timeseries D8).
+- The upload handler dedups on `chunk_id` **at request time** (200 existing
+  vs 202 new) — job-level, before any worker runs.
+- Schema discovery reads the Parquet footer; channel names are sanitized;
+  channels upsert on `(run_id, name)`.
+
+The REST/GraphQL wire contracts are otherwise stable; `msg_id` rides **inside
+the uploaded Parquet**, so no endpoint signature changes (one new job field,
+D15).
 
 ## Prior art
 
-- **InfluxDB Python client** (from memory, unverified) — the closest analog:
-  one `InfluxDBClient` exposing a write path (`write_api.write_point`) and a
-  query path (`query_api.query`), with the wire protocol hidden. **Adopt** the
-  ergonomics (a single client object; separate write and query concerns;
-  points-in → rows-out). **Reject** the protocol (reData uses REST multipart +
-  GraphQL, not the line protocol) and the dependency model (we stay on
-  httpx + pyarrow, not a generated client).
+- **InfluxDB Python client** (from memory, unverified) — the closest analog on
+  the client side: one `InfluxDBClient` exposing a write path and a query path,
+  wire protocol hidden. **Adopt** the ergonomics (single client object; write
+  and query concerns; points-in → rows-out). **Reject** the protocol (reData
+  uses REST multipart + GraphQL) and the dependency model (httpx + pyarrow).
+- **Iceberg MERGE-as-upsert** (from memory, unverified) — dedup/upsert against
+  a lakehouse table via `MERGE … ON key` is standard practice (Iceberg v2,
+  Delta, Hudi all offer forms of it). Trino 484's Iceberg MERGE is the
+  in-stack instance — **spike-verified below**, which is what makes it the
+  chosen mechanism rather than a hope.
 - **D12's rejected alternatives** (timeseries design): raw-GraphQL-only
-  delivery (fails the ops audience); per-language libraries now (the contract
-  is documented, Python is the reference first); PyPI publication now
-  (distribution decisions deferred — git-install first).
-- **Nothing to reuse code-wise** — reData has no client today; `clients/` does
-  not exist yet. The client is new code against a fixed contract.
+  delivery; per-language libraries now; PyPI now.
+- **`scripts/smoke_timeseries.py`** — the in-repo reference for the exact wire
+  patterns (multipart upload with `chunkId`, `ingestJobs` polling, `series`
+  assertions) the client generalizes.
 
 ## Options considered
 
-### Option A: one sync Python package, GraphQL fully hidden (chosen)
-- `clients/python`, package `redata`. Core deps `httpx` + `pyarrow`; pandas an
-  optional extra. Three surfaces behind one `Client`: **sessions** (buffered
-  live push), **upload** (recorded file or DataFrame), **query** (runs /
-  channels / series). Sync-only in v1.
-- **Pros:** matches D12 + the scope round; one import, one mental model; the
-  ops audience never sees GraphQL or multipart; idempotent retries and
-  backpressure live in one place.
-- **Cons:** a sync-only surface will not fit an asyncio-native DAQ rig (those
-  callers block a thread); deferred to a later slice.
+### Client shape
 
-### Option B: raw-GraphQL-only delivery
-- Ship thin GraphQL helpers and document queries; no push/query abstraction.
-- **Rejected:** fails the stated audience ("won't know how to query GraphQL");
+- **A (chosen): one sync Python package, GraphQL fully hidden.** `clients/python`,
+  package `redata`; httpx + pyarrow core, pandas optional extra; sessions +
+  upload + query behind one `Client`. Matches D12 + the scope round.
+- **B: raw-GraphQL-only delivery** — rejected: fails the ops audience;
   re-implements retry/dedup/backpressure in every caller.
+- **C: async-first (or sync + async) in v1** — rejected by the scope round
+  (Mark, 2026-12-07): sync-only; async can ride a later slice against the same
+  contract.
+- **D: separate recorder and query libraries** — rejected: one package, one
+  `Client` (D12); the halves share connection, auth hook, and models.
 
-### Option C: async-first (or sync + async) in v1
-- **Rejected for v1** by the scope round (Mark, 2026-12-07): sync-only. Async
-  roughly doubles the API surface and the test matrix for an audience that does
-  not need it yet; it can ride a later slice against the same contract.
+### Dedup mechanism (PDR round 1)
 
-### Option D: separate recorder and query libraries
-- **Rejected:** one package, one `Client` (D12). The recorder and the
-  analysis-driver share the connection, auth hook, and models; splitting them
-  would duplicate that plumbing.
+- **E1 (chosen): lakehouse-side MERGE dedup.** A reserved `msg_id` varchar
+  column on the run table; the load path becomes
+  `MERGE … ON msg_id WHEN NOT MATCHED THEN INSERT` when an upload carries ids.
+  First-writer-wins; NULL ids always ingested. **Spike-verified on the pinned
+  Trino 484** stack (spikes table below).
+- **E2: anti-join INSERT** (`INSERT … WHERE msg_id NOT IN (SELECT …)`) —
+  rejected: the same full-scan cost as E1 with weaker NULL semantics and no
+  inserted-count reporting; E1's MERGE yields the dedup count for free (D15).
+- **E3: Postgres msg_id registry + Go-side filtering** — rejected: forces the
+  worker to read every staged row (against the bounded-memory streaming design,
+  REQ-perf.bounded-memory) and re-stage filtered data; cross-system filtering
+  fights the architecture.
+- **E4: query-time dedup** — rejected: storage still duplicates; the ask is
+  dedup at the server layer ("the messages being dedupped is the important
+  part").
+- **E5: chunk-level only (caller-supplied `chunk_id`, round-1 option A)** —
+  rejected on Mark's own rationale: umbilical-vs-RF chunk boundaries differ, so
+  a chunk key cannot catch cross-uploader duplicates.
 
 ## Proposed design
+
+### Scope & slice shape
+
+One slice, two halves, **server-first commits**: the dedup pipeline lands and
+is verified against the live stack before the client builds on it. Per-commit
+review cadence keeps the combined diff digestible. **PDR question:** keep one
+slice, or split into two (server message-dedup → client)? Recommendation: one
+— they are one feature for one story (US-ts.redundant-upload), and the client's
+`msg_id` support is untestable without the server path.
 
 ### Package layout
 
@@ -157,15 +196,18 @@ run = c.run("static-fire-1")         # resolve by name or id
 # --- live push (recorder; US-ts.client-push) ---
 with c.session(run) as s:            # client-side buffering; no session state server-side
     while rig.running:
-        sample = rig.read()
-        s.push(sample.t, {"thrust": sample.thrust, "ego": sample.ego})
-        # or s.push_many([(t, {...}), ...])   # batch form
+        pkt = rig.read()
+        # msg_id = the source's own unique message id (stringified client-side).
+        # Omit it and rows ingest without dedup (unchanged legacy behavior).
+        s.push(pkt.t, {"thrust": pkt.thrust, "ego": pkt.ego}, msg_id=pkt.seq)
+        # or s.push_many([(t, values), (t, values, msg_id), ...])
     # __exit__ → close() flushes the remainder
 
 # --- recorded file / DataFrame (US-ts.client-upload) ---
-job = c.upload_file(run, "recorded-2026-12-07.parquet")
-job = c.upload_dataframe(run, df)    # pandas via the optional extra
+job = c.upload_file(run, "recorded-2026-12-07.parquet")   # msg_id column passes through
+job = c.upload_dataframe(run, df)    # df may carry a `msg_id` column; pandas via the extra
 settled = job.wait(timeout=60)       # polls ingestJob(id); raises JobFailedError on FAILED
+settled.deduplicated_rows            # how many rows this job dropped as duplicates (D15)
 
 # --- query (analysis driver / phase 3; US-ts.client-query) ---
 channels = run.channels()
@@ -174,7 +216,13 @@ series = c.series(channel, since="-1h")            # relative-time sugar
 wide = series.to_pandas()                          # DataFrame(ts, <channel>…)
 ```
 
-### Key design decisions
+**Redundancy example (US-ts.redundant-upload):** the umbilical recorder and
+the RF recorder each run their own `Client`/`Session` against the same run,
+pushing the same source messages with their own `msg_id`s. Their chunks do not
+align (different rates); the server stores each message **once** (first-writer
+wins), and each job reports how much it deduplicated.
+
+### Key design decisions — client
 
 - **D1 — sync-only (httpx.Client).** Scope round, 2026-12-07. One HTTP client,
   one test matrix; the `Session` buffer is plain in-memory state (no asyncio).
@@ -182,34 +230,35 @@ wide = series.to_pandas()                          # DataFrame(ts, <channel>…)
   client-side. Flush when **≥ `flush_rows`** (default 1,000,000) **or ≥
   `flush_interval`** (default 30s) elapsed, and always on `close()`. Each
   flush serializes a **snappy Parquet chunk** in the server's wide format
-  (REQ-data.parquet: one timestamp column + numeric value columns).
-- **D3 — fixed client-minted `chunk_id` per chunk (D11).** The `chunk_id` is
-  minted when a chunk is cut and **reused across retries** of that chunk, so a
-  network blip re-sends the same id and the server returns the existing job
-  (200) instead of ingesting twice. `session_id` (one per `Session`) groups a
-  source's flushes — a proto-stream (REQ-ts.idempotent-chunk; the streams
-  direction subsumes it later).
+  (REQ-data.parquet: one timestamp column + numeric value columns — plus the
+  reserved `msg_id` column when samples carry ids, D11-server).
+- **D3 — fixed client-minted `chunk_id` per chunk (timeseries D11).** The
+  `chunk_id` is minted when a chunk is cut and **reused across retries** of
+  that chunk, so a network blip re-sends the same id and the server returns the
+  existing job (200) instead of ingesting twice. `session_id` (one per
+  `Session`) groups a source's flushes — a proto-stream. **Composition:**
+  `chunk_id` makes one uploader's retries idempotent; `msg_id` (server, D12)
+  makes redundancy across uploaders idempotent. They are orthogonal and stack.
 - **D4 — blocking backpressure, never silent loss.** The buffer is bounded
   (`max_buffer_rows`). When the endpoint is unreachable and the buffer is past
   the cap, `push()` **blocks with a warning** rather than dropping samples
   (HITL correctness over liveness). Uploads retry with **exponential backoff +
   jitter**. Operators see failures; data does not evaporate.
-- **D5 — `SchemaMismatch` surfaced from the server.** A run's first chunk
-  fixes its Iceberg table schema. If a later push uses a different channel set
-  or an incompatible type, the ingest job FAILS with the server's verbatim
-  error; the client raises `SchemaMismatch` carrying it. Additive schema
-  evolution is a follow-up, not a v1 promise (timeseries design).
+- **D5 — `SchemaMismatch` surfaced from the server.** A run's Iceberg table
+  schema is fixed by its first chunk. If a later push uses a different channel
+  set or an incompatible type, the ingest job FAILS with the server's verbatim
+  error; the client raises `SchemaMismatch` carrying it. Additive channel
+  evolution beyond that is a follow-up, not a v1 promise (timeseries design).
 - **D6 — `wait()` job helper.** `upload_file`/`upload_dataframe`/a flush return
   an `IngestJob`-style handle; `wait(timeout)` polls `ingestJob(id)` until
   COMPLETE/FAILED (or timeout) and returns the settled job, raising
-  `JobFailedError` with the server's error text on failure. This closes the
-  *upload → queryable → analyze* loop the analysis-driver role needs
-  (scope round, 2026-12-07).
+  `JobFailedError` with the server's error text on failure. The handle exposes
+  `deduplicated_rows` (D15). Closes the *upload → queryable → analyze* loop.
 - **D7 — DataFrame ingest through the same writer.** `upload_dataframe(run,
   df)` converts the DataFrame to the wide Parquet chunk and uploads it via the
-  same path as `upload_file` (scope round, 2026-12-07). pyarrow stays core;
-  pandas is imported lazily so the **extra** is only required for this method
-  (and `Series.to_pandas()`).
+  same path as `upload_file`. pyarrow stays core; pandas is imported lazily so
+  the **extra** is only required for this method (and `Series.to_pandas()`). A
+  `msg_id` column in the DataFrame passes through (stringified, D11-server).
 - **D8 — GraphQL fully hidden, sane defaults.** `series()` without an explicit
   range auto-derives it from the channel's `ts_min`/`ts_max`; buckets default
   to 1200 and are clamped per the server rule; `since="-1h"`-style relative
@@ -225,118 +274,219 @@ wide = series.to_pandas()                          # DataFrame(ts, <channel>…)
   (REQ-stream.*) can extend it without rework; `session_id` is the seam that
   already groups a source.
 
+### Key design decisions — server message dedup (new in PDR round 1)
+
+- **D11 — reserved `msg_id` column.** An upload's Parquet may carry a column
+  named exactly `msg_id` (case-sensitive; no unit suffix). Contract: **string
+  (UTF8) values** — clients stringify (`str()`; int accepted, float/bool
+  rejected client-side with a clear error). Rationale: the dedup key must be
+  **type-stable across uploaders** (one uploader's `42` must equal another's
+  `"42"`). Discovery **excludes** the column from channels (not registered, not
+  unit-split, not counted in rowCount); the staging DDL carries it through
+  verbatim. A source column that resolves to the channel name `msg_id`
+  (including `msg_id [unit]` forms) is **rejected at ingest with a clear
+  error** — a reserved-name collision fails loudly, never silently remaps.
+- **D12 — MERGE-based dedup load path (spike-verified).** When the discovered
+  schema carries `msg_id`, the worker loads with:
+
+  ```sql
+  MERGE INTO iceberg.telemetry.run_<hex> t
+  USING staging.ingest.job_<hex> s
+  ON t.msg_id = s.msg_id
+  WHEN NOT MATCHED THEN INSERT (ts, msg_id, <channels>)
+  VALUES (s.ts, s.msg_id, <channels…>)
+  ```
+
+  Spike-verified semantics on Trino 484 + Iceberg v2 (2026-12-07): an existing
+  `msg_id` row is **skipped** (first-writer-wins; target values are never
+  updated), a new id is inserted, and **NULL-`msg_id` rows are always
+  inserted** (NULL never matches; stored as true NULL). Uploads **without**
+  `msg_id` take the plain-INSERT path — **existing behavior is unchanged** for
+  every current uploader.
+- **D13 — intra-chunk duplicate pre-check (fail loud).** Spike finding: MERGE
+  evaluates matches against the snapshot at start — **two rows sharing one new
+  `msg_id` inside a single chunk are both inserted**. A repeated id within one
+  upload is a source-contract violation, so the worker pre-checks the staging
+  table (`GROUP BY msg_id HAVING count(*) > 1` over non-null ids) and **fails
+  the job with a verbatim error naming up to N duplicate ids** before merging.
+- **D14 — per-run ingest serialization.** Spike finding: two **concurrent**
+  MERGEs inserting the same new id → Iceberg **detects the commit conflict**
+  ("Found conflicting files that can contain records matching
+  ref(name=\"msg_id\")…") — no silent duplicates, but the losing job
+  **fails**. The umbilical+RF scenario is precisely concurrent redundant
+  uploaders, so failed-job thrash is unacceptable: the worker pool processes
+  **at most one job at a time per run**; cross-run parallelism is unchanged
+  (pool default 2). This also removes adjacent races (concurrent channel
+  upserts, concurrent ALTERs). Restart semantics unchanged (timeseries D8:
+  in-flight → FAILED "interrupted").
+- **D15 — dedup observability.** A deliberate drop must be visible ("operators
+  see failures" extends to "operators see dedup"):
+  `deduplicated_rows = staged_rows − inserted_rows` — staged rows from the
+  Parquet footer (already read during discovery), inserted rows from Trino's
+  MERGE result (the CLI reports "MERGE: N rows"; verifying
+  `trino-go-client`'s `RowsAffected` exposure is an implementation-time check).
+  Persisted on the job (migration `00005`:
+  `redata_ts_ingests.deduplicated_rows`) and exposed as
+  `IngestJob.deduplicatedRows: Int64`; the client's job handle surfaces it.
+  **De-scopable to server-log-only** if the migration + schema delta is judged
+  too heavy for v1 — PDR question.
+- **D16 — existing-table adoption.** New tables include `msg_id varchar` at
+  creation when a msg_id-carrying ingest is discovered. Pre-existing run
+  tables adopt the column via `ALTER TABLE … ADD COLUMN msg_id varchar` on the
+  first msg_id-carrying ingest — **spike-verified** on Trino 484 (this also
+  closes the timeseries design's unverified additive-evolution spike item).
+  Format version is a non-issue: the catalog default is already v2 (verified on
+  existing run tables), which MERGE requires.
+- **Cost honesty.** MERGE's `ON` clause scans the target's `msg_id` per ingest
+  (Iceberg has no secondary index) — inherent to any dedup-against-the-table
+  design (E2 carries the same cost). Fine at dev-verified scale; at the ≥100M
+  extrapolation horizon the per-chunk scan grows — future optimizations
+  (summary sidecars, dedup-at-compaction) are follow-ups, not v1 promises.
+- **Streams compat.** REQ-stream.model records "a stream may be ingested via
+  multiple *sources* (redundancy at the source level)" — msg_id dedup is the
+  v1 instantiation of that redundancy. The streams slice should subsume or
+  generalize it (a stream's message key is the natural dedup unit), not add a
+  parallel mechanism.
+
 ### Error handling
 
-A typed hierarchy under `RedataError`:
-
-- `RedataConnectionError` — network/unreachable (retried by the session;
-  surfaced once retries are exhausted).
-- `RedataHTTPError(status, body)` — non-2xx (maps the REST 400/404/413/502 and
-  GraphQL error semantics); carries the server's reason.
-- `NotFoundError(RedataHTTPError)` — unknown run/channel/code.
-- `SchemaMismatch(RedataError)` — D5; carries the server's verbatim error.
-- `JobFailedError(RedataError)` — `wait()` on a FAILED job; carries the error.
-
-Server-provided error text is surfaced verbatim (never swallowed), matching the
-UI's "fail loudly" contract.
+Client hierarchy under `RedataError`: `RedataConnectionError` (network/
+unreachable — retried by the session, surfaced once retries exhaust),
+`RedataHTTPError(status, body)` (non-2xx; maps REST 400/404/413/502 and
+GraphQL error semantics), `NotFoundError`, `SchemaMismatch` (D5),
+`JobFailedError` (a FAILED job — verbatim server text). Server-side job errors
+surfaced through `wait()`: schema mismatch, intra-chunk duplicates (D13),
+oversize/bad-magic (existing 4xx/502 semantics). With D14 serialization,
+commit-conflict failures should not occur in normal operation; if one appears
+(a bug), it surfaces as `JobFailedError` with Trino's verbatim text.
 
 ## Interface contracts
 
 | Contract | Direction | Definition | Status |
 | -------- | --------- | ---------- | ------ |
-| Python client package `redata` | exposes | `Client`, `Session`, models (`Run`, `RunChannel`, `IngestJob`, `Series`), exceptions; sync; pip git-install (`#subdirectory=clients/python`); pandas optional extra | proposed |
-| REST upload | depends | `POST /api/v1/runs/{runId}/timeseries` (REQ-api.upload) — multipart `file`/`timeColumn`/`chunkId`/`sessionId` | implemented (server) |
-| GraphQL queries | depends | `runs`, `run`, `runChannels`, `ingestJobs`, `ingestJob`, `series`, `createRun` (REQ-api.graphql-timeseries) | implemented (server) |
-| Parquet wide format | depends | one timestamp column + numeric value columns, ms precision ceiling (REQ-data.parquet, REQ-data.ms-precision) | implemented (server) |
+| Python client package `redata` | exposes | `Client`, `Session` (`push(t, values, msg_id=None)`, `push_many`), models (`Run`, `RunChannel`, `IngestJob`, `Series`), exceptions; sync; pip git-install (`#subdirectory=clients/python`); pandas optional extra | proposed |
+| Message-dedup contract | exposes | Reserved `msg_id` column (exact name, string); MERGE dedup semantics (first-wins; NULL always ingested); intra-chunk dup → FAILED verbatim; per-run serialized ingest | proposed (mechanism spike-verified 2026-12-07) |
+| `IngestJob.deduplicatedRows` | exposes | GraphQL field + `redata_ts_ingests.deduplicated_rows` (migration `00005`) | proposed (pending the D15 de-scope decision) |
+| REST upload | depends | `POST /api/v1/runs/{runId}/timeseries` (REQ-api.upload) — unchanged; msg_id rides inside the Parquet file | implemented (server) |
+| GraphQL queries | depends | `runs`, `run`, `runChannels`, `ingestJobs`, `ingestJob`, `series`, `createRun` | implemented (server) |
+| Trino SQL | depends | + MERGE builder (D12), staging pre-check query (D13), `ALTER TABLE ADD COLUMN` (D16) — all spike-verified statement shapes | proposed |
+| Parquet wide format | depends | REQ-data.parquet + the reserved `msg_id` string column | implemented + extension |
 
 ## Data flow
+
+![Message-level dedup data flow](dataflow.svg)
+
+<details>
+<summary>d2 source — canonical; regenerate the SVG with `d2` (v0.10.1)</summary>
 
 ```d2
 direction: right
 
-daq: "DAQ code (stand / rig)"
-client: "redata Client (sync)"
-session: "Session buffer"
-parquet: "Parquet chunk writer"
+stand: "Test stand — redundant recorders (umbilical + RF)"
+ca: "redata Client A"
+cb: "redata Client B"
+buf: "Session buffers (per uploader)"
+pq: "Parquet chunks: ts + msg_id + channels"
 rest: "REST /api/v1/runs/{id}/timeseries"
-server: "reData server"
-job: "Ingest job (async worker)"
-lake: "Iceberg / Trino"
-graphql: "GraphQL /query"
+server: "reData server (chunk_id dedup: 202 new, 200 existing)"
+queue: "per-run ingest queue (one job at a time per run)"
+job: "Ingest worker"
+stg: "hive staging table"
+pre: "pre-check: intra-chunk duplicate msg_ids?"
+fail: "job FAILED — verbatim error naming the dups"
+merge: "Trino MERGE INTO run USING staging ON msg_id"
+lake: "Iceberg run table (msg_id varchar, format v2)"
+gql: "GraphQL /query"
 analyst: "Analyst (notebook / script)"
 
-daq -> client: "session.push(t, values)"
-client -> session: "buffer sample"
-session -> parquet: "flush (rows / interval / close)"
-parquet -> rest: "multipart (chunk_id, session_id)"
-rest -> server: "stream to staging"
-server -> job: "enqueue (RECEIVED)"
-job -> lake: "schema + load"
-client -> rest: "retry, SAME chunk_id (backoff+jitter)"
-rest -> client: "202 new / 200 existing job"
-client -> graphql: "ingestJob(id) poll (wait)"
-graphql -> client: "status COMPLETE / FAILED"
-analyst -> client: "series(...)"
-client -> graphql: "series query"
-graphql -> lake: "Trino downsample"
-graphql -> analyst: "Series (.to_pandas())"
-
-session -> client: "block + warn (past max_buffer_rows)"
-job -> client: "FAILED + verbatim error -> SchemaMismatch / JobFailedError"
-rest -> client: "4xx -> RedataHTTPError"
+stand -> ca: "same messages, different rates"
+stand -> cb: "same messages"
+ca -> buf: "push(t, values, msg_id)"
+cb -> buf: "push(t, values, msg_id)"
+buf -> pq: "flush (fixed chunk_id per chunk)"
+pq -> rest: "multipart upload"
+rest -> server: "stream to staging (job row)"
+server -> queue: "enqueue"
+queue -> job: "serialized per run (no concurrent merges)"
+job -> stg: "external table over staged dir"
+job -> pre: "msg_id column present?"
+pre -> fail: "duplicates found"
+pre -> merge: "clean chunk"
+merge -> lake: "insert only rows whose msg_id is new (NULL always; first writer wins)"
+merge -> job: "inserted count becomes deduplicatedRows on the job"
+job -> lake: "msg_id absent: plain INSERT (unchanged)"
+analyst -> gql: "series(...)"
+gql -> lake: "Trino downsample"
+gql -> analyst: "Series (.to_pandas())"
 ```
+
+</details>
 
 ### Flow description
 
-1. **Record (ingest path a).** DAQ code calls `session.push(t, values)`; the
-   sample is buffered client-side (no per-sample network call). On a flush
-   threshold (or `close()`), the buffer is serialized to a snappy Parquet
-   chunk and POSTed to the REST endpoint with a fixed `chunk_id` + the
-   session's `session_id`. The server streams it to staging and returns 202
-   (new job) or 200 (a repeated `chunk_id` → existing job, no duplicate).
-2. **Settle.** `job.wait()` polls `ingestJob(id)` until the worker marks the
-   job COMPLETE (data queryable) or FAILED (verbatim error surfaced).
-3. **Query.** The analyst calls `series(...)`; the client builds the GraphQL
-   `series` query (auto range / bucket defaults), the server downsamples via
-   Trino, and the client returns `Series` objects (optionally `.to_pandas()`).
-4. **Error / edge paths.** Network down → retry with the **same** `chunk_id`
-   (backoff + jitter); past the buffer cap → `push()` blocks with a warning
-   (never drops); schema change → job FAILED → `SchemaMismatch`; 4xx →
-   `RedataHTTPError` with the server's reason; `wait()` on FAILED →
-   `JobFailedError`.
+1. **Redundant recording.** The umbilical and RF recorders each feed their own
+   `redata` client; both push the same source messages with their own
+   `msg_id`s. Flushes become Parquet chunks (`ts` + `msg_id` + channel cols),
+   each carrying a fixed `chunk_id` (retry idempotency), uploaded through the
+   unchanged REST endpoint — chunk-level dedup (202/200) still applies.
+2. **Serialized load.** Jobs enter the per-run queue; the worker processes one
+   job at a time per run (D14). For a msg_id-carrying chunk: a pre-existing
+   table adopts the column once (D16), the pre-check rejects intra-chunk
+   duplicates (D13), and MERGE inserts only rows whose `msg_id` is new — NULLs
+   always, first-writer-wins (D12). The job records `deduplicated_rows` (D15).
+3. **Query.** Unchanged: `series()` → GraphQL → Trino downsample →
+   `Series`/DataFrame. Dedup is transparent to readers — every message appears
+   exactly once.
+4. **Error/edge paths.** Intra-chunk duplicates → job FAILED verbatim (D13);
+   schema change → `SchemaMismatch` (D5); no `msg_id` anywhere → plain INSERT
+   (legacy path unchanged); network down → retry with the same `chunk_id`
+   (D3); past the buffer cap → block + warn (D4); 4xx → typed client error.
 
 ## Spikes and unknowns
 
+Spike performed 2026-12-07 against the dev compose stack (Trino 484 + Iceberg
+on the JDBC/Postgres catalog + SeaweedFS), in a scratch schema
+(`iceberg.spike`, dropped afterwards). Query outputs are summarized; the
+evidence is reproducible by re-running the same statements.
+
 | Unknown / risk | Spike performed? | Learning | Impact on design |
 | -------------- | ---------------- | -------- | ---------------- |
-| pyarrow wide-format chunk write + DataFrame → table conversion matching REQ-data.parquet | no | — | Verify the client's Parquet matches the server's discovery rule (time-column detection, ms ceiling) early; reuse the smoke fixture shape |
-| httpx streaming multipart upload (bounded memory) | no | — | Confirm `httpx` streams the file part without whole-file buffering (mirrors REQ-perf.bounded-memory on the client side) |
-| Backpressure mechanics (bounded buffer + blocking push) in a sync client | no | — | Decide buffer representation (list of rows vs. columnar accumulation) and the block-with-warn path; unit-test the cap |
-| Retry/backoff + jitter correctness with a fixed `chunk_id` | no | — | Integration test: kill the endpoint mid-flush, restore, assert one job (dedup) |
-| pandas lazy-import so the extra is truly optional | no | — | Guard `import pandas` behind the methods that need it; test the import error path |
-| Relative-time parsing (`since="-1h"`) + RFC3339 rendering | no | — | Match the server's RFC3339 UTC convention; the smoke script's `parse_ts` idiom is the reference |
-| Python version floor (pyarrow's current support) | no | — | Confirm the minimum Python at implementation; declare in `pyproject.toml` |
+| MERGE dedup on Trino 484 + Iceberg | **yes (2026-12-07)** | Dedup verified: an existing `msg_id` is skipped (first-wins; target row untouched), a new id inserts, NULL `msg_id` always inserts (stored as true NULL — `msg_id IS NULL` verified). Syntax: `MERGE … USING (…) AS s(cols) ON t.msg_id = s.msg_id WHEN NOT MATCHED THEN INSERT (cols) VALUES (s.…)`; a bare `INSERT *` is rejected by the parser | D12 confirmed; `insertSQL` grows a MERGE variant |
+| Iceberg format version on this stack | yes | Catalog default is **v2**; existing `run_*` tables verified `format_version = 2` | No format migration needed (MERGE requires v2) — D16 simplified |
+| Intra-chunk duplicate `msg_id`s | yes | MERGE inserted **both** rows (matches evaluate against the start snapshot) — no intra-batch dedup | D13 pre-check is required and fails the job loud |
+| `ALTER TABLE ADD COLUMN msg_id` | yes | Works on v2 tables (closes the timeseries design's unverified additive-evolution spike item) | D16: existing run tables adopt the column, no manual migration |
+| Concurrent MERGEs, same new id | yes | Iceberg **detected the commit conflict** ("Found conflicting files that can contain records matching ref(name=msg_id)"); count stayed 1 (no silent duplicates) but the losing query **failed** | D14 per-run serialization removes the failed-job class |
+| MERGE inserted-row count | yes | Trino reports "MERGE: N rows" (inserted count) | D15's count is cheap: staged − inserted |
+| MERGE scan cost | analysis | The `ON` clause scans the target's `msg_id` per ingest (no secondary index in Iceberg) — inherent to dedup-against-table | Honest cost note; ≥100M horizon flagged; optimizations are follow-ups |
+| `trino-go-client` RowsAffected exposure | no | — | Verify at implementation (D15); CLI/REST show the count, the Go driver path needs a one-line check |
+| Per-run serialization scheduling | no | — | Code-level worker-pool change; unit-tested (D14) |
+| pyarrow `msg_id` column write + stringification | no | — | Client-side; simple but tested (D7/D11) |
 
 ## Test strategy (see `docs/test-plan.md`)
 
 The authoritative plan + traceability matrix live in `docs/test-plan.md`
-(row `REQ-ts.python-client`). Summary for the reviewer:
+(rows `REQ-ts.message-dedup` and `REQ-ts.python-client`). Summary for the
+reviewer:
 
-- **Unit (mocked HTTP, `httpx.MockTransport`):** flush thresholds (rows /
-  interval / close), fixed `chunk_id` minted-once-and-reused, retry dedup
-  semantics, blocking backpressure past the cap, `SchemaMismatch` mapping,
-  `wait()` polling + timeout, query wrappers + sane defaults, DataFrame →
-  Parquet conversion, pandas-extra import guard.
-- **Integration (env-gated, `REDATA_TEST_SERVER_URL`, skips cleanly when
-  unset):** the full-story round trip against a live stack — push synthetic
-  samples → jobs COMPLETE → `series()` returns expected downsampled values;
-  `upload_file`/`upload_dataframe` → `wait()` settles; the dedup-on-retry
-  proof (same `chunk_id` uploaded twice → one job, second response 200).
-- **Highest-risk paths:** backpressure (never silent loss) and retry-dedup
-  correctness (D3/D4) — both get explicit tests.
-- **Passing** means: the `clients/python` suites green on the committed tree,
-  and every `REQ-ts.python-client` check in the matrix passes or carries an
-  accepted rationale.
+- **Go unit (no stack):** MERGE SQL builder (column mapping; msg_id-present
+  branch), pre-check SQL, dedup-count math, discovery's reserved-name exclusion
+  + collision rejection, serialization scheduler (one job at a time per run;
+  cross-run parallel).
+- **Python unit (mocked HTTP):** the client suite above plus `msg_id`
+  pass-through (push arg, DataFrame column, stringification, None → NULL).
+- **Store/handler:** migration `00005`; `deduplicatedRows` resolver mapping.
+- **Integration (live stack, env-gated):** overlapping differently-chunked
+  uploads → each `msg_id` exactly once + counts reported; concurrent same-run
+  uploads → serialized, no conflict failures; NULL rows always ingested;
+  intra-chunk duplicates → FAILED verbatim; a pre-existing table adopts
+  `msg_id` via ALTER; plain-INSERT regression (no-msg_id uploads unchanged).
+- **Client integration:** push with `msg_id` → job COMPLETE → data queryable;
+  `deduplicated_rows` visible on the handle.
+- **Highest-risk paths:** dedup correctness under redundancy + serialization
+  (D12/D14) and the pre-check (D13) — all carry explicit tests.
+- **Passing** means: the `clients/python` suites and the Go integration checks
+  green on the committed tree; every matrix row for the two REQs passes or
+  carries an accepted rationale.
 
 ## Implementation deviations
 
@@ -347,12 +497,12 @@ _None yet — implementation has not started._
 ## Requirements traceability (see `docs/test-plan.md`)
 
 The matrix mapping every requirement to its verifying check(s) is maintained in
-`docs/test-plan.md` (row `REQ-ts.python-client`); it is the required CDR
-artifact and is not copied here.
+`docs/test-plan.md` (rows `REQ-ts.message-dedup`, `REQ-ts.python-client`); it
+is the required CDR artifact and is not copied here.
 
 ## Reviews (see `pdr.md` / `cdr.md` in this folder)
 
-| Review | Record | Date | Outcome |
-| ------ | ------ | ---- | ------- |
-| PDR | `pdr.md` | | pending |
-| CDR | `cdr.md` | | |
+| Review | Record   | Date | Outcome |
+| ------ | -------- | ---- | ------- |
+| PDR    | `pdr.md` |      | Round 1 (2026-12-07): two directives — caller-supplied source message ids with **message-level** server dedup (path B; chunk-level rejected on the umbilical-vs-RF rationale), and render-and-embed for d2 diagrams (applied to plot-link on develop; this doc embeds `dataflow.svg`). Round 2 pending. |
+| CDR    | `cdr.md` |      |         |
