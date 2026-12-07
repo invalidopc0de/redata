@@ -1,0 +1,171 @@
+"""The sync reData client (design D1: one HTTP client, no asyncio).
+
+`Client` owns the connection, the auth-provider seam (design D9), and the
+top-level operations: runs, live-push sessions, uploads, and queries. It is
+a context manager (or holds `close()`): one client per process is the
+expected shape, and the underlying httpx client pools connections."""
+from __future__ import annotations
+
+import os
+import uuid
+from typing import Any, Callable
+
+import httpx
+
+from . import query
+from .errors import ApiError, NotFoundError, RedataConnectionError, RedataError
+from .models import Run, RunChannel
+
+# The server caps a runs page at 500 (graph/convert.go maxRunLimit); the
+# client pages through so runs() never truncates silently.
+_RUNS_PAGE = 500
+
+# auth_provider(request) — mutate request.headers to attach credentials
+# (design D9: the seam exists so the auth slice can land server-side without
+# a client change; the server is open in v1).
+AuthProvider = Callable[[httpx.Request], None]
+
+
+class Client:
+    """Sync client for one reData server.
+
+    Args:
+        base_url: the server's base URL (e.g. "http://redata.example:18090").
+            When None, `$REDATA_URL` is used; when neither exists,
+            construction fails loud.
+        auth_provider: optional callable invoked with every outgoing request
+            before it is sent — mutate `request.headers` to attach
+            credentials (design D9). The server is open in v1; the hook
+            exists so clients ship auth-aware.
+        timeout: per-request timeout in seconds (default 30).
+        transport: httpx transport override — a test seam (unit tests inject
+            `httpx.MockTransport`); production code leaves it None.
+    """
+
+    def __init__(
+        self,
+        base_url: str | None = None,
+        *,
+        auth_provider: AuthProvider | None = None,
+        timeout: float = 30.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        url = base_url or os.environ.get("REDATA_URL")
+        if not url:
+            raise RedataError("no server URL: pass base_url or set $REDATA_URL")
+        self._base_url = url.rstrip("/")
+        hooks: dict[str, list] = {}
+        if auth_provider is not None:
+            hooks["request"] = [auth_provider]
+        self._http = httpx.Client(
+            base_url=self._base_url,
+            timeout=timeout,
+            transport=transport,
+            event_hooks=hooks,
+        )
+
+    # -- lifecycle ---------------------------------------------------------
+
+    def close(self) -> None:
+        self._http.close()
+
+    def __enter__(self) -> "Client":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    @property
+    def base_url(self) -> str:
+        return self._base_url
+
+    # -- GraphQL transport ---------------------------------------------------
+
+    def _gql(self, gql_query: str, variables: dict[str, Any] | None = None) -> dict:
+        """POST one GraphQL operation; return `data` or raise a typed error.
+
+        Transport failures and malformed answers become
+        `RedataConnectionError`; an `errors` array becomes `ApiError` with
+        the server's messages joined (the GraphQL convention: 200 + errors).
+        """
+        try:
+            resp = self._http.post(
+                "/query", json={"query": gql_query, "variables": variables or {}}
+            )
+        except (httpx.TransportError, RuntimeError) as exc:
+            # RuntimeError covers the spent-client case (httpx raises it for
+            # requests after close()); every failure exits typed.
+            raise RedataConnectionError(f"cannot reach {self._base_url}: {exc}") from exc
+        if resp.status_code != 200:
+            raise RedataConnectionError(
+                f"{self._base_url}/query answered HTTP {resp.status_code}"
+            )
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise RedataConnectionError("server returned malformed JSON") from exc
+        if payload.get("errors"):
+            messages = "; ".join(
+                err.get("message", str(err)) for err in payload["errors"]
+            )
+            raise ApiError(messages)
+        data = payload.get("data")
+        if data is None:
+            raise ApiError("server returned no data")
+        return data
+
+    # -- runs ----------------------------------------------------------------
+
+    def runs(self) -> list[Run]:
+        """All runs, newest first (the server's order). Pages through the
+        server's per-page cap so the result never truncates silently."""
+        out: list[Run] = []
+        offset = 0
+        while True:
+            data = self._gql(
+                query.RUNS_QUERY, {"limit": _RUNS_PAGE, "offset": offset}
+            )
+            batch = data["runs"]
+            out.extend(query.parse_run(item, self) for item in batch)
+            if len(batch) < _RUNS_PAGE:
+                return out
+            offset += _RUNS_PAGE
+
+    def create_run(self, name: str, *, system_id: str | None = None) -> Run:
+        """Create a run; `system_id` optionally associates it with a system
+        (the namespace stream labels live under — design D11-server)."""
+        input_: dict[str, Any] = {"name": name}
+        if system_id is not None:
+            input_["systemId"] = system_id
+        data = self._gql(query.CREATE_RUN_MUTATION, {"input": input_})
+        return query.parse_run(data["createRun"], self)
+
+    def run(self, name_or_id: str) -> Run:
+        """Resolve a run by id (UUID) or by exact name.
+
+        Unknown references raise `NotFoundError` — never a silent empty
+        (design D8)."""
+        candidate = name_or_id.strip()
+        if _looks_like_uuid(candidate):
+            data = self._gql(query.RUN_QUERY, {"id": candidate})
+            if data["run"] is None:
+                raise NotFoundError(f"run {candidate} not found")
+            return query.parse_run(data["run"], self)
+        for existing in self.runs():
+            if existing.name == candidate:
+                return existing
+        raise NotFoundError(f"no run named {candidate!r}")
+
+    def run_channels(self, run: Run) -> list[RunChannel]:
+        """The run's telemetry channels, ordered by name (the server's
+        order)."""
+        data = self._gql(query.RUN_CHANNELS_QUERY, {"runId": run.id})
+        return [query.parse_run_channel(item) for item in data["runChannels"]]
+
+
+def _looks_like_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
