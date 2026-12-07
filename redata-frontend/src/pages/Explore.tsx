@@ -161,6 +161,15 @@ function Explore() {
   // when superseded (CR-2-1's late-commit race: capture → Back before the
   // lookup resolves must not write the abandoned code's state).
   const snapshotGenRef = useRef(0);
+  // The generation token of the MOST RECENT loadSeries — the loader that
+  // set the current seriesStatus 'loading' (CR-5-1). The bare branch
+  // compares it against the current generation to tell a STRANDED 'loading'
+  // (the latest loader's token was superseded by a code visit — its commit
+  // is stale and will never land, so nothing else can release the status)
+  // from a LIVE one (token === current: the loader is still in flight and
+  // will settle the status itself — CR-3-2's no-bump-on-bare-navigation
+  // keeps a code-route loader's token current across a navigation back).
+  const lastLoadGenRef = useRef<number | null>(null);
   const snapshot: SnapshotOutcome | null =
     code === undefined ? null : (snapshotOutcomes[code] ?? { kind: 'loading' });
   // A seed is in flight (CR-2-2): the code has no stored outcome yet, and
@@ -207,9 +216,19 @@ function Explore() {
          * nothing; a dropped remove must NOT roll back the new state.
          */
         isStale?: () => boolean;
+        /**
+         * The generation token this loader started under — the same token
+         * the isStale closure compares against (CR-5-1). Recorded in
+         * lastLoadGenRef alongside the 'loading' status, so the bare
+         * branch can tell a stranded status (superseded token — the
+         * loader can never commit) from a live one (current token — it
+         * will still settle). Every loader passes its token.
+         */
+        gen?: number;
       },
     ) => {
       const buckets = opts?.buckets ?? DEFAULT_BUCKETS;
+      if (opts?.gen !== undefined) lastLoadGenRef.current = opts.gen;
       setSeriesStatus('loading');
       setSeriesError(null);
       try {
@@ -248,10 +267,14 @@ function Explore() {
   // double-effect must not cancel the one lookup the ref guard allows — the
   // ref makes re-runs no-ops, and the generation guard (CR-2-1) drops the
   // commits of any lookup whose code was superseded while in flight.
-  // Invariant (CR-3-1): every exit path from a seed settles the series
-  // status — found hands it to its loadSeries (which always commits or
-  // rolls back), and the not-found/error landings settle it themselves;
-  // a stale drop is only ever possible when a superseding seed settles.
+  // Invariant (CR-3-1, restated post-CR-5-1): every exit path from a seed
+  // settles the series status — found hands it to its loadSeries (which
+  // always commits or rolls back), and the not-found/error landings settle
+  // it themselves. A stale drop leaves the status ALONE (the superseding
+  // route owns it): on a code route the superseding seed's landing settles
+  // what the drop stranded; on bare /explore — where CR-3-2 forbids the
+  // generation bump that would force a settle — the bare branch's entry
+  // settle does (CR-5-1).
   useEffect(() => {
     if (code === undefined) {
       // Leaving snapshot mode: the ref reset makes an in-flight lookup's
@@ -261,6 +284,33 @@ function Explore() {
       // and outcomes are stored per code, so a revisit re-applies or
       // re-seeds.
       snapshotFetchRef.current = null;
+      // CR-5-1: settle a STRANDED 'loading' at bare entry. The double-
+      // navigation interleave — an op in flight on bare → navigate to a
+      // code (the generation bumps) → back to bare before the lookup
+      // resolves — drops the op's late commit (stale token) AND the code's
+      // lookup (the ref guard) WITHOUT touching the status: nothing in
+      // flight can ever release it, and bare /explore strands frozen
+      // ('loading' forever — the busy guards swallow every op). The gate
+      // mirrors CR-3-1's stranded precondition plus the generation check:
+      // only a 'loading' whose latest loader is SUPERSEDED
+      // (lastLoadGenRef ≠ current) is stranded — a live loader (token
+      // current: an op started on bare and never navigated away, or a
+      // code-route loader across CR-3-2's no-bump navigation) will still
+      // settle itself and must not be clobbered. The settle releases ONLY
+      // the status, to the value the surviving plot state actually shows:
+      // the dropped ops committed nothing (adds/reloads commit on success
+      // only), so the session's real state is its pre-op state — a settled
+      // prior plot ('ok': the user's chart survives the detour, the
+      // CR-2-2 gate's own principle) or an empty session ('idle': the
+      // re-apply reset's value). Late resolves after the settle are
+      // status-neutral by construction: every drop path returns before
+      // touching the status.
+      if (
+        seriesStatus === 'loading' &&
+        lastLoadGenRef.current !== snapshotGenRef.current
+      ) {
+        setSeriesStatus(series !== null ? 'ok' : 'idle');
+      }
       return;
     }
     if (snapshotFetchRef.current === code) return; // StrictMode/dep re-run
@@ -285,6 +335,7 @@ function Explore() {
         setQueriedRange(range);
         void loadSeries(channels, range, {
           buckets: stored.snapshot.buckets,
+          gen,
           isStale: () => snapshotGenRef.current !== gen,
           // The frozen zoom window becomes the re-applied session's initial
           // viewport (D7 zoom refinement) — committed in the same batch as
@@ -381,6 +432,7 @@ function Explore() {
         setQueriedRange(range);
         void loadSeries(channels, range, {
           buckets: snap.buckets,
+          gen,
           isStale: () => snapshotGenRef.current !== gen,
           // The frozen zoom window becomes the seeded session's initial
           // viewport (D7 zoom refinement) — committed in the same batch as
@@ -405,9 +457,10 @@ function Explore() {
         });
       });
     // The ref guard makes re-runs no-ops; seriesStatus feeds the CR-3-1
-    // settle (the status is frozen while a seed is in flight, so this
-    // effect-run's closure is the landing-time truth).
-  }, [code, snapshotOutcomes, loadSeries, seriesStatus, announce]);
+    // settle and series the CR-5-1 bare-entry settle (the status is frozen
+    // while a seed is in flight, so this effect-run's closure is the
+    // landing-time truth).
+  }, [code, snapshotOutcomes, loadSeries, seriesStatus, series, announce]);
 
   // --- ?run= entry hint (bare /explore only, D6) --------------------------------
   // One run uuid as an entry hint: auto-expand that run in the tree (the
@@ -460,6 +513,7 @@ function Explore() {
       const gen = snapshotGenRef.current;
       void loadSeries(next, range, {
         successMessage: `Added ${channel.name} to plot`,
+        gen,
         isStale: () => snapshotGenRef.current !== gen,
         onCommit: () => {
           setPlotChannels(next);
@@ -520,6 +574,7 @@ function Explore() {
       const gen = snapshotGenRef.current;
       void loadSeries(next, range, {
         successMessage: `Removed ${target.name} from plot`,
+        gen,
         isStale: () => snapshotGenRef.current !== gen,
         // A user operation: the seeded frozen zoom must not ride the
         // graph recreation (see addChannel).
@@ -568,6 +623,7 @@ function Explore() {
     const gen = snapshotGenRef.current;
     void loadSeries(plotChannels, range, {
       successMessage: 'Plot re-queried at the current range',
+      gen,
       isStale: () => snapshotGenRef.current !== gen,
       onCommit: () => {
         setQueriedRange(range);

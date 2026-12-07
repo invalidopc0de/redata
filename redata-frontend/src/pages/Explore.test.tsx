@@ -1555,3 +1555,224 @@ describe('Explore plot-op generation guard (CR-3-2)', () => {
     expect(politeRegion()).not.toHaveTextContent('Added thrust to plot');
   });
 });
+
+describe('Explore bare-entry stranded settle (CR-5-1)', () => {
+  // The reviewer's double-navigation interleave: a plot query in flight on
+  // bare /explore → navigate to an unvisited code (the generation bumps) →
+  // the query resolves and is stale-dropped WITHOUT touching the status →
+  // navigate back to bare BEFORE the code's lookup resolves (the bare
+  // branch resets the code ref; CR-3-2's no-bump decision keeps the
+  // generation) → the lookup resolves and is dropped by the ref guard.
+  // Nothing in flight can ever release the status: bare /explore strands in
+  // 'loading' — frozen spinner, Reload/Snapshot/chip-remove disabled, adds
+  // announce "Plot is updating" forever. The bare branch's entry settle
+  // releases it.
+
+  /** Hold beta01's snapshot lookup pending until the test releases it. */
+  function holdBetaLookup(): {
+    isPending: () => boolean;
+    resolve: () => void;
+  } {
+    const impl = mocks.clientQuery.getMockImplementation()!;
+    let resolveBeta: ((value: unknown) => void) | undefined;
+    let pending = false;
+    mocks.clientQuery.mockImplementation(
+      (doc: { kind?: string }, vars: { runId?: string; code?: string }) => {
+        if (doc?.kind === 'snapshot' && vars.code === 'beta01') {
+          pending = true;
+          return {
+            toPromise: () =>
+              new Promise((resolve) => {
+                resolveBeta = resolve;
+              }),
+          };
+        }
+        return impl(doc, vars);
+      },
+    );
+    return {
+      isPending: () => pending,
+      resolve: () =>
+        resolveBeta?.({ data: { plotSnapshot: SNAP_BETA }, error: undefined }),
+    };
+  }
+
+  const politeRegion = () =>
+    screen
+      .getAllByRole('status')
+      .find((el) => el.getAttribute('aria-live') === 'polite') as HTMLElement;
+
+  it('a double navigation around an in-flight op settles the status at bare entry — the settled prior plot survives, controls re-enable', async () => {
+    const user = userEvent.setup();
+    // The op's query (the add of ego — a TWO-channel query) stays pending;
+    // the first add (thrust) resolves normally (the CR-3-2 shape-keyed
+    // idiom).
+    let resolveOp: ((v: SeriesResult[]) => void) | undefined;
+    mocks.fetchSeries.mockImplementation((channels: PlotChannel[]) => {
+      if (channels.length === 2) {
+        return new Promise<SeriesResult[]>((resolve) => {
+          resolveOp = resolve;
+        });
+      }
+      return Promise.resolve(seriesFor(channels));
+    });
+    const beta = holdBetaLookup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user); // settles: the thrust chip, status 'ok'
+
+    // The op in flight on bare: adding ego. Status 'loading' — the busy
+    // window holds (sanity: Snapshot is disabled mid-query)…
+    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
+    await waitFor(() => expect(resolveOp).toBeDefined());
+    expect(snapshotButton()).toBeDisabled();
+
+    // …→ the unvisited code (its lookup stays pending — the sync point:
+    // the held lookup means the code branch ran and claimed the
+    // generation) — the claim supersedes the op's token.
+    await user.click(screen.getByRole('button', { name: 'beta' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/beta01'),
+    );
+    await waitFor(() => expect(beta.isPending()).toBe(true));
+
+    // The op resolves LATE — stale (CR-3-2's drop): silently, status
+    // untouched.
+    resolveOp?.(
+      seriesFor([THRUST, { ...EGO_ROW, runId: RUN_A.id, runName: RUN_A.name }]),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // → bare BEFORE the code's lookup resolves.
+    await user.click(screen.getByRole('button', { name: 'bare' }));
+    await waitFor(() => expect(locationText()).toBe('/explore'));
+
+    // The code's late lookup resolves — dropped by the ref guard, status
+    // untouched. After the bare-entry settle, this drop must be
+    // status-neutral (it is: every drop path returns before mutating).
+    beta.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // THE FIX: the stranded 'loading' is released to the value the
+    // surviving plot state shows. Pre-fix this is the defect: the overlay
+    // spinner (a second role="status") sits over the frozen chart, and
+    // Snapshot/Reload stay disabled forever.
+    expect(locationText()).toBe('/explore');
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    // The settled prior plot survived the detour: the dropped add committed
+    // nothing (adds commit on success only).
+    expect(
+      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Remove ego from plot' }),
+    ).toBeNull();
+    // The busy window released: capture and reload are available again.
+    expect(snapshotButton()).toBeEnabled();
+    expect(
+      screen.getByRole('button', { name: 'Reload at this range' }),
+    ).toBeEnabled();
+
+    // And the busy guard no longer swallows a new op: the re-add queries
+    // again (no "Plot is updating") and the chip lands.
+    mocks.fetchSeries.mockImplementation(async (channels: PlotChannel[]) =>
+      seriesFor(channels),
+    );
+    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
+    await screen.findByRole('button', { name: 'Remove ego from plot' });
+    expect(politeRegion()).not.toHaveTextContent('Plot is updating');
+  });
+
+  it('a double navigation around a FIRST add settles the empty bare session to idle — the re-add queries again', async () => {
+    const user = userEvent.setup();
+    // The first add's query (the only one) stays pending.
+    let resolveAdd: ((v: SeriesResult[]) => void) | undefined;
+    mocks.fetchSeries.mockImplementation(
+      () =>
+        new Promise<SeriesResult[]>((resolve) => {
+          resolveAdd = resolve;
+        }),
+    );
+    const beta = holdBetaLookup();
+    renderExplore();
+    await expandRunA(user);
+
+    // The FIRST add on bare is in flight — nothing plotted yet, status
+    // 'loading'…
+    await user.click(
+      screen.getByRole('button', { name: 'Add thrust to plot' }),
+    );
+    await waitFor(() => expect(resolveAdd).toBeDefined());
+
+    // …→ the code (lookup pending — the sync point that the code branch
+    // ran) → the add resolves stale-dropped → bare before the lookup
+    // resolves → the lookup drops too.
+    await user.click(screen.getByRole('button', { name: 'beta' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/beta01'),
+    );
+    await waitFor(() => expect(beta.isPending()).toBe(true));
+    resolveAdd?.(seriesFor([THRUST]));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await user.click(screen.getByRole('button', { name: 'bare' }));
+    await waitFor(() => expect(locationText()).toBe('/explore'));
+    beta.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // THE FIX: the empty bare session settles to 'idle' — the placeholder
+    // is the settled empty state, and the re-add is no longer swallowed by
+    // the busy guard. Pre-fix the re-add announced "Plot is updating" and
+    // fired no query (the status-strand assert below fails red).
+    expect(
+      screen.getByText('Drag a channel here, or select one and press +'),
+    ).toBeInTheDocument();
+    mocks.fetchSeries.mockImplementation(async (channels: PlotChannel[]) =>
+      seriesFor(channels),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Add thrust to plot' }),
+    );
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(2);
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    expect(politeRegion()).not.toHaveTextContent('Plot is updating');
+  });
+
+  it('an in-flight bare op is NOT settled away mid-query — the busy window holds and the op settles itself (no clobber)', async () => {
+    const user = userEvent.setup();
+    let resolveAdd: ((v: SeriesResult[]) => void) | undefined;
+    mocks.fetchSeries.mockImplementation(
+      () =>
+        new Promise<SeriesResult[]>((resolve) => {
+          resolveAdd = resolve;
+        }),
+    );
+    renderExplore();
+    await expandRunA(user);
+
+    // The add is in flight on bare — NO navigation: the op's generation
+    // token is CURRENT, so it will still settle itself. The effect re-ran
+    // on the status change (the bare branch), but the bare-entry settle
+    // must not touch a live loader's status (that would release the busy
+    // window mid-query and clobber the one-op-at-a-time rule).
+    await user.click(
+      screen.getByRole('button', { name: 'Add thrust to plot' }),
+    );
+    await waitFor(() => expect(resolveAdd).toBeDefined());
+
+    expect(snapshotButton()).toBeDisabled(); // the busy window holds…
+    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
+    await waitFor(() =>
+      expect(politeRegion()).toHaveTextContent('Plot is updating'),
+    );
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(1); // …and swallows the second op
+
+    // The op settles itself: the chip lands, the busy window releases.
+    resolveAdd?.(seriesFor([THRUST]));
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    expect(snapshotButton()).toBeEnabled();
+  });
+});
