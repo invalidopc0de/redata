@@ -63,9 +63,10 @@ class RunChannel:
     `Client.series`'s automatic range.
 
     No `run_id`: the caller always already holds the `Run` a channel
-    belongs to, and the server does not populate the schema's nested
-    `run` field (a pre-existing server gap — see the slice's review
-    register), so the client neither requests nor carries it."""
+    belongs to, so the client neither requests nor carries it. (The server
+    populates the schema's nested `run` field — it used not to, a
+    pre-existing server gap (S-1 in the slice's review register) fixed
+    server-side in this slice.)"""
 
     id: str
     name: str
