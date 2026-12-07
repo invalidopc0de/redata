@@ -321,8 +321,8 @@ test.describe('plot snapshots', () => {
     ).toContainText('2 channels');
     const seeded = seededInputs[seededInputs.length - 1];
     expect(seeded.channelIds).toEqual(captured.channelIds);
-    // The range round-trips through Postgres timestamptz + RFC3339 (no
-    // millis), so compare instants, not wire strings.
+    // The range round-trips through Postgres timestamptz + RFC3339
+    // (millisecond rendering), so compare instants, not wire strings.
     expect(Date.parse(seeded.from)).toBe(Date.parse(captured.from));
     expect(Date.parse(seeded.to)).toBe(Date.parse(captured.to));
     expect(seeded.buckets).toBe(captured.buckets);
@@ -563,10 +563,12 @@ test.describe('plot snapshots', () => {
       navigator.clipboard.readText(),
     );
     expect(snapshotUrl).toMatch(SNAPSHOT_URL_RE);
-    // The echo serializes at SECOND precision (the schema's timestamp
-    // convention — Go's time.RFC3339 Format drops fractions) while a
-    // pixel drag carries milliseconds, so compare floored-to-the-second
-    // instants (the baseline round-trip's idiom).
+    // The echo renders the replay boundaries at millisecond precision
+    // (the sub-second fix — Go's time.RFC3339 used to drop fractions);
+    // the floored-to-the-second comparison idiom is kept for robustness
+    // against float representations of the pixel-drag edges (the
+    // baseline round-trip's idiom). The Go handler test pins the exact
+    // millisecond rendering.
     const second = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
     // The recipient's seeded session replays the QUERIED range…
@@ -601,9 +603,9 @@ test.describe('plot snapshots', () => {
     // as the queried range): Reset zoom returns to the data extent, which
     // for the bucketed axis is the queried range — the plot's own range —
     // the same behavior the capturing user has. The axis is floored to
-    // bucket boundaries (bucketSec = 1s at this resolution) and the echo
-    // truncates to whole seconds, so the edges may lag the captured
-    // queried range by up to ~2s — parity within a bucket.
+    // bucket boundaries (bucketSec = 1s at this resolution), so the edges
+    // may lag the captured queried range by up to ~2s — parity within a
+    // bucket.
     const parityContext = await browser.newContext();
     const parity = await parityContext.newPage();
     const parityInputs = captureSeriesInputs(parity);

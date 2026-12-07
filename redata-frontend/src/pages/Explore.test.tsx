@@ -715,6 +715,42 @@ describe('Explore snapshot mode', () => {
     ]);
   });
 
+  it('replays an echoed sub-second range unchanged — the full-precision round trip', async () => {
+    // The server renders the snapshot's replay boundaries with
+    // millisecond precision (the sub-second fix), so the captured
+    // boundary survives the round trip: the seeded re-query carries the
+    // echoed strings EXACTLY (no re-formatting, no truncation), and the
+    // frozen window parses to exact integer milliseconds for the
+    // dateWindow — the recipient replays the capturing user's boundary
+    // to the millisecond.
+    mocks.snapshot = {
+      ...FROZEN,
+      code: 'mszoom01',
+      from: '2026-12-01T00:00:00.123Z',
+      to: '2026-12-01T00:09:59.456Z',
+      zoomFrom: '2026-12-01T00:02:00.789Z',
+      zoomTo: '2026-12-01T00:04:00.321Z',
+    };
+    renderExplore('/explore/snapshot/mszoom01');
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+
+    expect(mocks.fetchSeries).toHaveBeenCalledWith(
+      [
+        { ...THRUST_ROW, runId: RUN_A.id, runName: RUN_A.name },
+        { ...EGO_ROW, runId: RUN_A.id, runName: RUN_A.name },
+      ],
+      { from: '2026-12-01T00:00:00.123Z', to: '2026-12-01T00:09:59.456Z' },
+      300,
+    );
+    const graph = mocks.graphs[mocks.graphs.length - 1];
+    expect(graph.dateWindow).toEqual([
+      Date.parse('2026-12-01T00:02:00.789Z'),
+      Date.parse('2026-12-01T00:04:00.321Z'),
+    ]);
+  });
+
   it('reset zoom reaches the seeded graph — the session then behaves like a normal Explore (D7 parity)', async () => {
     const user = userEvent.setup();
     mocks.snapshot = {

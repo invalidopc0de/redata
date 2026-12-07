@@ -964,14 +964,26 @@ func TestCreatePlotSnapshotZoomWindow(t *testing.T) {
 		t.Errorf("stored range = [%v, %v], want the QUERIED range [%v, %v]",
 			snaps.lastCreate.RangeFrom, snaps.lastCreate.RangeTo, from, to)
 	}
-	if got.ZoomFrom == nil || *got.ZoomFrom != quarter.Format(time.RFC3339) {
-		t.Errorf("model zoomFrom = %v, want %q", got.ZoomFrom, quarter.Format(time.RFC3339))
+	// The model echoes the replay boundaries at millisecond precision
+	// (snapshotTimeLayout) — compare instants, not renderings (the
+	// HappyPath idiom).
+	if got.ZoomFrom == nil {
+		t.Errorf("model zoomFrom = nil, want %v", quarter)
+	} else if parsed, err := time.Parse(time.RFC3339, *got.ZoomFrom); err != nil || !parsed.Equal(quarter) {
+		t.Errorf("model zoomFrom = %q, want %v", *got.ZoomFrom, quarter)
 	}
-	if got.ZoomTo == nil || *got.ZoomTo != half.Format(time.RFC3339) {
-		t.Errorf("model zoomTo = %v, want %q", got.ZoomTo, half.Format(time.RFC3339))
+	if got.ZoomTo == nil {
+		t.Errorf("model zoomTo = nil, want %v", half)
+	} else if parsed, err := time.Parse(time.RFC3339, *got.ZoomTo); err != nil || !parsed.Equal(half) {
+		t.Errorf("model zoomTo = %q, want %v", *got.ZoomTo, half)
 	}
-	if got.From != from.Format(time.RFC3339) || got.To != to.Format(time.RFC3339) {
-		t.Errorf("model range = (%q, %q), want the queried range", got.From, got.To)
+	parsedFrom, err := time.Parse(time.RFC3339, got.From)
+	if err != nil || !parsedFrom.Equal(from) {
+		t.Errorf("model from = %q, want %v", got.From, from)
+	}
+	parsedTo, err := time.Parse(time.RFC3339, got.To)
+	if err != nil || !parsedTo.Equal(to) {
+		t.Errorf("model to = %q, want %v", got.To, to)
 	}
 
 	// Unzoomed capture: both fields absent (nil — the wire's null).

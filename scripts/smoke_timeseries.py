@@ -157,7 +157,12 @@ def main():
     }"""
     got = gql(snap_query, {"code": code})["plotSnapshot"]
     # Metadata equality: the frozen definition mirrors what was captured.
-    assert got["from"] == inp["from"] and got["to"] == inp["to"], got
+    # Compare parsed instants, not renderings (the CR-1-2 idiom, now
+    # spanning the range too): the echo renders the replay boundaries at
+    # millisecond precision (".000" on whole seconds) while the input is
+    # whole-second RFC3339.
+    assert parse_ts(got["from"]) == parse_ts(inp["from"]), got
+    assert parse_ts(got["to"]) == parse_ts(inp["to"]), got
     assert got["buckets"] == inp["buckets"], got
     assert len(got["channels"]) == 2, got["channels"]
     by_id = {c["id"]: c for c in got["channels"]}

@@ -167,15 +167,32 @@ func toModelIngestJob(job store.IngestJob) (*model.IngestJob, error) {
 	return m, nil
 }
 
+// snapshotTimeLayout renders the snapshot's replay-boundary timestamps
+// (from/to, zoomFrom/zoomTo) with MILLISECOND precision: the captured
+// boundary is a query parameter — the recipient's re-query and seeded
+// viewport replay it — and second-precision rendering truncated up to
+// 999 ms of it (at 10k buckets the truncation spans several buckets;
+// round-3 review nit, directed fix 2026-12-06). Storage keeps full
+// timestamptz precision; the echo is lossless for the millisecond-
+// precision strings the frontend sends (toRFC3339 renders exactly three
+// fractional digits, so the round trip is byte-identical). Fixed three
+// digits (truncating beyond ms) keep the wire shape uniform and
+// spec-safe for JS date parsing — RFC3339Nano's trailing-zero trimming
+// would make the string shape variable. createdAt stays at the
+// second-precision display convention (it is a label, not a replay
+// parameter — the repo-wide convention for display timestamps).
+const snapshotTimeLayout = "2006-01-02T15:04:05.000Z07:00"
+
 // toModelPlotSnapshot maps a store snapshot. Channels is always a non-nil
 // slice because the schema field is a non-null list; timestamps render as
-// RFC3339 (the schema's timestamp convention), normalized to UTC.
+// RFC3339 (the schema's timestamp convention), normalized to UTC — the
+// replay boundaries at millisecond precision (snapshotTimeLayout).
 func toModelPlotSnapshot(snap store.PlotSnapshot) *model.PlotSnapshot {
 	m := &model.PlotSnapshot{
 		Code:      snap.Code,
 		CreatedAt: snap.CreatedAt.UTC().Format(time.RFC3339),
-		From:      snap.RangeFrom.UTC().Format(time.RFC3339),
-		To:        snap.RangeTo.UTC().Format(time.RFC3339),
+		From:      snap.RangeFrom.UTC().Format(snapshotTimeLayout),
+		To:        snap.RangeTo.UTC().Format(snapshotTimeLayout),
 		Buckets:   int32(snap.Buckets),
 		Channels:  make([]*model.PlotSnapshotChannel, 0, len(snap.Channels)),
 	}
@@ -186,11 +203,11 @@ func toModelPlotSnapshot(snap store.PlotSnapshot) *model.PlotSnapshot {
 	// The zoom window rides alongside the queried range (D7's zoom
 	// refinement): nil for an unzoomed capture — absent on the wire.
 	if snap.ZoomFrom != nil {
-		zoomFrom := snap.ZoomFrom.UTC().Format(time.RFC3339)
+		zoomFrom := snap.ZoomFrom.UTC().Format(snapshotTimeLayout)
 		m.ZoomFrom = &zoomFrom
 	}
 	if snap.ZoomTo != nil {
-		zoomTo := snap.ZoomTo.UTC().Format(time.RFC3339)
+		zoomTo := snap.ZoomTo.UTC().Format(snapshotTimeLayout)
 		m.ZoomTo = &zoomTo
 	}
 	for _, ch := range snap.Channels {

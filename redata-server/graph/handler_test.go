@@ -261,13 +261,15 @@ func TestPlotSnapshotsOverGraphQL(t *testing.T) {
 	_, ch := tsChannelFixture(r)
 	snaps := r.SnapshotStore.(*fakeSnapshotStore)
 
-	from := "2026-01-01T00:00:00Z"
-	to := "2026-01-01T01:00:00Z"
-
 	// Capture: the frozen definition comes back under a fresh code. The
 	// zoom window rides alongside the queried range (D7 zoom refinement).
-	zoomFrom := "2026-01-01T00:10:00Z"
-	zoomTo := "2026-01-01T00:20:00Z"
+	// Timestamps are millisecond-precision RFC3339 (the replay-boundary
+	// rendering — snapshotTimeLayout), so the echo is byte-identical to
+	// the input for ms-precision captures.
+	from := "2026-01-01T00:00:00.000Z"
+	to := "2026-01-01T01:00:00.000Z"
+	zoomFrom := "2026-01-01T00:10:00.000Z"
+	zoomTo := "2026-01-01T00:20:00.000Z"
 	data := execGraphQL(t, r, fmt.Sprintf(`mutation {
 		createPlotSnapshot(input: {channelIds: ["%s"], from: "%s", to: "%s", buckets: 10, zoomFrom: "%s", zoomTo: "%s"}) {
 			code name createdAt from to buckets zoomFrom zoomTo
@@ -387,6 +389,64 @@ func TestPlotSnapshotsOverGraphQL(t *testing.T) {
 	}
 	if len(snaps.snapshots) != 1 {
 		t.Errorf("failed captures stored %d snapshots, want only the successful one", len(snaps.snapshots))
+	}
+}
+
+// TestPlotSnapshotsSubSecondTimestamps is the directed fix for the
+// round-3 deferred nit (Mark, 2026-12-06): the replay-boundary timestamps
+// render with MILLISECOND precision, so a captured sub-second boundary
+// survives store→GraphQL rendering unchanged — the recipient's re-query
+// replays the same boundary the capturing user queried (second-precision
+// rendering truncated up to 999 ms of it; at 10k buckets the truncation
+// spans several buckets).
+func TestPlotSnapshotsSubSecondTimestamps(t *testing.T) {
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	_, ch := tsChannelFixture(r)
+
+	data := execGraphQL(t, r, fmt.Sprintf(`mutation {
+		createPlotSnapshot(input: {channelIds: ["%s"], from: "2026-01-01T00:00:00.123Z", to: "2026-01-01T01:00:00.456Z", zoomFrom: "2026-01-01T00:10:00.789Z", zoomTo: "2026-01-01T00:50:00Z"}) {
+			code from to zoomFrom zoomTo createdAt
+		}
+	}`, ch.ID.String()))
+	snap := data["createPlotSnapshot"].(map[string]any)
+
+	// The echoed strings carry the captured milliseconds exactly.
+	if snap["from"] != "2026-01-01T00:00:00.123Z" {
+		t.Errorf("from = %v, want the .123 boundary carried unchanged", snap["from"])
+	}
+	if snap["to"] != "2026-01-01T01:00:00.456Z" {
+		t.Errorf("to = %v, want the .456 boundary carried unchanged", snap["to"])
+	}
+	if snap["zoomFrom"] != "2026-01-01T00:10:00.789Z" {
+		t.Errorf("zoomFrom = %v, want the .789 boundary carried unchanged", snap["zoomFrom"])
+	}
+	// A whole-second input renders with explicit .000 — the wire shape is
+	// uniform (fixed three digits), and the echo stays byte-identical to
+	// the ms-precision strings the frontend sends.
+	if snap["zoomTo"] != "2026-01-01T00:50:00.000Z" {
+		t.Errorf("zoomTo = %v, want the .000 rendering", snap["zoomTo"])
+	}
+	// createdAt keeps the second-precision display convention (a label,
+	// not a replay parameter — the repo-wide convention for display
+	// timestamps).
+	createdAt, ok := snap["createdAt"].(string)
+	if !ok {
+		t.Fatalf("createdAt = %v, want a string", snap["createdAt"])
+	}
+	if _, err := time.Parse(time.RFC3339, createdAt); err != nil {
+		t.Errorf("createdAt %q not RFC3339: %v", createdAt, err)
+	}
+	if strings.Contains(createdAt, ".") {
+		t.Errorf("createdAt %q carries a fraction — the display convention is second precision", createdAt)
+	}
+
+	// The get path renders the same definition through the same converter.
+	code := snap["code"].(string)
+	data = execGraphQL(t, r, fmt.Sprintf(`query { plotSnapshot(code: %q) { from to zoomFrom zoomTo } }`, code))
+	got := data["plotSnapshot"].(map[string]any)
+	if got["from"] != "2026-01-01T00:00:00.123Z" || got["to"] != "2026-01-01T01:00:00.456Z" ||
+		got["zoomFrom"] != "2026-01-01T00:10:00.789Z" || got["zoomTo"] != "2026-01-01T00:50:00.000Z" {
+		t.Errorf("plotSnapshot = %v, want the sub-second boundaries carried unchanged", got)
 	}
 }
 
