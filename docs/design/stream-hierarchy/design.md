@@ -1,6 +1,6 @@
 # Stream Hierarchy & Additive Channel Evolution (stream-hierarchy) — Design Proposal
 
-Status: Draft (for PDR)
+Status: PDR passed 2026-12-07 — implementing
 Author: OpenCode agent (with Mark Saunders)
 Date: 2026-12-07
 
@@ -594,7 +594,7 @@ slice's test-plan update.)
 
 ## Reviews (see `pdr.md` / `cdr.md` in this folder)
 
-| Review | Record   | Date | Outcome |
-| ------ | -------- | ---- | ------- |
-| PDR    | `pdr.md` |      |         |
-| CDR    | `cdr.md` |      |         |
+| Review | Record   | Date       | Outcome |
+| ------ | -------- | ---------- | ------- |
+| PDR    | `pdr.md` | 2026-12-07 | Pass    |
+| CDR    | `cdr.md` |            |         |
