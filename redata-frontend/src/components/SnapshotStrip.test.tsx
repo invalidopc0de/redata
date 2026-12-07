@@ -11,6 +11,8 @@ const SNAPSHOT: Snapshot = {
   from: '2026-12-01T00:00:00Z',
   to: '2026-12-01T00:09:59Z',
   buckets: 500,
+  zoomFrom: null,
+  zoomTo: null,
   channels: [
     {
       id: 'ch-thrust',

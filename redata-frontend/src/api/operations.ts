@@ -213,7 +213,9 @@ export const seriesQuery: TypedDocumentNode<SeriesQuery, SeriesQueryVariables> =
 // The frozen plot definition behind a short code: seeds Explore's snapshot
 // mode (channels carry the captured labels; the series data is re-queried
 // through `seriesQuery` on open). Unknown code → null, not an error (the
-// run-not-found convention → the not-found notice).
+// run-not-found convention → the not-found notice). zoomFrom/zoomTo carry
+// the visible zoom window when the capture was zoomed (null when unzoomed)
+// — the seeded session opens with that window as its initial viewport.
 export const plotSnapshotQuery: TypedDocumentNode<
   PlotSnapshotQuery,
   PlotSnapshotQueryVariables
@@ -226,6 +228,8 @@ export const plotSnapshotQuery: TypedDocumentNode<
       from
       to
       buckets
+      zoomFrom
+      zoomTo
       channels {
         id
         name
@@ -242,9 +246,11 @@ export const plotSnapshotQuery: TypedDocumentNode<
 `;
 
 // One-click capture: the server resolves the ids and freezes the catalog rows
-// under a fresh code (never touching the lakehouse). Only the code comes
-// back — the link it addresses is all the UI needs; opening it re-fetches the
-// full definition.
+// under a fresh code (never touching the lakehouse). The input carries the
+// QUERIED range as from/to plus zoomFrom/zoomTo when the user was zoomed
+// (D7's zoom refinement — both-or-neither). Only the code comes back — the
+// link it addresses is all the UI needs; opening it re-fetches the full
+// definition.
 export const createPlotSnapshotDocument: TypedDocumentNode<
   CreatePlotSnapshotMutation,
   CreatePlotSnapshotMutationVariables

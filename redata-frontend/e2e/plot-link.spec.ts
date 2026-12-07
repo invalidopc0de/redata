@@ -47,6 +47,16 @@ interface SeriesInput {
   buckets: number;
 }
 
+/**
+ * The createPlotSnapshot mutation's input as the wire carries it: the
+ * frozen definition — the QUERIED range plus the visible zoom window when
+ * the capture was zoomed (D7's zoom refinement; both-or-neither).
+ */
+interface SnapshotInput extends SeriesInput {
+  zoomFrom?: string;
+  zoomTo?: string;
+}
+
 /** Capture every series query's input, in issue order. */
 function captureSeriesInputs(page: Page): SeriesInput[] {
   const inputs: SeriesInput[] = [];
@@ -166,6 +176,30 @@ test.describe('plot snapshots', () => {
   let runB: { id: string; name: string };
   const baseURL = process.env.REDATA_E2E_BASE_URL ?? 'http://localhost:8080';
 
+  /**
+   * One-click capture on this page: click, wait for the polite
+   * announcement to settle, and return the snapshot URL from the
+   * clipboard. Capture is NON-MUTATING and repeatable (Mark, 2026-12-06):
+   * the link arrives via the clipboard, never the address bar — the user
+   * stays exactly where they are. Grants the clipboard permission on the
+   * page's context first (the click gesture satisfies the browser's
+   * user-activation requirement).
+   */
+  async function captureAndWaitUrl(page: Page): Promise<string> {
+    await page
+      .context()
+      .grantPermissions(['clipboard-read', 'clipboard-write'], {
+        origin: baseURL,
+      });
+    await snapshotToolButton(page).click();
+    await expect(page.getByRole('status')).toContainText('Snapshot created');
+    const url = await page.evaluate(() => navigator.clipboard.readText());
+    expect(url, 'the snapshot link is copied to the clipboard').toMatch(
+      SNAPSHOT_URL_RE,
+    );
+    return url;
+  }
+
   test.beforeAll(async ({ playwright }) => {
     const api = await playwright.request.newContext({ baseURL });
     try {
@@ -231,25 +265,39 @@ test.describe('plot snapshots', () => {
     expect(captured.buckets).toBe(1200);
     expect(Date.parse(captured.from)).toBeLessThan(Date.parse(captured.to));
 
-    // One click: the URL becomes the shareable link and lands in the
-    // clipboard (the click gesture satisfies the browser requirement).
+    // One click: the link lands in the clipboard (the click gesture
+    // satisfies the browser requirement) — and NOTHING else changes: the
+    // address bar keeps showing the live page, no strip appears, and no
+    // series query fires (capture is non-mutating and repeatable, Mark
+    // 2026-12-06 — "it should not modify the user's current view").
+    const seriesBeforeCapture = seriesInputs.length;
     await snapshotToolButton(page).click();
-    await expect(page).toHaveURL(SNAPSHOT_URL_RE);
-    const snapshotUrl = page.url();
+    await expect(page.getByRole('status')).toContainText(
+      'Snapshot created — link copied',
+    );
+    const snapshotUrl = await page.evaluate(() =>
+      navigator.clipboard.readText(),
+    );
+    expect(snapshotUrl, 'the snapshot link is copied to the clipboard').toMatch(
+      SNAPSHOT_URL_RE,
+    );
     const code = snapshotUrl.slice('/explore/snapshot/'.length);
-    expect(
-      await page.evaluate(() => navigator.clipboard.readText()),
-      'the snapshot link is copied to the clipboard',
-    ).toBe(snapshotUrl);
+    expect(page).toHaveURL(/\/explore$/); // the user stays put
+    expect(page.getByRole('group', { name: 'Snapshot' })).toHaveCount(0); // no strip — no navigation happened
+    expect(seriesInputs.length).toBe(seriesBeforeCapture); // no re-query
 
-    // The capturing session itself becomes the seeded baseline: strip + chips.
-    const strip = page.getByRole('group', { name: 'Snapshot' });
-    await expect(strip).toBeVisible();
-    await expect(strip).toContainText('unnamed');
-    await expect(strip).toContainText('2 channels');
-    await expect(
-      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeVisible();
+    // Repeatable: a second click mints a NEW code and copies its link —
+    // the view never moved between the two captures.
+    await expect(snapshotToolButton(page)).toBeEnabled();
+    await snapshotToolButton(page).click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .not.toBe(snapshotUrl);
+    const secondUrl = await page.evaluate(() => navigator.clipboard.readText());
+    expect(secondUrl).toMatch(SNAPSHOT_URL_RE);
+    expect(secondUrl.slice('/explore/snapshot/'.length)).not.toBe(code);
+    expect(page).toHaveURL(/\/explore$/);
+    expect(seriesInputs.length).toBe(seriesBeforeCapture);
 
     // A recipient's fresh context opens the shared link: the seeded session
     // re-queries through the series path with EXACTLY the frozen triple.
@@ -317,16 +365,26 @@ test.describe('plot snapshots', () => {
     expect(reopened.buckets).toBe(captured.buckets);
 
     // Branch check: capturing the modified session mints a NEW code —
-    // baselines are reset points, never edited in place (D4). Wait for the
-    // URL to change (the recipient already sits on a snapshot URL).
+    // baselines are reset points, never edited in place (D4). Capture is
+    // non-mutating: the recipient stays on the baseline URL and the new
+    // link arrives via the clipboard.
+    await recipientContext.grantPermissions(
+      ['clipboard-read', 'clipboard-write'],
+      { origin: baseURL },
+    );
     await snapshotToolButton(recipient).click();
-    await expect(recipient).not.toHaveURL(snapshotUrl, { timeout: 30_000 });
-    await expect(recipient).toHaveURL(SNAPSHOT_URL_RE);
-    const branchUrl = recipient.url();
+    await expect(recipient.getByRole('status')).toContainText(
+      'Snapshot created — link copied',
+    );
+    expect(recipient).toHaveURL(snapshotUrl); // the user stays put
+    const branchUrl = await recipient.evaluate(() =>
+      navigator.clipboard.readText(),
+    );
+    expect(branchUrl).toMatch(SNAPSHOT_URL_RE);
     expect(branchUrl.slice('/explore/snapshot/'.length)).not.toBe(code);
     await expect(
       recipient.getByRole('group', { name: 'Snapshot' }),
-    ).toBeVisible();
+    ).toBeVisible(); // the baseline's strip is untouched
 
     // The branch froze the MODIFIED triple, not the baseline's: open the
     // branch URL in a fresh context and request-capture its seeded view's
@@ -376,24 +434,32 @@ test.describe('plot snapshots', () => {
     await verifyContext.close();
   });
 
-  test('zoomed capture freezes the visible window, not the queried range', async ({
+  test('zoomed capture: queried range + zoom window on the wire; recipient opens zoomed; Reset zoom returns to the queried range', async ({
     browser,
   }) => {
-    // Mark, 2026-12-06: "snapshots should not reset zoom — they should
-    // maintain the same range that user is currently zoomed into."
+    // Mark, 2026-12-06 (zoom-viewport redesign): "the query range should
+    // be the same after a snapshot for the current user and even for the
+    // snapshot. In addition to the query range, store the zoom timestamps
+    // so that the same graph is zoomed into the same times when the user
+    // shares the snapshot." — from/to are the QUERIED range; the visible
+    // window rides alongside as zoomFrom/zoomTo.
     const context = await browser.newContext();
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
+      origin: baseURL,
+    });
     const page = await context.newPage();
     const consoleErrors = watchConsoleErrors(page);
     const seriesInputs = captureSeriesInputs(page);
-    // The createPlotSnapshot mutation's input — the frozen triple is the
-    // assertion target (same request-capture idiom as the series queries).
-    const snapshotMutations: SeriesInput[] = [];
+    // The createPlotSnapshot mutation's input — the frozen definition is
+    // the assertion target (same request-capture idiom as the series
+    // queries).
+    const snapshotMutations: SnapshotInput[] = [];
     page.on('request', (req) => {
       const body = req.postData();
       if (!body?.includes('createPlotSnapshot(input')) return;
       try {
         const parsed = JSON.parse(body) as {
-          variables?: { input?: SeriesInput };
+          variables?: { input?: SnapshotInput };
         };
         if (parsed.variables?.input)
           snapshotMutations.push(parsed.variables.input);
@@ -448,8 +514,9 @@ test.describe('plot snapshots', () => {
     await page.waitForTimeout(300); // the rebuilt graph settles
 
     // A second zoom INSIDE W1: the visible window W2 is now strictly
-    // inside the committed queried range, so a capture that froze the
-    // queried range (the pre-refinement behavior) would differ from it.
+    // inside the committed queried range — from/to must stay W1 while
+    // zoomFrom/zoomTo carry W2 (the round-3 behavior froze W2 as
+    // from/to; the redesign supersedes it).
     const box2 = await canvas.boundingBox();
     await page.mouse.move(
       box2!.x + box2!.width * 0.35,
@@ -466,37 +533,99 @@ test.describe('plot snapshots', () => {
     await page.mouse.up();
     await page.waitForTimeout(300);
 
+    const seriesBeforeCapture = seriesInputs.length;
     await snapshotToolButton(page).click();
-    await expect(page).toHaveURL(SNAPSHOT_URL_RE, { timeout: 30_000 });
+    await expect(page.getByRole('status')).toContainText(
+      'Snapshot created — link copied',
+    );
+    // Non-mutating: the user stays on the live page; no re-query.
+    expect(page).toHaveURL(/\/explore$/);
+    expect(seriesInputs.length).toBe(seriesBeforeCapture);
+
     expect(snapshotMutations).toHaveLength(1);
     const frozen = snapshotMutations[0];
     expect(frozen.channelIds).toEqual(queried.channelIds);
     expect(frozen.buckets).toBe(queried.buckets);
-    // The VISIBLE window, not the wider committed queried range.
-    expect(Date.parse(frozen.from)).toBeGreaterThan(Date.parse(w1.from));
-    expect(Date.parse(frozen.to)).toBeLessThan(Date.parse(w1.to));
+    // from/to are the QUERIED range (W1) — the same instants the session
+    // committed at the reload…
+    expect(Date.parse(frozen.from)).toBe(Date.parse(w1.from));
+    expect(Date.parse(frozen.to)).toBe(Date.parse(w1.to));
+    // …and the visible window W2 rides alongside, strictly inside W1.
+    expect(frozen.zoomFrom).toBeTruthy();
+    expect(frozen.zoomTo).toBeTruthy();
+    expect(Date.parse(frozen.zoomFrom!)).toBeGreaterThan(Date.parse(w1.from));
+    expect(Date.parse(frozen.zoomTo!)).toBeLessThan(Date.parse(w1.to));
+    expect(Date.parse(frozen.zoomFrom!)).toBeLessThan(
+      Date.parse(frozen.zoomTo!),
+    );
 
-    // The seeded view replays the frozen window exactly — the user's zoom
-    // survived the capture round-trip.
+    const snapshotUrl = await page.evaluate(() =>
+      navigator.clipboard.readText(),
+    );
+    expect(snapshotUrl).toMatch(SNAPSHOT_URL_RE);
+    // The echo serializes at SECOND precision (the schema's timestamp
+    // convention — Go's time.RFC3339 Format drops fractions) while a
+    // pixel drag carries milliseconds, so compare floored-to-the-second
+    // instants (the baseline round-trip's idiom).
+    const second = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+
+    // The recipient's seeded session replays the QUERIED range…
     const recipientContext = await browser.newContext();
     const recipient = await recipientContext.newPage();
     const seededInputs = captureSeriesInputs(recipient);
-    await recipient.goto(page.url());
+    await recipient.goto(snapshotUrl);
     await expect(
       recipient.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
     ).toBeVisible({ timeout: 60_000 });
     const seeded = seededInputs[seededInputs.length - 1];
     expect(seeded.channelIds).toEqual(frozen.channelIds);
-    // Range round-trips through Postgres timestamptz + RFC3339: compare
-    // instants (the baseline round-trip's idiom). The echo serializes at
-    // SECOND precision (the schema's timestamp convention — Go's
-    // time.RFC3339 Format drops fractions) while a pixel drag carries
-    // milliseconds, so compare floored-to-the-second instants; the seeded
-    // view replays the frozen window to within the sub-second truncation.
-    const second = (iso: string) => Math.floor(Date.parse(iso) / 1000);
-    expect(second(seeded.from)).toBe(second(frozen.from));
-    expect(second(seeded.to)).toBe(second(frozen.to));
+    expect(second(seeded.from)).toBe(second(w1.from));
+    expect(second(seeded.to)).toBe(second(w1.to));
     expect(seeded.buckets).toBe(frozen.buckets);
+
+    // …and opens ZOOMED to the frozen window: "Reload at this range"
+    // re-queries exactly what is on screen — the request must carry the
+    // echoed window (the initial viewport is the zoom window, not the
+    // plain queried range).
+    await recipient
+      .getByRole('button', { name: 'Reload at this range' })
+      .click();
+    await expect
+      .poll(() => seededInputs.length, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(2);
+    const viewport = seededInputs[seededInputs.length - 1];
+    expect(second(viewport.from)).toBe(second(frozen.zoomFrom!));
+    expect(second(viewport.to)).toBe(second(frozen.zoomTo!));
+
+    // Reset-zoom parity — a FRESH context (the reload above committed W2
+    // as the queried range): Reset zoom returns to the data extent, which
+    // for the bucketed axis is the queried range — the plot's own range —
+    // the same behavior the capturing user has. The axis is floored to
+    // bucket boundaries (bucketSec = 1s at this resolution) and the echo
+    // truncates to whole seconds, so the edges may lag the captured
+    // queried range by up to ~2s — parity within a bucket.
+    const parityContext = await browser.newContext();
+    const parity = await parityContext.newPage();
+    const parityInputs = captureSeriesInputs(parity);
+    await parity.goto(snapshotUrl);
+    await expect(
+      parity.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeVisible({ timeout: 60_000 });
+    await parity.getByRole('button', { name: 'Reset zoom' }).click();
+    await parity.getByRole('button', { name: 'Reload at this range' }).click();
+    await expect
+      .poll(() => parityInputs.length, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(2);
+    const reset = parityInputs[parityInputs.length - 1];
+    const BUCKET_TOLERANCE_MS = 2500;
+    expect(
+      Math.abs(Date.parse(reset.from) - Date.parse(w1.from)),
+      'Reset zoom returns to the queried range (from edge, within a bucket)',
+    ).toBeLessThanOrEqual(BUCKET_TOLERANCE_MS);
+    expect(
+      Math.abs(Date.parse(reset.to) - Date.parse(w1.to)),
+      'Reset zoom returns to the queried range (to edge, within a bucket)',
+    ).toBeLessThanOrEqual(BUCKET_TOLERANCE_MS);
 
     expect(
       consoleErrors,
@@ -504,6 +633,7 @@ test.describe('plot snapshots', () => {
     ).toEqual([]);
     await context.close();
     await recipientContext.close();
+    await parityContext.close();
   });
 
   test('unknown code: not-found callout over a normal, usable Explore', async ({
@@ -553,9 +683,9 @@ test.describe('plot snapshots', () => {
       await expect(
         page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
       ).toBeVisible();
-      await snapshotToolButton(page).click();
-      await expect(page).toHaveURL(SNAPSHOT_URL_RE);
-      const snapshotUrl = page.url();
+      // Capture is non-mutating: the link arrives via the clipboard and
+      // the page stays put — open the code explicitly to seed from it.
+      const snapshotUrl = await captureAndWaitUrl(page);
 
       // Delete the source run out from under the snapshot (no FK by design —
       // the citation survives; the data fails loudly, D2).
@@ -594,8 +724,10 @@ test.describe('plot snapshots', () => {
     await expect(
       page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
     ).toBeVisible();
-    await snapshotToolButton(page).click();
-    await expect(page).toHaveURL(SNAPSHOT_URL_RE);
+    // Capture is non-mutating (the link arrives via the clipboard); open
+    // the code to land in the seeded baseline the rename journey needs.
+    const snapshotUrl = await captureAndWaitUrl(page);
+    await page.goto(snapshotUrl);
 
     const strip = page.getByRole('group', { name: 'Snapshot' });
     await expect(strip).toContainText('unnamed');
@@ -691,7 +823,10 @@ test.describe('plot snapshots', () => {
     await expect(
       page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
     ).toBeVisible();
-    await snapshotToolButton(page).click();
+    // Capture is non-mutating (the link arrives via the clipboard); open
+    // the code to land in the seeded baseline.
+    const snapshotUrl = await captureAndWaitUrl(page);
+    await page.goto(snapshotUrl);
     await expect(page.getByRole('group', { name: 'Snapshot' })).toBeVisible();
     await expect(page.locator('canvas').first()).toBeVisible();
     await expectNoViolations(page, 'snapshot mode');

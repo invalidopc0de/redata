@@ -44,6 +44,16 @@ interface TimeseriesPlotProps {
   channels: PlotChannel[];
   /** Series results, matched to channels by id (server order is irrelevant). */
   series: SeriesResult[];
+  /**
+   * Initial viewport (epoch ms) — the seeded baseline's frozen zoom window
+   * (design D7's zoom refinement). Rides the graph's creation as
+   * dygraphs' `dateWindow` option: the graph is recreated when series
+   * change, which clears `dateWindow_`, so the window must be there at
+   * creation — whenever this prop is set alongside new data, the fresh
+   * graph opens zoomed to it. A live session passes null (the parent
+   * clears it once the seed commits).
+   */
+  initialDateWindow?: [number, number] | null;
 }
 
 /**
@@ -55,7 +65,7 @@ interface TimeseriesPlotProps {
  * `labelsUTC`); null values render as gaps.
  */
 const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
-  function TimeseriesPlot({ channels, series }, ref) {
+  function TimeseriesPlot({ channels, series, initialDateWindow }, ref) {
     const containerRef = useRef<HTMLDivElement>(null);
     const graphRef = useRef<Dygraph | null>(null);
 
@@ -127,6 +137,14 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         highlightSeriesBackgroundColor: 'rgba(255, 255, 255, 0.06)',
         // Units on the y axis only when every plotted series shares one.
         ...(units.length === 1 ? { ylabel: units[0] } : {}),
+        // The seeded baseline's frozen zoom window (design D7 zoom
+        // refinement), applied AT creation via dygraphs' dateWindow
+        // option: the graph is recreated whenever the data changes, which
+        // clears `dateWindow_`, so the window has to ride creation — a
+        // post-hoc handle call would not survive the seeded load's
+        // (re)creation. The parent clears the prop once a user operation
+        // commits, so a live session's later recreations open unzoomed.
+        ...(initialDateWindow ? { dateWindow: initialDateWindow } : {}),
       });
       graphRef.current = graph;
 
@@ -142,7 +160,12 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         graph.destroy();
         graphRef.current = null;
       };
-    }, [channels, series]);
+      // initialDateWindow rides the deps deliberately: the seeded window
+      // is committed in the same batch as the series, so the creation
+      // effect sees both together — and a user operation clears the prop
+      // alongside its own series commit (the parent's onCommit), never on
+      // its own, so no recreation is triggered by the prop alone.
+    }, [channels, series, initialDateWindow]);
 
     return <div ref={containerRef} className="absolute inset-0" />;
   },

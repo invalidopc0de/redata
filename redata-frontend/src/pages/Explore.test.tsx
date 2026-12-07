@@ -18,8 +18,9 @@ import type { PlotChannel, SeriesResult, Snapshot } from '@/api/timeseries';
 // (state machine, busy rules, announcements) against them. dygraphs is
 // stubbed at the module boundary (jsdom has no canvas); the fake models the
 // real xAxisRange() contract (never null — the data extent when unzoomed,
-// the dateWindow when zoomed), which feeds the reload-at-range and
-// zoom-aware-capture tests.
+// the dateWindow when zoomed), which feeds the reload-at-range and capture
+// tests, and records the dateWindow/resetZoom calls so the seed-viewport
+// tests can assert the frozen zoom window rode the seeded graph's creation.
 
 const mocks = vi.hoisted(() => ({
   runsState: {
@@ -46,6 +47,10 @@ const mocks = vi.hoisted(() => ({
   // set, it overrides `snapshot` for the matching code.
   snapshotByCode: undefined as
     Record<string, { snapshot?: unknown; error?: Error }> | undefined,
+  // The dygraphs instances created during the test (the seed-zoom tests
+  // assert the frozen window rode the seeded graph's creation, and the
+  // reset-zoom parity test that the reset path reaches the seeded graph).
+  graphs: [] as { dateWindow: [number, number] | null; resetZooms: number }[],
 }));
 
 vi.mock('urql', () => ({
@@ -75,13 +80,30 @@ vi.mock('@/api/timeseries', async (importOriginal) => {
 
 vi.mock('dygraphs', () => ({
   default: class FakeDygraph {
+    // The dateWindow the graph was created with (dygraphs' option) — the
+    // seed-zoom tests assert the frozen window rode the seeded graph's
+    // creation (the graph is recreated on series change, which clears
+    // dateWindow_, so the window must be there at creation).
+    dateWindow: [number, number] | null = null;
+    // The resetZoom call count (the reset-parity test).
+    resetZooms = 0;
+    constructor(
+      _container: unknown,
+      _data: unknown,
+      options: { dateWindow?: [number, number] },
+    ) {
+      this.dateWindow = options?.dateWindow ?? null;
+      mocks.graphs.push(this);
+    }
     xAxisRange() {
       return mocks.zoomRange ?? mocks.dataRange;
     }
     isZoomed() {
       return mocks.zoomRange !== null;
     }
-    resetZoom() {}
+    resetZoom() {
+      this.resetZooms += 1;
+    }
     destroy() {}
     resize() {}
   },
@@ -123,22 +145,6 @@ const seriesFor = (channels: PlotChannel[]): SeriesResult[] =>
     timestamps: [Date.parse('2026-12-01T00:00:00Z') / 1000],
     values: [1],
   }));
-
-/**
- * A just-captured code resolving to its frozen definition — what the seed
- * lookup realistically answers right after capture (the capture stored it).
- * Without it the default null answer would land the not-found state, whose
- * announcement (CR-2-8) races the capture's in the single status region.
- */
-const capturedSnapshot = (code: string): Snapshot => ({
-  code,
-  name: null,
-  createdAt: '2026-12-06T10:00:00.000Z',
-  from: '2026-12-01T00:00:00Z',
-  to: '2026-12-01T00:09:59Z',
-  buckets: 1200,
-  channels: [{ ...THRUST_ROW, runId: RUN_A.id, runName: RUN_A.name }],
-});
 
 function LocationProbe() {
   const location = useLocation();
@@ -234,6 +240,7 @@ beforeEach(() => {
   mocks.snapshot = null;
   mocks.snapshotError = undefined;
   mocks.snapshotByCode = undefined;
+  mocks.graphs.length = 0;
   mocks.runsState = {
     data: { runs: [RUN_A, RUN_B] },
     error: undefined,
@@ -301,12 +308,13 @@ describe('Explore snapshot capture (one click, D7)', () => {
     expect(snapshotButton()).toBeEnabled(); // settled + non-empty
   });
 
-  it('captures, copies the link, and navigates to the snapshot route', async () => {
+  it('captures, copies the link, and stays put — no navigation, no re-query (non-mutating)', async () => {
     const user = userEvent.setup();
     const writeText = stubClipboard();
     renderExplore();
     await expandRunA(user);
     await addThrust(user);
+    const seriesCallsBeforeCapture = mocks.fetchSeries.mock.calls.length;
 
     let resolveMutation: ((v: unknown) => void) | undefined;
     let mutationVars: unknown;
@@ -322,13 +330,6 @@ describe('Explore snapshot capture (one click, D7)', () => {
       },
     );
 
-    // The captured code resolves to its frozen definition when the seeded
-    // session opens it (capturedSnapshot — the not-found landing would
-    // otherwise race the capture's announcement in the status region).
-    mocks.snapshotByCode = {
-      abc234def: { snapshot: capturedSnapshot('abc234def') },
-    };
-
     await user.click(snapshotButton());
     expect(snapshotButton()).toBeDisabled(); // busy during the mutation
 
@@ -337,11 +338,11 @@ describe('Explore snapshot capture (one click, D7)', () => {
       error: undefined,
     });
 
-    // The mutation carries the plotted ids + the committed range/buckets.
-    // Unzoomed (no dateWindow): the frozen range is the queried range —
-    // the fallback the zoom-aware capture falls back to.
+    // The mutation carries the plotted ids + the QUERIED range/buckets the
+    // session holds. Unzoomed: the zoom fields are absent (both-or-neither,
+    // D7's zoom refinement — from/to are never the zoom window).
     await waitFor(() => expect(mutationVars).toBeDefined());
-    expect(mutationVars).toMatchObject({
+    expect(mutationVars).toStrictEqual({
       input: {
         channelIds: ['ch-thrust'],
         from: '2026-12-01T00:00:00.000Z',
@@ -355,16 +356,65 @@ describe('Explore snapshot capture (one click, D7)', () => {
       ),
     );
     await waitFor(() =>
-      expect(locationText()).toBe('/explore/snapshot/abc234def'),
-    );
-    await waitFor(() =>
       expect(statusRegion()).toHaveTextContent(
         'Snapshot created — link copied',
       ),
     );
+    // NON-MUTATING (Mark, 2026-12-06): the user stays exactly where they
+    // are — the address bar keeps showing the live page, no seed lookup
+    // fires for the captured code, and no series re-query runs.
+    expect(locationText()).toBe('/explore');
+    expect(
+      mocks.clientQuery.mock.calls.filter(
+        ([doc]) => (doc as { kind?: string })?.kind === 'snapshot',
+      ),
+    ).toHaveLength(0);
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(seriesCallsBeforeCapture);
+    expect(snapshotButton()).toBeEnabled(); // the busy window released
   });
 
-  it('zoomed capture freezes the visible window, not the wider queried range', async () => {
+  it('repeatable: each click mints a NEW code and copies its link; the view never moves', async () => {
+    const user = userEvent.setup();
+    const writeText = stubClipboard();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    const seriesCallsBeforeCapture = mocks.fetchSeries.mock.calls.length;
+
+    // Two codes in sequence — the mutation answers, the handler copies.
+    const codes = ['code0001', 'code0002'];
+    let call = 0;
+    mocks.clientMutation.mockImplementation(() => ({
+      toPromise: () =>
+        Promise.resolve({
+          data: { createPlotSnapshot: { code: codes[call++ % codes.length] } },
+          error: undefined,
+        }),
+    }));
+
+    await user.click(snapshotButton());
+    await waitFor(() => expect(snapshotButton()).toBeEnabled());
+    await user.click(snapshotButton());
+    await waitFor(() => expect(snapshotButton()).toBeEnabled());
+
+    // Two distinct links, two distinct codes — each capture its own
+    // snapshot (repeatable capture, D7).
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(writeText).toHaveBeenNthCalledWith(
+      1,
+      `${window.location.origin}/explore/snapshot/code0001`,
+    );
+    expect(writeText).toHaveBeenNthCalledWith(
+      2,
+      `${window.location.origin}/explore/snapshot/code0002`,
+    );
+    // …and the user stayed on the live page for both: no navigation, no
+    // re-query attributable to the captures.
+    expect(locationText()).toBe('/explore');
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(seriesCallsBeforeCapture);
+  });
+
+  it('zoomed capture carries the QUERIED range + the visible window as zoomFrom/zoomTo', async () => {
     const user = userEvent.setup();
     stubClipboard();
     renderExplore();
@@ -392,19 +442,26 @@ describe('Explore snapshot capture (one click, D7)', () => {
     );
 
     await user.click(snapshotButton());
-    // The mutation carries the VISIBLE window (the same ms→RFC3339
-    // conversion reloadAtRange uses) — "snapshots should not reset zoom"
-    // (Mark, 2026-12-06). The queriedRange fallback would have sent the
-    // wider 00:00:00→00:09:59 span.
+    // from/to stay the QUERIED range the session holds — "the query range
+    // should be the same after a snapshot for the current user and even
+    // for the snapshot" (Mark, 2026-12-06) — while the visible window
+    // rides alongside as zoomFrom/zoomTo (the same ms→RFC3339 conversion
+    // reloadAtRange uses), so the recipient's graph opens zoomed into the
+    // same times. The round-3 behavior (from/to = the visible window)
+    // conflated the two ranges and is superseded.
     await waitFor(() => expect(mutationVars).toBeDefined());
-    expect(mutationVars).toMatchObject({
+    expect(mutationVars).toStrictEqual({
       input: {
         channelIds: ['ch-thrust'],
-        from: '2026-12-01T00:02:00.000Z',
-        to: '2026-12-01T00:04:00.000Z',
+        from: '2026-12-01T00:00:00.000Z',
+        to: '2026-12-01T00:09:59.000Z',
         buckets: 1200,
+        zoomFrom: '2026-12-01T00:02:00.000Z',
+        zoomTo: '2026-12-01T00:04:00.000Z',
       },
     });
+    // Non-mutating here too: the user stays on the live page.
+    expect(locationText()).toBe('/explore');
   });
 
   it('falls back to the strip wording when the clipboard refuses', async () => {
@@ -414,10 +471,6 @@ describe('Explore snapshot capture (one click, D7)', () => {
       configurable: true,
       value: { writeText },
     });
-    // The captured code resolves to its frozen definition when the seeded
-    // session opens it (capturedSnapshot — the not-found landing would
-    // otherwise race the capture's announcement in the status region).
-    mocks.snapshotByCode = { zz99: { snapshot: capturedSnapshot('zz99') } };
     renderExplore();
     await expandRunA(user);
     await addThrust(user);
@@ -430,17 +483,18 @@ describe('Explore snapshot capture (one click, D7)', () => {
     }));
 
     await user.click(snapshotButton());
-    await waitFor(() => expect(locationText()).toBe('/explore/snapshot/zz99'));
     await waitFor(() =>
       expect(statusRegion()).toHaveTextContent(
         'Snapshot created — copy the link from the snapshot strip',
       ),
     );
+    // Still non-mutating: the user stays on the live page.
+    expect(locationText()).toBe('/explore');
   });
 
   it('surfaces a server failure as a callout; the same click retries', async () => {
     const user = userEvent.setup();
-    stubClipboard();
+    const writeText = stubClipboard();
     renderExplore();
     await expandRunA(user);
     await addThrust(user);
@@ -462,7 +516,8 @@ describe('Explore snapshot capture (one click, D7)', () => {
     expect(locationText()).toBe('/explore'); // nothing stored, no navigation
     expect(snapshotButton()).toBeEnabled(); // retry is the same click
 
-    // Retry once the failure is lifted: capture succeeds and navigates.
+    // Retry once the failure is lifted: capture succeeds — the link is
+    // copied, and the user still stays put.
     mocks.clientMutation.mockImplementation(() => ({
       toPromise: () =>
         Promise.resolve({
@@ -472,11 +527,14 @@ describe('Explore snapshot capture (one click, D7)', () => {
     }));
     await user.click(snapshotButton());
     await waitFor(() =>
-      expect(locationText()).toBe('/explore/snapshot/retry123'),
+      expect(writeText).toHaveBeenCalledWith(
+        `${window.location.origin}/explore/snapshot/retry123`,
+      ),
     );
+    expect(locationText()).toBe('/explore');
   });
 
-  it('keeps the clipboard copy + announcement but skips the push when a navigation supersedes the capture (CR-3-3)', async () => {
+  it('a navigation DURING the capture completes non-mutatingly — the capture never pushes (CR-3-3 class, retired guard)', async () => {
     const user = userEvent.setup();
     const writeText = stubClipboard();
     renderExplore();
@@ -508,9 +566,9 @@ describe('Explore snapshot capture (one click, D7)', () => {
 
     // The mutation resolves: the snapshot exists — the clipboard copy and
     // the polite announcement stay (the artifact is useful: the link can
-    // be pasted) — but the post-mutation push is skipped: the user's
-    // navigation wins. Pre-fix the push overrode it (the Back intent was
-    // silently lost).
+    // be pasted) — and the capture pushes NOTHING: the user's navigation
+    // stands (the old post-mutation push and its location-key guard are
+    // retired with the non-mutating capture redesign).
     resolveMutation?.({
       data: { createPlotSnapshot: { code: 'xyz789' } },
       error: undefined,
@@ -539,6 +597,8 @@ const FROZEN: Snapshot = {
   from: '2026-12-01T00:00:00Z',
   to: '2026-12-01T00:09:59Z',
   buckets: 300,
+  zoomFrom: null,
+  zoomTo: null,
   channels: [
     {
       id: 'ch-thrust',
@@ -613,6 +673,82 @@ describe('Explore snapshot mode', () => {
     expect(strip).toHaveTextContent('deck baseline');
     expect(strip).toHaveTextContent('captured 2026-12-05 08:00:00 UTC');
     expect(strip).toHaveTextContent('2 channels');
+
+    // Unzoomed capture: no initial viewport is applied — every graph
+    // created opens on the plain queried range (the zoom fields are
+    // absent, so the frozen-window path never engages).
+    expect(mocks.graphs.length).toBeGreaterThan(0);
+    expect(mocks.graphs.every((g) => g.dateWindow === null)).toBe(true);
+  });
+
+  it('seeds zoomed: the frozen zoom window becomes the initial viewport (D7 zoom refinement)', async () => {
+    mocks.snapshot = {
+      ...FROZEN,
+      code: 'zoomed01',
+      zoomFrom: '2026-12-01T00:02:00Z',
+      zoomTo: '2026-12-01T00:04:00Z',
+    };
+    renderExplore('/explore/snapshot/zoomed01');
+
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    // The seed re-queries with the captured QUERIED parameters — the
+    // viewport is a lens on top of the query, never a replacement for it.
+    expect(mocks.fetchSeries).toHaveBeenCalledWith(
+      [
+        { ...THRUST_ROW, runId: RUN_A.id, runName: RUN_A.name },
+        { ...EGO_ROW, runId: RUN_A.id, runName: RUN_A.name },
+      ],
+      { from: '2026-12-01T00:00:00Z', to: '2026-12-01T00:09:59Z' },
+      300,
+    );
+
+    // …and the seeded graph was created zoomed to the frozen window:
+    // dygraphs clears dateWindow_ whenever the graph is recreated, so the
+    // window has to ride the (re)creation — the TimeseriesPlot prop,
+    // committed in the same batch as the series.
+    const graph = mocks.graphs[mocks.graphs.length - 1];
+    expect(graph.dateWindow).toEqual([
+      Date.parse('2026-12-01T00:02:00Z'),
+      Date.parse('2026-12-01T00:04:00Z'),
+    ]);
+  });
+
+  it('reset zoom reaches the seeded graph — the session then behaves like a normal Explore (D7 parity)', async () => {
+    const user = userEvent.setup();
+    mocks.snapshot = {
+      ...FROZEN,
+      code: 'zoomed01',
+      zoomFrom: '2026-12-01T00:02:00Z',
+      zoomTo: '2026-12-01T00:04:00Z',
+    };
+    renderExplore('/explore/snapshot/zoomed01');
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    const seriesCalls = mocks.fetchSeries.mock.calls.length;
+
+    // The seeded session opens zoomed (the window rode the graph's
+    // creation)…
+    const graph = mocks.graphs[mocks.graphs.length - 1];
+    expect(graph.dateWindow).toEqual([
+      Date.parse('2026-12-01T00:02:00Z'),
+      Date.parse('2026-12-01T00:04:00Z'),
+    ]);
+    expect(graph.resetZooms).toBe(0);
+
+    // …and Reset zoom is the ordinary dygraphs reset on THAT graph: it
+    // returns to the data extent, which for the bucketed axis is the
+    // queried range — the plot's own range — the same behavior the
+    // capturing user has. The fake models the call and the wiring; the
+    // extent parity itself is dygraphs' native contract, verified
+    // end-to-end in the e2e zoom spec.
+    await user.click(screen.getByRole('button', { name: 'Reset zoom' }));
+    expect(graph.resetZooms).toBe(1);
+    // Nothing else moved: no re-query, still the same code.
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(seriesCalls);
+    expect(locationText()).toBe('/explore/snapshot/zoomed01');
   });
 
   it('unknown code: not-found callout, session continues as a normal Explore', async () => {
@@ -675,13 +811,14 @@ describe('Explore snapshot mode', () => {
 
   it('capture from a seeded session branches to a NEW code (baseline untouched)', async () => {
     const user = userEvent.setup();
-    stubClipboard();
+    const writeText = stubClipboard();
     mocks.snapshot = FROZEN;
     renderExplore('/explore/snapshot/frozen01');
     await screen.findByRole('button', {
       name: 'Remove thrust (lbf) from plot',
     });
-    // A fresh capture mints a new code; the address bar becomes the new link.
+    // A fresh capture mints a new code; the link arrives via the clipboard
+    // — the user stays on the baseline page (capture is non-mutating).
     mocks.clientMutation.mockImplementation(() => ({
       toPromise: () =>
         Promise.resolve({
@@ -691,9 +828,12 @@ describe('Explore snapshot mode', () => {
     }));
     await user.click(snapshotButton());
     await waitFor(() =>
-      expect(locationText()).toBe('/explore/snapshot/branch01'),
+      expect(writeText).toHaveBeenCalledWith(
+        `${window.location.origin}/explore/snapshot/branch01`,
+      ),
     );
-    // The mutation carried the seeded (frozen) triple.
+    // The mutation carried the seeded (frozen) triple — unzoomed, so no
+    // zoom fields (the seeded session never zoomed on its own).
     expect(mocks.clientMutation).toHaveBeenCalledWith(
       { kind: 'createSnapshot' },
       {
@@ -705,6 +845,13 @@ describe('Explore snapshot mode', () => {
         },
       },
     );
+    // The baseline session is untouched: the user stays on it, strip and
+    // chips intact (the branch exists as a new snapshot, never an edit).
+    expect(locationText()).toBe('/explore/snapshot/frozen01');
+    expect(strip()).toHaveTextContent('deck baseline');
+    expect(
+      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeVisible();
   });
 
   it('rename journey: pencil → input → Enter saves via renamePlotSnapshot', async () => {
@@ -1059,26 +1206,20 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
 describe('Explore seed window busy rules (CR-2-2)', () => {
   it('plot operations stay disabled while a seed is in flight, and settle with it', async () => {
     const user = userEvent.setup();
-    stubClipboard();
     renderExplore();
     await expandRunA(user);
     await addThrust(user);
 
-    // Capture succeeds → navigate to the new code; its seed lookup stays
-    // pending, so the seed transition window is open (the plot still shows
-    // the live session's channels until the seed commits).
-    mocks.clientMutation.mockImplementation(() => ({
-      toPromise: () =>
-        Promise.resolve({
-          data: { createPlotSnapshot: { code: 'seed99' } },
-          error: undefined,
-        }),
-    }));
+    // Navigate to a code whose seed lookup stays pending: the seed
+    // transition window is open (the plot still shows the live session's
+    // channels until the seed commits). The window used to be opened by
+    // capture's post-mutation push — capture is non-mutating now, so the
+    // navigation opens it directly.
     const impl = mocks.clientQuery.getMockImplementation()!;
     let resolveSeed: ((value: unknown) => void) | undefined;
     mocks.clientQuery.mockImplementation(
       (doc: { kind?: string }, vars: { runId?: string; code?: string }) => {
-        if (doc?.kind === 'snapshot' && vars.code === 'seed99') {
+        if (doc?.kind === 'snapshot' && vars.code === 'alpha01') {
           return {
             toPromise: () =>
               new Promise((resolve) => {
@@ -1089,9 +1230,9 @@ describe('Explore seed window busy rules (CR-2-2)', () => {
         return impl(doc, vars);
       },
     );
-    await user.click(snapshotButton());
+    await user.click(screen.getByRole('button', { name: 'alpha' }));
     await waitFor(() =>
-      expect(locationText()).toBe('/explore/snapshot/seed99'),
+      expect(locationText()).toBe('/explore/snapshot/alpha01'),
     );
 
     // The window: capture, reload, and chip remove are all disabled — a
@@ -1111,7 +1252,7 @@ describe('Explore seed window busy rules (CR-2-2)', () => {
     await waitFor(() =>
       expect(statusRegion()).toHaveTextContent('Plot is updating'),
     );
-    // Only the pre-capture add queried the series.
+    // Only the pre-navigation add queried the series.
     expect(mocks.fetchSeries).toHaveBeenCalledTimes(1);
 
     // Settling the seed (not-found → a normal Explore) closes the window.

@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from 'urql';
-import {
-  useLocation,
-  useNavigate,
-  useParams,
-  useSearchParams,
-} from 'react-router';
+import { useParams, useSearchParams } from 'react-router';
 import {
   ArrowClockwiseIcon,
   CameraIcon,
@@ -62,6 +57,21 @@ type SnapshotOutcome =
   /** Unknown or malformed code — the session continues as a normal Explore. */
   | { kind: 'not-found' }
   | { kind: 'error'; message: string };
+
+/**
+ * The frozen zoom window (epoch ms) of a snapshot definition, or null when
+ * the capture was unzoomed — the seeded session then opens on the plain
+ * queried range. Half-specified or inverted windows degrade to null rather
+ * than fighting a broken viewport (capture validation rejects those at the
+ * source; this is defense for hand-crafted rows).
+ */
+function snapshotZoomWindow(snap: Snapshot): [number, number] | null {
+  if (!snap.zoomFrom || !snap.zoomTo) return null;
+  const from = Date.parse(snap.zoomFrom);
+  const to = Date.parse(snap.zoomTo);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) return null;
+  return [from, to];
+}
 
 /**
  * Explore (`/explore`): channel tree · plot · inspector (the approved
@@ -121,16 +131,6 @@ function Explore() {
   const [captureError, setCaptureError] = useState<string | null>(null);
   const plotRef = useRef<TimeseriesPlotHandle>(null);
   const plotPanelRef = useRef<HTMLElement>(null);
-  const navigate = useNavigate();
-  // The latest location key (CR-3-3): capturePlot's async continuation
-  // needs it to tell whether the user navigated away DURING the capture
-  // mutation (the click-time closure key goes stale). Updated in an
-  // effect so it only ever reflects committed navigations.
-  const location = useLocation();
-  const locationKeyRef = useRef(location.key);
-  useEffect(() => {
-    locationKeyRef.current = location.key;
-  }, [location.key]);
 
   // --- Snapshot mode (plot-link, D4/D5) ----------------------------------------
   // The route carries the frozen definition's short code (`/explore/snapshot/
@@ -161,6 +161,14 @@ function Explore() {
   // the lookup — plus its imminent loadSeries — will overwrite the plot
   // state, so plot operations wait it out like any other busy window.
   const seeding = code !== undefined && snapshotOutcomes[code] === undefined;
+  // The seeded baseline's frozen zoom window (epoch ms) — the seeded
+  // session's INITIAL viewport (design D7's zoom refinement). Set when a
+  // seed commits (null when the capture was unzoomed — always set, so a
+  // previous code's window can never leak into the next), cleared when a
+  // user plot operation commits: after that the session behaves like a
+  // normal Explore (dygraphs' reset-zoom returns to the queried range —
+  // the plot's own range).
+  const [seededZoom, setSeededZoom] = useState<[number, number] | null>(null);
 
   // Clear-then-set so repeated identical messages still announce (live
   // regions only fire on DOM changes); the small delay avoids colliding
@@ -272,6 +280,12 @@ function Explore() {
         void loadSeries(channels, range, {
           buckets: stored.snapshot.buckets,
           isStale: () => snapshotGenRef.current !== gen,
+          // The frozen zoom window becomes the re-applied session's initial
+          // viewport (D7 zoom refinement) — committed in the same batch as
+          // the series, so the graph's (re)creation applies it right away.
+          // Always set (null when unzoomed): the previous code's window
+          // must not leak into this one.
+          onCommit: () => setSeededZoom(snapshotZoomWindow(stored.snapshot)),
           onFailure: () => {
             // Roll back to EMPTY, not to the prior state: the previous
             // code's channels would be stranded chips under this URL.
@@ -362,6 +376,13 @@ function Explore() {
         void loadSeries(channels, range, {
           buckets: snap.buckets,
           isStale: () => snapshotGenRef.current !== gen,
+          // The frozen zoom window becomes the seeded session's initial
+          // viewport (D7 zoom refinement) — committed in the same batch as
+          // the series, so the graph's (re)creation applies it right away
+          // (dygraphs clears dateWindow_ on recreation, so the window has
+          // to ride the commit, not a post-hoc handle call). Always set
+          // (null when unzoomed): the previous code's window must not leak.
+          onCommit: () => setSeededZoom(snapshotZoomWindow(snap)),
           onFailure: () => {
             // The loud-failure path (a frozen channel's run was deleted):
             // the series callout names the problem and the strip stays.
@@ -479,6 +500,9 @@ function Explore() {
         onCommit: () => {
           setPlotChannels(next);
           setQueriedRange(range);
+          // A user operation: the session is a normal Explore from here —
+          // the seeded frozen zoom must not ride the graph recreation.
+          setSeededZoom(null);
         },
       });
     },
@@ -511,6 +535,7 @@ function Explore() {
         setSeries(null);
         setSeriesStatus('idle');
         setSeriesError(null);
+        setSeededZoom(null);
         return;
       }
       const prevChannels = plotChannels;
@@ -532,6 +557,9 @@ function Explore() {
       void loadSeries(next, range, {
         successMessage: `Removed ${target.name} from plot`,
         isStale: () => snapshotGenRef.current !== gen,
+        // A user operation: the seeded frozen zoom must not ride the
+        // graph recreation (see addChannel).
+        onCommit: () => setSeededZoom(null),
         onFailure: () => {
           setPlotChannels(prevChannels);
           setQueriedRange(prevRange);
@@ -577,7 +605,12 @@ function Explore() {
     void loadSeries(plotChannels, range, {
       successMessage: 'Plot re-queried at the current range',
       isStale: () => snapshotGenRef.current !== gen,
-      onCommit: () => setQueriedRange(range),
+      onCommit: () => {
+        setQueriedRange(range);
+        // A user operation: the seeded frozen zoom must not ride the
+        // graph recreation (see addChannel).
+        setSeededZoom(null);
+      },
       onFailure: () => setQueriedRange(prevRange),
     });
   }, [
@@ -593,10 +626,15 @@ function Explore() {
   // --- Snapshot capture (plot-link, D7 one-click) ------------------------------
   // Enabled only on a settled, non-empty plot — the one-plot-operation-at-a-
   // time rule (busy = disabled) extends to capture. One click freezes the
-  // (channels, range, buckets) triple under a fresh short code, copies the
-  // link (best-effort — the click gesture satisfies the browser's
-  // user-activation requirement), and navigates to it; failure is a callout
-  // with nothing stored, and the same click retries.
+  // plot definition (channels + the QUERIED range + buckets, plus the
+  // visible zoom window when the user is zoomed — D7's zoom refinement)
+  // under a fresh short code, copies the link (best-effort — the click
+  // gesture satisfies the browser's user-activation requirement), and
+  // announces it. Capture is NON-MUTATING and repeatable (Mark,
+  // 2026-12-06, playing with the demo): no navigation, no re-query, no
+  // redraw, no zoom change — the user stays on the current page and may
+  // capture as often as they like, each click minting a new snapshot.
+  // Failure is a callout with nothing stored, and the same click retries.
   const capturePlot = useCallback(async () => {
     if (
       capturing ||
@@ -611,33 +649,29 @@ function Explore() {
     }
     setCapturing(true);
     setCaptureError(null);
-    // CR-3-3: the location key at capture start. Any navigation during
-    // the mutation (Back, Forward, a link) supersedes the post-mutation
-    // push — the user's move wins; the artifact still exists, so the
-    // clipboard copy and the announcement stay (the link can be pasted,
-    // and the strip's Copy-link field is the fallback).
-    const startLocationKey = location.key;
     try {
-      // The captured range is the one IN EFFECT (design D7 — Mark,
-      // 2026-12-06: "snapshots should not reset zoom — they should maintain
-      // the same range that user is currently zoomed into"): the zoom window
-      // when the user has zoomed (the same ms→RFC3339 conversion as
-      // reloadAtRange), else the committed queried range. The frozen range
-      // may be narrower than the live session's queried range — that's the
-      // point: the seeded session opens on exactly what was on screen.
+      // from/to are the QUERIED range the session holds — never the zoom
+      // window ("the query range should be the same after a snapshot for
+      // the current user and even for the snapshot", Mark, 2026-12-06).
+      // The visible zoom window rides alongside when the user is zoomed
+      // (the same ms→RFC3339 conversion reloadAtRange uses); unzoomed,
+      // both fields are omitted. The guard drops a half-specified window
+      // — the server validates both-or-neither anyway.
       const zoom = plotRef.current?.getZoomedXRange();
-      const range: Range = zoom
-        ? { from: toRFC3339(zoom[0] / 1000), to: toRFC3339(zoom[1] / 1000) }
-        : queriedRange;
+      const input = {
+        channelIds: plotChannels.map((c) => c.id),
+        from: queriedRange.from,
+        to: queriedRange.to,
+        buckets: queriedBuckets,
+        ...(zoom && Number.isFinite(zoom[0]) && Number.isFinite(zoom[1])
+          ? {
+              zoomFrom: toRFC3339(zoom[0] / 1000),
+              zoomTo: toRFC3339(zoom[1] / 1000),
+            }
+          : {}),
+      };
       const result = await client
-        .mutation(createPlotSnapshotDocument, {
-          input: {
-            channelIds: plotChannels.map((c) => c.id),
-            from: range.from,
-            to: range.to,
-            buckets: queriedBuckets,
-          },
-        })
+        .mutation(createPlotSnapshotDocument, { input })
         .toPromise();
       if (result.error) throw new Error(result.error.message);
       const code = result.data?.createPlotSnapshot.code;
@@ -658,15 +692,10 @@ function Explore() {
           ? 'Snapshot created — link copied'
           : 'Snapshot created — copy the link from the snapshot strip',
       );
-      if (locationKeyRef.current !== startLocationKey) {
-        // Superseded (CR-3-3): the user navigated during the capture —
-        // skip the push (their Back/Forward wins). The snapshot exists:
-        // the copied link + the announcement above still serve it.
-        return;
-      }
-      // Push: Back returns to the live session (plot state is ephemeral by
-      // design under the snapshot-only model).
-      navigate(`/explore/snapshot/${code}`);
+      // Nothing else changes: no navigation, no re-query, no redraw, no
+      // zoom/reset-zoom change (D7's non-mutating capture — the earlier
+      // push to the snapshot URL and its location-key guard are retired
+      // with it). The user stays and can capture again.
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setCaptureError(message);
@@ -682,8 +711,6 @@ function Explore() {
     queriedRange,
     queriedBuckets,
     announce,
-    navigate,
-    location.key,
   ]);
 
   // --- Drag to plot (design D9: pointer events, not HTML5 DnD) ----------------
@@ -1042,6 +1069,7 @@ function Explore() {
                     ref={plotRef}
                     channels={plotChannels}
                     series={series}
+                    initialDateWindow={seededZoom}
                   />
                 </>
               )}

@@ -24,6 +24,8 @@ export type PlotSnapshotInput = {
   channelIds: Array<string | number>;
   from: string;
   to: string;
+  zoomFrom?: string | null | undefined;
+  zoomTo?: string | null | undefined;
 };
 
 export type SeriesInput = {
@@ -131,7 +133,7 @@ export type PlotSnapshotQueryVariables = Exact<{
 }>;
 
 
-export type PlotSnapshotQuery = { plotSnapshot: { code: string, name: string | null, createdAt: string, from: string, to: string, buckets: number, channels: Array<{ id: string, name: string, unit: string | null, sourceColumn: string, rowCount: number | null, tsMin: string | null, tsMax: string | null, runId: string, runName: string }> } | null };
+export type PlotSnapshotQuery = { plotSnapshot: { code: string, name: string | null, createdAt: string, from: string, to: string, buckets: number, zoomFrom: string | null, zoomTo: string | null, channels: Array<{ id: string, name: string, unit: string | null, sourceColumn: string, rowCount: number | null, tsMin: string | null, tsMax: string | null, runId: string, runName: string }> } | null };
 
 export type CreatePlotSnapshotMutationVariables = Exact<{
   input: PlotSnapshotInput;
