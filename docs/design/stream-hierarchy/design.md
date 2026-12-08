@@ -376,10 +376,14 @@ type RunChannel {
   reading either sees one concept. `qualifiedName` = `Stream.label` + `.` +
   `RunChannel.name` (the implicit stream contributes no prefix).
 - **Implementation note (D6, landed):** the tree feed is the `runStreams(runId:)`
-  query, not a `Run.streams` field — gqlgen field resolvers don't receive the
-  parent object, so a field would have to be stamped at run construction and
-  the runs list would pay a streams query per run; the query costs only when
-  the tree asks (the bullet's sanctioned alternative). An unknown `streamId`
+  query, not a `Run.streams` field — the bullet's sanctioned alternative, chosen
+  for cost control. (Review round 3 corrected the mechanism, verified against
+  the gqlgen v0.17.64 source: a field declared `resolver: true` in gqlgen.yml
+  gets a resolver that receives the parent — `Streams(ctx, obj *model.Run)` —
+  so the field form is workable; it would simply fire a `ListStreams` per
+  parent on every selection that asks (a `runs { streams }` list pays one per
+  run, nested `stream.run.streams` pays again) with no client control, while
+  the query is fetched once, explicitly, by the tree.) An unknown `streamId`
   filter yields an empty list (the filter is a query), while an unknown run
   stays a loud "run not found" (the existing convention). `PlotSnapshotChannel`
   (the frozen rows) keeps its shape in this slice: a snapshot plotting
