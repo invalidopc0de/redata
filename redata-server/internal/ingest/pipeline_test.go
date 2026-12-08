@@ -1100,6 +1100,19 @@ func TestPrecheckCatalogCollisions(t *testing.T) {
 			t.Errorf("err = %v, want a dotted-prefix rejection", err)
 		}
 	})
+
+	t.Run("a dotted prefix of an existing channel is rejected (reverse)", func(t *testing.T) {
+		// The reverse branch (review CR-2-1): the FILE's channel is the
+		// shorter path. Uploading "fc1.gps1" when the run already carries
+		// "fc1.gps1.altitude" would make the tree's gps1 node both a group
+		// and a leaf.
+		svc, _, runID, fc1ID := newSvc(t)
+		err := svc.precheckCatalogCollisions(ctx, runID, fc1ID,
+			fileSchema("fc1.gps1", "fc1_gps1"))
+		if err == nil || !strings.Contains(err.Error(), "dotted prefix") {
+			t.Errorf("err = %v, want a dotted-prefix rejection", err)
+		}
+	})
 }
 
 // TestRunJobCrossStreamCollisionFailsBeforeLoad is the pipeline-level ordering
