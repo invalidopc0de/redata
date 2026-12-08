@@ -12,29 +12,31 @@ API and verifies the result end to end:
     1,000,000 channel values), every row carrying a per-stream
     `msg_id` counter (the transmitter-counter case from the dedup design).
 
-Layout note — one run per stream: v1 fixes a run's Iceberg schema at its
-first upload (design D5; additive channel evolution is a follow-up, not a
-v1 promise), so streams with disjoint channel sets cannot share a run.
-Each stream therefore gets its own run; the 1000-channel total is spread
-across 50 runs × 20 channels.
+Layout note — one run, many streams (stream-hierarchy slice): the run's
+single Iceberg table widens additively as each stream's chunk arrives
+(stream-hierarchy design D4 — additive channel evolution), so the whole
+fleet shares ONE run: the vehicle shape. Streams are disjoint logical
+data sources identified by their `stream_id` label; the channel names
+below are globally unique across the fleet, so the pre-stream-hierarchy
+client surface (no `qualifiedName` yet) can still verify every value.
 
 Phases (all timed):
-  1. create the runs;
-  2. push every sample through 50 live sessions (interleaved by sample
-     index — the streams are concurrent in time; pushes are NOT paced in
-     real time: a benchmark loads as fast as it can, the 100 Hz defines
-     the timestamp spacing and the sample count);
-  3. flush + close every session (one Parquet chunk per stream) and
-     collect the job handles;
+  1. create the run;
+  2. push every sample through 50 live sessions on the ONE run
+     (interleaved by sample index — the streams are concurrent in time;
+     pushes are NOT paced in real time: a benchmark loads as fast as it
+     can, the 100 Hz defines the timestamp spacing and the sample count);
+  3. flush + close every session (one Parquet chunk per stream → one
+     ingest job per chunk, all on the one run) and collect the job handles;
   4. wait every job to settle; then a redundancy check — stream 0 is
      re-uploaded with the same msg_ids, and its job must report
      `deduplicated_rows == 1000` (every pair already stored);
   5. verify: job statuses + dedup counts, the channel catalog (1000
-     distinct channels, row counts), and stored data (series queries
+     channels on the one run, row counts), and stored data (series queries
      spot-checked against the exact generating formula);
-  6. delete the runs (run deletion is not part of the v1 client surface —
+  6. delete the run (run deletion is not part of the v1 client surface —
      the same raw-mutation pattern the integration suite uses; the Iceberg
-     tables are left behind, server gap S-3).
+     table is left behind, server gap S-3).
 
 Usage:
     .venv/bin/python benchmarks/stress_test.py --url http://localhost:18099
@@ -101,7 +103,7 @@ class Bench:
         self.samples = args.rate * args.duration
         self.total_channels = args.streams * args.channels_per_stream
         self.tag = uuid.uuid4().hex[:8]
-        self.runs: list[Run] = []
+        self.bench_run: Run | None = None
         self.handles: list[JobHandle] = []
         self.settled: list[IngestJob] = []
         self.failures: list[str] = []
@@ -122,23 +124,20 @@ class Bench:
         print(f"\n[{n}/{total}] {title} ...", flush=True)
         return time.monotonic()
 
-    # -- phase 1: runs ------------------------------------------------------
-    def create_runs(self) -> None:
-        t = self.phase(1, 6, f"creating {self.args.streams} runs")
-        client = self.client
-        for s in range(self.args.streams):
-            name = f"bench-{self.tag}-s{s:02d}"
-            self.runs.append(client.create_run(name))
-        print(f"      {len(self.runs)} runs in {time.monotonic() - t:.1f}s")
+    # -- phase 1: the run ----------------------------------------------------
+    def create_run(self) -> None:
+        t = self.phase(1, 6, "creating the run")
+        self.bench_run = self.client.create_run(f"bench-{self.tag}")
+        print(f"      {self.bench_run.name} in {time.monotonic() - t:.1f}s")
 
     # -- phase 2: push ------------------------------------------------------
     def push_all(self) -> None:
         t = self.phase(2, 6, f"pushing {self.args.streams * self.samples:,} samples "
-                             f"through {self.args.streams} sessions")
+                             f"through {self.args.streams} sessions on one run")
         sessions = []
-        for s, run in enumerate(self.runs):
+        for s in range(self.args.streams):
             label = f"bench.stream_{s:02d}"
-            sessions.append(self.client.session(run, stream=label))
+            sessions.append(self.client.session(self.bench_run, stream=label))
         base_of = lambda s: s * self.args.channels_per_stream  # noqa: E731
         for i in range(self.samples):
             ts = self.start + i * self.step
@@ -188,8 +187,7 @@ class Bench:
         # already stored, so the job must dedup all of them (first-writer-
         # wins keeps the originals; the stored values are identical anyway).
         print("      redundancy check: re-uploading stream 0 ...", flush=True)
-        run0 = self.runs[0]
-        with self.client.session(run0, stream="bench.stream_00") as s:
+        with self.client.session(self.bench_run, stream="bench.stream_00") as s:
             for i in range(self.samples):
                 ts = self.start + i * self.step
                 values = {
@@ -199,24 +197,26 @@ class Bench:
                 s.push(ts, values, msg_id=i)
         # The context manager's close() flushes; find the jobs by polling the
         # run's job list (the client exposes no ingestJobs(runId) method —
-        # the raw-mutation pattern the integration suite uses).
+        # the raw-mutation pattern the integration suite uses). The one run
+        # now carries streams+1 jobs: the fleet's, plus the re-upload.
         deadline = time.monotonic() + self.args.job_timeout
+        want = self.args.streams + 1
         jobs: list[dict] = []
         while time.monotonic() < deadline:
             data = self.client._gql(
                 "query ($runId: ID!) { ingestJobs(runId: $runId) { id status "
                 "deduplicatedRows } }",
-                {"runId": run0.id},
+                {"runId": self.bench_run.id},
             )
             jobs = data["ingestJobs"]
-            if len(jobs) >= 2 and all(j["status"] == "COMPLETE" for j in jobs):
+            if len(jobs) >= want and all(j["status"] == "COMPLETE" for j in jobs):
                 break
             time.sleep(1.0)
         else:
-            self.check(False, "redundancy job settled", "timed out")
+            self.check(False, "redundancy jobs settled", "timed out")
             return
-        # The original job deduplicated 0 (everything new); the redundant
-        # one deduplicated all `samples` (everything already stored).
+        # The fleet's jobs deduplicated 0 (everything new); the redundant one
+        # deduplicated all `samples` (everything already stored).
         deduped = [j for j in jobs if j["deduplicatedRows"] == self.samples]
         original = [j for j in jobs if j["deduplicatedRows"] == 0]
         self.check(
@@ -225,8 +225,8 @@ class Bench:
             f"jobs reporting deduplicated_rows={self.samples}: {len(deduped)}",
         )
         self.check(
-            len(original) == 1,
-            "original stream-0 job still reports 0 deduplicated",
+            len(original) == self.args.streams,
+            f"the fleet's {self.args.streams} jobs still report 0 deduplicated",
             f"jobs reporting 0: {len(original)}",
         )
 
@@ -244,44 +244,39 @@ class Bench:
         self.check(not bad_dedup, "every job deduplicated 0 rows (all unique)",
                    f"{len(bad_dedup)} jobs with a non-zero count")
 
-        # Channel catalog: every run carries exactly its 20 channels, names
-        # exact, row counts exact (no duplicates in the first 50 jobs, so
-        # staged == stored; stream 0's redundancy re-upload inflates its
-        # channels' staged row_count — server gap S-2, reported not asserted).
-        distinct: set[str] = set()
-        wrong_count: list[str] = []
+        # Channel catalog: the ONE run carries the whole fleet — 1000
+        # channels, names exact, row counts exact (no duplicates in the
+        # first 50 jobs, so staged == stored; stream 0's redundancy
+        # re-upload inflates its channels' staged row_count — server gap
+        # S-2, reported not asserted).
+        channels = client.run_channels(self.bench_run)
+        by_name = {ch.name: ch for ch in channels}
+        want = {channel_name(g) for g in range(self.total_channels)}
+        self.check(
+            len(channels) == self.total_channels and set(by_name) == want,
+            f"the run carries all {self.total_channels} channels, names exact",
+            f"got {len(channels)} channels ({len(set(by_name))} distinct names)",
+        )
+        inflated = {channel_name(c) for c in range(self.args.channels_per_stream)}
         wrong_rows: list[str] = []
-        for s, run in enumerate(self.runs):
-            channels = client.run_channels(run)
-            want = {channel_name(s * self.args.channels_per_stream + c)
-                    for c in range(self.args.channels_per_stream)}
-            names = {ch.name for ch in channels}
-            if names != want:
-                wrong_count.append(run.name)
-            distinct |= names
-            for ch in channels:
-                # Stream 0's channels took the redundant re-upload: their
-                # staged row_count is 2x (S-2). Everyone else: exactly
-                # `samples` rows.
-                want_rows = self.samples * (2 if s == 0 else 1)
-                if ch.row_count != want_rows:
-                    wrong_rows.append(f"{run.name}/{ch.name}={ch.row_count}")
-        self.check(not wrong_count, "channel sets exact per run",
-                   f"{len(wrong_count)} runs mismatched")
-        self.check(len(distinct) == self.total_channels,
-                   f"{self.total_channels} distinct channels",
-                   f"got {len(distinct)}")
+        for name, ch in by_name.items():
+            # Stream 0's channels took the redundant re-upload: their staged
+            # row_count is 2x (S-2). Everyone else: exactly `samples` rows.
+            want_rows = self.samples * (2 if name in inflated else 1)
+            if ch.row_count != want_rows:
+                wrong_rows.append(f"{name}={ch.row_count}")
         self.check(not wrong_rows, "row counts exact",
                    f"{len(wrong_rows)} channels off, e.g. {wrong_rows[:3]}")
         # Stream 0's inflation is the S-2 symptom — report it, don't fail on
         # it (the stored truth is checked via series below).
-        s0_rows = {ch.name: ch.row_count
-                   for ch in client.run_channels(self.runs[0])}
+        s0_rows = {by_name[channel_name(c)].row_count
+                   for c in range(self.args.channels_per_stream)
+                   if channel_name(c) in by_name}
         print(f"      note: stream 0 channels report row_count "
-              f"{sorted(set(s0_rows.values()))} after the redundant re-upload "
+              f"{sorted(s0_rows)} after the redundant re-upload "
               "(staged-count inflation, server gap S-2; stored data is exact)")
 
-        # Stored data: spot-check the first, middle, and last run — every
+        # Stored data: spot-check the first, middle, and last stream — every
         # channel, every bucket, exact values. The server's buckets are
         # whole seconds (BucketSeconds = ceil(span/buckets), floored at 1),
         # so with `buckets = duration` every bucket is one second wide and
@@ -293,9 +288,11 @@ class Bench:
         until_s = until.isoformat().replace("+00:00", "Z")
         spot = sorted({0, self.args.streams // 2, self.args.streams - 1})
         for s in spot:
-            run = self.runs[s]
-            channels = client.run_channels(run)
-            series = client.series(channels, since=since, until=until_s,
+            stream_channels = [
+                by_name[channel_name(s * self.args.channels_per_stream + c)]
+                for c in range(self.args.channels_per_stream)
+            ]
+            series = client.series(stream_channels, since=since, until=until_s,
                                    buckets=buckets)
             n = len(series.timestamps)
             ok_grid = n == buckets and all(
@@ -303,12 +300,12 @@ class Bench:
                 for k in range(n)
             )
             self.check(ok_grid,
-                       f"run {run.name}: {n} whole-second buckets on the clock",
+                       f"stream {s}: {n} whole-second buckets on the clock",
                        "" if ok_grid else f"grid length {n}")
             bad_values: list[str] = []
             for ch in series.channels:
                 # Order-independent: the global channel index comes from the
-                # channel's own name.
+                # channel's own name (globally unique across the fleet).
                 g = int(ch.name.removeprefix("ch_"))
                 vals = series.values[ch.name]
                 if len(vals) != buckets:
@@ -322,25 +319,24 @@ class Bench:
                             f"{ch.name}[{k}]={v} want {want}")
                         break
             self.check(not bad_values,
-                       f"run {run.name}: all {len(series.channels)} channels exact",
+                       f"stream {s}: all {len(series.channels)} channels exact",
                        "; ".join(bad_values[:3]))
 
     # -- phase 6: cleanup ------------------------------------------------------
     def cleanup(self) -> None:
         self.phase(6, 6, "cleanup")
         if self.args.keep:
-            print("      --keep: runs left in place")
+            print("      --keep: run left in place")
             return
         deleted = 0
-        for run in self.runs:
-            try:
-                self.client._gql("mutation ($id: ID!) { deleteRun(id: $id) }",
-                                 {"id": run.id})
-                deleted += 1
-            except Exception as exc:  # noqa: BLE001 — cleanup must not mask results
-                print(f"      [warn] deleteRun {run.name}: {exc}")
-        print(f"      {deleted}/{len(self.runs)} runs deleted "
-              "(Iceberg tables are left behind — server gap S-3)")
+        try:
+            self.client._gql("mutation ($id: ID!) { deleteRun(id: $id) }",
+                             {"id": self.bench_run.id})
+            deleted = 1
+        except Exception as exc:  # noqa: BLE001 — cleanup must not mask results
+            print(f"      [warn] deleteRun {self.bench_run.name}: {exc}")
+        print(f"      {deleted}/1 run deleted "
+              "(the Iceberg table is left behind — server gap S-3)")
 
     def run(self) -> int:
         if 1000 % self.args.rate != 0:
@@ -349,18 +345,18 @@ class Bench:
         url = resolve_url(self.args)
         print("redata benchmark stress test")
         print(f"  server:  {url}")
-        print(f"  layout:  {self.args.streams} streams × "
+        print(f"  layout:  1 run × {self.args.streams} streams × "
               f"{self.args.channels_per_stream} channels "
-              f"= {self.total_channels} distinct channels, one run per stream")
-        print("           (v1 fixes a run's schema at its first upload — D5 —")
-        print("            so disjoint channel sets cannot share a run)")
+              f"= {self.total_channels} channels on the run's one table")
+        print("           (the table widens additively as each stream's chunk")
+        print("            arrives — stream-hierarchy D4; streams are disjoint)")
         print(f"  scale:   {self.args.rate} Hz × {self.args.duration}s = "
               f"{self.samples} samples/stream; "
               f"{self.args.streams * self.samples:,} rows; "
               f"{self.total_channels * self.samples:,} channel values")
         with Client(url) as client:
             self.client = client
-            self.create_runs()
+            self.create_run()
             try:
                 self.push_all()
                 self.flush_and_close()
@@ -369,8 +365,8 @@ class Bench:
                 self.verify()
             finally:
                 if self.failures and not self.args.keep:
-                    print("\n  failures — runs kept for diagnosis "
-                          "(--keep would have kept them anyway)")
+                    print("\n  failures — run kept for diagnosis "
+                          "(--keep would have kept it anyway)")
                     self.args.keep = True
                 self.cleanup()
         print()
