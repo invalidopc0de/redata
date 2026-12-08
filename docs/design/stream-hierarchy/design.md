@@ -478,13 +478,28 @@ domain) and **must not design out multiple timestamps**:
   scope seed (it keeps auto-expanding the run; an unknown id is still ignored
   silently).
 - A **"+" button** in the tree pane opens a **reusable run selector dialog**
-  (OS file-picker style: searchable list, multi-select, Add — the runs already
-  in scope show as added). The dialog is a shared component with no
-  Explore-specific logic: reusable wherever runs need choosing.
+  (the runs already in scope show as added). The dialog is a shared component
+  with no Explore-specific logic: reusable wherever runs need choosing.
+  **Layout (Mark approved the mockup, 2026-12-07): two columns** — left, the
+  runs grouped **by system** in a collapsible tree with a filter that matches
+  run *or* system names (a system match shows all its runs; groups force open
+  while filtering; the no-system group sorts last); right, the **previewed
+  run's basic info** (started, system, tags/properties, stream+channel
+  contents, updated) loaded per selection through a caller-supplied `loadDetails`
+  prop — the dialog stays presentational. A run row's name button (and the
+  checkbox's focus, for keyboard parity) previews; the checkbox is what
+  selects; multi-select + one Add commits the whole selection.
 - Snapshot seeding unions the snapshot's distinct run ids into scope (the
-  session gains its captured channels' context); scope only grows within a
-  session. Scope is session state — not URL-persisted in this slice
-  (shareable scope is a noted follow-up).
+  session gains its captured channels' context). Scope is session state —
+  not URL-persisted in this slice (shareable scope is a noted follow-up).
+  **Amendment (Mark, 2026-12-07): scope grows AND shrinks in a session** —
+  each run row carries a remove affordance (a trailing ×; Delete/Backspace
+  on the focused row is the keyboard path). Removal keeps the run's fetch
+  guards, expansion keys and streams/channels cache, so re-adding restores
+  its view instantly without refetching; channels of a removed run that are
+  already plotted stay plotted (the plot session is independent of tree
+  scope; chips carry their own remove). The original "only grows" wording
+  was an over-reading of the directive — Mark hit the gap in the demo.
 - Rationale: at vehicle scale a fleet-wide tree is unusable — the same reason
   the flat "Ingested channels" table goes (D10 half 2); the run page's deep
   link already carries single-run intent.
