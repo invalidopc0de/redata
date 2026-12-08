@@ -17,6 +17,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
+import { nodeKey, type TreeNodeRef } from '@/lib/treeKeys';
 import { cn } from '@/lib/utils';
 
 /** One catalog row from `runChannels` (qualified identity + stream, D6). */
@@ -60,29 +61,6 @@ export type TreeChannel = ChannelRow & { runId: string; runName: string };
 
 export type TreeSelection =
   { kind: 'run'; id: string } | { kind: 'channel'; channel: TreeChannel };
-
-/**
- * A tree node the parent can act on. `path` is the dot-joined qualified path
- * from the run root (the run node's is ''); boundary nodes carry the stream
- * id (expanding one lazy-loads that stream's channels); leaf nodes carry the
- * channel row.
- */
-export interface TreeNodeRef {
-  kind: 'run' | 'stream' | 'group' | 'channel';
-  runId: string;
-  path: string;
-  streamId?: string;
-  channel?: ChannelRow;
-}
-
-/** The stable identity of a node: expansion state and roving focus key it. */
-export function nodeKey(
-  ref: Pick<TreeNodeRef, 'kind' | 'runId' | 'path'>,
-): string {
-  return ref.kind === 'run'
-    ? `run:${ref.runId}`
-    : `node:${ref.runId}:${ref.path}`;
-}
 
 interface ChannelTreeProps {
   /** The runs IN SCOPE (D11) — the tree never lists runs outside them. */
@@ -408,7 +386,10 @@ export function ChannelTree({
           ? projectChildren(
               buildTrie(streams, channelsByStream),
               run.id,
-              0,
+              // Depth 1: the run row itself is aria-level 1, so its direct
+              // children (groups/boundaries) are level 2 (CR-4-3 — the seed
+              // used to be 0, putting them on the run's own level).
+              1,
               q === '' || runMatches ? 'user' : 'filter',
               q,
               expanded,
@@ -709,12 +690,15 @@ export function ChannelTree({
           so they clip with everything else. */}
       <div
         ref={treeRef}
-        role="tree"
-        aria-label="Runs and telemetry channels"
-        onKeyDown={handleKeyDown}
-        onKeyUp={handleKeyUp}
         className="relative min-h-0 flex-1 overflow-y-auto p-1"
       >
+        {/* The empty states render OUTSIDE the role="tree" element: a tree
+            whose only children are plain text violates ARIA's
+            required-owned-elements contract (axe aria-required-children —
+            the round-4 snapshot-not-found run caught it on the empty-scope
+            tree), and an empty tree is a message, not a tree. The role
+            element itself stays mounted (empty) so the keyboard wiring and
+            the locators are state-invariant. */}
         {models.length === 0 && filter.trim() !== '' && (
           <p className="px-2 py-1 text-sm text-muted-foreground">No matches.</p>
         )}
@@ -723,24 +707,38 @@ export function ChannelTree({
             {emptyNotice}
           </p>
         )}
-        {models.map((model) => (
-          <RunRows
-            key={model.run.id}
-            model={model}
-            onRemoveRun={onRemoveRun}
-            channelsByStream={channelsByStream}
-            plottedChannelIds={plottedChannelIds}
-            selection={selection}
-            activeNodeKey={activeNodeKey}
-            dragSet={dragSet}
-            onSelect={selectEntry}
-            onChannelClick={handleChannelClick}
-            onRowPointerDown={handleRowPointerDown}
-            onToggleExpand={onToggleExpand}
-            onAddToPlot={onAddToPlot}
-            onDragStart={onDragStart}
-          />
-        ))}
+        {/* min-h-full: the empty tree (no runs scoped) must still occupy
+            its panel's box — a zero-height element reads as "hidden" to
+            visibility checks (Playwright) and would make "the tree loaded
+            empty" unassertable (the deep-link unknown-id contract). The
+            notice above it is the empty state's content; the tree element
+            is the panel's stable landmark. */}
+        <div
+          role="tree"
+          aria-label="Runs and telemetry channels"
+          onKeyDown={handleKeyDown}
+          onKeyUp={handleKeyUp}
+          className="min-h-full"
+        >
+          {models.map((model) => (
+            <RunRows
+              key={model.run.id}
+              model={model}
+              onRemoveRun={onRemoveRun}
+              channelsByStream={channelsByStream}
+              plottedChannelIds={plottedChannelIds}
+              selection={selection}
+              activeNodeKey={activeNodeKey}
+              dragSet={dragSet}
+              onSelect={selectEntry}
+              onChannelClick={handleChannelClick}
+              onRowPointerDown={handleRowPointerDown}
+              onToggleExpand={onToggleExpand}
+              onAddToPlot={onAddToPlot}
+              onDragStart={onDragStart}
+            />
+          ))}
+        </div>
       </div>
     </>
   );

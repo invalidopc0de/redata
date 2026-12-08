@@ -50,20 +50,24 @@ test('run lifecycle: create → inspect → properties → rename → delete', a
   await expect(page.getByText('No properties yet.')).toBeVisible();
 
   // --- US-props.manage: property upsert — same name twice stays one row ---
-  const propForm = page.getByRole('form', { name: 'Set a property' });
-  await propForm.getByLabel('Name').fill('thrust');
-  await propForm.getByLabel('Value').fill('10k');
-  await propForm.getByRole('button', { name: 'Set' }).click();
+  // The always-on "Set a property" card is the "Add property" dialog now
+  // (demo pass, D12): each set opens it, fills Name + Value, and saves.
+  const addProperty = async (name: string, value: string) => {
+    await page.getByRole('button', { name: 'Add property' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add property' });
+    await dialog.getByLabel('Name').fill(name);
+    await dialog.getByLabel('Value').fill(value);
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toBeHidden();
+  };
+  await addProperty('thrust', '10k');
   const thrustRow = page.getByRole('row').filter({ hasText: 'thrust' });
   await expect(thrustRow).toHaveCount(1);
   await expect(thrustRow).toContainText('10k');
   await expect(page.getByText('No properties yet.')).toHaveCount(0);
 
-  // Upsert: the form clears after a successful set, so re-enter the same
-  // name with a new value — one row, updated in place.
-  await propForm.getByLabel('Name').fill('thrust');
-  await propForm.getByLabel('Value').fill('12k lbf');
-  await propForm.getByRole('button', { name: 'Set' }).click();
+  // Upsert: the same name again updates in place — one row.
+  await addProperty('thrust', '12k lbf');
   await expect(thrustRow).toHaveCount(1);
   await expect(thrustRow).toContainText('12k lbf');
 

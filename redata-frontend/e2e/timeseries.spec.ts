@@ -190,7 +190,7 @@ test.describe('RunInfo telemetry', () => {
     }
   });
 
-  test('upload fixture through the dialog: job settles, channels table, explore link', async ({
+  test('upload fixture through the dialog: job settles into Ingested, explore jump lands on the channels', async ({
     page,
   }) => {
     const consoleErrors = watchConsoleErrors(page);
@@ -218,35 +218,32 @@ test.describe('RunInfo telemetry', () => {
       const dialog = page.getByRole('dialog', { name: 'Upload telemetry' });
       await dialog.getByLabel('File').setInputFiles(FIXTURE_PATH);
       await dialog.getByRole('button', { name: 'Upload' }).click();
-      // 202 → the dialog closes and the job appears in the list.
+      // 202 → the dialog closes and the job appears in a column.
       await expect(dialog).toBeHidden();
 
-      const jobsRegion = page.getByRole('region', { name: 'Ingest jobs' });
-      const jobRow = jobsRegion
-        .getByRole('row')
+      // The jobs list is three status columns (demo pass, D12): a job's
+      // column IS its state — there is no status cell any more. The item
+      // carries the filename and the human size; the settle wait is the
+      // time column's text appearing (COMPLETE items render "time <code>…",
+      // INGESTING items render a spinner instead). The pipeline can settle
+      // before the first 2s poll tick (warm Trino + a 15 KB fixture), in
+      // which case polling correctly never starts — the guaranteed floor
+      // is the mount fetch + the post-upload refetch; the quiet window
+      // below is the strict "no idle traffic" contract.
+      const jobItem = page
+        .getByRole('listitem')
         .filter({ hasText: 'telemetry-fixture.parquet' });
-      await expect(jobRow).toBeVisible();
-      // The pipeline can settle before the first 2s poll tick (warm Trino +
-      // a 15 KB fixture), in which case polling correctly never starts —
-      // the guaranteed floor is the mount fetch + the post-upload refetch.
-      // The quiet window below is the strict "no idle traffic" contract.
-      await expect(jobRow).toContainText('COMPLETE', { timeout: 120_000 });
-      await expect(jobRow).toContainText('14.8 KB'); // 15186 bytes, human-sized
-      await expect(jobRow).toContainText('timestamp'); // Detail: the time column
+      await expect(jobItem).toBeVisible();
+      await expect(jobItem).toContainText('14.8 KB'); // 15186 bytes, human-sized
+      await expect(jobItem).toContainText('timestamp', { timeout: 120_000 });
+      // Settled jobs live in the Ingested column.
+      await expect(
+        page
+          .locator('#jobs-ingested-list')
+          .getByRole('listitem')
+          .filter({ hasText: 'telemetry-fixture.parquet' }),
+      ).toBeVisible();
       expect(jobRequests).toBeGreaterThanOrEqual(2);
-
-      // Channels table refreshes when the job completes (piggyback).
-      const channelsRegion = page.getByRole('region', {
-        name: 'Ingested channels',
-      });
-      const thrustRow = channelsRegion
-        .getByRole('row')
-        .filter({ hasText: 'thrust' });
-      await expect(thrustRow).toContainText('lbf');
-      await expect(thrustRow).toContainText('600');
-      await expect(thrustRow).toContainText(TS_RANGE_TEXT);
-      const egoRow = channelsRegion.getByRole('row').filter({ hasText: 'ego' });
-      await expect(egoRow).toContainText('—'); // no unit
 
       // Polling stops once everything settles: quiet for >2 intervals.
       const countAtSettle = jobRequests;
@@ -255,16 +252,21 @@ test.describe('RunInfo telemetry', () => {
         countAtSettle,
       );
 
-      // "Explore these channels" jumps to plotting with the run as the
-      // entry hint (?run= — the plot-link RunInfo deep-link; Explore
-      // auto-expands it, nothing is auto-plotted).
-      await page.getByRole('link', { name: 'Explore these channels' }).click();
+      // "Explore channels" (the header jump — top-of-page, always
+      // available since the demo pass) lands on Explore scoped to the run:
+      // it auto-expands, and the ingested fixture's channels lazy-load —
+      // the tree IS the channel catalog now (the flat "Ingested channels"
+      // table is gone).
+      await page.getByRole('link', { name: 'Explore channels' }).click();
       const exploreUrl = new URL(page.url());
       expect(exploreUrl.pathname).toBe('/explore');
       expect(exploreUrl.searchParams.get('run')).toBe(runId);
       await expect(
         page.getByRole('tree', { name: 'Runs and telemetry channels' }),
       ).toBeVisible();
+      await expect(
+        page.getByRole('treeitem', { name: /thrust \(lbf\)/ }),
+      ).toBeVisible({ timeout: 30_000 });
     } finally {
       await deleteRunById(page.request, runId);
       expect(
@@ -296,28 +298,27 @@ test.describe('RunInfo telemetry', () => {
         .toMatch(/^failed: .*no timestamp column/);
 
       await page.goto(`/run/${runId}`);
-      const jobsRegion = page.getByRole('region', { name: 'Ingest jobs' });
-      const jobRow = jobsRegion
-        .getByRole('row')
+      // FAILED jobs surface in the destructive strip above the columns
+      // (demo pass, D12): filename + the server's error text (full text in
+      // the DOM, title for hover) + the retry note (US-ts.jobs AC).
+      const failedItem = page
+        .getByRole('listitem')
         .filter({ hasText: 'no-time-column.parquet' });
-      await expect(jobRow).toBeVisible();
-      await expect(jobRow).toContainText('FAILED');
-      // The server's error text (full text in the DOM, title for hover) and
-      // the D8/D11 retry note (US-ts.jobs AC).
-      await expect(jobRow).toContainText('no timestamp column');
-      await expect(jobRow.locator('span[title]')).toHaveAttribute(
-        'title',
-        /no timestamp column/,
-      );
-      await expect(jobRow).toContainText('Re-upload the file to retry.');
+      await expect(failedItem).toBeVisible();
+      await expect(failedItem).toContainText('no timestamp column');
+      await expect(failedItem).toHaveAttribute('title', /no timestamp column/);
+      await expect(failedItem).toContainText('re-upload the file to retry');
 
-      // No channels ingested → no channels table, no explore link.
+      // The channels table is gone and the explore jump is ALWAYS
+      // available now (header, top-of-page — D12): with nothing ingested
+      // it still works, landing on the run with an empty catalog.
+      await page.getByRole('link', { name: 'Explore channels' }).click();
       await expect(
-        page.getByRole('region', { name: 'Ingested channels' }),
-      ).toHaveCount(0);
+        page.getByRole('tree', { name: 'Runs and telemetry channels' }),
+      ).toBeVisible();
       await expect(
-        page.getByRole('link', { name: 'Explore these channels' }),
-      ).toHaveCount(0);
+        page.getByRole('treeitem', { name: 'no channels' }),
+      ).toBeVisible({ timeout: 30_000 });
     } finally {
       await deleteRunById(page.request, runId);
       expect(
@@ -367,11 +368,50 @@ test.describe('explore', () => {
   });
 
   /** Open /explore and wait for the tree. */
-  async function gotoExplore(page: Page) {
+  /**
+   * Explore with the fixture runs in scope. D11: a bare /explore starts
+   * EMPTY — the runs are added through the real "+" dialog (the only
+   * page-level entry besides ?run=), so every test starts from the state
+   * the feature documents: runs in the tree, channels lazy (collapsed).
+   */
+  async function gotoExplore(
+    page: Page,
+    runs: string[] = [runA.name, runB.name],
+  ) {
     await page.goto('/explore');
     await expect(
       page.getByRole('tree', { name: 'Runs and telemetry channels' }),
     ).toBeVisible();
+    await scopeRuns(page, runs);
+  }
+
+  /**
+   * Add runs to the explore scope through the run selector dialog: the
+   * search filter matches one row per fixture name (unique-per-suite),
+   * the checkboxes select, and one "Add N runs" click commits the batch.
+   */
+  async function scopeRuns(page: Page, names: string[]) {
+    await page.getByRole('button', { name: 'Add run to explore' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    for (const name of names) {
+      await dialog.getByLabel('Search runs').fill(name);
+      const checkbox = dialog.getByRole('checkbox', { name });
+      await expect(checkbox).toBeVisible();
+      // NOT check()/click(): the row's focus→preview re-render races the
+      // mouse click, and the focused checkbox can fail to toggle (measured
+      // on the dev server). The dispatched click travels React's
+      // synthetic-event path with no focus side effect, and toBeChecked
+      // proves the dialog's own onChange ran.
+      await checkbox.dispatchEvent('click');
+      await expect(checkbox).toBeChecked();
+    }
+    await dialog
+      .getByRole('button', {
+        name: `Add ${names.length} run${names.length === 1 ? '' : 's'}`,
+      })
+      .click();
+    await expect(dialog).toBeHidden();
   }
 
   test('tree: lazy channels, filter, selection never plots', async ({
@@ -388,17 +428,19 @@ test.describe('explore', () => {
     await expect(tree.getByRole('treeitem', { name: runB.name })).toBeVisible();
     await expect(tree.getByRole('treeitem', { name: /thrust/ })).toHaveCount(0);
 
-    // Expand run A → channels with name, unit, row count.
+    // Expand run A → channels labelled name + unit (the row count left the
+    // tree in the stream-hierarchy slice, D7 — Explore is the channel
+    // browser now, not a stats table).
     await tree
       .getByRole('treeitem', { name: runA.name })
       .getByRole('button', { name: `Expand ${runA.name}` })
       .click();
     const thrustItem = tree.getByRole('treeitem', {
-      name: /thrust \(lbf\) 600 rows/,
+      name: /thrust \(lbf\)/,
     });
     await expect(thrustItem).toBeVisible();
     await expect(
-      tree.getByRole('treeitem', { name: /ego 600 rows/ }),
+      tree.getByRole('treeitem', { name: /^ego$/ }),
     ).toBeVisible();
     // Run B stays collapsed (lazy per run).
     await expect(
@@ -416,7 +458,10 @@ test.describe('explore', () => {
     await expect(tree.getByRole('treeitem', { name: runA.name })).toBeVisible();
     await expect(tree.getByRole('treeitem', { name: /ego/ })).toHaveCount(0);
     await filter.fill('zzz-no-match');
-    await expect(tree.getByText('No matches.')).toBeVisible();
+    // The notice renders beside the (now empty) tree element — a tree whose
+    // only children are plain text violates aria-required-children; the
+    // role="tree" element holds real rows only.
+    await expect(page.getByText('No matches.')).toBeVisible();
     await filter.fill('');
 
     // Selecting a channel updates the inspector — and does NOTHING else.
@@ -471,7 +516,7 @@ test.describe('explore', () => {
 
     // Keyboard path (the contract): focus the channel node, press Enter.
     const thrustItem = tree.getByRole('treeitem', {
-      name: /thrust \(lbf\) 600 rows/,
+      name: /thrust \(lbf\)/,
     });
     await thrustItem.focus();
     await expect(thrustItem).toBeFocused();
@@ -487,7 +532,7 @@ test.describe('explore', () => {
     await expect(status).toContainText('Added thrust to plot');
 
     // The node's + button adds another channel.
-    const egoItem = tree.getByRole('treeitem', { name: /ego 600 rows/ });
+    const egoItem = tree.getByRole('treeitem', { name: /^ego$/ });
     await egoItem.getByRole('button', { name: 'Add ego to plot' }).click();
     await expect(
       plot.getByRole('button', { name: 'Remove ego from plot', exact: true }),
@@ -501,8 +546,8 @@ test.describe('explore', () => {
       .getByRole('button', { name: `Expand ${runB.name}` })
       .click();
     const runBThrust = page
-      .locator(`#group-${runB.id}`)
-      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ });
+      .locator(`#group-run-${runB.id}`)
+      .getByRole('treeitem', { name: /thrust \(lbf\)/ });
     await runBThrust.click();
     await expect(
       inspector.getByRole('button', { name: 'Add to plot' }),
@@ -516,8 +561,8 @@ test.describe('explore', () => {
 
     // The inspector flips to Plotted / Remove for the selected channel.
     await page
-      .locator(`#group-${runA.id}`)
-      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+      .locator(`#group-run-${runA.id}`)
+      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
       .click();
     await expect(inspector.getByText('Plotted')).toBeVisible();
     await inspector.getByRole('button', { name: 'Remove from plot' }).click();
@@ -528,11 +573,11 @@ test.describe('explore', () => {
     // keeps the plotted marker.
     await expect(
       page
-        .locator(`#group-${runA.id}`)
+        .locator(`#group-run-${runA.id}`)
         .getByRole('button', { name: 'Add thrust to plot' }),
     ).toBeVisible();
     await expect(
-      page.locator(`#group-${runB.id}`).getByText('plotted'),
+      page.locator(`#group-run-${runB.id}`).getByText('plotted'),
     ).toBeAttached();
     await expect(
       plot.getByRole('button', { name: 'Remove ego from plot', exact: true }),
@@ -581,7 +626,7 @@ test.describe('explore', () => {
       .getByRole('button', { name: `Expand ${runA.name}` })
       .click();
     await tree
-      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
       .focus();
     await page.keyboard.press('Enter');
     // dygraphs v2 uses two canvases natively (overlay + plot area).
@@ -747,7 +792,7 @@ test.describe('explore', () => {
     ).toEqual([]);
   });
 
-  test('dragging a channel grip onto the plot adds it (pointer path)', async ({
+  test('dragging a channel row onto the plot adds it (pointer path)', async ({
     page,
   }) => {
     const consoleErrors = watchConsoleErrors(page);
@@ -761,22 +806,26 @@ test.describe('explore', () => {
       .getByRole('button', { name: `Expand ${runA.name}` })
       .click();
 
-    const grip = tree
-      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
-      .getByRole('button', { name: 'Drag thrust to plot' });
-    const gripBox = await grip.boundingBox();
+    // The whole channel row is the drag surface (Mark's nit: no grip
+    // button — press anywhere on the row and it grabs; the + button and
+    // the other interactive children opt out). Press at a quarter of the
+    // row's width — the label — NOT the center: the row's flex layout
+    // packs icon+label+button left, so for short names the 24px + button
+    // sits near the middle, and pressing it is an add, not a drag.
+    const row = tree.getByRole('treeitem', { name: /thrust \(lbf\)/ });
+    const rowBox = await row.boundingBox();
     const plotBox = await plot.boundingBox();
-    expect(gripBox).not.toBeNull();
+    expect(rowBox).not.toBeNull();
     expect(plotBox).not.toBeNull();
 
     await page.mouse.move(
-      gripBox!.x + gripBox!.width / 2,
-      gripBox!.y + gripBox!.height / 2,
+      rowBox!.x + rowBox!.width * 0.25,
+      rowBox!.y + rowBox!.height / 2,
     );
     await page.mouse.down();
     // ≥4px: the drag becomes active and the plot panel highlights as the
     // drop target.
-    await page.mouse.move(gripBox!.x + 20, gripBox!.y + gripBox!.height / 2, {
+    await page.mouse.move(rowBox!.x + 20, rowBox!.y + rowBox!.height / 2, {
       steps: 3,
     });
     await expect(plot).toHaveAttribute('data-dropping', /target|over/);
@@ -805,10 +854,13 @@ test.describe('explore', () => {
 
   // R-4 (review round 1 regression): a failed series query must not leave
   // the plot in a dead-end state — a failed add stays retryable (no chip,
-  // but the add path still works), and a failed remove rolls back (the
-  // chip survives and its remove button still works). Injected failures
-  // produce console resource errors by design, so this test does not run
-  // the console-error watcher (every other test does).
+  // but the add path still works). The remove half of R-4 is gone by
+  // construction since the demo pass: removal is pure client-side (chips
+  // AND series filter in one commit, no re-query), so it cannot fail —
+  // (b) pins that it stays instant under a query outage, (c) pins the
+  // stale-error cleanup. Injected failures produce console resource errors
+  // by design, so this test does not run the console-error watcher
+  // (every other test does).
   test('plot: failed add/remove recover — no dead ends', async ({ page }) => {
     await gotoExplore(page);
     const tree = page.getByRole('tree', {
@@ -821,10 +873,14 @@ test.describe('explore', () => {
       .click();
 
     // Fail every series query; other queries fall through to the network.
+    // The counter pins (b): a removal must never reach the query path.
+    let failedSeriesRequests = 0;
     const failSeries = async () => {
+      failedSeriesRequests = 0;
       await page.route('**/query', async (route) => {
         const body = route.request().postData() ?? '';
         if (body.includes('series(input')) {
+          failedSeriesRequests += 1;
           await route.fulfill({ status: 500, body: 'injected failure' });
           return;
         }
@@ -846,46 +902,61 @@ test.describe('explore', () => {
     // (a) A failed add shows the error callout, plots no chip, and leaves
     // the add path operable: with the failure lifted, the same add works.
     await failSeries();
-    await addChannel(/thrust \(lbf\) 600 rows/);
+    await addChannel(/thrust \(lbf\)/);
     await expect(plot.getByRole('alert')).toBeVisible();
     await expect(
       plot.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
     ).toHaveCount(0);
 
     await page.unroute('**/query');
-    await addChannel(/thrust \(lbf\) 600 rows/);
+    await addChannel(/thrust \(lbf\)/);
     await expect(
       plot.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
     ).toBeVisible();
 
-    // Plot a second channel so the remove path re-queries (removing the
-    // last channel needs no query and cannot fail).
-    await addChannel(/ego 600 rows/);
+    // Plot a second channel so the removal in (b) has survivors — the old
+    // re-query path re-queried them; the client-side path must not.
+    await addChannel(/^ego$/);
     await expect(
       plot.getByRole('button', { name: 'Remove ego from plot' }),
     ).toBeVisible();
 
-    // (b) A failed remove rolls back: the error callout shows, the chip
-    // survives, and its remove button still works.
+    // (b) Removal cannot fail: it is pure client-side (demo pass — Mark's
+    // latency ask: chips AND series filter in the same commit, no re-query,
+    // R-4's optimistic-remove/rollback dance is moot), so even with every
+    // series query dying the chip leaves in the same commit — and the
+    // removal made no series request at all.
     await failSeries();
     await removeThrust();
-    await expect(plot.getByRole('alert')).toBeVisible();
     await expect(
       plot.getByRole('button', {
         name: 'Remove thrust (lbf) from plot',
         exact: true,
       }),
-    ).toBeVisible();
+    ).toHaveCount(0);
+    await expect(page.getByRole('status')).toContainText(
+      'Removed thrust from plot',
+    );
+    expect(
+      failedSeriesRequests,
+      'removal must not re-query the survivors',
+    ).toBe(0);
 
-    // Retry once the failure is lifted: thrust leaves, ego stays.
-    await page.unroute('**/query');
-    await removeThrust();
+    // (c) The outage still blocks adds, and the plot is never a dead end in
+    // either direction: the failed add shows the callout and plots nothing;
+    // removing the last channel mid-outage still resets to idle — the stale
+    // callout clears with it (no query needed).
+    await addChannel(/thrust \(lbf\)/);
+    await expect(plot.getByRole('alert')).toBeVisible();
     await expect(
       plot.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
     ).toHaveCount(0);
+    await plot.getByRole('button', { name: 'Remove ego from plot' }).click();
+    await expect(plot.getByRole('alert')).toHaveCount(0);
     await expect(
-      plot.getByRole('button', { name: 'Remove ego from plot' }),
+      plot.getByText('Drag a channel here, or select one and press +'),
     ).toBeVisible();
+    await page.unroute('**/query');
   });
 
   test('explore + RunInfo telemetry pass axe WCAG 2.x AA', async ({ page }) => {
@@ -903,8 +974,8 @@ test.describe('explore', () => {
     await expectNoViolations(page, 'explore tree open, run selected');
 
     const runAThrust = page
-      .locator(`#group-${runA.id}`)
-      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ });
+      .locator(`#group-run-${runA.id}`)
+      .getByRole('treeitem', { name: /thrust \(lbf\)/ });
     await runAThrust.click();
     await expectNoViolations(page, 'explore channel selected');
 

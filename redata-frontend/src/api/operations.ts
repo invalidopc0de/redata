@@ -153,7 +153,7 @@ export const deleteRunPropertyDocument: TypedDocumentNode<
 // --- Timeseries (slice 2) ---------------------------------------------------
 
 // Channel catalog for one run — the tree lazy-loads this, and the
-// inspector/RunInfo reuse it (urql dedupes identical in-flight queries;
+// inspector reuses it (urql dedupes identical in-flight queries;
 // there is no cache exchange, so each mount refetches). The optional
 // streamId is the tree's per-stream lazy load (stream-hierarchy D6/D7):
 // one stream's channels instead of the whole run. Every row carries its

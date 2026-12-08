@@ -32,13 +32,12 @@ import {
 import Nav from '@/components/Nav';
 import {
   ChannelTree,
-  nodeKey,
   type ChannelLoadState,
   type RunNodeData,
   type StreamLoadState,
-  type TreeNodeRef,
   type TreeSelection,
 } from '@/components/ChannelTree';
+import { nodeKey, type TreeNodeRef } from '@/lib/treeKeys';
 import { CapturePopover } from '@/components/CapturePopover';
 import { ExploreInspector, InspectorRail } from '@/components/ExploreInspector';
 import {
@@ -250,19 +249,24 @@ function Explore() {
   // --- Plot state ------------------------------------------------------------
   const [plotChannels, setPlotChannels] = useState<PlotChannel[]>([]);
 
-  // The tree follows the plotted channels' runs (D11): a snapshot session
-  // scopes to its captured channels' runs; channels the user adds are already
-  // in scope (they came from the tree), so the union is a no-op there. Scope
-  // only grows within a session.
-  useEffect(() => {
-    if (plotChannels.length === 0) return;
+  // The snapshot seed is the ONE plot-entry path whose channels did not
+  // come from the tree, so its scope union lives HERE — called in the same
+  // batch as setPlotChannels on both seed-success paths. It used to be a
+  // reactive effect on [plotChannels]: since the D11 amendment made scope
+  // grow AND shrink, that effect resurrected a run the user removed from
+  // scope on any later plot change (CR-4-1 — removing a chip, or an
+  // inspector add of a channel whose run is out of scope, silently re-added
+  // the run to the tree). Scope now changes only at the explicit entry
+  // points: the ?run= seed, the selector dialog, the snapshot seed, and
+  // removeRunFromScope.
+  const scopePlottedRuns = useCallback((channels: PlotChannel[]) => {
     setScopedRunIds((prev) => {
       const missing = [
-        ...new Set(plotChannels.map((c) => c.runId)),
+        ...new Set(channels.map((c) => c.runId)),
       ].filter((id) => !prev.includes(id));
       return missing.length === 0 ? prev : [...prev, ...missing];
     });
-  }, [plotChannels]);
+  }, []);
   const [queriedRange, setQueriedRange] = useState<Range | null>(null);
   // The bucket count the current series was queried at (capture freezes this
   // triple; the UI always queries the series default today, but a snapshot
@@ -478,6 +482,8 @@ function Explore() {
           to: stored.snapshot.to,
         };
         setPlotChannels(channels);
+        // Same batch as the channels (CR-4-1): the seed IS a scope entry.
+        scopePlottedRuns(channels);
         setQueriedRange(range);
         void loadSeries(channels, range, {
           buckets: stored.snapshot.buckets,
@@ -575,6 +581,8 @@ function Explore() {
         const channels = toPlotChannels(snap.channels);
         const range: Range = { from: snap.from, to: snap.to };
         setPlotChannels(channels);
+        // Same batch as the channels (CR-4-1): the seed IS a scope entry.
+        scopePlottedRuns(channels);
         setQueriedRange(range);
         void loadSeries(channels, range, {
           buckets: snap.buckets,
@@ -606,7 +614,7 @@ function Explore() {
     // settle and series the CR-5-1 bare-entry settle (the status is frozen
     // while a seed is in flight, so this effect-run's closure is the
     // landing-time truth).
-  }, [code, snapshotOutcomes, loadSeries, seriesStatus, series, announce]);
+  }, [code, snapshotOutcomes, loadSeries, seriesStatus, series, announce, scopePlottedRuns]);
 
   // --- ?run= entry (bare /explore only, D11) ---------------------------------
   // One run uuid scopes the tree to that run alone — the run page's deep

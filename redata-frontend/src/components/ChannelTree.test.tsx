@@ -230,15 +230,13 @@ describe('ChannelTree', () => {
 
     // The shared 'bench' segment renders ONCE as a display-only group…
     expect(screen.getAllByRole('treeitem', { name: 'bench' })).toHaveLength(1);
-    // …with one boundary node per declared stream beneath it. NOTE: the
-    // rendered aria-levels run one BELOW what Projected.depth's doc comment
-    // promises ("1 for the run's direct children" → level 2): the models memo
-    // seeds projectChildren at depth 0, so the run row AND its direct
-    // children both render aria-level="1". Asserted as-rendered (reported as
-    // a component bug — a fix should flip these deliberately).
+    // …with one boundary node per declared stream beneath it. CR-4-3 fixed
+    // the old off-by-one: the models memo now seeds projectChildren at
+    // depth 1, so the run row (level 1) and its direct children (level 2)
+    // no longer share a level.
     expect(screen.getByRole('treeitem', { name: 'bench' })).toHaveAttribute(
       'aria-level',
-      '1',
+      '2',
     );
     // The boundary's accessible name carries the sr-only "stream" (the one
     // semantically meaningful level — D1's dedup scope). dom-accessibility-api
@@ -246,7 +244,7 @@ describe('ChannelTree', () => {
     // (the DOM text itself is 'stream_00' + ' stream') — match tolerantly.
     const boundary00 = screen.getByRole('treeitem', { name: /stream_00/ });
     expect(boundary00).toHaveAccessibleName(/stream_00.*stream/);
-    expect(boundary00).toHaveAttribute('aria-level', '2');
+    expect(boundary00).toHaveAttribute('aria-level', '3');
     expect(
       screen.getByRole('treeitem', { name: /stream_01/ }),
     ).toBeInTheDocument();
@@ -257,15 +255,13 @@ describe('ChannelTree', () => {
 
     // The implicit '' stream has NO boundary node: its channels sit at the
     // run root (plain qualified-name titles — a boundary child would nest
-    // under a '(stream)' title). Rendered aria-level is '1' — the same
-    // off-by-one as the 'bench' group above (run-direct children share the
-    // run's level; component bug, reported).
+    // under a '(stream)' title), one level below the run row.
     const thrust = screen.getByRole('treeitem', { name: 'thrust (lbf)' });
-    expect(thrust).toHaveAttribute('aria-level', '1');
+    expect(thrust).toHaveAttribute('aria-level', '2');
     expect(thrust).toHaveAttribute('title', 'thrust');
     expect(screen.getByRole('treeitem', { name: 'ego' })).toHaveAttribute(
       'aria-level',
-      '1',
+      '2',
     );
   });
 
@@ -906,21 +902,17 @@ describe('ChannelTree', () => {
       'group',
     );
 
-    // Folders: level/expanded, but never aria-selected (no inspector state).
-    // NOTE: every level below the run renders ONE BELOW Projected.depth's
-    // doc comment promises ("1 for the run's direct children" → aria-level 2):
-    // the models memo seeds projectChildren at depth 0, so the run row AND its
-    // direct children share aria-level="1" (component bug — reported; the
-    // assertions below pin the as-rendered values, so a fix flips them
-    // deliberately).
+    // Folders: level/expanded, but never aria-selected (no inspector
+    // state). CR-4-3 fixed the old off-by-one: projectChildren is seeded at
+    // depth 1, so levels run run=1, folders=2, boundaries=3, leaves=4.
     const bench = screen.getByRole('treeitem', { name: 'bench' });
-    expect(bench).toHaveAttribute('aria-level', '1');
+    expect(bench).toHaveAttribute('aria-level', '2');
     expect(bench).toHaveAttribute('aria-expanded', 'true');
     expect(bench).not.toHaveAttribute('aria-selected');
     const boundary = screen.getByRole('treeitem', {
       name: /stream_00/,
     });
-    expect(boundary).toHaveAttribute('aria-level', '2');
+    expect(boundary).toHaveAttribute('aria-level', '3');
     expect(boundary).toHaveAttribute('aria-expanded', 'true');
     expect(boundary).toHaveAttribute('aria-owns', 'group-r1-bench.stream_00');
     expect(document.getElementById('group-r1-bench.stream_00')).toHaveAttribute(
@@ -930,7 +922,7 @@ describe('ChannelTree', () => {
 
     // Channel leaves: selected state, no expanded (leaves never expand)…
     const thrust = screen.getByRole('treeitem', { name: 'thrust (lbf)' });
-    expect(thrust).toHaveAttribute('aria-level', '1');
+    expect(thrust).toHaveAttribute('aria-level', '2');
     expect(thrust).toHaveAttribute('aria-selected', 'true');
     expect(thrust).not.toHaveAttribute('aria-expanded');
     const ego = screen.getByRole('treeitem', { name: 'ego' });
@@ -938,6 +930,6 @@ describe('ChannelTree', () => {
     // …and the deep leaf sits at its projected level.
     expect(
       screen.getByRole('treeitem', { name: 'pressure (psi)' }),
-    ).toHaveAttribute('aria-level', '3');
+    ).toHaveAttribute('aria-level', '4');
   });
 });

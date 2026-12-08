@@ -220,6 +220,7 @@ export function RunSelectorDialog({
                 className="h-7 text-xs"
               />
               <div
+                role="group"
                 aria-label="Runs by system"
                 className="mt-2 max-h-72 overflow-y-auto pr-1"
               >

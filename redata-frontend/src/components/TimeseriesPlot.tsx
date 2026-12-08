@@ -122,6 +122,14 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       const container = containerRef.current;
       if (!container || channels.length === 0) return;
 
+      // CR-4-4: a recreated graph (chip add/remove, series reload, seeded-
+      // zoom commit) must not inherit the previous graph's readout —
+      // destroy() never fires deselect — so reset here, on every creation.
+      setReadout(null);
+      // Local copy for the cleanup: react-hooks requires the ref's value
+      // to be captured inside the effect, not read at cleanup time.
+      const cursorEl = cursorRef.current;
+
       const labels = seriesLabels(channels);
       const byId = new Map(series.map((s) => [s.channel.id, s]));
 
@@ -315,6 +323,15 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         observer.disconnect();
         graph.destroy();
         graphRef.current = null;
+        // CR-4-4: dygraphs' destroy() does NOT fire deselect, so the
+        // hairline and the same-bucket dedup guard would survive a
+        // recreation (chip add/remove, series reload, seeded-zoom commit)
+        // as stale DOM + state — and the guard could swallow the new
+        // graph's first select when it snaps to the same bucket. The
+        // readout state resets at setup instead (setting state in cleanup
+        // would also fire on unmount).
+        lastSelRef.current = null;
+        cursorEl?.classList.add('hidden');
       };
       // initialDateWindow rides the deps deliberately: the seeded window
       // is committed in the same batch as the series, so the creation

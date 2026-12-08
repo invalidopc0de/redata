@@ -132,11 +132,51 @@ async function uploadAndWaitComplete(
 }
 
 /** Open /explore and wait for the tree. */
-async function gotoExplore(page: Page) {
+/**
+ * Explore with runs in scope. D11: a bare /explore starts EMPTY — the
+ * runs are added through the real "+" dialog (the only page-level entry
+ * besides ?run=). Defaults to the fixture pair; the deleted-source test
+ * scopes its own run instead.
+ */
+async function gotoExplore(
+  page: Page,
+  runs: string[] = [runA.name, runB.name],
+) {
   await page.goto('/explore');
   await expect(
     page.getByRole('tree', { name: 'Runs and telemetry channels' }),
   ).toBeVisible();
+  await scopeRuns(page, runs);
+}
+
+/**
+ * Add runs to the explore scope through the run selector dialog: the
+ * search filter matches one row per name (fixture names are
+ * unique-per-suite), the checkboxes select, and one "Add N runs" click
+ * commits the batch.
+ */
+async function scopeRuns(page: Page, names: string[]) {
+  await page.getByRole('button', { name: 'Add run to explore' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  for (const name of names) {
+    await dialog.getByLabel('Search runs').fill(name);
+    const checkbox = dialog.getByRole('checkbox', { name });
+    await expect(checkbox).toBeVisible();
+    // NOT check()/click(): the row's focus→preview re-render races the
+    // mouse click, and the focused checkbox can fail to toggle (measured
+    // on the dev server). The dispatched click travels React's
+    // synthetic-event path with no focus side effect, and toBeChecked
+    // proves the dialog's own onChange ran.
+    await checkbox.dispatchEvent('click');
+    await expect(checkbox).toBeChecked();
+  }
+  await dialog
+    .getByRole('button', {
+      name: `Add ${names.length} run${names.length === 1 ? '' : 's'}`,
+    })
+    .click();
+  await expect(dialog).toBeHidden();
 }
 
 async function expandRun(page: Page, runName: string) {
@@ -172,11 +212,13 @@ async function channelIdsByName(
 
 const SNAPSHOT_URL_RE = /\/explore\/snapshot\/[a-z0-9]+/;
 
+// Shared setup: two runs with the fixture ingested (same shape as the
+// explore suite — uploads take a few seconds each, so once per file).
+// Module-level: gotoExplore's D11 scoping default reads their names.
+let runA: { id: string; name: string };
+let runB: { id: string; name: string };
+
 test.describe('plot snapshots', () => {
-  // Shared setup: two runs with the fixture ingested (same shape as the
-  // explore suite — uploads take a few seconds each, so once per file).
-  let runA: { id: string; name: string };
-  let runB: { id: string; name: string };
   const baseURL = process.env.REDATA_E2E_BASE_URL ?? 'http://localhost:8080';
 
   /**
@@ -247,14 +289,14 @@ test.describe('plot snapshots', () => {
     await expandRun(page, runA.name);
     const ids = await channelIdsByName(page.request, runA.id);
     await page
-      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
       .getByRole('button', { name: 'Add thrust to plot' })
       .click();
     await expect(
       page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
     ).toBeVisible();
     await page
-      .getByRole('treeitem', { name: /ego 600 rows/ })
+      .getByRole('treeitem', { name: /^ego$/ })
       .getByRole('button', { name: 'Add ego to plot' })
       .click();
     await expect(
@@ -345,9 +387,12 @@ test.describe('plot snapshots', () => {
 
     // Freedom check: the seeded session is a live baseline — add a cross-run
     // channel and remove one; none of it writes back to the snapshot.
+    // The recipient's scope is the captured run (the seed unions it); the
+    // cross-run channel means adding run B through the dialog first (D11).
+    await scopeRuns(recipient, [runB.name]);
     await expandRun(recipient, runB.name);
     await recipient
-      .locator(`#group-${runB.id}`)
+      .locator(`#group-run-${runB.id}`)
       .getByRole('button', { name: 'Add thrust to plot' })
       .click();
     await expect(
@@ -491,7 +536,7 @@ test.describe('plot snapshots', () => {
     await gotoExplore(page);
     await expandRun(page, runA.name);
     await page
-      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
       .getByRole('button', { name: 'Add thrust to plot' })
       .click();
     await expect(
@@ -667,14 +712,17 @@ test.describe('plot snapshots', () => {
     await expect(page.getByRole('alert')).toContainText(
       'Snapshot not found — exploring live data',
     );
-    // Never a dead end: the tree is live and plotting still works.
+    // Never a dead end: the tree is live and plotting still works. The
+    // scope starts empty (D11) — the run goes in through the dialog, the
+    // same path as any fresh Explore.
+    await scopeRuns(page, [runA.name]);
     const tree = page.getByRole('tree', {
       name: 'Runs and telemetry channels',
     });
     await expect(tree).toBeVisible();
     await expandRun(page, runA.name);
     await tree
-      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
       .focus();
     await page.keyboard.press('Enter');
     await expect(
@@ -697,10 +745,12 @@ test.describe('plot snapshots', () => {
     let runDeleted = false;
     try {
       await uploadAndWaitComplete(page.request, runId);
-      await gotoExplore(page);
+      // Scope THIS test's run (not the fixture pair): the callout is
+      // about its deleted source, and the tree stays minimal around it.
+      await gotoExplore(page, [runName]);
       await expandRun(page, runName);
       await page
-        .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+        .getByRole('treeitem', { name: /thrust \(lbf\)/ })
         .getByRole('button', { name: 'Add thrust to plot' })
         .click();
       await expect(
@@ -743,18 +793,16 @@ test.describe('plot snapshots', () => {
   }) => {
     const consoleErrors = watchConsoleErrors(page);
     await page.goto(`/run/${runA.id}`);
-    const telemetry = page.getByRole('region', { name: 'Telemetry' });
-    await telemetry.waitFor();
-    await telemetry
-      .getByRole('link', { name: 'Explore these channels' })
-      .click();
+    // The jump lives in the page header now (demo pass, D12): top-of-page,
+    // always available — the Telemetry section is no longer its home.
+    await page.getByRole('link', { name: 'Explore channels' }).click();
 
     // The link carries the run as an entry hint…
     await expect(page).toHaveURL(/\/explore\?run=/);
     expect(new URL(page.url()).searchParams.get('run')).toBe(runA.id);
     // …Explore auto-expands that run (channels lazy-load as usual)…
     await expect(
-      page.getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ }),
+      page.getByRole('treeitem', { name: /thrust \(lbf\)/ }),
     ).toBeVisible();
     // …and nothing is auto-plotted (plotting stays deliberate, US-ts.plot).
     await expect(page.getByText('plotted:')).toHaveCount(0);
@@ -789,7 +837,7 @@ test.describe('plot snapshots', () => {
     await gotoExplore(page);
     await expandRun(page, runA.name);
     await page
-      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
       .getByRole('button', { name: 'Add thrust to plot' })
       .click();
     const plot = page.getByRole('region', { name: 'Plot' });
@@ -827,7 +875,7 @@ test.describe('plot snapshots', () => {
     await gotoExplore(page);
     await expandRun(page, runA.name);
     await page
-      .getByRole('treeitem', { name: /thrust \(lbf\) 600 rows/ })
+      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
       .getByRole('button', { name: 'Add thrust to plot' })
       .click();
     await expect(

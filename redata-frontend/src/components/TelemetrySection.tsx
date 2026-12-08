@@ -97,20 +97,23 @@ function JobColumn({
           {title} <span className="font-normal">({jobs.length})</span>
         </button>
       </h4>
-      {open && (
-        <ul
-          id={`jobs-${columnKey}-list`}
-          aria-labelledby={`jobs-${columnKey}-toggle`}
-          className="max-h-56 overflow-y-auto border-t border-border"
-        >
-          {jobs.map((job) => (
-            <JobItem key={job.id} job={job} />
-          ))}
-          {jobs.length === 0 && (
-            <li className="px-2 py-1.5 text-xs text-muted-foreground">None</li>
-          )}
-        </ul>
-      )}
+      {/* Always mounted so the toggle's aria-controls never dangles when
+          folded (CR-4-5 — the RunSelectorDialog columns use this same
+          pattern); `hidden` is the collapsed state, and it keeps the list
+          out of the accessibility tree while folded. */}
+      <ul
+        id={`jobs-${columnKey}-list`}
+        aria-labelledby={`jobs-${columnKey}-toggle`}
+        hidden={!open}
+        className="max-h-56 overflow-y-auto border-t border-border"
+      >
+        {jobs.map((job) => (
+          <JobItem key={job.id} job={job} />
+        ))}
+        {jobs.length === 0 && (
+          <li className="px-2 py-1.5 text-xs text-muted-foreground">None</li>
+        )}
+      </ul>
     </div>
   );
 }

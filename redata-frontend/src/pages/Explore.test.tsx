@@ -1374,6 +1374,53 @@ describe('Explore seed window busy rules (CR-2-2)', () => {
 
 // --- ?run= entry hint (D6) + reloadAtRange rollback ------------------------------
 
+describe('Explore run scope removal (CR-4-1)', () => {
+  it('a removed run stays removed across later plot commits — the scope union is no longer reactive', async () => {
+    // CR-4-1: the reactive [plotChannels] union effect resurrected a run
+    // the user removed from scope on any later plot change. The union now
+    // lives only in the seed paths — a removal sticks, even when a later
+    // plotChannels commit (here: a chip removal) would have re-scoped from
+    // the removed run's still-plotted channels.
+    const user = userEvent.setup();
+    renderExplore('/explore?run=run-a');
+    await screen.findByRole('button', { name: 'Add thrust to plot' });
+    await user.click(
+      screen.getByRole('button', { name: 'Add thrust to plot' }),
+    );
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    // The × removes the row straight away (D11 amendment: scope shrinks in
+    // a session; this slice keeps the removed run's channels plotted — the
+    // plot session is independent of tree scope).
+    await user.click(
+      screen.getByRole('button', {
+        name: `Remove ${RUN_A.name} from explore`,
+      }),
+    );
+    expect(screen.queryByRole('treeitem', { name: RUN_A.name })).toBeNull();
+    // A later plotChannels commit — the exact trigger the old effect used
+    // — must NOT bring the row back.
+    await user.click(
+      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    );
+    expect(screen.queryByRole('treeitem', { name: RUN_A.name })).toBeNull();
+  });
+
+  it('the snapshot seed still scopes to its captured run', async () => {
+    // The seed is one of the explicit scope entry points (CR-4-1 moved the
+    // union from a reactive effect into the seed paths): the captured run's
+    // row lands in the tree with no dialog interaction at all.
+    mocks.snapshot = FROZEN;
+    renderExplore('/explore/snapshot/frozen01');
+    await screen.findByRole('treeitem', { name: RUN_A.name });
+    expect(screen.queryByRole('treeitem', { name: RUN_B.name })).toBeNull();
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+  });
+});
+
 describe('Explore ?run= entry hint', () => {
   it('auto-expands the matching run through the lazy path and plots nothing', async () => {
     renderExplore('/explore?run=run-a');
