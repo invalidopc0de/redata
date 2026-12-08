@@ -3,11 +3,16 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { ExploreInspector } from './ExploreInspector';
-import type { PlotChannel } from '@/api/timeseries';
+import type { TreeChannel } from './ChannelTree';
 
-const CHANNEL: PlotChannel = {
+// A real tree selection carries the catalog row's hierarchy fields (the
+// inspector reads only the PlotChannel subset — TreeChannel is the superset
+// the tree actually hands it).
+const CHANNEL: TreeChannel = {
   id: 'ch-thrust',
   name: 'thrust',
+  qualifiedName: 'thrust',
+  stream: { id: 'stream-1', label: '' },
   unit: 'lbf',
   sourceColumn: 'thrust [lbf]',
   rowCount: 600,

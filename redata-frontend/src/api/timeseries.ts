@@ -10,11 +10,25 @@ import type { PlotSnapshotQuery, RunChannelsQuery } from './generated/graphql';
 export type ChannelRow = RunChannelsQuery['runChannels'][number];
 
 /**
- * A channel as the plot tracks it: the catalog row plus its run — channel
- * names can repeat across runs, and labels/chips disambiguate with the run
- * name (US-ts.plot's cross-run case).
+ * A channel as the plot tracks it: the catalog fields the plot needs plus
+ * its run — channel names can repeat across runs, and labels/chips
+ * disambiguate with the run name (US-ts.plot's cross-run case).
+ *
+ * This is deliberately the SNAPSHOT's frozen-row shape (SnapshotChannel)
+ * plus the run pair, not `ChannelRow`: a seeded session's channels come
+ * from a frozen definition that predates nothing but simply never carried
+ * the hierarchy fields. Tree rows (ChannelRow) additionally have
+ * qualifiedName + stream and stay structurally assignable here, so the
+ * same value flows from both paths — the plot never reads those two.
  */
-export interface PlotChannel extends ChannelRow {
+export interface PlotChannel {
+  id: string;
+  name: string;
+  unit: string | null;
+  sourceColumn: string;
+  rowCount: number | null;
+  tsMin: string | null;
+  tsMax: string | null;
   runId: string;
   runName: string;
 }

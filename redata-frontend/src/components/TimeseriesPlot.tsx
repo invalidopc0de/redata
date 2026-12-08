@@ -1,6 +1,13 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 import Dygraph from 'dygraphs';
 import {
+  formatUtcDateTime,
   seriesLabels,
   type PlotChannel,
   type SeriesResult,
@@ -22,6 +29,15 @@ const PALETTE = [
   '#fb923c', // orange-400
   '#e879f9', // fuchsia-400
 ];
+
+/** Readout value formatting: grouped with up to 3 decimals, exponential for
+ * extreme magnitudes, em dash for gaps (null buckets). */
+function formatValue(v: number | null): string {
+  if (v === null || !Number.isFinite(v)) return '—';
+  const abs = Math.abs(v);
+  if (abs !== 0 && (abs < 0.001 || abs >= 1e6)) return v.toExponential(2);
+  return v.toLocaleString(undefined, { maximumFractionDigits: 3 });
+}
 
 export interface TimeseriesPlotHandle {
   /** Back to the full queried range (dygraphs' native reset). */
@@ -68,6 +84,21 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
   function TimeseriesPlot({ channels, series, initialDateWindow }, ref) {
     const containerRef = useRef<HTMLDivElement>(null);
     const graphRef = useRef<Dygraph | null>(null);
+    const cursorRef = useRef<HTMLDivElement>(null);
+
+    // The hover readout: the snapped bucket's timestamp (epoch ms) and every
+    // series' value at that row. null = not hovering (the panel shows its
+    // idle state). Driven by dygraphs' select/deselect events — the same
+    // nearest-point selection that draws the highlight circles — so hairline,
+    // circles, and table always agree on the bucket.
+    const [readout, setReadout] = useState<{
+      x: number;
+      row: number;
+      values: (number | null)[];
+    } | null>(null);
+    // Dedup guard: select fires per pointer move, but the readout only
+    // changes when the snapped bucket does.
+    const lastSelRef = useRef<{ x: number; row: number } | null>(null);
 
     useImperativeHandle(
       ref,
@@ -119,11 +150,67 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
           channels.map((c) => c.unit).filter((u): u is string => u !== null),
         ),
       ];
+      // Snap crosshair + readout plugin (Mark, 2026-12-07): dygraphs fires
+      // select/deselect as the pointer moves, carrying the snapped bucket —
+      // selectedX (its data x) and selectedRow (its index in the local rows).
+      // The hairline is positioned with the PUBLIC toDomXCoord, so it tracks
+      // the highlight circles rather than the raw pointer. The bundled
+      // extras/crosshair plugin was not used: a deep untyped UMD import whose
+      // handler reads pre-2.x event shapes (e.dygraph.selPoints_).
+      const cursorPlugin = {
+        activate: () => ({
+          select: (e: {
+            dygraph: Dygraph;
+            selectedX?: number;
+            selectedRow?: number;
+          }) => {
+            if (
+              typeof e.selectedX !== 'number' ||
+              typeof e.selectedRow !== 'number'
+            ) {
+              return;
+            }
+            const last = lastSelRef.current;
+            if (last && last.x === e.selectedX && last.row === e.selectedRow) {
+              return; // same bucket — the DOM already shows it
+            }
+            lastSelRef.current = { x: e.selectedX, row: e.selectedRow };
+            const rowIdx = e.selectedRow;
+            const px = e.dygraph.toDomXCoord(e.selectedX);
+            const cursor = cursorRef.current;
+            if (cursor && typeof px === 'number') {
+              cursor.style.left = `${px}px`;
+              cursor.classList.remove('hidden');
+            }
+            setReadout({
+              x: e.selectedX,
+              row: rowIdx,
+              values: columns.map((col) => col[rowIdx] ?? null),
+            });
+          },
+          deselect: () => {
+            lastSelRef.current = null;
+            cursorRef.current?.classList.add('hidden');
+            setReadout(null);
+          },
+        }),
+      };
       const graph = new Dygraph(container, rows, {
         labels: ['Time', ...labels],
-        legend: 'always',
+        // The built-in legend is replaced by the hover readout panel (a mini
+        // table with a full UTC timestamp — Mark, 2026-12-07): dygraphs'
+        // legend DOM is a span strip that can't become a table, and keeping
+        // both would show every value twice.
+        legend: 'never',
         colors: PALETTE,
         strokeWidth: 1.5,
+        // Individual samples as dots on the line (Mark, 2026-12-07): the
+        // server buckets every query (≤ a few hundred points per series),
+        // so dots stay readable at vehicle scale. Radius 2 makes them
+        // distinct points rather than a beaded ribbon; isolated points
+        // already drew dots — this makes every point do the same.
+        drawPoints: true,
+        pointSize: 2,
         // Respect reduced motion (the e2e suite runs reducedMotion: 'reduce').
         animatedZooms: false,
         // Buckets without samples are null and must stay gaps.
@@ -135,6 +222,8 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         gridLineColor: 'rgba(255, 255, 255, 0.10)',
         axisLineColor: 'rgba(255, 255, 255, 0.35)',
         highlightSeriesBackgroundColor: 'rgba(255, 255, 255, 0.06)',
+        // The snap crosshair + readout (see cursorPlugin above).
+        plugins: [cursorPlugin],
         // Units on the y axis only when every plotted series shares one.
         ...(units.length === 1 ? { ylabel: units[0] } : {}),
         // The seeded baseline's frozen zoom window (design D7 zoom
@@ -175,7 +264,64 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // its own, so no recreation is triggered by the prop alone.
     }, [channels, series, initialDateWindow]);
 
-    return <div ref={containerRef} className="absolute inset-0" />;
+    const labels = seriesLabels(channels);
+
+    return (
+      <div className="absolute inset-0">
+        <div ref={containerRef} className="absolute inset-0" />
+        {/* Vertical cursor (Mark, 2026-12-07): a hairline snapped to the
+            hovered bucket — toDomXCoord of the select event's selectedX, so
+            it tracks the highlight circles rather than the raw pointer. A
+            SIBLING of the dygraphs container (dygraphs owns that DOM),
+            pointer-events-none so it cannot steal the graph's own mouse
+            interaction, moved by direct style writes (no React state per
+            select). Shown only while a selection exists. */}
+        <div
+          ref={cursorRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 hidden w-px bg-foreground/40"
+        />
+        {/* The hover readout — series names always, and on hover the snapped
+            bucket's full UTC timestamp + every series' value at it (Mark,
+            2026-12-07: "nicer timestamp … values as a mini table").
+            Replaces dygraphs' built-in legend. pointer-events-none: it must
+            never block the graph underneath. */}
+        {channels.length > 0 && (
+          <div className="pointer-events-none absolute right-2 top-2 max-h-[75%] overflow-hidden rounded border border-border bg-background/85 px-2 py-1.5 text-xs">
+            <div className="mb-1 font-mono text-[0.6875rem] tabular-nums text-muted-foreground">
+              {readout
+                ? formatUtcDateTime(new Date(readout.x).toISOString())
+                : 'Hover the chart for values'}
+            </div>
+            <table className="border-collapse">
+              <tbody>
+                {channels.map((c, i) => (
+                  <tr key={c.id}>
+                    <td className="py-0.5 pr-1.5 align-middle">
+                      <span
+                        className="inline-block size-2 rounded-[2px]"
+                        style={{
+                          backgroundColor: PALETTE[i % PALETTE.length],
+                        }}
+                      />
+                    </td>
+                    <td
+                      className="max-w-44 truncate py-0.5 pr-2 align-middle"
+                      title={labels[i]}
+                    >
+                      {labels[i]}
+                    </td>
+                    <td className="py-0.5 text-right align-middle font-mono tabular-nums">
+                      {formatValue(readout?.values[i] ?? null)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    );
   },
 );
 

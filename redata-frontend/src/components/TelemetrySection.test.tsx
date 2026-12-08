@@ -5,24 +5,20 @@ import { TelemetrySection } from './TelemetrySection';
 
 // urql's useQuery is the component's only data source: mock it to drive
 // state transitions (in-flight → transient error → settled) and count
-// refetches. The queries are distinguished by sentinel identity.
+// refetches. (The channels query is gone — the "Ingested channels" table
+// was removed in the stream-hierarchy slice; Explore is the channel
+// browser.)
 const mocks = vi.hoisted(() => ({
   jobsRefetch: vi.fn(),
-  channelsRefetch: vi.fn(),
   jobsState: null as unknown,
-  channelsState: null as unknown,
 }));
 
 vi.mock('urql', () => ({
-  useQuery: (opts: { query: { kind?: string } }) =>
-    opts.query?.kind === 'jobs'
-      ? [mocks.jobsState, mocks.jobsRefetch]
-      : [mocks.channelsState, mocks.channelsRefetch],
+  useQuery: () => [mocks.jobsState, mocks.jobsRefetch],
 }));
 
 vi.mock('@/api/operations', () => ({
   ingestJobsQuery: { kind: 'jobs' },
-  runChannelsQuery: { kind: 'channels' },
 }));
 
 const job = (status: string) => ({
@@ -52,12 +48,6 @@ describe('TelemetrySection polling', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     mocks.jobsRefetch.mockClear();
-    mocks.channelsRefetch.mockClear();
-    mocks.channelsState = {
-      data: { runChannels: [] },
-      error: undefined,
-      fetching: false,
-    };
   });
 
   afterEach(() => {
@@ -115,5 +105,32 @@ describe('TelemetrySection polling', () => {
       vi.advanceTimersByTime(10_000);
     });
     expect(mocks.jobsRefetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('TelemetrySection explore jump', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The flat "Ingested channels" table is gone (stream-hierarchy D10 half
+  // 2); the jump to plotting stays, keyed off the jobs.
+  it('offers the Explore jump once the run has jobs', () => {
+    mocks.jobsState = goodState([job('COMPLETE')]);
+    render(section());
+    const link = screen.getByRole('link', { name: /Explore channels/ });
+    expect(link.getAttribute('href')).toBe('/explore?run=r1');
+    expect(screen.queryByText('Ingested channels')).toBeNull();
+  });
+
+  it('has no jump when there is no telemetry', () => {
+    mocks.jobsState = goodState([]);
+    render(section());
+    expect(screen.queryByRole('link', { name: /Explore channels/ })).toBeNull();
+    expect(screen.getByText('No telemetry yet.')).toBeTruthy();
   });
 });

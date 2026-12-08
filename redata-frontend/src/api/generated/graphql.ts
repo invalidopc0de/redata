@@ -109,10 +109,18 @@ export type DeleteRunPropertyMutation = { deleteRunProperty: boolean };
 
 export type RunChannelsQueryVariables = Exact<{
   runId: string | number;
+  streamId?: string | number | null | undefined;
 }>;
 
 
-export type RunChannelsQuery = { runChannels: Array<{ id: string, name: string, unit: string | null, sourceColumn: string, rowCount: number | null, tsMin: string | null, tsMax: string | null }> };
+export type RunChannelsQuery = { runChannels: Array<{ id: string, name: string, qualifiedName: string, unit: string | null, sourceColumn: string, rowCount: number | null, tsMin: string | null, tsMax: string | null, stream: { id: string, label: string } }> };
+
+export type RunStreamsQueryVariables = Exact<{
+  runId: string | number;
+}>;
+
+
+export type RunStreamsQuery = { runStreams: Array<{ id: string, label: string, channelCount: number }> };
 
 export type IngestJobsQueryVariables = Exact<{
   runId: string | number;

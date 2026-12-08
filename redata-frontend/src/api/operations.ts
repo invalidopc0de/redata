@@ -20,6 +20,8 @@ import type {
   RunChannelsQueryVariables,
   RunQuery,
   RunQueryVariables,
+  RunStreamsQuery,
+  RunStreamsQueryVariables,
   RunsQuery,
   RunsQueryVariables,
   SeriesQuery,
@@ -150,22 +152,47 @@ export const deleteRunPropertyDocument: TypedDocumentNode<
 
 // --- Timeseries (slice 2) ---------------------------------------------------
 
-// Channel catalog for one run — the tree lazy-loads this on run expand, and
-// the inspector/RunInfo channels table reuse it (urql dedupes identical
-// in-flight queries; there is no cache exchange, so each mount refetches).
+// Channel catalog for one run — the tree lazy-loads this, and the
+// inspector/RunInfo reuse it (urql dedupes identical in-flight queries;
+// there is no cache exchange, so each mount refetches). The optional
+// streamId is the tree's per-stream lazy load (stream-hierarchy D6/D7):
+// one stream's channels instead of the whole run. Every row carries its
+// qualified identity (name is the within-stream name; qualifiedName is
+// the canonical, unique-per-run identity) and its stream.
 export const runChannelsQuery: TypedDocumentNode<
   RunChannelsQuery,
   RunChannelsQueryVariables
 > = gql`
-  query RunChannels($runId: ID!) {
-    runChannels(runId: $runId) {
+  query RunChannels($runId: ID!, $streamId: ID) {
+    runChannels(runId: $runId, streamId: $streamId) {
       id
       name
+      qualifiedName
+      stream {
+        id
+        label
+      }
       unit
       sourceColumn
       rowCount
       tsMin
       tsMax
+    }
+  }
+`;
+
+// The run's streams (stream-hierarchy D7's tree skeleton): labels with
+// their channel counts, implicit '' first. Streams with no channels are
+// not listed (the server hides them). Loaded on run expand.
+export const runStreamsQuery: TypedDocumentNode<
+  RunStreamsQuery,
+  RunStreamsQueryVariables
+> = gql`
+  query RunStreams($runId: ID!) {
+    runStreams(runId: $runId) {
+      id
+      label
+      channelCount
     }
   }
 `;

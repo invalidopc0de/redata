@@ -10,7 +10,9 @@ import {
 } from '@phosphor-icons/react';
 import {
   runsQuery,
+  runQuery,
   runChannelsQuery,
+  runStreamsQuery,
   createPlotSnapshotDocument,
   plotSnapshotQuery,
 } from '@/api/operations';
@@ -18,7 +20,6 @@ import { client } from '@/api/client';
 import {
   DEFAULT_BUCKETS,
   fetchSeries,
-  formatUtcRange,
   plotRange,
   seriesLabels,
   toPlotChannels,
@@ -31,12 +32,20 @@ import {
 import Nav from '@/components/Nav';
 import {
   ChannelTree,
+  nodeKey,
   type ChannelLoadState,
   type RunNodeData,
+  type StreamLoadState,
+  type TreeNodeRef,
   type TreeSelection,
 } from '@/components/ChannelTree';
 import { CapturePopover } from '@/components/CapturePopover';
 import { ExploreInspector, InspectorRail } from '@/components/ExploreInspector';
+import {
+  RunSelectorDialog,
+  type RunDetails,
+  type RunOption,
+} from '@/components/RunSelectorDialog';
 import { Splitter } from '@/components/Splitter';
 import { usePersistedWidth } from '@/lib/usePersistedWidth';
 import TimeseriesPlot, {
@@ -79,48 +88,185 @@ function snapshotZoomWindow(snap: Snapshot): [number, number] | null {
  * node only drives the inspector (the accident guard, US-ts.plot).
  */
 function Explore() {
-  const [runsState] = useQuery({ query: runsQuery });
+  // The full run list feeds the selector dialog and the ?run= entry match;
+  // the tree itself shows only the scoped runs (D11). The limit is the
+  // server's max — the dialog's searchable list should reach every run.
+  const [runsState] = useQuery({ query: runsQuery, variables: { limit: 500 } });
   const runs = useMemo<RunNodeData[]>(
     () => (runsState.data?.runs ?? []).map((r) => ({ id: r.id, name: r.name })),
     [runsState.data],
   );
+  // The selector dialog's list: same runs, plus the system name the tree
+  // groups by (runsQuery already carries it).
+  const runOptions = useMemo<RunOption[]>(
+    () =>
+      (runsState.data?.runs ?? []).map((r) => ({
+        id: r.id,
+        name: r.name,
+        systemName: r.system?.name ?? null,
+      })),
+    [runsState.data],
+  );
+  // The dialog's detail-panel loader: one run's facts (runQuery) plus its
+  // stream/channel counts (runStreamsQuery — Stream.channelCount summed).
+  // The dialog caches per run for its open session; a failed load resolves
+  // null (the panel says so) rather than throwing at it.
+  const loadRunDetails = useCallback(
+    async (runId: string): Promise<RunDetails | null> => {
+      const [runResult, streamsResult] = await Promise.all([
+        client.query(runQuery, { id: runId }).toPromise(),
+        client.query(runStreamsQuery, { runId }).toPromise(),
+      ]);
+      if (runResult.error || !runResult.data?.run) return null;
+      const run = runResult.data.run;
+      const streams = streamsResult.error
+        ? []
+        : (streamsResult.data?.runStreams ?? []);
+      return {
+        started: run.createdAt,
+        updated: run.updatedAt,
+        systemName: run.system?.name ?? null,
+        properties: run.properties.map((p) => ({
+          name: p.name,
+          value: p.value,
+        })),
+        streams: streams.length,
+        channels: streams.reduce((sum, s) => sum + s.channelCount, 0),
+      };
+    },
+    [],
+  );
 
-  // --- Tree state ------------------------------------------------------------
+  // --- Tree state (D7/D11) ---------------------------------------------------
   const [filter, setFilter] = useState('');
-  const [expandedRuns, setExpandedRuns] = useState<Record<string, boolean>>({});
-  const [channelsByRun, setChannelsByRun] = useState<
+  // D11: the tree is scoped — empty by default, seeded by the ?run= entry,
+  // grown by the selector dialog, and unioned with a snapshot session's own
+  // runs. Session state (not URL-persisted in this slice).
+  const [scopedRunIds, setScopedRunIds] = useState<string[]>([]);
+  const [runDialogOpen, setRunDialogOpen] = useState(false);
+  const scopedRuns = useMemo<RunNodeData[]>(() => {
+    const byId = new Map(runs.map((r) => [r.id, r]));
+    return scopedRunIds
+      .map((id) => byId.get(id))
+      .filter((r): r is RunNodeData => r !== undefined);
+  }, [runs, scopedRunIds]);
+  // Expansion by node key: `run:<id>` or `node:<runId>:<qualified path>`.
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // Lazy loads: the run's stream skeleton, and each stream's channels (the
+  // implicit stream's channels load with the skeleton — D7).
+  const [streamsByRun, setStreamsByRun] = useState<
+    Record<string, StreamLoadState>
+  >({});
+  const [channelsByStream, setChannelsByStream] = useState<
     Record<string, ChannelLoadState>
   >({});
   const [selection, setSelection] = useState<TreeSelection | null>(null);
 
-  // Lazy channel fetch on first expand (the load state lives here, keyed by
-  // run; the ref guards against duplicate fetches across re-expands).
-  const channelFetchRef = useRef<Set<string>>(new Set());
+  // Fetch guards (`streams:<runId>` / `channels:<streamId>`): each key
+  // fetches once per session; re-expands serve the stored state.
+  const treeFetchRef = useRef<Set<string>>(new Set());
 
-  const toggleExpand = useCallback((runId: string) => {
-    setExpandedRuns((prev) => ({ ...prev, [runId]: !prev[runId] }));
-    if (channelFetchRef.current.has(runId)) return;
-    channelFetchRef.current.add(runId);
-    setChannelsByRun((prev) => ({ ...prev, [runId]: { loading: true } }));
+  const fetchChannels = useCallback((runId: string, streamId: string) => {
+    const key = `channels:${streamId}`;
+    if (treeFetchRef.current.has(key)) return;
+    treeFetchRef.current.add(key);
+    setChannelsByStream((prev) => ({ ...prev, [streamId]: { loading: true } }));
     void client
-      .query(runChannelsQuery, { runId })
+      .query(runChannelsQuery, { runId, streamId })
       .toPromise()
       .then((result) => {
-        setChannelsByRun((prev) => ({
+        setChannelsByStream((prev) => ({
           ...prev,
-          [runId]: result.error
+          [streamId]: result.error
             ? { loading: false, error: result.error.message }
             : { loading: false, channels: result.data?.runChannels ?? [] },
         }));
       });
   }, []);
 
+  const toggleExpand = useCallback(
+    (node: TreeNodeRef) => {
+      const key = nodeKey(node);
+      setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
+      if (node.kind === 'run') {
+        const sKey = `streams:${node.runId}`;
+        if (treeFetchRef.current.has(sKey)) return;
+        treeFetchRef.current.add(sKey);
+        setStreamsByRun((prev) => ({
+          ...prev,
+          [node.runId]: { loading: true },
+        }));
+        void client
+          .query(runStreamsQuery, { runId: node.runId })
+          .toPromise()
+          .then((result) => {
+            if (result.error) {
+              // Narrowed OUT of the closure: property narrowing does not
+              // survive into the setStreamsByRun updater, so bind the
+              // message first.
+              const message = result.error.message;
+              setStreamsByRun((prev) => ({
+                ...prev,
+                [node.runId]: { loading: false, error: message },
+              }));
+              return;
+            }
+            const streams = result.data?.runStreams ?? [];
+            setStreamsByRun((prev) => ({
+              ...prev,
+              [node.runId]: { loading: false, streams },
+            }));
+            // The implicit stream's channels render directly under the run:
+            // load them with the skeleton so a legacy single-stream run looks
+            // exactly as it always did (D7). The server hides zero-channel
+            // streams, so an implicit entry always has channels to load.
+            const implicit = streams.find((s) => s.label === '');
+            if (implicit) fetchChannels(node.runId, implicit.id);
+          });
+      } else if (node.kind === 'stream' && node.streamId) {
+        fetchChannels(node.runId, node.streamId);
+      }
+      // Groups are display-only (D7): no fetch, just expansion state.
+    },
+    [fetchChannels],
+  );
+
+  // Removing a run from scope (D11 amendment: scope grows AND shrinks in a
+  // session — the row's × / Delete key). The run's fetch guards, expansion
+  // keys and streams/channels cache stay put, so re-adding it restores its
+  // view instantly without refetching. Channels of the removed run that are
+  // already plotted stay plotted: the plot session is independent of tree
+  // scope (chips carry their own remove), and silently dropping a user's
+  // series would be worse than the mild inconsistency.
+  const removeRunFromScope = useCallback((runId: string) => {
+    setScopedRunIds((prev) =>
+      prev.includes(runId) ? prev.filter((id) => id !== runId) : prev,
+    );
+    setSelection((sel) =>
+      sel?.kind === 'run' && sel.id === runId ? null : sel,
+    );
+  }, []);
+
   // --- Plot state ------------------------------------------------------------
   const [plotChannels, setPlotChannels] = useState<PlotChannel[]>([]);
+
+  // The tree follows the plotted channels' runs (D11): a snapshot session
+  // scopes to its captured channels' runs; channels the user adds are already
+  // in scope (they came from the tree), so the union is a no-op there. Scope
+  // only grows within a session.
+  useEffect(() => {
+    if (plotChannels.length === 0) return;
+    setScopedRunIds((prev) => {
+      const missing = [
+        ...new Set(plotChannels.map((c) => c.runId)),
+      ].filter((id) => !prev.includes(id));
+      return missing.length === 0 ? prev : [...prev, ...missing];
+    });
+  }, [plotChannels]);
   const [queriedRange, setQueriedRange] = useState<Range | null>(null);
-  // The bucket count the current series was queried at (caption + capture
-  // freeze this triple; the UI always queries the series default today, but
-  // a snapshot seeded from a captured definition replays its own buckets).
+  // The bucket count the current series was queried at (capture freezes this
+  // triple; the UI always queries the series default today, but a snapshot
+  // seeded from a captured definition replays its own buckets).
   const [queriedBuckets, setQueriedBuckets] = useState(DEFAULT_BUCKETS);
   const [series, setSeries] = useState<SeriesResult[] | null>(null);
   const [seriesStatus, setSeriesStatus] = useState<SeriesStatus>('idle');
@@ -462,13 +608,15 @@ function Explore() {
     // landing-time truth).
   }, [code, snapshotOutcomes, loadSeries, seriesStatus, series, announce]);
 
-  // --- ?run= entry hint (bare /explore only, D6) --------------------------------
-  // One run uuid as an entry hint: auto-expand that run in the tree (the
-  // existing lazy-fetch path; channelFetchRef keeps it from double-fetching).
-  // NOTHING is auto-plotted — a run can hold hundreds of channels and
-  // plotting stays the deliberate select-vs-add action. Unknown id → ignored
-  // silently. Read once per mount; a snapshot code already carries its run
-  // context, so the hint never applies on the snapshot route.
+  // --- ?run= entry (bare /explore only, D11) ---------------------------------
+  // One run uuid scopes the tree to that run alone — the run page's deep
+  // link carries single-run intent (D11): the scope seeds once per mount and
+  // the run auto-expands through the normal lazy-fetch path. NOTHING is
+  // auto-plotted — a run can hold hundreds of channels and plotting stays
+  // the deliberate select-vs-add action. Unknown id → ignored silently (the
+  // tree can only show runs the list knows). A snapshot code carries its own
+  // run context (the seed unions the captured channels' runs into scope),
+  // so the entry never applies on the snapshot route.
   const [searchParams] = useSearchParams();
   const runHintDoneRef = useRef(false);
   useEffect(() => {
@@ -478,18 +626,29 @@ function Explore() {
       runHintDoneRef.current = true;
       return;
     }
-    // Wait for the runs list to settle before matching the hint.
+    // Wait for the runs list to settle before matching the entry.
     if (runsState.fetching && !runsState.data) return;
     runHintDoneRef.current = true;
-    // Expand-only: a run the user already expanded stays as it is.
-    if (!expandedRuns[runId] && runs.some((r) => r.id === runId)) {
-      toggleExpand(runId);
+    if (!runs.some((r) => r.id === runId)) return;
+    setScopedRunIds((prev) => (prev.includes(runId) ? prev : [runId, ...prev]));
+    // Expand through the normal lazy-fetch path (toggleExpand's guards keep
+    // it from double-fetching); a run the user already expanded stays as is.
+    if (!expanded[`run:${runId}`]) {
+      toggleExpand({ kind: 'run', runId, path: '' });
     }
-  }, [code, searchParams, runsState, runs, expandedRuns, toggleExpand]);
+  }, [code, searchParams, runsState, runs, expanded, toggleExpand]);
 
-  const addChannel = useCallback(
-    (channel: PlotChannel) => {
-      if (plotChannels.some((c) => c.id === channel.id)) return; // idempotent
+  const addChannels = useCallback(
+    (channels: PlotChannel[]) => {
+      // Idempotent per channel, and deduped within the batch (a dragged set
+      // may repeat ids that are already plotted).
+      const fresh: PlotChannel[] = [];
+      for (const c of channels) {
+        if (plotChannels.some((p) => p.id === c.id)) continue;
+        if (fresh.some((f) => f.id === c.id)) continue;
+        fresh.push(c);
+      }
+      if (fresh.length === 0) return;
       // One plot operation at a time (round 2, R2-1's race class; CR-2-2
       // extends the window over the capture/seed transitions): a query, a
       // capture, or a seed in flight owns the plot state — concurrent
@@ -500,7 +659,7 @@ function Explore() {
         announce('Plot is updating — try again shortly');
         return;
       }
-      const next = [...plotChannels, channel];
+      const next = [...plotChannels, ...fresh];
       const range = plotRange(next, queriedRange);
       // Query first, commit plot state only on success (R-4, review round
       // 1): a failed add must not leave the channel in plotChannels —
@@ -512,7 +671,10 @@ function Explore() {
       // dropped silently; the current route's state always wins.
       const gen = snapshotGenRef.current;
       void loadSeries(next, range, {
-        successMessage: `Added ${channel.name} to plot`,
+        successMessage:
+          fresh.length === 1
+            ? `Added ${fresh[0].name} to plot`
+            : `Added ${fresh.length} channels to plot`,
         gen,
         isStale: () => snapshotGenRef.current !== gen,
         onCommit: () => {
@@ -535,10 +697,19 @@ function Explore() {
     ],
   );
 
+  // Single-channel adds (+ button, Enter on a row): the same commit path.
+  const addChannel = useCallback(
+    (channel: PlotChannel) => addChannels([channel]),
+    [addChannels],
+  );
+
   const removeChannel = useCallback(
     (id: string) => {
       // One plot operation at a time (round 2, R2-1; CR-2-2 extends the
-      // window): see addChannel.
+      // window): see addChannel. The guard stays even though removal no
+      // longer queries — an add/seed in flight commits a plotChannels array
+      // computed BEFORE this removal, so committing here too would let the
+      // later commit resurrect the removed channel.
       if (seriesStatus === 'loading' || capturing || seeding) {
         announce('Plot is updating — try again shortly');
         return;
@@ -546,54 +717,45 @@ function Explore() {
       const target = plotChannels.find((c) => c.id === id);
       if (!target) return;
       const next = plotChannels.filter((c) => c.id !== id);
+      // Pure client-side removal — NO re-query. The remaining channels'
+      // buckets at the queried range are exactly what the server already
+      // returned: each channel's aggregation is computed independently, so
+      // dropping one cannot change another's data, and the queried range is
+      // untouched. The old path re-queried the survivors (a full round
+      // trip — ~0.5s+ measured against the bench server) while the removed
+      // channel's line lingered on the graph until the response landed
+      // (Mark, demo: "why is there a delay when removing a channel?
+      // shouldn't that be almost instant?"). It is now: chips AND series
+      // filter in the same commit. With no query there is no failure path —
+      // the optimistic-remove/rollback dance (R-4) is moot.
+      setPlotChannels(next);
+      // A user operation: the seeded frozen zoom must not ride the graph
+      // recreation (see addChannel).
+      setSeededZoom(null);
+      // Announce on EVERY path — the last-channel branch below returns
+      // early, and a silent removal is exactly the feedback gap removal's
+      // instantaneity would otherwise open.
+      announce(`Removed ${target.name} from plot`);
       if (next.length === 0) {
-        // Last channel: nothing to query — commit immediately.
-        setPlotChannels(next);
+        // Last channel: nothing left to show.
         setQueriedRange(null);
         setSeries(null);
         setSeriesStatus('idle');
         setSeriesError(null);
-        setSeededZoom(null);
         return;
       }
-      const prevChannels = plotChannels;
-      const prevRange = queriedRange;
-      const range = queriedRange ?? plotRange(next, null);
-      // Optimistic removal, rolled back on failure (R-4, review round 1):
-      // chips derive from the queried series, so a failed re-query would
-      // otherwise leave the removed channel's chip behind with a dead
-      // remove button (the guard above cannot find the target in
-      // plotChannels anymore).
-      // CR-3-2: the generation guard extends to the op paths (see
-      // loadSeries' isStale). A removal superseded by a route navigation
-      // is dropped silently — and critically its onFailure never fires,
-      // so it can NOT roll back the new code's committed state (the
-      // optimistic commit above is overwritten by the seed that lands).
-      setPlotChannels(next);
-      setQueriedRange(range);
-      const gen = snapshotGenRef.current;
-      void loadSeries(next, range, {
-        successMessage: `Removed ${target.name} from plot`,
-        gen,
-        isStale: () => snapshotGenRef.current !== gen,
-        // A user operation: the seeded frozen zoom must not ride the
-        // graph recreation (see addChannel).
-        onCommit: () => setSeededZoom(null),
-        onFailure: () => {
-          setPlotChannels(prevChannels);
-          setQueriedRange(prevRange);
-        },
-      });
+      setSeries((prev) =>
+        (prev ?? []).filter((s) => s.channel.id !== id),
+      );
+      // A stale error from a failed re-query no longer describes anything
+      // visible — the chart on screen is a subset of the last successful
+      // one, so clear it with the removal.
+      if (seriesStatus === 'error') {
+        setSeriesStatus('ok');
+        setSeriesError(null);
+      }
     },
-    [
-      plotChannels,
-      queriedRange,
-      loadSeries,
-      seriesStatus,
-      capturing,
-      seeding,
-      announce,
-    ],
+    [plotChannels, seriesStatus, capturing, seeding, announce],
   );
 
   const reloadAtRange = useCallback(() => {
@@ -613,10 +775,10 @@ function Explore() {
     const prevRange = queriedRange;
     // The range commit moves into the success path (the add/remove
     // onCommit/onFailure pattern — plot-link's adjacent-wart fix): a failed
-    // zoom re-query must not leave the caption showing the new range over
-    // stale data. Capture freezes the (channels, range, buckets) triple and
-    // the seeded session's first query uses exactly it, so the committed
-    // state has to be consistent.
+    // zoom re-query must not advance the committed range over stale data.
+    // Capture freezes the (channels, range, buckets) triple and the seeded
+    // session's first query uses exactly it, so the committed state has to
+    // be consistent.
     // CR-3-2: the generation guard extends to the op paths (see
     // loadSeries' isStale) — a reload superseded by a route navigation is
     // dropped silently (no range commit, no rollback, no announce).
@@ -753,7 +915,7 @@ function Explore() {
   };
 
   const startDrag = useCallback(
-    (channel: PlotChannel, event: React.PointerEvent) => {
+    (channels: PlotChannel[], event: React.PointerEvent) => {
       if (event.button !== 0) return;
       event.preventDefault(); // no text selection / native drag artifacts
       const startX = event.clientX;
@@ -764,7 +926,7 @@ function Explore() {
       const move = (moveEvent: PointerEvent) => {
         if (moveEvent.pointerId !== pointerId) return;
         if (!active) {
-          // 4px threshold: a click on the grip must not start a drag.
+          // 4px threshold: a plain click on a row must not start a drag.
           if (
             Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) <
             4
@@ -785,7 +947,7 @@ function Explore() {
         setDropActive(false);
         setDropHover(false);
         if (active && overPlotPanel(upEvent.clientX, upEvent.clientY)) {
-          addChannel(channel);
+          addChannels(channels);
         }
       };
       const cancel = (cancelEvent: PointerEvent) => {
@@ -805,9 +967,16 @@ function Explore() {
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', finish);
       window.addEventListener('pointercancel', cancel);
-      event.currentTarget.setPointerCapture?.(pointerId);
+      // Best-effort capture: synthetic/untrusted pointer events (tests, some
+      // assistive tooling) may have no active pointer to capture, and the
+      // window listeners carry the gesture regardless.
+      try {
+        event.currentTarget.setPointerCapture?.(pointerId);
+      } catch {
+        // capture is an optimization, not a requirement
+      }
     },
-    [addChannel],
+    [addChannels],
   );
 
   // --- Inspector -------------------------------------------------------------
@@ -859,23 +1028,14 @@ function Explore() {
     [series],
   );
 
-  const caption =
-    plotChannels.length === 0
-      ? 'Nothing plotted yet.'
-      : [
-          chips.map((chip) => chip.label).join(' · '),
-          queriedRange
-            ? formatUtcRange(queriedRange.from, queriedRange.to)
-            : '',
-          `${queriedBuckets} buckets`,
-        ]
-          .filter(Boolean)
-          .join(' · ');
-
   return (
-    <>
+    <div className="flex h-dvh flex-col">
       <Nav />
-      <main className="flex h-[calc(100dvh-2.75rem)] w-full">
+      {/* flex-1 + min-h-0 instead of a calc() against the nav's height: the
+          nav is h-11 PLUS its 1px border, and the magic calc drifted 1px
+          past the viewport (a permanent page scrollbar). The column
+          measures the nav for real. */}
+      <main className="flex min-h-0 w-full flex-1">
         <h1 className="sr-only">Explore</h1>
 
         {/* Channel tree pane */}
@@ -897,17 +1057,25 @@ function Explore() {
             <p className="p-3 text-sm text-muted-foreground">No runs yet.</p>
           ) : (
             <ChannelTree
-              runs={runs}
+              runs={scopedRuns}
               filter={filter}
               onFilterChange={setFilter}
-              expandedRuns={expandedRuns}
-              channelsByRun={channelsByRun}
+              expanded={expanded}
+              streamsByRun={streamsByRun}
+              channelsByStream={channelsByStream}
               selection={selection}
               plottedChannelIds={plottedIds}
               onSelect={setSelection}
               onToggleExpand={toggleExpand}
               onAddToPlot={addChannel}
               onDragStart={startDrag}
+              onAddRun={() => setRunDialogOpen(true)}
+              onRemoveRun={removeRunFromScope}
+              emptyNotice={
+                scopedRuns.length === 0
+                  ? 'No runs in scope — use + to add one.'
+                  : undefined
+              }
             />
           )}
         </section>
@@ -1057,10 +1225,11 @@ function Explore() {
             </div>
           )}
 
+          {/* The info header (channels · queried range · bucket count) is
+              gone at Mark's request: the chips carry the names, the hover
+              readout carries the timestamp and values, the axes carry the
+              range, and the capture mutation carries the frozen triple. */}
           <figure className="m-0 flex min-h-0 flex-1 flex-col">
-            <figcaption className="shrink-0 px-2 py-1 text-xs text-muted-foreground">
-              {caption}
-            </figcaption>
             <div className="relative min-h-0 flex-1">
               {seriesStatus === 'error' && (
                 <Alert
@@ -1130,7 +1299,24 @@ function Explore() {
       <div role="status" aria-live="polite" className="sr-only">
         {announcement}
       </div>
-    </>
+
+      {/* Run selector (D11): the tree's "+" opens it; committing grows the
+          scope (a duplicate id is a no-op — the dialog shows scoped runs as
+          Added, so it shouldn't happen, but the union keeps it harmless). */}
+      <RunSelectorDialog
+        open={runDialogOpen}
+        onOpenChange={setRunDialogOpen}
+        runs={runOptions}
+        scopedRunIds={scopedRunIds}
+        loadDetails={loadRunDetails}
+        onAdd={(ids) =>
+          setScopedRunIds((prev) => {
+            const missing = ids.filter((id) => !prev.includes(id));
+            return missing.length === 0 ? prev : [...prev, ...missing];
+          })
+        }
+      />
+    </div>
   );
 }
 

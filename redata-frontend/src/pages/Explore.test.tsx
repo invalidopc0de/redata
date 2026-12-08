@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   MemoryRouter,
@@ -62,6 +62,8 @@ vi.mock('urql', () => ({
 // sentinel is inert).
 vi.mock('@/api/operations', () => ({
   runsQuery: { kind: 'runs' },
+  runQuery: { kind: 'run' },
+  runStreamsQuery: { kind: 'streams' },
   runChannelsQuery: { kind: 'channels' },
   seriesQuery: { kind: 'series' },
   plotSnapshotQuery: { kind: 'snapshot' },
@@ -113,9 +115,18 @@ vi.mock('dygraphs', () => ({
 const RUN_A = { id: 'run-a', name: 'Static Fire #7' };
 const RUN_B = { id: 'run-b', name: 'Hot Fire #12' };
 
+// Run A is a legacy-style run in the tree's eyes: ONE implicit '' stream
+// (D7) whose channels render directly under the run row. The implicit
+// stream's id is what the lazy channels fetch carries as streamId.
+const IMPLICIT_A = { id: 'stream-a', label: '' };
+
+// The channel rows carry the D6 catalog shape the tree reads: qualifiedName
+// (== name for implicit-stream rows) and the owning stream.
 const THRUST_ROW = {
   id: 'ch-thrust',
   name: 'thrust',
+  qualifiedName: 'thrust',
+  stream: IMPLICIT_A,
   unit: 'lbf',
   sourceColumn: 'thrust [lbf]',
   rowCount: 600,
@@ -125,12 +136,36 @@ const THRUST_ROW = {
 const EGO_ROW = {
   id: 'ch-ego',
   name: 'ego',
+  qualifiedName: 'ego',
+  stream: IMPLICIT_A,
   unit: null,
   sourceColumn: 'ego',
   rowCount: 600,
   tsMin: '2026-12-01T00:00:00Z',
   tsMax: '2026-12-01T00:09:59Z',
 };
+
+/**
+ * The snapshot shape of a catalog row. Snapshots carry NO hierarchy fields
+ * (qualifiedName, stream — PlotSnapshotChannel predates them) and
+ * toPlotChannels copies the frozen rows verbatim, so seed-path fetchSeries
+ * assertions must expect THIS shape. Add-path calls carry the tree row
+ * as-is (extra fields included) — that is why THRUST/EGO_ROW spreads work
+ * for adds but not for seeds.
+ */
+const frozenRow = (
+  row: Omit<PlotChannel, 'runId' | 'runName'>,
+): PlotChannel => ({
+  id: row.id,
+  name: row.name,
+  unit: row.unit,
+  sourceColumn: row.sourceColumn,
+  rowCount: row.rowCount,
+  tsMin: row.tsMin,
+  tsMax: row.tsMax,
+  runId: RUN_A.id,
+  runName: RUN_A.name,
+});
 
 const THRUST: PlotChannel = {
   ...THRUST_ROW,
@@ -210,10 +245,28 @@ const locationText = () => screen.getByTestId('location').textContent;
 const snapshotButton = () => screen.getByRole('button', { name: 'Snapshot' });
 const statusRegion = () => screen.getByRole('status');
 
+/**
+ * Bring run A's channels on screen. Under D11 scoping the bare tree is
+ * EMPTY, so the helper walks the real user flow: the selector dialog adds
+ * run A to scope, then the run row's caret expands it through the lazy
+ * path (streams skeleton → implicit stream's channels). Convergence is the
+ * thrust row's + button — exactly what the tests below drive next.
+ */
 async function expandRunA(user: ReturnType<typeof userEvent.setup>) {
   await user.click(
-    screen.getByRole('button', { name: `Expand ${RUN_A.name}` }),
+    screen.getByRole('button', { name: 'Add run to explore' }),
   );
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Add runs to explore',
+  });
+  await user.click(
+    within(dialog).getByRole('checkbox', { name: RUN_A.name }),
+  );
+  // jsdom does not activate submit buttons on click (the documented
+  // quirk — see RunSelectorDialog.test.tsx): submit the form directly.
+  fireEvent.submit(dialog.querySelector('form')!);
+  await screen.findByRole('button', { name: `Expand ${RUN_A.name}` });
+  await user.click(screen.getByRole('button', { name: `Expand ${RUN_A.name}` }));
   await screen.findByRole('button', { name: 'Add thrust to plot' });
 }
 
@@ -260,6 +313,27 @@ beforeEach(() => {
             data: { plotSnapshot: mocks.snapshot },
             error: mocks.snapshotError,
           });
+        }
+        if (doc?.kind === 'streams') {
+          // The tree skeleton (D7): run A is a legacy-style run — one
+          // implicit '' stream carrying both channels; run B has none
+          // (the server hides zero-channel streams, so an empty skeleton
+          // renders the "no channels" leaf).
+          return Promise.resolve({
+            data: {
+              runStreams:
+                vars.runId === RUN_A.id
+                  ? [{ id: IMPLICIT_A.id, label: '', channelCount: 2 }]
+                  : [],
+            },
+            error: undefined,
+          });
+        }
+        if (doc?.kind === 'run') {
+          // The selector dialog's detail loader (loadRunDetails) — the
+          // tests here never preview a run; a null run keeps the panel's
+          // error state quiet instead of tripping an unexpected kind.
+          return Promise.resolve({ data: { run: null }, error: undefined });
         }
         return Promise.resolve({
           data: {
@@ -680,6 +754,10 @@ const FROZEN: Snapshot = {
   zoomFrom: null,
   zoomTo: null,
   channels: [
+    // The frozen shape is exactly PlotChannel minus the run pair — the D6
+    // hierarchy fields (qualifiedName, stream) are NOT part of a snapshot,
+    // and toPlotChannels copies the frozen rows verbatim, so these are the
+    // exact objects the seed's fetchSeries call carries.
     {
       id: 'ch-thrust',
       name: 'thrust',
@@ -728,25 +806,22 @@ describe('Explore snapshot mode', () => {
     await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalled());
     expect(mocks.fetchSeries).toHaveBeenCalledWith(
       [
-        { ...THRUST_ROW, runId: RUN_A.id, runName: RUN_A.name },
-        { ...EGO_ROW, runId: RUN_A.id, runName: RUN_A.name },
+        frozenRow(THRUST_ROW),
+        frozenRow(EGO_ROW),
       ],
       { from: '2026-12-01T00:00:00Z', to: '2026-12-01T00:09:59Z' },
       300,
     );
 
-    // Chips label from the frozen rows; the caption reports the frozen buckets.
+    // Chips label from the frozen rows. The frozen buckets/range themselves
+    // are proven by the fetchSeries assertion above — the caption that used
+    // to report them is gone (Mark: the header was noise).
     await screen.findByRole('button', {
       name: 'Remove thrust (lbf) from plot',
     });
     expect(
       screen.getByRole('button', { name: 'Remove ego from plot' }),
     ).toBeVisible();
-    const caption = screen
-      .getByRole('region', { name: 'Plot' })
-      .querySelector('figcaption');
-    expect(caption?.textContent).toContain('300 buckets');
-    expect(caption?.textContent).toContain('00:00:00 → 00:09:59 UTC');
 
     // Round 6: NO snapshot-specific chrome — the seeded view is
     // indistinguishable from a self-built session (the URL in the address
@@ -776,8 +851,8 @@ describe('Explore snapshot mode', () => {
     // viewport is a lens on top of the query, never a replacement for it.
     expect(mocks.fetchSeries).toHaveBeenCalledWith(
       [
-        { ...THRUST_ROW, runId: RUN_A.id, runName: RUN_A.name },
-        { ...EGO_ROW, runId: RUN_A.id, runName: RUN_A.name },
+        frozenRow(THRUST_ROW),
+        frozenRow(EGO_ROW),
       ],
       { from: '2026-12-01T00:00:00Z', to: '2026-12-01T00:09:59Z' },
       300,
@@ -849,8 +924,8 @@ describe('Explore snapshot mode', () => {
 
     expect(mocks.fetchSeries).toHaveBeenCalledWith(
       [
-        { ...THRUST_ROW, runId: RUN_A.id, runName: RUN_A.name },
-        { ...EGO_ROW, runId: RUN_A.id, runName: RUN_A.name },
+        frozenRow(THRUST_ROW),
+        frozenRow(EGO_ROW),
       ],
       { from: '2026-12-01T00:00:00.123Z', to: '2026-12-01T00:09:59.456Z' },
       300,
@@ -1011,7 +1086,19 @@ const SNAP_ALPHA: Snapshot = {
 const SNAP_BETA: Snapshot = {
   ...FROZEN,
   code: 'beta01',
-  channels: [{ ...EGO_ROW, runId: RUN_A.id, runName: RUN_A.name }],
+  channels: [
+    {
+      id: EGO_ROW.id,
+      name: EGO_ROW.name,
+      unit: EGO_ROW.unit,
+      sourceColumn: EGO_ROW.sourceColumn,
+      rowCount: EGO_ROW.rowCount,
+      tsMin: EGO_ROW.tsMin,
+      tsMax: EGO_ROW.tsMax,
+      runId: RUN_A.id,
+      runName: RUN_A.name,
+    },
+  ],
 };
 
 const snapshotCallsFor = (code: string) =>
@@ -1290,11 +1377,16 @@ describe('Explore seed window busy rules (CR-2-2)', () => {
 describe('Explore ?run= entry hint', () => {
   it('auto-expands the matching run through the lazy path and plots nothing', async () => {
     renderExplore('/explore?run=run-a');
-    // The hinted run's channels lazy-load via the existing expand path…
+    // The hinted run's channels lazy-load via the expand path: first the
+    // streams skeleton, then the implicit stream's channels…
     await screen.findByRole('button', { name: 'Add thrust to plot' });
     expect(mocks.clientQuery).toHaveBeenCalledWith(
-      { kind: 'channels' },
+      { kind: 'streams' },
       { runId: 'run-a' },
+    );
+    expect(mocks.clientQuery).toHaveBeenCalledWith(
+      { kind: 'channels' },
+      { runId: 'run-a', streamId: IMPLICIT_A.id },
     );
     // …exactly once (expand-once: the ref guard survives StrictMode's
     // double-mount and a re-expand never re-fetches).
@@ -1340,22 +1432,29 @@ describe('Explore ?run= entry hint', () => {
 });
 
 describe('Explore reloadAtRange rollback', () => {
-  it('keeps the committed range when a zoom re-query fails (no stale-caption drift)', async () => {
+  it('keeps the committed range when a zoom re-query fails (no stale-range drift)', async () => {
     const user = userEvent.setup();
     renderExplore();
     await expandRunA(user);
     await addThrust(user);
 
-    const caption = () =>
-      screen.getByRole('region', { name: 'Plot' }).querySelector('figcaption')
-        ?.textContent;
-    // The committed range is the channel's full span.
-    expect(caption()).toContain('00:00:00 → 00:09:59 UTC');
+    // The committed range is the channel's full span — the query's own args
+    // are the evidence (the caption that used to display it is gone).
+    const lastRange = () => {
+      const calls = mocks.fetchSeries.mock.calls;
+      return calls[calls.length - 1]?.[1];
+    };
+    expect(lastRange()).toStrictEqual({
+      from: '2026-12-01T00:00:00.000Z',
+      to: '2026-12-01T00:09:59.000Z',
+    });
 
-    // Zoom to a sub-range, then fail the re-query.
+    // Zoom/pan OUT beyond the data, then fail the re-query. (A window
+    // WIDER than the committed one, so the rollback is observable below —
+    // an inward zoom would be swallowed by the channels' own bounds.)
     mocks.zoomRange = [
-      Date.parse('2026-12-01T00:02:00Z'),
-      Date.parse('2026-12-01T00:04:00Z'),
+      Date.parse('2026-11-30T23:00:00Z'),
+      Date.parse('2026-12-01T01:00:00Z'),
     ];
     mocks.fetchSeries.mockRejectedValue(new Error('boom'));
     await user.click(
@@ -1364,10 +1463,78 @@ describe('Explore reloadAtRange rollback', () => {
 
     // The failure surfaces…
     expect(await screen.findByRole('alert')).toHaveTextContent('boom');
-    // …but the range commit rolled back: the caption still shows the full
-    // range, never the zoomed one the failed query would have committed.
-    expect(caption()).toContain('00:00:00 → 00:09:59 UTC');
-    expect(caption()).not.toContain('00:02:00');
+
+    // …but the range commit rolled back. The observable: a LATER op that
+    // unions the committed range with new channels' bounds (addChannels →
+    // plotRange). Had the failed query advanced queriedRange to the wide
+    // window, the add would query the wide window; with the rollback it
+    // queries the full span. (Capture is no observable here — its button
+    // is disabled while the status is 'error'.)
+    mocks.fetchSeries.mockImplementation(async (channels: PlotChannel[]) =>
+      seriesFor(channels),
+    );
+    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
+    await waitFor(() =>
+      expect(mocks.fetchSeries).toHaveBeenCalledTimes(3),
+    );
+    expect(lastRange()).toStrictEqual({
+      from: '2026-12-01T00:00:00.000Z',
+      to: '2026-12-01T00:09:59.000Z',
+    });
+  });
+});
+
+describe('Explore removal is client-side (no re-query)', () => {
+  it('filters chips AND series in the same commit — zero queries, instant', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
+    await screen.findByRole('button', { name: 'Remove ego from plot' });
+    const callsBefore = mocks.fetchSeries.mock.calls.length;
+
+    await user.click(
+      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    );
+
+    // No re-query: the survivors' buckets at the queried range are exactly
+    // what the server already returned — removal cannot change them. (The
+    // old path re-queried and the removed line lingered until it landed.)
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(callsBefore);
+    // Chips and the queried series filter in the SAME synchronous commit…
+    expect(
+      screen.queryByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Remove ego from plot' }),
+    ).toBeVisible();
+    // …and the removal is announced on every path (the live region is the
+    // only trace for assistive tech). announce() clears-then-sets after a
+    // 60ms beat, so this needs the file's waitFor idiom.
+    await waitFor(() =>
+      expect(statusRegion()).toHaveTextContent('Removed thrust from plot'),
+    );
+  });
+
+  it("the last channel's removal empties the plot without a query", async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    const callsBefore = mocks.fetchSeries.mock.calls.length;
+
+    await user.click(
+      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    );
+
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(callsBefore);
+    expect(
+      screen.getByText('Drag a channel here, or select one and press +'),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(statusRegion()).toHaveTextContent('Removed thrust from plot'),
+    );
   });
 });
 
