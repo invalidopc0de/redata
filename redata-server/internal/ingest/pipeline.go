@@ -26,6 +26,11 @@ type JobStore interface {
 	// label (design D2): the pipeline binds every ingested file to its stream,
 	// creating the stream on the file's first ingest of that label.
 	ResolveStream(ctx context.Context, runID uuid.UUID, label string) (store.Stream, error)
+	// ListTsChannels returns the run's channels currently in the catalog. The
+	// pre-load collision check (design D3) reads them to reject a file whose
+	// qualified name or Iceberg column would collide with a channel already
+	// landed under a different stream/identity — before any row commits.
+	ListTsChannels(ctx context.Context, runID uuid.UUID) ([]store.TsChannel, error)
 }
 
 // FileStore is the object-store slice the pipeline needs.
@@ -262,6 +267,16 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 		return err
 	}
 
+	// 6b. Pre-load catalog collision check (design D3): the qualified-name
+	//     guarantees must hold at ingest, before any row commits. The per-file
+	//     guards in qualifyChannels catch intra-file collisions; this catches
+	//     the cross-file ones that would otherwise land rows in a shared Iceberg
+	//     column (or a mis-attributed channel) before the catalog upsert's
+	//     stream guard could reject them.
+	if err := s.precheckCatalogCollisions(ctx, job.RunID, stream.ID, schema); err != nil {
+		return err
+	}
+
 	// 7. Create or evolve the run table. An existing table grows additively
 	//    (design D4): the channels this file adds are ALTERed in, shared
 	//    channels keep compatible types (drift fails loud), and the columns
@@ -481,6 +496,60 @@ func qualifyChannels(label string, schema FileSchema) error {
 		for j, b := range qualified {
 			if i != j && strings.HasPrefix(b, a+".") {
 				return fmt.Errorf("channel %q is a dotted prefix of channel %q: the channel tree would need a node that is both a leaf and a group; rename one", a, b)
+			}
+		}
+	}
+	return nil
+}
+
+// precheckCatalogCollisions verifies the file's channels against the run's
+// existing catalog BEFORE any row commits (design D3). qualifyChannels'
+// per-file guards catch intra-file collisions; this catches the cross-file
+// ones that would otherwise land rows before the catalog upsert's stream
+// guard could reject them (an Iceberg commit is not rolled back):
+//
+//   - a qualified name already recorded under a DIFFERENT stream — the
+//     cross-stream collision (fc1+gps1.altitude vs fc1.gps1+altitude), also
+//     reachable when a plain file's dotted channel name equals a labeled
+//     file's qualified name;
+//   - an Iceberg column already recorded under a DIFFERENT qualified name —
+//     a sanitize collision (fc1.a+b vs fc1.a-b+b) that would silently mix two
+//     channels' data in one physical column;
+//   - either channel's qualified name a dotted prefix of the other's — the
+//     channel tree would need a node that is both a leaf and a group.
+//
+// Per-run serialization (design D14) means no other job for this run can
+// change the catalog between this check and the upsert, so the check is
+// race-free. A re-upload of the same channel (same stream, same qualified
+// name) is not a collision — it updates the existing row.
+func (s *Service) precheckCatalogCollisions(ctx context.Context, runID uuid.UUID, streamID uuid.UUID, schema FileSchema) error {
+	existing, err := s.jobs.ListTsChannels(ctx, runID)
+	if err != nil {
+		return fmt.Errorf("pre-checking channel collisions: %w", err)
+	}
+	byQualified := make(map[string]store.TsChannel, len(existing))
+	byIceberg := make(map[string]store.TsChannel, len(existing))
+	for _, ch := range existing {
+		byQualified[ch.QualifiedName] = ch
+		byIceberg[ch.IcebergColumn] = ch
+	}
+	for _, ch := range schema.Channels {
+		if ex, ok := byQualified[ch.QualifiedName]; ok && ex.StreamID != streamID {
+			return fmt.Errorf("channel %q is already recorded in this run under a different stream: a fully qualified channel name belongs to one stream", ch.QualifiedName)
+		}
+		if ex, ok := byIceberg[ch.IcebergColumn]; ok && ex.QualifiedName != ch.QualifiedName {
+			return fmt.Errorf("channel %q maps to Iceberg column %q, which this run already uses for channel %q: rename so each channel keeps its own column", ch.QualifiedName, ch.IcebergColumn, ex.QualifiedName)
+		}
+	}
+	// Dotted-prefix check, both directions, against the run's existing
+	// channels (the intra-file case is qualifyChannels' job).
+	for _, ch := range schema.Channels {
+		for _, ex := range existing {
+			if strings.HasPrefix(ex.QualifiedName, ch.QualifiedName+".") {
+				return fmt.Errorf("channel %q is a dotted prefix of existing channel %q in this run: the channel tree would need a node that is both a leaf and a group; rename one", ch.QualifiedName, ex.QualifiedName)
+			}
+			if strings.HasPrefix(ch.QualifiedName, ex.QualifiedName+".") {
+				return fmt.Errorf("existing channel %q is a dotted prefix of channel %q in this run: the channel tree would need a node that is both a leaf and a group; rename one", ex.QualifiedName, ch.QualifiedName)
 			}
 		}
 	}

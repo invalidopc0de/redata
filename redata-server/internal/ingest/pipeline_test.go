@@ -21,6 +21,10 @@ type fakeJobs struct {
 	jobs     map[uuid.UUID]store.IngestJob
 	updates  []store.IngestJobUpdate
 	channels []store.TsChannelUpsert
+	// catalog is the run's channel metadata as UpsertTsChannel has recorded
+	// it (keyed by run+qualified name); ListTsChannels serves it to the
+	// pipeline's pre-load collision check.
+	catalog []store.TsChannel
 	// streams keys a resolved stream by "runID/label" (design D2's
 	// resolve-or-create); the value's ID is what UpsertTsChannel receives.
 	streams map[string]store.Stream
@@ -70,7 +74,42 @@ func (f *fakeJobs) UpsertTsChannel(_ context.Context, in store.TsChannelUpsert) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.channels = append(f.channels, in)
-	return store.TsChannel{ID: uuid.New(), RunID: in.RunID, Name: in.Name}, nil
+	ch := store.TsChannel{
+		ID:            uuid.New(),
+		RunID:         in.RunID,
+		StreamID:      in.StreamID,
+		Name:          in.Name,
+		QualifiedName: in.QualifiedName,
+		Unit:          in.Unit,
+		SourceColumn:  in.SourceColumn,
+		IcebergColumn: in.IcebergColumn,
+		RowCount:      in.RowCount,
+		TsMin:         in.TsMin,
+		TsMax:         in.TsMax,
+	}
+	// Maintain the catalog for ListTsChannels (upsert on run+qualified name,
+	// keeping the existing id like the real store).
+	for i, c := range f.catalog {
+		if c.RunID == in.RunID && c.QualifiedName == in.QualifiedName {
+			ch.ID = c.ID
+			f.catalog[i] = ch
+			return ch, nil
+		}
+	}
+	f.catalog = append(f.catalog, ch)
+	return ch, nil
+}
+
+func (f *fakeJobs) ListTsChannels(_ context.Context, runID uuid.UUID) ([]store.TsChannel, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []store.TsChannel
+	for _, c := range f.catalog {
+		if c.RunID == runID {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeJobs) ResolveStream(_ context.Context, runID uuid.UUID, label string) (store.Stream, error) {
@@ -932,6 +971,135 @@ func TestResolveStreamLabel(t *testing.T) {
 			t.Errorf("err = %v, want a mixed-label rejection", err)
 		}
 	})
+}
+
+// TestPrecheckCatalogCollisions covers the pre-load catalog check (design D3,
+// review CR-1-1/2/3): a file's channels are checked against the run's existing
+// catalog before any row commits.
+func TestPrecheckCatalogCollisions(t *testing.T) {
+	ctx := context.Background()
+	// newSvc builds a service over a fresh fake catalog seeded with one
+	// channel: stream "fc1" owns "fc1.gps1.altitude" (Iceberg fc1_gps1_altitude).
+	newSvc := func(t *testing.T) (*Service, *fakeJobs, uuid.UUID, uuid.UUID) {
+		t.Helper()
+		runID := uuid.New()
+		jobs := newFakeJobs()
+		svc := NewService(jobs, &fakeFiles{}, &fakeSQL{}, testTrinoCfg, 1)
+		fc1, err := jobs.ResolveStream(ctx, runID, "fc1")
+		if err != nil {
+			t.Fatalf("ResolveStream(fc1): %v", err)
+		}
+		if _, err := jobs.UpsertTsChannel(ctx, store.TsChannelUpsert{
+			RunID: runID, StreamID: fc1.ID, Name: "gps1.altitude",
+			QualifiedName: "fc1.gps1.altitude", SourceColumn: "gps1.altitude",
+			IcebergColumn: "fc1_gps1_altitude",
+		}); err != nil {
+			t.Fatalf("UpsertTsChannel: %v", err)
+		}
+		return svc, jobs, runID, fc1.ID
+	}
+	fileSchema := func(qualified, iceberg string) FileSchema {
+		return FileSchema{Channels: []ChannelSpec{{
+			Name: qualified, QualifiedName: qualified, IcebergColumn: iceberg, SQLType: "double",
+		}}}
+	}
+
+	t.Run("cross-stream qualified-name collision is rejected", func(t *testing.T) {
+		svc, jobs, runID, _ := newSvc(t)
+		fc1gps1, _ := jobs.ResolveStream(ctx, runID, "fc1.gps1")
+		err := svc.precheckCatalogCollisions(ctx, runID, fc1gps1.ID,
+			fileSchema("fc1.gps1.altitude", "fc1_gps1_altitude"))
+		if err == nil || !strings.Contains(err.Error(), "different stream") {
+			t.Errorf("err = %v, want a cross-stream collision rejection", err)
+		}
+	})
+
+	t.Run("a re-upload of the same channel is allowed", func(t *testing.T) {
+		svc, _, runID, fc1ID := newSvc(t)
+		err := svc.precheckCatalogCollisions(ctx, runID, fc1ID,
+			fileSchema("fc1.gps1.altitude", "fc1_gps1_altitude"))
+		if err != nil {
+			t.Errorf("re-upload = %v, want nil", err)
+		}
+	})
+
+	t.Run("a sanitize collision is rejected", func(t *testing.T) {
+		// "fc1.gps1_altitude" sanitizes to the SAME Iceberg column as the
+		// seeded "fc1.gps1.altitude" (fc1_gps1_altitude) but is a different
+		// qualified name — one physical column must not serve two channels.
+		svc, _, runID, fc1ID := newSvc(t)
+		err := svc.precheckCatalogCollisions(ctx, runID, fc1ID,
+			fileSchema("fc1.gps1_altitude", "fc1_gps1_altitude"))
+		if err == nil || !strings.Contains(err.Error(), "Iceberg column") {
+			t.Errorf("err = %v, want a sanitize-collision rejection", err)
+		}
+	})
+
+	t.Run("a dotted prefix is rejected", func(t *testing.T) {
+		// The seeded "fc1.gps1.altitude" is a dotted prefix of this channel's
+		// qualified name — the tree would need a node that is both leaf and group.
+		svc, _, runID, fc1ID := newSvc(t)
+		err := svc.precheckCatalogCollisions(ctx, runID, fc1ID,
+			fileSchema("fc1.gps1.altitude.foo", "fc1_gps1_altitude_foo"))
+		if err == nil || !strings.Contains(err.Error(), "dotted prefix") {
+			t.Errorf("err = %v, want a dotted-prefix rejection", err)
+		}
+	})
+}
+
+// TestRunJobCrossStreamCollisionFailsBeforeLoad is the pipeline-level ordering
+// test (review CR-1-6b): the second file's rows must NOT commit before the
+// collision is caught. Job 1 (stream fc1, channel gps1.altitude) lands; job 2
+// (stream fc1.gps1, channel altitude) forms the same qualified name under a
+// different stream and must fail at the pre-load check — no load runs.
+func TestRunJobCrossStreamCollisionFailsBeforeLoad(t *testing.T) {
+	runID := uuid.New()
+	job1 := store.IngestJob{ID: uuid.New(), RunID: runID, Status: store.IngestStatusReceived}
+	job2 := store.IngestJob{ID: uuid.New(), RunID: runID, Status: store.IngestStatusReceived}
+	jobs := newFakeJobs(job1, job2)
+
+	tsMin := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mkSchema := func(channelName string) FileSchema {
+		return FileSchema{
+			TimeColumn: "timestamp", RowCount: 3, TsMin: &tsMin,
+			Channels: []ChannelSpec{{
+				SourceColumn: channelName, Name: channelName,
+				IcebergColumn: SanitizeColumn(channelName), SQLType: "double",
+			}},
+			HasMsgID: true, HasStreamID: true,
+		}
+	}
+	sql := &fakeSQL{tables: map[string]map[string]string{}, query: func(q string) ([][]any, error) {
+		switch {
+		case strings.Contains(q, "HAVING"):
+			return nil, nil // no duplicate pairs
+		case strings.Contains(q, "count(*)"):
+			return [][]any{{int64(0)}}, nil // no contract violations
+		case strings.Contains(q, "GROUP BY"):
+			// The stream-label read; the staging table name carries the job id.
+			if strings.Contains(q, hex(job1.ID)) {
+				return [][]any{{"fc1"}}, nil
+			}
+			return [][]any{{"fc1.gps1"}}, nil
+		}
+		return nil, nil
+	}}
+	svc1 := NewService(jobs, &fakeFiles{schema: mkSchema("gps1.altitude")}, sql, testTrinoCfg, 1)
+	svc2 := NewService(jobs, &fakeFiles{schema: mkSchema("altitude")}, sql, testTrinoCfg, 1)
+
+	if err := svc1.runJob(context.Background(), job1); err != nil {
+		t.Fatalf("job1 runJob = %v, want success", err)
+	}
+	loadsAfterJob1 := sql.loadCount()
+
+	err := svc2.runJob(context.Background(), job2)
+	if err == nil || !strings.Contains(err.Error(), "different stream") {
+		t.Fatalf("job2 runJob = %v, want a cross-stream collision rejection", err)
+	}
+	if sql.loadCount() != loadsAfterJob1 {
+		t.Errorf("job2 ran a load despite the collision: load count %d -> %d",
+			loadsAfterJob1, sql.loadCount())
+	}
 }
 
 func TestRunJobInsertFailureStillDropsStaging(t *testing.T) {
