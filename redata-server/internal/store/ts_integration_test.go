@@ -165,6 +165,42 @@ func TestStreamResolveAndList(t *testing.T) {
 	}
 }
 
+func TestListStreamsHidesEmptyStreams(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+	run, err := p.CreateRun(ctx, "empty stream run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+
+	// A failed ingest can leave a stream row behind: ResolveStream runs before
+	// the file's channels register (and before qualification/collision checks).
+	// Streams with no channels are not listed (design D5's error path) — the
+	// tree must not grow empty stream nodes.
+	orphan, err := p.ResolveStream(ctx, run.ID, "fc1.orphan")
+	if err != nil {
+		t.Fatalf("ResolveStream(fc1.orphan): %v", err)
+	}
+	live, err := p.ResolveStream(ctx, run.ID, "fc1.live")
+	if err != nil {
+		t.Fatalf("ResolveStream(fc1.live): %v", err)
+	}
+	if _, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: run.ID, StreamID: live.ID, Name: "temp", QualifiedName: "fc1.live.temp",
+		SourceColumn: "temp", IcebergColumn: "fc1_live_temp",
+	}); err != nil {
+		t.Fatalf("UpsertTsChannel: %v", err)
+	}
+
+	streams, err := p.ListStreams(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("ListStreams: %v", err)
+	}
+	if len(streams) != 1 || streams[0].ID != live.ID {
+		t.Errorf("ListStreams = %+v; want only fc1.live (the orphan %v hidden)", streams, orphan.ID)
+	}
+}
+
 func TestStreamSameBareNameDistinctStreams(t *testing.T) {
 	p := openTestStore(t)
 	ctx := context.Background()

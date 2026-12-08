@@ -927,6 +927,20 @@ func TestQualifyChannels(t *testing.T) {
 			t.Errorf("err = %v, want a dotted-prefix rejection", err)
 		}
 	})
+
+	t.Run("a name sanitizing to the time column fails loud", func(t *testing.T) {
+		// "ts" is the run table's fixed time column. A channel mapping onto
+		// it fails here with the real reason, instead of confusingly later
+		// (a schema-mismatch from table evolution, or a duplicate column in
+		// the CREATE TABLE). SanitizeColumn lowercases, so "TS" collides too.
+		schema := FileSchema{Channels: []ChannelSpec{
+			{SourceColumn: "TS", Name: "TS", SQLType: "double"},
+		}}
+		err := qualifyChannels("", schema)
+		if err == nil || !strings.Contains(err.Error(), "time column") {
+			t.Errorf("err = %v, want a time-column rejection", err)
+		}
+	})
 }
 
 // TestResolveStreamLabel pins design D2's stream-label resolution: the label

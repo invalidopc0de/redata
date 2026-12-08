@@ -286,7 +286,7 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 		return fmt.Errorf("inspecting run table: %w", err)
 	}
 	if present {
-		if _, err := evolveRunTable(ctx, s.sql, s.cfg, table, existing, schema); err != nil {
+		if err := evolveRunTable(ctx, s.sql, s.cfg, table, existing, schema); err != nil {
 			return err
 		}
 	} else if err := s.sql.Exec(ctx, createRunTableSQL(s.cfg, table, schema)); err != nil {
@@ -386,8 +386,8 @@ func derefString(s *string) string {
 //     there. This is the relaxation that lets disjoint streams share a run
 //     (the old checkSchemaMatch demanded an identical channel set per upload).
 //
-// Returns the widened column map; the caller's map is never mutated in place.
-func evolveRunTable(ctx context.Context, sql SQLBackend, cfg TrinoConfig, table string, existing map[string]string, schema FileSchema) (map[string]string, error) {
+// The caller's existing map is never mutated in place.
+func evolveRunTable(ctx context.Context, sql SQLBackend, cfg TrinoConfig, table string, existing map[string]string, schema FileSchema) error {
 	type column struct{ name, sqlType string }
 	required := make([]column, 0, len(schema.Channels)+3)
 	required = append(required, column{"ts", "timestamp(3)"})
@@ -410,16 +410,16 @@ func evolveRunTable(ctx context.Context, sql SQLBackend, cfg TrinoConfig, table 
 		if !ok {
 			if err := sql.Exec(ctx, fmt.Sprintf("ALTER TABLE %s.%s.%s ADD COLUMN %s %s",
 				cfg.Catalog, cfg.Namespace, table, r.name, r.sqlType)); err != nil {
-				return nil, fmt.Errorf("adding column %q to run table %s: %w", r.name, table, err)
+				return fmt.Errorf("adding column %q to run table %s: %w", r.name, table, err)
 			}
 			cols[r.name] = r.sqlType
 			continue
 		}
 		if !typesCompatible(trino.NormalizeType(r.sqlType), trino.NormalizeType(got)) {
-			return nil, fmt.Errorf("schema mismatch: column %q is %s in run table %s but this file provides %s", r.name, got, table, r.sqlType)
+			return fmt.Errorf("schema mismatch: column %q is %s in run table %s but this file provides %s", r.name, got, table, r.sqlType)
 		}
 	}
-	return cols, nil
+	return nil
 }
 
 // resolveStreamLabel reads the file's stream label from the staged rows
@@ -464,9 +464,9 @@ func (s *Service) resolveStreamLabel(ctx context.Context, stagingTable string, s
 // the flat run table holds a distinct column per qualified channel and
 // same-named channels under different streams never collide. Fails loud on a
 // qualified name that overflows the catalog column, sanitizes to a reserved
-// identifier, collides with another channel's identifier, or is a dotted
-// prefix of another (the channel tree would then need a node that is both a
-// leaf channel and a group).
+// identifier or to "ts" (the run table's fixed time column), collides with
+// another channel's identifier, or is a dotted prefix of another (the channel
+// tree would then need a node that is both a leaf channel and a group).
 func qualifyChannels(label string, schema FileSchema) error {
 	qualified := make([]string, len(schema.Channels))
 	byIceberg := map[string]string{} // sanitized identifier -> qualified name
@@ -482,6 +482,13 @@ func qualifyChannels(label string, schema FileSchema) error {
 		iceberg := SanitizeColumn(q)
 		if isReservedName(iceberg) {
 			return fmt.Errorf("channel %q: qualified name %q sanitizes to reserved identifier %q, which is reserved for the message-dedup columns", ch.Name, q, iceberg)
+		}
+		if iceberg == "ts" {
+			// The run table's fixed time column. Without this check the
+			// collision surfaces later and misleadingly — a confusing
+			// schema-mismatch from table evolution, or a duplicate column in
+			// the CREATE TABLE. Fail here, with the real reason.
+			return fmt.Errorf("channel %q: qualified name %q maps to Iceberg column %q, which is the run table's fixed time column; rename the channel", ch.Name, q, iceberg)
 		}
 		if prev, dup := byIceberg[iceberg]; dup {
 			return fmt.Errorf("channels %q and %q sanitize to the same identifier %q; rename them so channels stay distinguishable", prev, q, iceberg)

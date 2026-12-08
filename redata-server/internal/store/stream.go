@@ -34,7 +34,10 @@ func (p *Postgres) ResolveStream(ctx context.Context, runID uuid.UUID, label str
 
 // ListStreams returns a run's streams ordered by label — the implicit ” stream
 // sorts first — each with the count of its channels (a grouped LEFT JOIN, so
-// one query feeds the tree's stream level and the GraphQL channelCount). An
+// one query feeds the tree's stream level and the GraphQL channelCount).
+// Streams with no channels are not listed (design D5's error path): a failed
+// ingest can leave a stream row behind — ResolveStream runs before the file's
+// channels register — and the tree must not grow empty stream nodes. An
 // unknown run yields an empty list, not an error.
 func (p *Postgres) ListStreams(ctx context.Context, runID uuid.UUID) ([]Stream, error) {
 	rows, err := p.pool.Query(ctx,
@@ -44,6 +47,7 @@ func (p *Postgres) ListStreams(ctx context.Context, runID uuid.UUID) ([]Stream, 
 		 LEFT JOIN redata_ts_channels c ON c.stream_id = s.stream_id
 		 WHERE s.run_id = $1
 		 GROUP BY s.stream_id, s.run_id, s.label, s.created_at, s.updated_at
+		 HAVING count(c.channel_id) > 0
 		 ORDER BY s.label`, runID)
 	if err != nil {
 		return nil, mapErr(err)

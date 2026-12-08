@@ -120,7 +120,9 @@ type StreamStore interface {
 	// (run_id, label) pair is unique. ErrNotFound if the run does not exist.
 	ResolveStream(ctx context.Context, runID uuid.UUID, label string) (Stream, error)
 	// ListStreams returns a run's streams ordered by label (the implicit
-	// '' stream sorts first), each with its channel count. An unknown run
+	// '' stream sorts first), each with its channel count. Streams with no
+	// channels are not listed — a failed ingest can leave a stream row
+	// behind, and the tree must not show empty stream nodes. An unknown run
 	// yields an empty list, not an error.
 	ListStreams(ctx context.Context, runID uuid.UUID) ([]Stream, error)
 }
