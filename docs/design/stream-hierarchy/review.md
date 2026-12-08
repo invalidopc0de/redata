@@ -15,7 +15,7 @@ REQ-stream.time-domains), `docs/user-stories.md` (US-stream.hierarchy).
 | Round | Date | Diff | New findings (B/M/m/N) | Open at round end |
 | ----- | ---- | ---- | ---------------------- | ----------------- |
 | 1 | 2026-12-07 | `c30ccfc` — server core: migration 00006 + streams store + stream-aware ingest (staging-first, label resolution, qualification) + additive evolution + qualified-name catalog | 1/2/3/1 | all dispositioned same-day: blocker + both majors fixed in `473a40e`, minors/nit in `3913121`, test gaps in `50b5566`; closure re-verification rides round 2 |
-| 2 | — | `473a40e..50b5566` — the review-response batch (3 commits) + closure verification of CR-1-1/2/3/4/6/7 | — | — |
+| 2 | 2026-12-07 | `473a40e..50b5566` — the review-response batch, 3 commits: `473a40e` fix(ingest) pre-load catalog collision check (+ pipeline ordering test) · `3913121` fix(server) minors (empty-stream hiding, ts reservation, evolve surface) · `50b5566` chore(server) test-gap closure (backfill, length limits, cascade, mixed-NULL) — plus closure verification of CR-1-1/2/3/4/6/7 | 0/0/0/1 | every round-1 closure **verified** by the reviewer against committed code and live test runs; CR-2-1 (nit) fixed in `6f9246d`; three observations recorded (+ P-5). Next round covers D6 and beyond |
 
 Docs commits `36450fc` + `22c8524` (D7 row-count removal, RunInfo
 "Ingested channels" removal) are design-record commits with no code — not
@@ -32,6 +32,7 @@ review rounds; both land with the half-2 frontend work.
 | CR-1-5 | 1 | minor | `graph/` (schema/resolvers/convert) | D6 (GraphQL surface) absent from `c30ccfc`: `RunChannel.name` now carries the within-stream name, so on a multi-stream run two channels share one GraphQL `name` with no `qualifiedName`/`stream` to distinguish them; `ListStreams`/`ListTsChannelsByStream` unwired. Public API ambiguous for exactly the runs this slice enables — until D6 lands. | D6; half-1 sequencing | sequencing confirmed: D6 is the next planned commit of half 1 (schema `Stream` type, `Run.streams`, `RunChannel.{stream,name,qualifiedName}`, `runChannels(runId:, streamId:)` + codegen + resolvers). Recorded here so the ambiguity window is a tracked work item, not an oversight | deferred to D6 (open until it lands) |
 | CR-1-6 | 1 | minor (test gaps) | `postgres_integration_test.go`, `pipeline_test.go`, `ts_integration_test.go` | (a) 00006's backfill never exercised (goose runs against an empty DB); (b) no pipeline-level test of the collision ordering; (c) untested error paths: label >255 runes, qualified name >255; (d) cascade test asserts channels, not streams; (e) no test for mixed NULL/non-NULL `stream_id` rows. | design test strategy | (b) fixed in `473a40e` (ordering test); (a)(c)(d)(e) fixed in `50b5566`: scratch-database backfill test (v5 → seed → v6 → assert implicit stream, `qualified_name = name`, constraint swap, and the new model's bite), both length-limit paths, stream-cascade assertion, mixed-NULL resolution (nulls filtered by the staged read; a null means "no label", not "a second stream") | closed |
 | CR-1-7 | 1 | nit | `pipeline.go` (`evolveRunTable` return, call site) | The widened-column map return is discarded at the only call site — dead API surface (the old `checkSchemaMatch` consumed such an input). | — | fixed in `3913121`: `evolveRunTable` returns only `error`; the internal merged map stays (compatibility check needs it) | closed |
+| CR-2-1 | 2 | nit | `pipeline.go` (precheck prefix branches) / `pipeline_test.go` | The cross-file dotted-prefix check has two branches; the test pinned only "existing is a prefix of the new channel" — the reverse branch (the uploaded channel is the prefix of an existing one) was unpinned, so deleting it would pass the suite, while CR-1-2's disposition claims "both directions". | CR-1-2 | fixed in `6f9246d`: reverse subtest (seed the longer name, upload the shorter), pinning the "channel X is a dotted prefix of existing channel Y" branch | closed |
 
 ### Pre-existing (recorded, not gated)
 
@@ -41,6 +42,7 @@ review rounds; both land with the half-2 frontend work.
 | P-2 | A channel name sanitizing to `ts` collides with the fixed time column; the new code fails loud but `evolveRunTable`'s message is misleading (`column "ts" is timestamp(3) but this file provides double`); `qualifyChannels` checked reserved `msg_id`/`stream_id` but not `ts`. | fixed in `3913121` (cheap, strictly clearer): `qualifyChannels` rejects an identifier sanitizing to `ts` with the real reason; pinned by test |
 | P-3 | `row_count` double-count on retry after a failure between partial registration and completion: the step-9 comment's guarantee holds only when the failure preceded *all* upserts; MERGE dedup does not reduce the added `schema.RowCount`. Identical ordering existed before this commit. | recorded — pre-existing ordering, untouched by this slice; CDR residual |
 | P-4 | Plain-path re-upload after a partially committed load duplicates data. | recorded — already documented in `MarkInterruptedJobs`; pre-existing |
+| P-5 | A job that committed its load but failed before the channel upsert leaves *no* catalog row, so a later file sanitizing to the same column passes the (empty-catalog) precheck and silently shares the column. Narrow window (Iceberg commit succeeded, Postgres upsert failed/crashed in between); a re-upload of the orphaned file afterwards fails loud, making the inconsistency visible. (Round-2 observation 3; P-3/P-4 family.) | recorded as a residual — the precheck closes every collision the catalog can see; this window predates the slice and self-reports on re-upload. The precheck cannot close it (the catalog is the only cross-file state). A future catalog audit would cover it alongside P-1's residual |
 
 ## Notes
 
@@ -58,13 +60,43 @@ review rounds; both land with the half-2 frontend work.
   `3913121`, `50b5566`; review the three commits as a batch (the pre-load
   check's correctness, the backfill test's hermeticity, the minors); detect
   anything new. CR-1-5 stays open by design until D6 lands.
+- **Round-2 verdict (reviewer):** the fix batch is **sound to build on**. All
+  round-1 closures verified against committed code and live test runs — not the
+  register's claims — and the pre-load check's semantics are complete for
+  catalog-visible collisions, with no false-positive risk on legitimate
+  re-uploads and race-freeness confirmed against D14's actual (queue-only)
+  execution path. One nit (CR-2-1, fixed in `6f9246d`) and three observations.
+- **Round-2 observations (recorded, not gated):**
+  1. The cross-stream collision error doesn't name the stream that owns the
+     existing channel (`TsChannel` carries only `StreamID`; naming it needs a
+     lookup/join). Actionable as-is — polish only.
+  2. The backfill test's fixed scratch-DB name is safe within a run (no
+     `t.Parallel` in the package — verified) and crash-self-healing, but two
+     concurrent test processes against one server would race. A derived suffix
+     would harden it; deferred — the fixed name's crash self-healing is worth
+     more than the rare concurrent-process case.
+  3. The P-5 residual above (load committed, upsert failed → no catalog row).
+- **Half-1 acceptance spike — PASSED 2026-12-07** (recorded in design.md's
+  spike table): the reshaped benchmark (1 run × 50 streams × 20 channels,
+  committed `12b1a36`) ran live on the dev stack — RESULT PASS, every check.
+  One table evolved through 50 sequential ADD COLUMNs to 1003 columns; 50
+  MERGE loads (50k rows) + a redundant re-upload deduplicating 1000/1000;
+  catalog exact (1000 channels); series exact (streams 0/25/49). The
+  same-bare-name probe (two streams sharing `altitude`/`velocity`) produced
+  distinct qualified names, distinct Iceberg columns, exact distinct data;
+  the live backfill verified alongside (53 pre-slice streams, zero NULLs).
+  Job latency min/med/max 1.0/60.0/311.0 s with 2 workers (per-run
+  serialization + widening cost) — recorded for the CDR.
 - Mark's two PDR follow-ups (no row count in the tree; drop RunInfo's
   "Ingested channels" table) are design-record commits `36450fc`/`22c8524`,
   implemented with the half-2 frontend work.
 
 ## Gate
 
-- [ ] All blockers fixed (or user-approved deferrals recorded)
-- [ ] All majors fixed, or deferred with rationale presented at CDR
-- [ ] All minors/nits dispositioned
+- [x] All blockers fixed (or user-approved deferrals recorded) — CR-1-1 closed, round-2 verified
+- [x] All majors fixed, or deferred with rationale presented at CDR — CR-1-2/CR-1-3 closed, round-2 verified
+- [ ] All minors/nits dispositioned — CR-1-4/6/7 + CR-2-1 closed; **CR-1-5 open until D6 lands** (the sequencing note above)
 - Escalated to user: none
+
+Gate incomplete by design: D6 (GraphQL surface) and the half-2 frontend/client
+work ride later rounds.

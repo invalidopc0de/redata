@@ -537,14 +537,15 @@ gql -> tree
 | Unknown / risk | Spike performed? | Learning | Impact on design |
 | -------------- | ---------------- | -------- | ---------------- |
 | `ALTER TABLE ADD COLUMN` on a populated Iceberg v2 table (Trino 484) | **yes** (D16 reserved-column adoption, spike-verified 2026-12-07) | ADD COLUMN works on live tables; the reserved-column path uses it in production now | D4 generalizes the proven mechanism; low risk |
-| A run table widening to ~1000 columns (MERGE + Parquet + Trino query) | **partial** (the benchmark ran 1000 channels — but across 50 tables, not one) | flat-column Iceberg handles wide tables; the open question is one *table* at 1000 columns | **Half-1 acceptance spike**: evolve one run table to 1000 columns via 50 disjoint-stream uploads and verify MERGE + series — the benchmark, reshaped |
+| A run table widening to ~1000 columns (MERGE + Parquet + Trino query) | **yes** (2026-12-07, dev stack — the reshaped benchmark: 1 run × 50 streams × 20 channels) | one table evolved through 50 sequential ADD COLUMNs to 1003 columns (`ts` + `msg_id`/`stream_id` + 1000 channels); 50 MERGE loads (50k rows) and a redundant re-upload deduplicated 1000/1000; the catalog held all 1000 channels with exact row counts; series exact for streams 0/25/49. A same-bare-name probe (two streams sharing `altitude`/`velocity`) produced distinct qualified names, distinct Iceberg columns, and exact distinct data. Job latency min/med/max 1.0/60.0/311.0 s with 2 workers (per-run serialization; the widening table adds per-job cost) — acceptable for batch ingest | D4's additive evolution verified at vehicle scale; half-1 acceptance met; the latency profile goes to the CDR |
 | Channel-name uniqueness vs. per-stream channels (D3) | analysis → **resolved by Mark's PDR note** | the fully qualified name (`<stream>.<channel path>`) is the unique identity; the Iceberg column is the sanitized qualified name, so same-named channels under different streams never collide in the flat run table | D3: uniqueness is `UNIQUE (run_id, qualified_name)` (stored; replaces `(run_id, name)`); nested dotted paths, generic (no hardcoded semantic level); tree = full qualified-path trie (D7) |
 | Stream identity vs. per-run dedup scope (D1) | analysis (dedup design) | label = system-level identity, dedup scope = per run table | D1 keeps them distinct (label vs. scope), as the dedup design established |
-| Backfill of historical channels (D5) | analysis | historical channels predate labels → implicit stream | D5 backfills to `''`; no re-hiving |
+| Backfill of historical channels (D5) | analysis → **verified live 2026-12-07** | historical channels predate labels → implicit stream; the dev DB's 53 pre-slice streams (the old 50-run benchmark fleet + 3 others) backfilled to `''` on migration, zero NULL `stream_id`/`qualified_name`, every `qualified_name = name` | D5 backfills to `''`; no re-hiving |
 
-The one genuine unknown — **one run table widened to 1000 columns** — is the
-half-1 acceptance spike (the reshaped benchmark), de-risked by the existing
-1000-channel benchmark and the proven ALTER mechanism.
+The one genuine unknown — **one run table widened to 1000 columns** — was the
+half-1 acceptance spike (the reshaped benchmark); it **passed on 2026-12-07**
+(see the table above): the mechanism, the catalog, MERGE dedup, and series
+queries all hold at vehicle scale on one table.
 
 ## Test strategy (see `docs/test-plan.md`)
 
