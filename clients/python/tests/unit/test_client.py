@@ -144,6 +144,13 @@ def test_run_channels_parses() -> None:
     channel = {
         "id": "44444444-4444-4444-4444-444444444444",
         "name": "thrust",
+        "qualifiedName": "fc1.imu_data.thrust",
+        "stream": {
+            "id": "55555555-5555-5555-5555-555555555555",
+            "label": "fc1.imu_data",
+            "channelCount": 2,
+            "createdAt": "2026-12-01T00:00:00Z",
+        },
         "unit": "lbf",
         "sourceColumn": "thrust [lbf]",
         "rowCount": 600,
@@ -166,7 +173,42 @@ def test_run_channels_parses() -> None:
     assert ch.row_count == 600
     assert ch.ts_min is not None and ch.ts_min.tzinfo is not None
     assert ch.ts_max.minute == 9
+    # Stream association + the qualified name (stream-hierarchy D3/D6).
+    assert ch.stream.id == "55555555-5555-5555-5555-555555555555"
+    assert ch.stream.label == "fc1.imu_data"
+    assert ch.stream.channel_count == 2
+    assert ch.qualified_name == "fc1.imu_data.thrust"
     # bodies[0] is the run(id:) resolution; the channels query is last.
+    assert router.bodies[-1]["variables"] == {"runId": RUN_A["id"]}
+
+
+def test_run_streams_parses() -> None:
+    streams = [
+        {
+            "id": "55555555-5555-5555-5555-555555555555",
+            "label": "",
+            "channelCount": 1,
+            "createdAt": "2026-12-01T00:00:00Z",
+        },
+        {
+            "id": "66666666-6666-6666-6666-666666666666",
+            "label": "fc1.imu_data",
+            "channelCount": 2,
+            "createdAt": "2026-12-01T00:00:01Z",
+        },
+    ]
+    router = Router({
+        "run(id": lambda body: {"run": RUN_A},
+        "runStreams": lambda body: {"runStreams": streams},
+    })
+    c = make_client(router)
+    run = c.run(RUN_A["id"])
+
+    result = run.streams()  # the design's run.streams() sugar
+    assert [s.label for s in result] == ["", "fc1.imu_data"]
+    assert result[1].id == "66666666-6666-6666-6666-666666666666"
+    assert result[1].channel_count == 2
+    assert result[1].created_at.year == 2026
     assert router.bodies[-1]["variables"] == {"runId": RUN_A["id"]}
 
 

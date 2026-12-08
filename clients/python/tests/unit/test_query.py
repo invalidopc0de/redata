@@ -20,10 +20,20 @@ from redata import (
     NotFoundError,
     RunChannel,
     SchemaMismatch,
+    Stream,
 )
 
 T_MIN = datetime(2026, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
 T_MAX = datetime(2026, 12, 1, 0, 9, 59, tzinfo=timezone.utc)
+
+
+def stream(label: str = "") -> Stream:
+    return Stream(
+        id="stream-1",
+        label=label,
+        channel_count=1,
+        created_at=T_MIN,
+    )
 
 
 class GqlRouter:
@@ -59,9 +69,13 @@ def make_client(router: GqlRouter) -> Client:
 
 
 def channel(name: str = "thrust", ts_min=T_MIN, ts_max=T_MAX, cid: str | None = None) -> RunChannel:
+    s = stream()
     return RunChannel(
         id=cid or f"chan-{name}",
         name=name,
+        # The implicit stream ("") contributes no prefix (design D3).
+        qualified_name=f"{s.label}.{name}" if s.label else name,
+        stream=s,
         unit="lbf",
         source_column=f"{name} [lbf]",
         row_count=600,
@@ -75,6 +89,13 @@ def channel_payload(name: str = "thrust") -> dict:
     return {
         "id": f"chan-{name}",
         "name": name,
+        "qualifiedName": name,  # implicit stream: the qualified name is bare
+        "stream": {
+            "id": "stream-1",
+            "label": "",
+            "channelCount": 1,
+            "createdAt": "2026-12-01T00:00:00Z",
+        },
         "unit": "lbf",
         "sourceColumn": f"{name} [lbf]",
         "rowCount": 600,
@@ -187,6 +208,9 @@ def test_series_multi_channel_shared_grid() -> None:
 
     assert router.bodies[0]["variables"]["input"]["channelIds"] == ["chan-thrust", "chan-ego"]
     assert [ch.name for ch in series.channels] == ["thrust", "ego"]
+    # The parsed channels carry their stream association + qualified name.
+    assert series.channels[0].qualified_name == "thrust"  # implicit stream: bare
+    assert series.channels[0].stream.label == ""
     assert series.timestamps == [1.0, 2.0]
     assert series.values["thrust"] == [10.0, 11.0]
     assert series.values["ego"] == [None, 21.0]

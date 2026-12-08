@@ -17,8 +17,10 @@ single Iceberg table widens additively as each stream's chunk arrives
 (stream-hierarchy design D4 — additive channel evolution), so the whole
 fleet shares ONE run: the vehicle shape. Streams are disjoint logical
 data sources identified by their `stream_id` label; the channel names
-below are globally unique across the fleet, so the pre-stream-hierarchy
-client surface (no `qualifiedName` yet) can still verify every value.
+below are globally unique across the fleet, so bare channel names still
+identify every channel unambiguously (the qualified names —
+`<stream label>.<name>` — are verified separately by the integration
+suite's stream tests).
 
 Phases (all timed):
   1. create the run;

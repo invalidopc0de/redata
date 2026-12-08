@@ -55,12 +55,39 @@ class Run:
         """The run's telemetry channels (design D8: `run.channels()`)."""
         return self.client.run_channels(self)
 
+    def streams(self) -> list[Stream]:
+        """The run's streams, implicit `""` stream first (design D8:
+        `run.streams()`; schema `runStreams(runId:)`)."""
+        return self.client.run_streams(self)
+
+
+@dataclass
+class Stream:
+    """A logical data stream of a run (stream-hierarchy design D1/D6): a
+    run's disjoint data sources sharing one Iceberg table. `label` is the
+    dedup `stream_id` value stamped on the stream's rows — a generic dotted
+    path, opaque to the server; `""` is the implicit run-wide stream that
+    plain uploads (no `stream_id` column) land in. `channel_count` is how
+    many of the run's channels belong to this stream (streams with no
+    channels are not listed)."""
+
+    id: str
+    label: str
+    channel_count: int
+    created_at: datetime
+
 
 @dataclass
 class RunChannel:
     """One telemetry channel of a run (the catalog row the series query
     resolves). `ts_min`/`ts_max` bound the ingested data and drive
     `Client.series`'s automatic range.
+
+    A channel belongs to exactly one stream (`stream`, stream-hierarchy
+    design D2); its canonical identity is `qualified_name` —
+    `<stream label>.<name>` (e.g. `fc1.gps1.altitude`; the bare name for
+    the implicit stream), unique per run (design D3). `name` is the
+    within-stream name and may itself be dotted (`position.altitude`).
 
     No `run_id`: the caller always already holds the `Run` a channel
     belongs to, so the client neither requests nor carries it. (The server
@@ -70,6 +97,8 @@ class RunChannel:
 
     id: str
     name: str
+    qualified_name: str
+    stream: Stream
     unit: str | None
     source_column: str
     row_count: int | None

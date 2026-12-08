@@ -95,6 +95,7 @@ client change; the server is open in v1). Use as a context manager, or call
 | `create_run(name, *, system_id=None)` | `Run` | |
 | `run(name_or_id)` | `Run` | By UUID or exact name; unknown → `NotFoundError`. |
 | `run_channels(run)` | `list[RunChannel]` | Also `run.channels()`. |
+| `run_streams(run)` | `list[Stream]` | The run's streams, implicit `""` first. Also `run.streams()`. |
 | `ingest_job(job_id)` | `IngestJob` | Unknown → `NotFoundError`. |
 | `session(run, *, stream="")` | `Session` | Context manager; one session = one logical stream. |
 | `upload_file(run, path, *, time_column=None)` | `JobHandle` | Recorded Parquet; `msg_id`/`stream_id` columns pass through. |
@@ -131,9 +132,15 @@ still complete server-side).
 
 ### Models
 
-- **`Run`** — `id`, `name`, `created_at`, `updated_at`, `channels()`.
-- **`RunChannel`** — `id`, `name`, `unit`, `source_column`, `row_count`,
-  `ts_min`, `ts_max`, `created_at`.
+- **`Run`** — `id`, `name`, `created_at`, `updated_at`, `channels()`,
+  `streams()`.
+- **`Stream`** — `id`, `label` (the dedup `stream_id` value; `""` is the
+  implicit run-wide stream), `channel_count`, `created_at` (stream-hierarchy
+  design D1/D6).
+- **`RunChannel`** — `id`, `name` (within-stream; may be dotted),
+  `qualified_name` (`<stream label>.<name>` — the canonical identity, unique
+  per run, design D3), `stream` (the channel's `Stream`), `unit`,
+  `source_column`, `row_count`, `ts_min`, `ts_max`, `created_at`.
 - **`IngestJob`** — `id`, `filename`, `size_bytes`, `status`
   (`IngestJobStatus`), `error`, `channel_count`, `time_column`,
   `deduplicated_rows` (design D15 — `None` if the job never took the dedup
@@ -174,10 +181,11 @@ Each integration test creates its own run and deletes it afterwards.
 
 The benchmark stress test (`benchmarks/stress_test.py`) loads a
 campaign-scale fleet through the public API and verifies it end to end —
-50 streams × 20 channels (1000 distinct channels, one run per stream:
-v1 fixes a run's schema at its first upload), 100 Hz × 10 s each, every
-row carrying a per-stream `msg_id` counter, plus a redundant re-upload
-that must dedup completely:
+50 streams × 20 channels (1000 distinct channels in **one** run: the
+run's table widens additively as each stream's data arrives,
+stream-hierarchy design D4), 100 Hz × 10 s each, every row carrying a
+per-stream `msg_id` counter, plus a redundant re-upload that must dedup
+completely:
 
 ```sh
 .venv/bin/python benchmarks/stress_test.py --url http://localhost:18090

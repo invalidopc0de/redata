@@ -23,7 +23,7 @@ from .errors import (
     RedataError,
     RedataHTTPError,
 )
-from .models import IngestJob, Run, RunChannel, Series, parse_time
+from .models import IngestJob, Run, RunChannel, Series, Stream, parse_time
 from .session import Session
 from .upload import JobHandle, upload_parquet
 
@@ -174,6 +174,14 @@ class Client:
         order)."""
         data = self._gql(query.RUN_CHANNELS_QUERY, {"runId": run.id})
         return [query.parse_run_channel(item) for item in data["runChannels"]]
+
+    def run_streams(self, run: Run) -> list[Stream]:
+        """The run's logical streams, implicit `""` stream first (the
+        server's order; stream-hierarchy design D6). Streams with no
+        channels are not listed. Each channel's `stream` carries the same
+        `id` as its entry here."""
+        data = self._gql(query.RUN_STREAMS_QUERY, {"runId": run.id})
+        return [query.parse_stream(item) for item in data["runStreams"]]
 
     def ingest_job(self, job_id: str) -> IngestJob:
         """Fetch one ingest job by id. An unknown id raises `NotFoundError`

@@ -14,6 +14,7 @@ from .models import (
     Run,
     RunChannel,
     Series,
+    Stream,
     parse_time,
 )
 
@@ -60,11 +61,32 @@ query RunChannels($runId: ID!) {
   runChannels(runId: $runId) {
     id
     name
+    qualifiedName
+    stream {
+      id
+      label
+      channelCount
+      createdAt
+    }
     unit
     sourceColumn
     rowCount
     tsMin
     tsMax
+    createdAt
+  }
+}
+"""
+
+# The run's streams (stream-hierarchy design D6): implicit "" first, label
+# order; `run` is populated server-side (the S-1 convention) but the caller
+# always already holds the Run, so it is not selected.
+RUN_STREAMS_QUERY = """
+query RunStreams($runId: ID!) {
+  runStreams(runId: $runId) {
+    id
+    label
+    channelCount
     createdAt
   }
 }
@@ -97,6 +119,13 @@ query Series($input: SeriesInput!) {
     channel {
       id
       name
+      qualifiedName
+      stream {
+        id
+        label
+        channelCount
+        createdAt
+      }
       unit
       sourceColumn
       rowCount
@@ -125,11 +154,22 @@ def parse_run_channel(payload: dict) -> RunChannel:
     return RunChannel(
         id=payload["id"],
         name=payload["name"],
+        qualified_name=payload["qualifiedName"],
+        stream=parse_stream(payload["stream"]),
         unit=payload.get("unit"),
         source_column=payload["sourceColumn"],
         row_count=payload.get("rowCount"),
         ts_min=parse_time(payload.get("tsMin")),
         ts_max=parse_time(payload.get("tsMax")),
+        created_at=parse_time(payload["createdAt"]),
+    )
+
+
+def parse_stream(payload: dict) -> Stream:
+    return Stream(
+        id=payload["id"],
+        label=payload["label"],
+        channel_count=payload["channelCount"],
         created_at=parse_time(payload["createdAt"]),
     )
 
