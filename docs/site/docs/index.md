@@ -7,43 +7,57 @@ slug: /
 
 reData is a self-hosted centralized data storage service for hardware test
 data. The goal: one place to store and retrieve the artifacts of test
-campaigns — runs and their metadata first, with blobs and timeseries to
-follow — so review teams can find, inspect, and correlate what happened
-during a test.
+campaigns — runs and their metadata, high-volume timeseries telemetry
+(Parquet into a Trino/Iceberg/SeaweedFS lakehouse), and the plots and
+snapshots review teams build from them; blobs and automation surfaces follow
+the roadmap.
 
 > **These docs are a contract.** Everything here describes a feature that
 > exists in this repository and is verified to work, with the verification
 > noted. Planned features live in the [README roadmap](https://github.com/invalidopc0de/redata#roadmap)
 > and are deliberately *not* documented here. See the
-> [docs policy](docs-policy.md) for the full rules.
+> [docs policy](docs-policy.md) for the full rules — including the standing
+> rule that a feature counts as complete only when it is tested **and**
+> documented in the [user guide](guide/index.md).
 
 ## What works today
 
 | Feature | Status | Verified by |
 | --- | --- | --- |
-| Run management API (create, rename, delete, get, list) | ✅ working | Go unit + integration tests against PostgreSQL 14; end-to-end HTTP smoke suite against a running server |
-| Run key/value properties API (upsert, update, delete, list) | ✅ working | Same as above, plus upsert and cascade-delete integration tests |
-| Systems API (create, list; optional run association) | ✅ working | Same as above |
+| Run management — UI (Home/RunInfo: create, rename, delete-with-confirmation, properties CRUD) + API; systems with immutable run association | ✅ working | Go unit + integration tests against PostgreSQL 14; Playwright e2e + axe WCAG 2.x AA scans |
 | GraphQL HTTP surface (`/query`, `/playground`) | ✅ working | httptest routing tests; live HTTP checks |
+| Timeseries ingest — Parquet via browser UI, REST, or the Python client through Trino/Iceberg/SeaweedFS; async jobs; additive channel evolution (a run's table widens as files arrive) | ✅ working | Go pipeline + store integration tests; e2e upload → job → plot journeys; client integration suite against a live stack |
+| Streams + qualified channel names — runs → streams → channels; `<stream>.<channel>` unique identity; collision pre-checks fail loud before load | ✅ working | Go store/pipeline/graph tests (incl. the `00006` backfill and additive-evolution cases); client integration (`test_streams.py`); review register rounds 1–5 frozen (`docs/design/stream-hierarchy/`) |
+| Message-level dedup — reserved `(stream_id, msg_id)` pairs, MERGE first-writer-wins, per-run serialization, `deduplicatedRows` observability | ✅ working | Client integration suite (redundant uploaders); mechanism spike-verified on the pinned Trino 484 / Iceberg v2 stack |
+| Explore — session-scoped channel tree (stream boundaries, merged qualified paths, per-stream lazy load), series plotting, wheel zoom + range re-query, snapped crosshair, run-selector dialog, confirm-removal | ✅ working | Vitest unit layer; Playwright e2e on dev AND production paths; channel-tree suite; axe scans |
+| Plot snapshots — immutable short-code capture (definition + range + buckets + zoom window), replay as an exploration baseline, re-capture branches | ✅ working | e2e round trips (capture → replay → branch → deleted-source); axe scans |
+| Python client (`redata`) — live-push sessions with blocking backpressure, file/DataFrame upload with `wait()`, GraphQL-hiding query API, stream stamping | ✅ working | 69 unit tests (mocked HTTP); 12 integration tests against a live build; pyflakes clean; campaign-scale benchmark positioned as a release-time check |
 | Static frontend serving with SPA fallback | ✅ working | httptest tests; live HTTP checks (index, deep links, assets) |
-| Web UI (Home, Search, RunInfo) | ✅ working | Production build (strict `tsc`, Vite) and ESLint clean; Playwright e2e suite (full user journeys + axe WCAG 2.x AA scans) against a running server |
-| Docker image (frontend + server, one container) | ✅ building & running | `docker build` + `docker run` with env-var config, exercised by the HTTP smoke suite |
+| Docker image (frontend + server, one container) + Compose dev stack | ✅ building & running | `docker compose up -d --build`; the production-path e2e suite runs against the Go-served bundle |
 
-Verification evidence lives in the repo: `go test ./...` (unit; integration
-tests activate with `REDATA_TEST_POSTGRES_URL`), `yarn lint` / `yarn build` /
-`yarn test:e2e` in `redata-frontend/`, and the authoritative test plan —
-traceability matrix plus results log — in `docs/test-plan.md` (design
-proposals and frozen review records under `docs/design/`).
+Verification evidence lives in the repo: `go test ./...` from `redata-server/`
+(unit; integration tests activate with `REDATA_TEST_POSTGRES_URL`);
+`npx vitest run`, `npx tsc -b --force`, `npx eslint src`, and
+`REDATA_E2E_BASE_URL=… bun run test:e2e` (dev and production paths) from
+`redata-frontend/`; `pytest` + pyflakes from `clients/python/` (integration
+activates with `REDATA_TEST_SERVER_URL`). The authoritative test plan —
+traceability matrix — is `docs/test-plan.md`; design proposals, frozen PDR/CDR
+records, and code-review registers live under `docs/design/`.
 
 ## Not implemented (roadmap)
 
-Blob upload/download, timeseries (CSV/Parquet) upload and plotting, run
-badges, authentication, server-side search, and system management beyond
-create/list. The GraphQL schema already carries inert `Blob`/`RunTag`
-placeholders for these; nothing queries them yet.
+Blob/raw-file artifacts per run, run review statuses (badges), lifecycle
+webhooks, turnkey kubernetes analysis jobs, derived channels, timeseries CSV
+upload, server-side search, authentication and access control (SSO, RBAC,
+device enrollment, admin dashboard, audit log), and multi-timestamp time
+domains (`REQ-stream.time-domains` — a recorded direction the current schema
+deliberately does not design out). The GraphQL schema already carries inert
+`Blob`/`RunTag` placeholders for the first items; nothing queries them yet.
 
 ## Where to go next
 
+- **[User guide](guide/index.md)** — task-oriented: getting started, runs,
+  ingest, explore & plot, the Python client
 - **[GraphQL API](api/index.md)** — conventions, [queries](api/queries.md),
   [mutations](api/mutations.md), and the [raw schema](api/schema.md)
 - **[Architecture](architecture.md)** — how the pieces fit together

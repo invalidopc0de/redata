@@ -37,6 +37,16 @@ expose a reData instance to untrusted networks without adding auth.
 
 `createdAt` / `updatedAt` are **RFC 3339 strings** (e.g.
 `2026-12-05T00:08:34Z`). `updatedAt` is bumped by the server on rename.
+Plot-snapshot replay boundaries (`from`/`to`, `zoomFrom`/`zoomTo`) are the
+exception: they echo at **millisecond precision** (UTC), because they are
+re-query parameters, not labels.
+
+## Numbers
+
+Counts are plain `Int`, except upload sizes and row counts (`sizeBytes`,
+`rowCount`, `deduplicatedRows`), which use the **`Int64` scalar** — JSON
+numbers beyond GraphQL's 32-bit `Int` (the default 8 GiB upload cap does not
+fit in `Int32`).
 
 ## Lists and pagination
 
@@ -44,12 +54,19 @@ expose a reData instance to untrusted networks without adding auth.
   with a deterministic tiebreak).
 - Defaults: `limit = 50`, `offset = 0`. Bounds are **clamped, not rejected**:
   `limit` is forced into `1..500`, negative `offset` becomes `0`.
+- Run-scoped child lists (`runProperties`, `runStreams`, `runChannels`,
+  `ingestJobs`) return every row for the run — no pagination; `ingestJobs`
+  orders newest first.
 - Non-null list fields always serialize as `[]`, never `null`.
 
 ## Missing vs. invalid
 
-- **Unknown id on a query** (`run(id:)`) → `null`, not an error. Absence is
-  a legitimate query result.
+- **Unknown id on a query** depends on the field:
+  - `run(id:)`, `ingestJob(id:)`, `plotSnapshot(code:)` → `null`, not an
+    error. Absence is a legitimate query result.
+  - `runProperties(runId:)` → `[]`.
+  - `runStreams(runId:)`, `runChannels(runId:)`, `ingestJobs(runId:)` →
+    error `run not found`, so callers can tell "no rows" from "wrong id".
 - **Unknown id on a mutation** → a GraphQL error with a human-readable
   message (`run not found`, `system not found`, `property not found`).
 - **Validation failures** (empty names, malformed UUIDs) → errors as above,
@@ -89,3 +106,6 @@ mutation to attach, detach, or relink a run afterwards.
 - There is no server-side search; the UI filters the (bounded) run list
   client-side.
 - Concurrent renames are last-writer-wins (no optimistic locking).
+- Plot snapshots have no retention or management in this version: no
+  expiration, no delete mutation — operator-level SQL is the management
+  path.

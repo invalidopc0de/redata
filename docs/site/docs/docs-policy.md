@@ -19,7 +19,7 @@ These docs are a **contract of features that already work**. The rules:
    change is incomplete work.
 4. **Generated artifacts stay in sync.**
    - Changing `redata-server/graph/schemas/schema.graphqls` → run
-     `yarn sync-schema` in `docs/` (the raw-schema page is generated from
+     `yarn sync-schema` in `docs/site/` (the raw-schema page is generated from
      the schema; it also regenerates automatically on `yarn start`/`yarn
      build`) **and** `yarn codegen` in `redata-frontend/`. Commit both
      generated outputs.
@@ -31,6 +31,11 @@ These docs are a **contract of features that already work**. The rules:
 7. **Remove what stops working.** If a feature regresses or is pulled, its
    docs come out (or move to an explicit "removed/known issues" note) in the
    same change. The contract cuts both ways.
+8. **Tested AND documented in the user guide.** A feature is not complete
+   until it is verified by the test plan AND covered by the
+   [User guide](guide/index.md) — the guide is where a user learns to do the
+   thing, and a working feature nobody can find in the docs is not done.
+   (Mark Saunders, stream-hierarchy CDR, 2026-12-08.)
 
 ## Why a contract?
 

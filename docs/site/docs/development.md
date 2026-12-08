@@ -70,10 +70,26 @@ the required ones either way.
 | `postgres.password` | `REDATA_POSTGRES_PASSWORD` | optional |
 | `postgres.sslmode` | `REDATA_POSTGRES_SSLMODE` | `disable` |
 | `static_dir` | `REDATA_STATIC_DIR` | unset → `/` serves the playground |
+| `trino.url` | `REDATA_TRINO_URL` | timeseries ingest |
+| `trino.user` | `REDATA_TRINO_USER` | timeseries ingest |
+| `trino.catalog` | `REDATA_TRINO_CATALOG` | Iceberg catalog for run tables (compose: `iceberg`) |
+| `trino.namespace` | `REDATA_TRINO_NAMESPACE` | run-tables namespace (compose: `telemetry`) |
+| `trino.staging_catalog` | `REDATA_TRINO_STAGING_CATALOG` | staging catalog (compose: `staging`) |
+| `s3.endpoint` | `REDATA_S3_ENDPOINT` | timeseries ingest (compose: `http://seaweedfs:8333`) |
+| `s3.region` | `REDATA_S3_REGION` | e.g. `us-east-1` |
+| `s3.access_key` / `s3.secret_key` | `REDATA_S3_ACCESS_KEY` / `REDATA_S3_SECRET_KEY` | timeseries ingest; dev credentials |
+| `s3.staging_bucket` | `REDATA_S3_STAGING_BUCKET` | timeseries ingest — uploaded chunks land here |
+| `s3.warehouse_bucket` | `REDATA_S3_WAREHOUSE_BUCKET` | timeseries ingest — the Iceberg warehouse |
+| `s3.path_style` | `REDATA_S3_PATH_STYLE` | `true` for SeaweedFS |
+| `ingest.workers` | `REDATA_INGEST_WORKERS` | ≥ 1 for timeseries ingest (compose: 2) |
+| `ingest.max_upload_bytes` | `REDATA_INGEST_MAX_UPLOAD_BYTES` | ≥ 1 for timeseries ingest — the upload size cap |
 
-See the ConfigMap in `k8s/redata.yaml` for a complete file example. Unknown
-YAML sections (`trino`, `s3`) are ignored — they are reserved for future
-slices and the server does not use them today.
+See the ConfigMap in `k8s/redata.yaml` and `docker-compose.yml`'s environment
+for complete examples. The `trino`/`s3`/`ingest` settings are optional at
+boot — the server starts and the metadata UI works without them — but the
+timeseries endpoints answer 503 with the reason ("timeseries ingest not
+configured, missing: …") until they are supplied: the check fails fast at
+the feature boundary rather than at startup.
 
 ## Run the frontend in dev mode
 
@@ -118,7 +134,7 @@ REDATA_TEST_POSTGRES_URL='postgres://redata:redata@localhost:55432/redata?sslmod
 cd redata-frontend && bun run lint && bun run build
 
 # Docs site (syncs the schema page automatically on start/build)
-cd ../docs && yarn start    # or: yarn build
+cd ../docs/site && yarn start    # or: yarn build
 ```
 
 After changing `redata-server/graph/schemas/schema.graphqls`, regenerate the
@@ -126,7 +142,7 @@ downstream artifacts and commit them:
 
 ```bash
 cd redata-frontend && bun run codegen   # typed GraphQL client
-cd ../docs && yarn sync-schema       # generated schema page
+cd ../docs/site && yarn sync-schema       # generated schema page
 ```
 
 ## End-to-end API smoke test

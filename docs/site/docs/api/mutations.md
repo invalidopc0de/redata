@@ -121,6 +121,43 @@ mutation($id: ID!) {
 
 - Returns `true` on success; unknown id → error `property not found`.
 
+## `createPlotSnapshot`
+
+Captures a plot definition: resolves the channel ids, freezes their catalog
+rows (labels, units, run identity), and stores everything under a fresh short
+code. The lakehouse is **never** queried at capture — capture is fast and
+works even when the lakehouse is down. This is the only snapshot mutation:
+snapshots are fully immutable (no rename, no update, no delete).
+
+```graphql
+mutation($input: PlotSnapshotInput!) {
+  createPlotSnapshot(input: $input) { code }
+}
+# variables: {"input": {"channelIds": ["<channel-uuid>"], "from": "2026-12-05T00:13:00.000Z", "to": "2026-12-05T00:13:08.000Z", "buckets": 4, "zoomFrom": "2026-12-05T00:13:02.000Z", "zoomTo": "2026-12-05T00:13:06.000Z"}}
+```
+
+- `channelIds` are the plotted channels **in plot order**: 1–20 of them (the
+  `series` query's own cap — a snapshot that could never be replayed could
+  never be created). Empty → `channelIds must not be empty`; more than 20 →
+  `too many channels: at most 20 per snapshot`; malformed → `invalid
+  channelIds[0]: must be a UUID` (the index is reported); unknown →
+  `channel not found: <id>, ...` — every missing id is named, and **nothing
+  is stored** on any validation failure.
+- `from`/`to` are the **queried** range (RFC 3339 UTC) — identical for the
+  capturing user and the snapshot; `from` must be strictly before `to`.
+- `buckets` is optional: default `1200`, clamped `1..10000` by the series
+  rules. The **clamped** value is what gets stored, so the open-time re-query
+  replays the captured resolution exactly.
+- `zoomFrom`/`zoomTo` carry the visible zoom window when the user was zoomed
+  — **both or neither** (`zoomFrom and zoomTo must be set together or both
+  omitted`); when both, they must be ordered and lie inside the queried
+  range. Absent on the wire when unzoomed.
+- The response carries the fresh `code` (10 characters, unambiguous
+  alphabet) — that is all the UI needs; opening the link re-fetches the full
+  definition via `plotSnapshot(code)`. There is no `name` on a snapshot:
+  naming was removed, and capturing from a snapshot-seeded session creates a
+  **new** snapshot under a new code — branching, never editing.
+
 ## Error reference
 
 | Situation | GraphQL error message |
@@ -130,5 +167,6 @@ mutation($id: ID!) {
 | `createRun` / `setRunProperty` on missing system/run | `system not found` / `run not found` |
 | `updateRun` / `deleteRun` on missing run | `run not found` |
 | `updateRunProperty` / `deleteRunProperty` on missing property | `property not found` |
+| `createPlotSnapshot` on missing channel ids | `channel not found: <id>, ...` |
 | Duplicate system name | `system "<name>" already exists` |
 | Any unexpected failure | `internal server error` (cause logged server-side) |

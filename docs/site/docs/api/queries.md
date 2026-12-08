@@ -123,11 +123,358 @@ query($runId: ID!) {
 }
 ```
 
-- Unknown `runId` → `[]` (reads tolerate absence; writes don't — see
-  [mutations](mutations.md)).
+- Unknown `runId` → `[]` — the only run-scoped read that tolerates an
+  unknown run; `runStreams`, `runChannels`, and `ingestJobs` error
+  `run not found` instead (see [conventions](index.md)). Writes don't
+  tolerate absence either — see [mutations](mutations.md).
 - Each property carries its parent `run` (`run { id name }` resolves — the
   schema's non-null `RunProperty.run` is populated everywhere a property is
   returned).
+
+## `runStreams(runId)`
+
+The run's data streams — the channel tree's skeleton. A stream is one of the
+run's disjoint logical data sources; its `label` is the dedup `stream_id`
+value stamped on the run's rows. Plain uploads (no stream label) land in the
+implicit `""` stream.
+
+```graphql
+query($runId: ID!) {
+  runStreams(runId: $runId) {
+    id
+    label
+    channelCount
+    createdAt
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "runStreams": [
+      {"id": "e17c...", "label": "", "channelCount": 1, "createdAt": "2026-12-05T00:13:18Z"},
+      {"id": "b93a...", "label": "fc1", "channelCount": 1, "createdAt": "2026-12-05T00:13:28Z"}
+    ]
+  }
+}
+```
+
+- The implicit `""` stream comes first, then streams in label order
+  (`ORDER BY label`).
+- Streams with no channels are **not listed** — a failed ingest can leave a
+  stream row behind, and the tree must not grow empty stream nodes.
+- Unknown `runId` → error `run not found` — the run is a loud reference
+  here (contrast `runProperties`, which returns `[]`).
+- Each stream carries its parent `run` (`run: Run!` is populated, the same
+  convention as `runProperties`).
+
+## `runChannels(runId, streamId)`
+
+One run's telemetry channels — the catalog entries the channel tree
+lazy-loads and the plot queries resolve ids against. The samples live in
+Iceberg; these rows are the catalog. The optional `streamId` narrows the
+list to one stream's channels (the tree's per-stream lazy load).
+
+```graphql
+query($runId: ID!, $streamId: ID) {
+  runChannels(runId: $runId, streamId: $streamId) {
+    id
+    name
+    qualifiedName
+    stream { id label }
+    unit
+    sourceColumn
+    rowCount
+    tsMin
+    tsMax
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "runChannels": [
+      {
+        "id": "a3f8...",
+        "name": "thrust",
+        "qualifiedName": "thrust",
+        "stream": {"id": "e17c...", "label": ""},
+        "unit": "lbf",
+        "sourceColumn": "thrust",
+        "rowCount": 4800,
+        "tsMin": "2026-12-05T00:13:00Z",
+        "tsMax": "2026-12-05T00:13:08Z"
+      },
+      {
+        "id": "c62d...",
+        "name": "vibration",
+        "qualifiedName": "fc1.vibration",
+        "stream": {"id": "b93a...", "label": "fc1"},
+        "unit": null,
+        "sourceColumn": "vibration",
+        "rowCount": 4800,
+        "tsMin": "2026-12-05T00:13:00Z",
+        "tsMax": "2026-12-05T00:13:08Z"
+      }
+    ]
+  }
+}
+```
+
+- Ordered by `name` (the within-stream name).
+- `name` is the within-stream name and may itself be dotted
+  (`position.altitude`); `qualifiedName` is the canonical identity
+  `<stream label>.<name>` — the bare name for the implicit `""` stream —
+  and is unique per run.
+- Unknown `runId` → error `run not found`, **not** an empty list, so the UI
+  can tell "no channels" from "wrong id".
+- `streamId` is a filter, not a reference: an unknown stream id — or one
+  belonging to another run — yields `[]`. A malformed `streamId` →
+  `invalid streamId: must be a UUID`.
+- Every channel carries its parent `run` and `stream` (both non-null in the
+  schema, both populated).
+- `unit` is null unless the source column header carried one (the
+  `name [unit]` / `name (unit)` convention).
+
+## `ingestJobs(runId)`
+
+One run's ingest jobs — one row per uploaded file/chunk — newest first. The
+backing query for the run's job table.
+
+```graphql
+query($runId: ID!) {
+  ingestJobs(runId: $runId) {
+    id
+    filename
+    sizeBytes
+    status
+    error
+    channelCount
+    timeColumn
+    deduplicatedRows
+    createdAt
+    updatedAt
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "ingestJobs": [
+      {
+        "id": "f04b...",
+        "filename": "hot-fire-chunk-0003.parquet",
+        "sizeBytes": 84213,
+        "status": "COMPLETE",
+        "error": null,
+        "channelCount": 1,
+        "timeColumn": "ts",
+        "deduplicatedRows": 128,
+        "createdAt": "2026-12-05T00:13:20Z",
+        "updatedAt": "2026-12-05T00:13:28Z"
+      },
+      {
+        "id": "d5c7...",
+        "filename": "hot-fire-chunk-0002.parquet",
+        "sizeBytes": 81920,
+        "status": "COMPLETE",
+        "error": null,
+        "channelCount": 1,
+        "timeColumn": "ts",
+        "deduplicatedRows": null,
+        "createdAt": "2026-12-05T00:13:10Z",
+        "updatedAt": "2026-12-05T00:13:18Z"
+      },
+      {
+        "id": "91ae...",
+        "filename": "hot-fire-chunk-0001.parquet",
+        "sizeBytes": 79872,
+        "status": "FAILED",
+        "error": "discovering file schema: column \"label\": unsupported value type BYTE_ARRAY (telemetry channels must be numeric)",
+        "channelCount": null,
+        "timeColumn": null,
+        "deduplicatedRows": null,
+        "createdAt": "2026-12-05T00:12:44Z",
+        "updatedAt": "2026-12-05T00:12:46Z"
+      }
+    ]
+  }
+}
+```
+
+- Newest first (`created_at DESC`, job id as tiebreak).
+- `status` is the enum `RECEIVED` / `INGESTING` / `COMPLETE` / `FAILED`;
+  `error` carries the failure's message verbatim (truncated at 4000
+  characters; null unless `FAILED`).
+- `deduplicatedRows` counts the rows a dedup load discarded (staged minus
+  inserted). **Null** when the job never took the dedup path (its file
+  carried no `msg_id`); **0** means the path ran and discarded nothing.
+- `channelCount` is populated on completion; `timeColumn` once the worker
+  has resolved the file's time column; `chunkId` / `sessionId` carry the
+  streaming client's ids when the uploader provided them (null for plain
+  file uploads).
+- Unknown `runId` → error `run not found`. Jobs cascade-delete with their
+  run.
+
+## `ingestJob(id)`
+
+One ingest job by id.
+
+```graphql
+query($id: ID!) {
+  ingestJob(id: $id) {
+    id
+    filename
+    status
+    error
+    createdAt
+    updatedAt
+  }
+}
+```
+
+- Unknown id → `{"data": {"ingestJob": null}}` — **not** an error (same
+  convention as `run(id)`).
+- Malformed id → error `invalid id: must be a UUID`.
+- The job carries its parent `run` (`run { id name }` resolves).
+
+## `series(input)`
+
+The plot query: every plotted channel's downsampled series over one time
+range in a single request — one shared bucket grid for all channels, ids
+allowed to span runs. The backing query for the Explore page (and for
+replaying a plot snapshot).
+
+```graphql
+query($input: SeriesInput!) {
+  series(input: $input) {
+    channel { id name unit }
+    timestamps
+    values
+  }
+}
+# variables: {"input": {"channelIds": ["<channel-uuid>"], "from": "2026-12-05T00:13:00Z", "to": "2026-12-05T00:13:08Z", "buckets": 4}}
+```
+
+```json
+{
+  "data": {
+    "series": [
+      {
+        "channel": {"id": "a3f8...", "name": "thrust", "unit": "lbf"},
+        "timestamps": [1796429580, 1796429582, 1796429584, 1796429586],
+        "values": [12.4, null, 12.9, null]
+      }
+    ]
+  }
+}
+```
+
+- `timestamps` is the complete bucket axis — Unix epoch seconds, ascending,
+  anchored at the first bucket boundary at or before `from`. `values` has
+  the same length with `null` where a bucket holds no samples (gaps;
+  dygraphs renders them natively). Every channel in the query shares the one
+  grid.
+- A bucket is `ceil((to − from) / buckets)` seconds wide (minimum 1s) and
+  holds the average of the samples inside it. `buckets` defaults to `1200`
+  and **clamps** to `1..10000` — clamped, never rejected.
+- `channelIds`: duplicates are dropped (first occurrence wins) and results
+  follow the input order. At most **20** channels — over the cap is an
+  error, not a silent truncation: `too many channels: at most 20 per series
+  query`. Empty → `channelIds must not be empty`. Unknown id → `channel not
+  found: <id>`.
+- `from` / `to` are RFC 3339 strings and `from` must be strictly before
+  `to` (`from must be before to`); malformed → `invalid from: must be an
+  RFC3339 timestamp`.
+- Request-caused failures pass through with their message; anything else
+  (e.g. an unreachable lakehouse) exits as `internal server error`. A server
+  without timeseries configuration says so plainly: `series queries are not
+  configured on this server: set trino/s3/ingest config`.
+- The returned `channel` is fully populated — catalog fields plus its parent
+  `run` and `stream`.
+
+## `plotSnapshot(code)`
+
+The frozen plot definition behind a short code — what `createPlotSnapshot`
+mints and Explore's snapshot mode seeds from. The view labels chips from
+the frozen catalog rows; the series **data** is not stored and is re-queried
+on open through the `series` query.
+
+```graphql
+query($code: String!) {
+  plotSnapshot(code: $code) {
+    code
+    createdAt
+    from
+    to
+    buckets
+    zoomFrom
+    zoomTo
+    channels {
+      id
+      name
+      unit
+      sourceColumn
+      rowCount
+      tsMin
+      tsMax
+      runId
+      runName
+    }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "plotSnapshot": {
+      "code": "k7m2xq4wne",
+      "createdAt": "2026-12-05T00:20:15Z",
+      "from": "2026-12-05T00:13:00.000Z",
+      "to": "2026-12-05T00:13:08.000Z",
+      "buckets": 4,
+      "zoomFrom": "2026-12-05T00:13:02.000Z",
+      "zoomTo": "2026-12-05T00:13:06.000Z",
+      "channels": [
+        {
+          "id": "a3f8...",
+          "name": "thrust",
+          "unit": "lbf",
+          "sourceColumn": "thrust",
+          "rowCount": 4800,
+          "tsMin": "2026-12-05T00:13:00Z",
+          "tsMax": "2026-12-05T00:13:08Z",
+          "runId": "cf90b01b-65cd-4fb3-ad0e-a3ac76f7f4f4",
+          "runName": "hot fire #7"
+        }
+      ]
+    }
+  }
+}
+```
+
+- Unknown (or malformed) `code` → `{"data": {"plotSnapshot": null}}` —
+  **not** an error; Explore keys its not-found state off it.
+- `code` is a 10-character, unguessable link code (crypto/rand; the alphabet
+  excludes the confusable glyphs `i l o 0 1`). Unguessable ≠ secret: with no
+  auth at this stage, a code is a citation address, not an access control.
+- `from`/`to` (the queried range) and `zoomFrom`/`zoomTo` (the visible zoom
+  window when the capture was zoomed; both null when unzoomed) echo the
+  captured boundaries at **millisecond precision**, normalized to UTC —
+  they are re-query parameters, so the round trip is lossless. `createdAt`
+  stays at the second-precision display convention.
+- `channels` are frozen catalog rows — labels, units, and run identity as
+  captured; renames after capture don't leak in. A snapshot has no `name`:
+  naming was removed, and snapshots are fully immutable (no mutation touches
+  one).
+- The definition outlives nothing about its data: if a plotted channel's run
+  is deleted, the snapshot still resolves, but the open-time `series`
+  re-query fails loudly, naming the missing channels. Deliberate for a
+  review citation — a silently different plot would be worse.
 
 ## Schema placeholders
 
