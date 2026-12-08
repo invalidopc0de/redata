@@ -139,9 +139,17 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         if (s) s.timestamps.forEach((t, i) => valueAt.set(t, s.values[i]));
         return axis.map((t) => valueAt.get(t) ?? null);
       });
-      // dygraphs x is epoch milliseconds; null y values render as gaps.
-      const rows: (number | null)[][] = axis.map((t, i) => [
-        t * 1000,
+      // The x cells are DATE objects, not epoch milliseconds: dygraphs
+      // picks the axis formatters from the data's shape (isDateLike on the
+      // first cell), and numeric x falls back to numberAxisLabelFormatter —
+      // the axis then read "1.80e+12" instead of UTC times (found in the
+      // 2026-12-08 demo pass; labelsUTC only takes effect on the date-axis
+      // formatters). Date objects get dateTicker + dateAxisLabelFormatter,
+      // which honor labelsUTC below; dateWindow and the crosshair stay in
+      // epoch ms (dygraphs converts on ingest). Null y values render as
+      // gaps.
+      const rows: (Date | number | null)[][] = axis.map((t, i) => [
+        new Date(t * 1000),
         ...columns.map((column) => column[i]),
       ]);
 
