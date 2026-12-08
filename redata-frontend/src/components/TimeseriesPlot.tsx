@@ -260,7 +260,58 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       });
       observer.observe(container);
 
+      // Wheel zoom (Mark's demo pass, 2026-12-08: "scrolling could zoom in
+      // and out"): scroll zooms around the cursor, the same lens semantics
+      // as drag-zoom — the window rides dateWindow_, capture freezes it
+      // (D7), and "Reload at this range" re-queries at the new resolution.
+      // A NATIVE non-passive listener: React's onWheel cannot preventDefault
+      // (React attaches wheel passively at the root), so the page would
+      // scroll while the plot zoomed. Zooming all the way out returns to
+      // the full extent (resetZoom — isZoomed('x') false again, so capture
+      // falls back to the queried range); zooming in clamps at a 10ms span
+      // so the window can never degenerate.
+      const dataLo = axis[0] * 1000;
+      const dataHi = axis[axis.length - 1] * 1000;
+      const MIN_HALF_MS = 5;
+      const onWheel = (event: WheelEvent) => {
+        const g = graphRef.current;
+        if (!g || g !== graph) return;
+        event.preventDefault();
+        // Normalize deltaMode: 0 = pixels, 1 = lines (Firefox), 2 = pages.
+        const dy =
+          event.deltaMode === 1
+            ? event.deltaY * 16
+            : event.deltaMode === 2
+              ? event.deltaY * 480
+              : event.deltaY;
+        // Scroll down = zoom out, up = zoom in; exponential so trackpad
+        // flicks stay smooth and a wheel notch (~100px) is ~1.16×.
+        const factor = Math.exp(dy * 0.0015);
+        const [lo, hi] = g.xAxisRange();
+        const centerAt = g.toDataXCoord(event.clientX - container.getBoundingClientRect().left);
+        const center = typeof centerAt === 'number' ? centerAt : (lo + hi) / 2;
+        const half = Math.max(((hi - lo) / 2) * factor, MIN_HALF_MS);
+        if (half * 2 >= dataHi - dataLo) {
+          g.resetZoom();
+          return;
+        }
+        let from = center - half;
+        let to = center + half;
+        // Clamp to the data extent, keeping the span.
+        if (from < dataLo) {
+          from = dataLo;
+          to = dataLo + half * 2;
+        }
+        if (to > dataHi) {
+          to = dataHi;
+          from = dataHi - half * 2;
+        }
+        g.updateOptions({ dateWindow: [from, to] });
+      };
+      container.addEventListener('wheel', onWheel, { passive: false });
+
       return () => {
+        container.removeEventListener('wheel', onWheel);
         observer.disconnect();
         graph.destroy();
         graphRef.current = null;

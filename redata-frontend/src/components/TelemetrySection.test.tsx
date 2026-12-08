@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { TelemetrySection } from './TelemetrySection';
 
@@ -21,10 +21,22 @@ vi.mock('@/api/operations', () => ({
   ingestJobsQuery: { kind: 'jobs' },
 }));
 
-const job = (status: string) => ({
-  id: `j-${status}`,
+const job = (
+  status: string,
+  filename = 'chunk-0001.parquet',
+): {
+  id: string;
+  runId: string;
+  filename: string;
+  sizeBytes: number;
+  status: string;
+  error: string | null;
+  channelCount: number | null;
+  timeColumn: string | null;
+} => ({
+  id: `j-${status}-${filename}`,
   runId: 'r1',
-  filename: 'chunk-0001.parquet',
+  filename,
   sizeBytes: 1024,
   status,
   error: status === 'FAILED' ? 'boom' : null,
@@ -108,7 +120,14 @@ describe('TelemetrySection polling', () => {
   });
 });
 
-describe('TelemetrySection explore jump', () => {
+// The Explore jump moved to the run page header (RunInfo) in Mark's demo
+// pass — its tests live in RunInfo.test.tsx now. What's left here is the
+// three status columns and their PER-COLUMN collapse (Mark's refinement:
+// "instead of making the entire ingest jobs section collapsible — each
+// column was collapsible"): the section stays visible, each list folds
+// independently, failures live in a strip (never a column), and In
+// progress re-opens when a burst starts.
+describe('TelemetrySection jobs columns', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -117,20 +136,117 @@ describe('TelemetrySection explore jump', () => {
     vi.useRealTimers();
   });
 
-  // The flat "Ingested channels" table is gone (stream-hierarchy D10 half
-  // 2); the jump to plotting stays, keyed off the jobs.
-  it('offers the Explore jump once the run has jobs', () => {
-    mocks.jobsState = goodState([job('COMPLETE')]);
+  const toggleFor = (title: string) =>
+    screen.getByRole('button', { name: new RegExp(`^${title}`) });
+  // The list is labelled by its toggle button; collapsed → no list at all.
+  const listFor = (title: string) =>
+    screen.queryByRole('list', { name: new RegExp(`^${title}`) });
+
+  it('renders the three columns open by default, each toggleable alone', () => {
+    mocks.jobsState = goodState([
+      job('RECEIVED', 'queued.parquet'),
+      job('INGESTING', 'working.parquet'),
+      job('COMPLETE', 'done.parquet'),
+    ]);
     render(section());
-    const link = screen.getByRole('link', { name: /Explore channels/ });
-    expect(link.getAttribute('href')).toBe('/explore?run=r1');
-    expect(screen.queryByText('Ingested channels')).toBeNull();
+
+    expect(toggleFor('Queued')).toHaveAttribute('aria-expanded', 'true');
+    expect(listFor('Queued')).toBeTruthy();
+    expect(listFor('In progress')).toBeTruthy();
+    expect(listFor('Ingested')).toBeTruthy();
+
+    // Fold ONE column: its list goes, its count stays in the header, and
+    // the other columns are untouched.
+    fireEvent.click(toggleFor('Queued'));
+    expect(toggleFor('Queued')).toHaveAttribute('aria-expanded', 'false');
+    expect(toggleFor('Queued')).toHaveTextContent('(1)');
+    expect(listFor('Queued')).toBeNull();
+    expect(listFor('In progress')).toBeTruthy();
+    expect(listFor('Ingested')).toBeTruthy();
+
+    // …and unfolds again.
+    fireEvent.click(toggleFor('Queued'));
+    expect(listFor('Queued')).toBeTruthy();
   });
 
-  it('has no jump when there is no telemetry', () => {
-    mocks.jobsState = goodState([]);
+  it('groups the jobs into Queued / In progress / Ingested', () => {
+    mocks.jobsState = goodState([
+      job('RECEIVED', 'queued.parquet'),
+      job('INGESTING', 'working.parquet'),
+      job('COMPLETE', 'done.parquet'),
+    ]);
     render(section());
-    expect(screen.queryByRole('link', { name: /Explore channels/ })).toBeNull();
-    expect(screen.getByText('No telemetry yet.')).toBeTruthy();
+
+    expect(within(listFor('Queued')!).getByText('queued.parquet')).toBeTruthy();
+    expect(
+      within(listFor('In progress')!).getByText('working.parquet'),
+    ).toBeTruthy();
+    expect(within(listFor('In progress')!).getByText('ingesting')).toBeTruthy();
+    expect(
+      within(listFor('Ingested')!).getByText('done.parquet'),
+    ).toBeTruthy();
+    // …and each item stays in ITS list.
+    expect(
+      within(listFor('Queued')!).queryByText('working.parquet'),
+    ).toBeNull();
+    expect(
+      within(listFor('Ingested')!).queryByText('queued.parquet'),
+    ).toBeNull();
+  });
+
+  it('an empty column says so', () => {
+    mocks.jobsState = goodState([
+      job('RECEIVED', 'queued.parquet'),
+      job('COMPLETE', 'done.parquet'),
+    ]);
+    render(section());
+    expect(within(listFor('In progress')!).getByText('None')).toBeTruthy();
+    expect(within(listFor('Queued')!).queryByText('None')).toBeNull();
+  });
+
+  it('surfaces FAILED jobs in a strip — never inside a column', () => {
+    mocks.jobsState = goodState([
+      job('COMPLETE', 'done.parquet'),
+      job('FAILED', 'bad.parquet'),
+    ]);
+    render(section());
+
+    const strip = screen.getByRole('alert');
+    expect(strip).toHaveTextContent('bad.parquet');
+    expect(strip).toHaveTextContent('boom');
+    expect(strip).toHaveTextContent('re-upload the file to retry');
+    expect(within(listFor('Ingested')!).queryByText('bad.parquet')).toBeNull();
+  });
+
+  it('re-opens In progress when a burst starts, respects a manual fold mid-burst', () => {
+    // Settled at mount: the In progress column is open, showing None.
+    mocks.jobsState = goodState([job('COMPLETE', 'done.parquet')]);
+    const view = render(section());
+    expect(listFor('In progress')).toBeTruthy();
+
+    // The user folds it…
+    fireEvent.click(toggleFor('In progress'));
+    expect(listFor('In progress')).toBeNull();
+
+    // …a job starts ingesting: the 0→non-zero transition re-opens it.
+    mocks.jobsState = goodState([
+      job('COMPLETE', 'done.parquet'),
+      job('INGESTING', 'working.parquet'),
+    ]);
+    view.rerender(section());
+    expect(listFor('In progress')).toBeTruthy();
+    expect(
+      within(listFor('In progress')!).getByText('working.parquet'),
+    ).toBeTruthy();
+
+    // A manual fold MID-BURST stays folded: the re-open rides the
+    // transition only, and further renders/polls must not fight the user.
+    fireEvent.click(toggleFor('In progress'));
+    act(() => {
+      vi.advanceTimersByTime(6000);
+    });
+    view.rerender(section());
+    expect(listFor('In progress')).toBeNull();
+    expect(toggleFor('In progress')).toHaveTextContent('(1)');
   });
 });

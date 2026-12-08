@@ -504,6 +504,58 @@ domain) and **must not design out multiple timestamps**:
   the flat "Ingested channels" table goes (D10 half 2); the run page's deep
   link already carries single-run intent.
 
+### D12 — Demo-pass UI refinements (Mark, 2026-12-08)
+
+The first live demo of the slice (bench run: 50 streams × 20 channels)
+produced four UI directives plus two defects the verification probe
+surfaced on the way:
+
+1. **Explore jump to the run header.** "Explore channels" moves from the
+   Telemetry section's bottom (reachable only once jobs exist) to the run
+   page's header action row — top of page, always available; still
+   `/explore?run=<id>`, so Explore scopes to the run either way.
+2. **Ingest jobs as three collapsible status columns.** The flat jobs
+   table becomes Queued / In progress / Ingested columns — scrollable,
+   height-capped — each collapsible **per column** (Mark's refinement of
+   his first ask: not one section-level disclosure; a folded column keeps
+   its count in the header). FAILED jobs are not "Ingested": they surface
+   in a compact destructive strip above the columns, never as a fourth
+   column. The In progress column re-opens on the 0→non-zero transition
+   of live ingestion; a manual fold mid-burst is respected until the next
+   burst. Look: a bordered card per column (interim default from the
+   2026-12-08 design pick page; the pick itself is pending).
+3. **Wheel zoom on the plot.** Scroll zooms around the cursor — a native
+   non-passive `wheel` listener, because React attaches wheel passively
+   and cannot preventDefault (the page would scroll while the plot
+   zoomed). Exponential factor with deltaMode normalization (pixels /
+   lines / pages), clamped to the data extent; zooming out past the full
+   extent resets to the queried range, so `isZoomed('x')` goes false and
+   D7's capture falls back to the queried range. The window rides
+   `dateWindow_` like drag-zoom, so "Reload at this range" re-queries at
+   the new resolution.
+4. **Add-property dialog.** The always-on "Set a property" card becomes a
+   small button beside the Properties heading; the dialog carries Name +
+   Value, the "setting an existing name updates its value" hint, and any
+   error inside itself (the dialogError pattern — a page-level callout
+   would hide behind the overlay).
+
+Defects fixed while verifying:
+
+5. **X axis rendered epoch numbers.** dygraphs chooses its axis
+   formatters from the data's shape (`isDateLike` on the first x cell):
+   numeric epoch milliseconds fall back to `numberAxisLabelFormatter`
+   ("1.80e+12") and `labelsUTC` never applies. The x cells are now Date
+   objects — dateTicker + dateAxisLabelFormatter take over and honor
+   `labelsUTC`; `dateWindow`, the crosshair and the readout stay in
+   epoch ms (dygraphs converts on ingest). Pre-existing since the plot's
+   introduction; the demo-pass probe surfaced it.
+
+Open, asked and unanswered: whether the channel tree should surface the
+run's **system** as a top-level tier (run → system → stream → channel) or
+keep it as metadata (e.g. a muted suffix on the selector dialog's run
+rows). The recommendation stands: keep the tree run-scoped — the run is
+the data boundary, the system is taxonomy.
+
 ## Interface contracts
 
 | Contract | Direction | Definition | Status |

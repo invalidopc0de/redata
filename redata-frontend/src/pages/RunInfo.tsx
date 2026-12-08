@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import {
   ArrowLeftIcon,
+  ChartLineUpIcon,
   CloudArrowUpIcon,
   MagnifyingGlassIcon,
   PencilSimpleIcon,
@@ -61,7 +62,6 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
-import { Card, CardContent } from '@/components/ui/card';
 
 function RunInfo() {
   const { runId } = useParams();
@@ -94,6 +94,10 @@ function RunInfo() {
   const [propName, setPropName] = useState('');
   const [propValue, setPropValue] = useState('');
   const [, setProperty] = useMutation(setRunPropertyDocument);
+  // The add-property form lives in a dialog behind a small heading button
+  // (Mark's demo pass, 2026-12-08): it was a card permanently on screen;
+  // the table above it is the everyday view, adding a property is not.
+  const [addPropOpen, setAddPropOpen] = useState(false);
 
   const [editing, setEditing] = useState<{
     id: string;
@@ -107,7 +111,7 @@ function RunInfo() {
 
   // The page behind any open dialog goes inert (native-modal semantics).
   useInertBackground(
-    renameOpen || deleteOpen || editing !== null || uploadOpen,
+    renameOpen || deleteOpen || editing !== null || uploadOpen || addPropOpen,
   );
 
   const submitRename = async (event: FormEvent<HTMLFormElement>) => {
@@ -143,16 +147,20 @@ function RunInfo() {
   const submitAddProperty = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!run) return;
-    setActionError(null);
+    // The form lives in a dialog now: errors render INSIDE it (the
+    // dialogError pattern — a page-level callout would hide behind the
+    // overlay).
+    setDialogError(null);
     setSubmitting(true);
     const result = await setProperty({
       input: { runId: run.id, name: propName.trim(), value: propValue },
     });
     setSubmitting(false);
     if (result.error) {
-      setActionError(result.error.message);
+      setDialogError(result.error.message);
       return;
     }
+    setAddPropOpen(false);
     setPropName('');
     setPropValue('');
     refetchRun();
@@ -247,6 +255,21 @@ function RunInfo() {
                   />
                   Upload telemetry
                 </Button>
+                {/* The Explore jump moved HERE (Mark's demo pass,
+                    2026-12-08: "move the explore timeseries to the top of
+                    the run") — it used to sit at the bottom of the Telemetry
+                    section, only once jobs existed. Top-of-page, always
+                    available: Explore scopes to this run either way (an
+                    empty tree is a valid landing). */}
+                <Button variant="outline" asChild>
+                  <Link to={`/explore?run=${run.id}`}>
+                    <ChartLineUpIcon
+                      aria-hidden="true"
+                      data-icon="inline-start"
+                    />
+                    Explore channels
+                  </Link>
+                </Button>
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -327,9 +350,24 @@ function RunInfo() {
               </Alert>
             )}
 
-            <h2 className="mt-6 mb-2 text-lg font-semibold tracking-tight">
-              Properties
-            </h2>
+            <div className="mt-6 mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold tracking-tight">
+                Properties
+              </h2>
+              {/* The always-on "Set a property" card is gone (Mark's demo
+                  pass): a small button opens the dialog instead. */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setDialogError(null);
+                  setAddPropOpen(true);
+                }}
+              >
+                <PlusIcon aria-hidden="true" data-icon="inline-start" />
+                Add property
+              </Button>
+            </div>
             {run.properties.length === 0 ? (
               <p className="text-muted-foreground">No properties yet.</p>
             ) : (
@@ -388,51 +426,6 @@ function RunInfo() {
               </Table>
             )}
 
-            <Card className="mt-5">
-              <CardContent className="p-3">
-                <form
-                  aria-labelledby="set-prop-heading"
-                  onSubmit={submitAddProperty}
-                >
-                  <p className="mb-3 text-xs/relaxed">
-                    <strong id="set-prop-heading">Set a property</strong>{' '}
-                    <span className="text-muted-foreground">
-                      Setting an existing name updates its value.
-                    </span>
-                  </p>
-                  <FieldGroup className="flex-row flex-wrap items-end gap-3">
-                    <Field className="min-w-45 flex-1">
-                      <FieldLabel htmlFor="prop-name">Name</FieldLabel>
-                      <Input
-                        id="prop-name"
-                        name="prop-name"
-                        required
-                        value={propName}
-                        onChange={(e) => setPropName(e.target.value)}
-                      />
-                    </Field>
-                    <Field className="min-w-45 flex-1">
-                      <FieldLabel htmlFor="prop-value">Value</FieldLabel>
-                      <Input
-                        id="prop-value"
-                        name="prop-value"
-                        value={propValue}
-                        onChange={(e) => setPropValue(e.target.value)}
-                      />
-                    </Field>
-                    <Button type="submit" disabled={submitting}>
-                      {submitting ? (
-                        <Spinner data-icon="inline-start" aria-hidden="true" />
-                      ) : (
-                        <PlusIcon aria-hidden="true" data-icon="inline-start" />
-                      )}
-                      Set
-                    </Button>
-                  </FieldGroup>
-                </form>
-              </CardContent>
-            </Card>
-
             <TelemetrySection
               runId={run.id}
               onUpload={() => setUploadOpen(true)}
@@ -486,6 +479,68 @@ function RunInfo() {
                 type="button"
                 variant="outline"
                 onClick={() => setRenameOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={submitting}>
+                {submitting && (
+                  <Spinner data-icon="inline-start" aria-hidden="true" />
+                )}
+                Save
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={addPropOpen} onOpenChange={setAddPropOpen}>
+        <DialogContent
+          className="sm:max-w-md"
+          onInteractOutside={(e) => e.preventDefault()}
+        >
+          <DialogHeader>
+            <DialogTitle asChild>
+              <h1 className="font-heading text-sm font-medium">
+                Add property
+              </h1>
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={submitAddProperty}>
+            <FieldGroup className="gap-3">
+              {dialogError && (
+                <Alert variant="destructive">
+                  <WarningOctagonIcon aria-hidden="true" />
+                  <AlertDescription>{dialogError}</AlertDescription>
+                </Alert>
+              )}
+              <Field>
+                <FieldLabel htmlFor="add-prop-name">Name</FieldLabel>
+                <Input
+                  id="add-prop-name"
+                  name="prop-name"
+                  required
+                  value={propName}
+                  onChange={(e) => setPropName(e.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="add-prop-value">Value</FieldLabel>
+                <Input
+                  id="add-prop-value"
+                  name="prop-value"
+                  value={propValue}
+                  onChange={(e) => setPropValue(e.target.value)}
+                />
+              </Field>
+              <p className="text-xs text-muted-foreground">
+                Setting an existing name updates its value.
+              </p>
+            </FieldGroup>
+            <DialogFooter className="mt-3">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setAddPropOpen(false)}
               >
                 Cancel
               </Button>

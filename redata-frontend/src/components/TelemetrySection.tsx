@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from 'urql';
-import { Link } from 'react-router';
 import {
-  ArrowRightIcon,
+  CaretDownIcon,
+  CaretRightIcon,
   CloudArrowUpIcon,
   WarningOctagonIcon,
 } from '@phosphor-icons/react';
@@ -10,17 +10,8 @@ import type { IngestJobStatus } from '@/api/generated/graphql';
 import { ingestJobsQuery } from '@/api/operations';
 import { formatBytes } from '@/api/timeseries';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 
 interface TelemetrySectionProps {
   runId: string;
@@ -36,22 +27,92 @@ function isInflight(status: IngestJobStatus): boolean {
   return status === 'RECEIVED' || status === 'INGESTING';
 }
 
-function StatusBadge({ status }: { status: IngestJobStatus }) {
-  switch (status) {
-    case 'COMPLETE':
-      return <Badge>COMPLETE</Badge>;
-    case 'FAILED':
-      return <Badge variant="destructive">FAILED</Badge>;
-    case 'INGESTING':
-      return (
-        <Badge variant="outline">
-          INGESTING
-          <Spinner className="ml-1 size-3" aria-hidden="true" />
-        </Badge>
-      );
-    default:
-      return <Badge variant="outline">{status}</Badge>;
-  }
+/**
+ * One job row in a status column: filename, size, and the status detail.
+ * A divider-separated row inside the column card — the bordered-card look
+ * (option A on the 2026-12-08 design pick page), applied as the interim
+ * default while the pick is pending.
+ */
+function JobItem({ job }: { job: { id: string; filename: string; sizeBytes: number; status: IngestJobStatus; timeColumn: string | null } }) {
+  return (
+    <li className="border-b border-border px-2 py-1.5 text-xs last:border-b-0">
+      <div className="truncate font-medium" title={job.filename}>
+        {job.filename}
+      </div>
+      <div className="mt-0.5 flex items-center justify-between gap-2 text-muted-foreground">
+        <span>{formatBytes(job.sizeBytes)}</span>
+        {job.status === 'INGESTING' && (
+          <span className="inline-flex items-center gap-1">
+            ingesting
+            <Spinner className="size-3" aria-hidden="true" />
+          </span>
+        )}
+        {job.status === 'COMPLETE' && job.timeColumn && (
+          <span className="truncate" title={`time column: ${job.timeColumn}`}>
+            time <code>{job.timeColumn}</code>
+          </span>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * One status column: a toggleable header (caret + title + count) over a
+ * scrollable list. COLLAPSIBLE PER COLUMN (Mark's demo pass, refining his
+ * first ask): the section itself stays visible — its columns' counts are the
+ * at-a-glance state — and each list folds independently. The open state and
+ * the auto-expand rule live in the PARENT (TelemetrySection): a column the
+ * user folded must be re-openable by the parent when live ingestion starts.
+ */
+function JobColumn({
+  columnKey,
+  title,
+  jobs,
+  open,
+  onToggle,
+}: {
+  columnKey: string;
+  title: string;
+  jobs: { id: string; filename: string; sizeBytes: number; status: IngestJobStatus; timeColumn: string | null }[];
+  open: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <div className="min-w-0 border border-border bg-card">
+      <h4 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        <button
+          type="button"
+          id={`jobs-${columnKey}-toggle`}
+          aria-expanded={open}
+          aria-controls={`jobs-${columnKey}-list`}
+          onClick={onToggle}
+          className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left hover:bg-accent hover:text-foreground"
+        >
+          {open ? (
+            <CaretDownIcon aria-hidden="true" className="size-3" />
+          ) : (
+            <CaretRightIcon aria-hidden="true" className="size-3" />
+          )}
+          {title} <span className="font-normal">({jobs.length})</span>
+        </button>
+      </h4>
+      {open && (
+        <ul
+          id={`jobs-${columnKey}-list`}
+          aria-labelledby={`jobs-${columnKey}-toggle`}
+          className="max-h-56 overflow-y-auto border-t border-border"
+        >
+          {jobs.map((job) => (
+            <JobItem key={job.id} job={job} />
+          ))}
+          {jobs.length === 0 && (
+            <li className="px-2 py-1.5 text-xs text-muted-foreground">None</li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -60,6 +121,16 @@ function StatusBadge({ status }: { status: IngestJobStatus }) {
  * (stream-hierarchy D10 half 2, Mark's PDR follow-up): Explore is the
  * channel browser now — a flat channel list is unusable at the vehicle
  * scale, and the tree there shows the same channels qualified.
+ *
+ * Layout (Mark's demo pass, 2026-12-08): three scrollable status columns —
+ * queued / in progress / ingested — each COLLAPSIBLE PER COLUMN (his
+ * refinement of the first ask: not one section-level disclosure). The
+ * section itself stays visible; a folded column keeps its count in the
+ * header. FAILED jobs are not "ingested": they surface in a compact
+ * destructive strip above the columns instead of a fourth column. The
+ * In progress column re-opens when live ingestion starts (a 0→non-zero
+ * transition, so a manual fold mid-burst is respected until the next
+ * burst). The Explore jump moved to the run page header (RunInfo).
  *
  * Polling: while any job is RECEIVED/INGESTING the jobs list refetches every
  * 2s; when the last unsettled job settles, polling ends — no idle traffic.
@@ -109,9 +180,41 @@ export function TelemetrySection({
     void refetchJobs();
   }, [refreshSignal, refetchJobs]);
 
+  // Per-column collapse (Mark's demo pass, refined: "instead of making the
+  // entire ingest jobs section collapsible — each column was collapsible").
+  // All three open by default; the In progress column re-opens on the
+  // 0→non-zero TRANSITION of live ingestion, so a manual fold mid-burst is
+  // respected until the next burst starts (the same rule the section-level
+  // disclosure had, now at column granularity).
+  const [colOpen, setColOpen] = useState({
+    queued: true,
+    inProgress: true,
+    ingested: true,
+  });
+  const toggleColumn = (key: keyof typeof colOpen) =>
+    setColOpen((prev) => ({ ...prev, [key]: !prev[key] }));
+
   const loading = jobsState.fetching && !jobsState.data;
   const error = jobsState.error;
   const empty = !loading && !error && jobs.length === 0;
+
+  const queued = jobs.filter((job) => job.status === 'RECEIVED');
+  const inProgress = jobs.filter((job) => job.status === 'INGESTING');
+  const ingested = jobs.filter((job) => job.status === 'COMPLETE');
+  const failed = jobs.filter((job) => job.status === 'FAILED');
+
+  const prevBusy = useRef(false);
+  useEffect(() => {
+    const busy = inProgress.length > 0;
+    if (busy && !prevBusy.current) {
+      // Bail out when the column is already open (same reference → no
+      // re-render): mounting with live jobs must not churn state.
+      setColOpen((prev) =>
+        prev.inProgress ? prev : { ...prev, inProgress: true },
+      );
+    }
+    prevBusy.current = busy;
+  }, [inProgress.length]);
 
   return (
     <section aria-labelledby="telemetry-heading" className="mt-6">
@@ -147,76 +250,51 @@ export function TelemetrySection({
       {!loading && !error && jobs.length > 0 && (
         <>
           <h3 className="mt-3 mb-1.5 text-sm font-semibold">Ingest jobs</h3>
-          <Table
-            containerProps={{
-              role: 'region',
-              'aria-label': 'Ingest jobs',
-              tabIndex: 0,
-            }}
-          >
-            <TableHeader>
-              <TableRow>
-                <TableHead scope="col">File</TableHead>
-                <TableHead scope="col">Size</TableHead>
-                <TableHead scope="col">Status</TableHead>
-                <TableHead scope="col">Channels</TableHead>
-                <TableHead scope="col">Detail</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {jobs.map((job) => (
-                <TableRow key={job.id}>
-                  <TableCell className="max-w-52 truncate">
-                    {job.filename}
-                  </TableCell>
-                  <TableCell>{formatBytes(job.sizeBytes)}</TableCell>
-                  <TableCell>
-                    <StatusBadge status={job.status} />
-                  </TableCell>
-                  <TableCell>{job.channelCount ?? '—'}</TableCell>
-                  <TableCell>
-                    {job.status === 'COMPLETE' && job.timeColumn && (
-                      <span className="text-xs">
-                        time <code>{job.timeColumn}</code>
-                      </span>
-                    )}
-                    {job.status === 'FAILED' && job.error && (
-                      <span className="block">
-                        {/* Full text stays in the DOM (screen readers get
-                            it); `truncate` is the visual clip and `title`
-                            the hover reveal — the story's rule. */}
-                        <span
-                          className="block max-w-64 truncate text-xs"
-                          title={job.error}
-                        >
-                          {job.error}
-                        </span>
-                        <span className="block text-xs text-muted-foreground">
-                          Re-upload the file to retry.
-                        </span>
-                      </span>
-                    )}
-                    {job.status !== 'COMPLETE' && job.status !== 'FAILED' && (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </>
-      )}
 
-      {/* The jump to plotting stays (the flat "Ingested channels" table it
-          used to sit under is gone — Explore is the channel browser, D10
-          half 2). */}
-      {!loading && !error && jobs.length > 0 && (
-        <Button variant="outline" size="sm" asChild className="mt-3">
-          <Link to={`/explore?run=${runId}`}>
-            Explore channels
-            <ArrowRightIcon aria-hidden="true" data-icon="inline-end" />
-          </Link>
-        </Button>
+          {failed.length > 0 && (
+            <Alert variant="destructive" className="mb-2 py-2">
+              <WarningOctagonIcon aria-hidden="true" />
+              <AlertDescription className="text-xs">
+                <ul className="space-y-0.5">
+                  {failed.map((job) => (
+                    <li
+                      key={job.id}
+                      className="truncate"
+                      title={job.error ?? undefined}
+                    >
+                      {job.filename}: {job.error ?? 'failed'} — re-upload the
+                      file to retry.
+                    </li>
+                  ))}
+                </ul>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <JobColumn
+              columnKey="queued"
+              title="Queued"
+              jobs={queued}
+              open={colOpen.queued}
+              onToggle={() => toggleColumn('queued')}
+            />
+            <JobColumn
+              columnKey="inProgress"
+              title="In progress"
+              jobs={inProgress}
+              open={colOpen.inProgress}
+              onToggle={() => toggleColumn('inProgress')}
+            />
+            <JobColumn
+              columnKey="ingested"
+              title="Ingested"
+              jobs={ingested}
+              open={colOpen.ingested}
+              onToggle={() => toggleColumn('ingested')}
+            />
+          </div>
+        </>
       )}
     </section>
   );
