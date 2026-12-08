@@ -57,7 +57,7 @@ offline and reproducible. Layout:
 | `internal/store` | Store interfaces (systems, runs, properties, channels, jobs, streams, snapshots) over a pgx connection pool, plus the embedded goose migrations (`migrations/`). Runs are returned fully loaded (system joined, properties batch-loaded — no N+1). Driver/constraint errors map to `ErrNotFound` / `ErrAlreadyExists` sentinels. |
 | `internal/ingest` | The upload handler and async job pipeline: multipart streaming with size caps, schema discovery, stream-label resolution from the reserved `stream_id` column, qualified-name prechecks, ALTER-additive table evolution, MERGE/INSERT load, per-run serialization, `deduplicatedRows` accounting. |
 | `internal/series` + `internal/trino` | Bucketed series over the Iceberg run tables via Trino — server-side downsampling, channel-count caps, typed invalid-input errors. |
-| `internal/server` | The HTTP mux: `/query`, `/playground`, the REST upload route, static serving with SPA fallback, directory-listing disabled. |
+| `internal/server` | The HTTP mux: `/query`, `/playground`, the REST upload route, static serving with SPA fallback, the docs site at `/docs` (`REDATA_DOCS_DIR` — a separate static app, its own 404 page), directory-listing disabled. |
 | `graph/` | gqlgen-generated schema code and resolver implementations. Resolvers depend on the store **interfaces**, so they're tested with in-memory fakes. |
 
 goose requires `database/sql`, so the server briefly opens a stdlib
@@ -133,9 +133,11 @@ tree is a single-tab-stop roving-focus tree).
 ## Deployment
 
 - **Docker image** (`Dockerfile`): multi-stage — `oven/bun:1` builds the
-  frontend, Go builds the server (`CGO_ENABLED=0`, vendored deps), and a
-  `debian:bookworm-slim` runtime runs it as a non-root user (uid 10001) with
-  the frontend baked into `/www/static` (`REDATA_STATIC_DIR`). Configuration
+  frontend, a `node:22` stage builds the Docusaurus docs site, Go builds
+  the server (`CGO_ENABLED=0`, vendored deps), and a `debian:bookworm-slim`
+  runtime runs it as a non-root user (uid 10001) with the frontend baked
+  into `/www/static` (`REDATA_STATIC_DIR`) and the docs into `/www/docs`
+  (`REDATA_DOCS_DIR`, served same-origin at `/docs`). Configuration
   comes from the environment or a mounted config file; the image carries no
   secrets. `docker-compose.yml` brings up the full local stack (server +
   Postgres + SeaweedFS + Trino) at http://localhost:8080.

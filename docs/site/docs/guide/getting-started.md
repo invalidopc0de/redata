@@ -20,7 +20,9 @@ docker compose up -d --build
 
 The server answers at [http://localhost:8080](http://localhost:8080) — the
 web UI and the GraphQL endpoint (`/query`, with a playground at
-`/playground`) from one origin. The
+`/playground`) from one origin. These docs ship inside the same image and
+are served same-origin at `/docs` — the header's **Docs** link opens them.
+The
 first `up` pulls images and builds, so give it a minute; the server applies
 its migrations at startup and exits non-zero with a clear log line if
 configuration is missing (the Compose stack supplies it).

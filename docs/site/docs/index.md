@@ -33,6 +33,7 @@ the roadmap.
 | Plot snapshots — immutable short-code capture (definition + range + buckets + zoom window), replay as an exploration baseline, re-capture branches | ✅ working | e2e round trips (capture → replay → branch → deleted-source); axe scans |
 | Python client (`redata`) — live-push sessions with blocking backpressure, file/DataFrame upload with `wait()`, GraphQL-hiding query API, stream stamping | ✅ working | 69 unit tests (mocked HTTP); 12 integration tests against a live build; pyflakes clean; campaign-scale benchmark positioned as a release-time check |
 | Static frontend serving with SPA fallback | ✅ working | httptest tests; live HTTP checks (index, deep links, assets) |
+| Documentation site — the Docusaurus build baked into the server image, served same-origin at `/docs`, linked from the app header | ✅ working | Go docs-mount tests (clean URLs, 404 page, traversal containment); e2e docs spec; production image build |
 | Docker image (frontend + server, one container) + Compose dev stack | ✅ building & running | `docker compose up -d --build`; the production-path e2e suite runs against the Go-served bundle |
 
 Verification evidence lives in the repo: `go test ./...` from `redata-server/`

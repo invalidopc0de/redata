@@ -70,6 +70,7 @@ the required ones either way.
 | `postgres.password` | `REDATA_POSTGRES_PASSWORD` | optional |
 | `postgres.sslmode` | `REDATA_POSTGRES_SSLMODE` | `disable` |
 | `static_dir` | `REDATA_STATIC_DIR` | unset → `/` serves the playground |
+| `docs_dir` | `REDATA_DOCS_DIR` | unset → no `/docs` mount; the image bakes the docs build at `/www/docs` and serves it same-origin at `/docs` |
 | `trino.url` | `REDATA_TRINO_URL` | timeseries ingest |
 | `trino.user` | `REDATA_TRINO_USER` | timeseries ingest |
 | `trino.catalog` | `REDATA_TRINO_CATALOG` | Iceberg catalog for run tables (compose: `iceberg`) |
@@ -136,6 +137,12 @@ cd redata-frontend && bun run lint && bun run build
 # Docs site (syncs the schema page automatically on start/build)
 cd ../docs/site && yarn start    # or: yarn build
 ```
+
+The built docs site ships inside the Docker image (`/www/docs`) and the
+server serves it same-origin at `/docs` (`REDATA_DOCS_DIR`); the app
+header's **Docs** link opens it. For a local `go run` with docs, point
+`REDATA_DOCS_DIR` at `docs/site/build` (the Vite dev server proxies
+`/docs` to `REDATA_DEV_PROXY`).
 
 After changing `redata-server/graph/schemas/schema.graphqls`, regenerate the
 downstream artifacts and commit them:

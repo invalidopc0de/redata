@@ -95,7 +95,7 @@ func main() {
 		Cache: lru.New[string](100),
 	})
 
-	router := server.NewRouter(srv, playground.Handler("reData GraphQL", "/query"), uploadHandler, cfg.StaticDir)
+	router := server.NewRouter(srv, playground.Handler("reData GraphQL", "/query"), uploadHandler, cfg.StaticDir, cfg.DocsDir)
 
 	port := os.Getenv("PORT")
 	if port == "" {

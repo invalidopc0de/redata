@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -14,15 +15,15 @@ func stub(marker string) http.Handler {
 	})
 }
 
-func newTestRouter(t *testing.T, staticDir string) http.Handler {
+func newTestRouter(t *testing.T, staticDir, docsDir string) http.Handler {
 	t.Helper()
-	return NewRouter(stub("GRAPHQL"), stub("PLAYGROUND"), stub("UPLOAD"), staticDir)
+	return NewRouter(stub("GRAPHQL"), stub("PLAYGROUND"), stub("UPLOAD"), staticDir, docsDir)
 }
 
 // TestUploadRouteMounted checks the timeseries upload endpoint is wired
 // into the mux ahead of the SPA fallback.
 func TestUploadRouteMounted(t *testing.T) {
-	h := newTestRouter(t, "")
+	h := newTestRouter(t, "", "")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs/abc-123/timeseries", nil)
 	w := httptest.NewRecorder()
@@ -42,7 +43,7 @@ func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 }
 
 func TestRoutesGraphQLAndPlayground(t *testing.T) {
-	h := newTestRouter(t, "")
+	h := newTestRouter(t, "", "")
 
 	if body := get(t, h, "/query").Body.String(); body != "GRAPHQL" {
 		t.Errorf("/query = %q, want GRAPHQL", body)
@@ -54,7 +55,7 @@ func TestRoutesGraphQLAndPlayground(t *testing.T) {
 
 func TestPlaygroundFallbackWithoutStaticDir(t *testing.T) {
 	for _, dir := range []string{"", filepath.Join(t.TempDir(), "missing")} {
-		h := newTestRouter(t, dir)
+		h := newTestRouter(t, dir, "")
 		if body := get(t, h, "/").Body.String(); body != "PLAYGROUND" {
 			t.Errorf("staticDir=%q: / = %q, want PLAYGROUND", dir, body)
 		}
@@ -79,7 +80,7 @@ func TestStaticServingWithSPAFallback(t *testing.T) {
 	write("index.html", "<html>SPA</html>")
 	write("assets/app.js", "console.log(1);")
 
-	h := newTestRouter(t, dir)
+	h := newTestRouter(t, dir, "")
 
 	tests := []struct {
 		path string
@@ -113,7 +114,7 @@ func TestStaticWithoutIndexServesFilesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := newTestRouter(t, dir)
+	h := newTestRouter(t, dir, "")
 	if body := get(t, h, "/app.js").Body.String(); body != "js" {
 		t.Errorf("/app.js = %q, want js", body)
 	}
@@ -174,6 +175,121 @@ func TestPathTraversalFallsBackInsideStaticDir(t *testing.T) {
 		h.ServeHTTP(w, req)
 		if body := w.Body.String(); body != "SPA" {
 			t.Errorf("GET %s = %q, want SPA fallback", path, body)
+		}
+	}
+}
+
+// writeTree lays out a mini docs build the way Docusaurus emits it: a
+// root landing, directory-shaped pages, hashed assets, and a 404 page.
+func writeTree(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestDocsServedAtDocsPrefix(t *testing.T) {
+	static := t.TempDir()
+	writeTree(t, static, map[string]string{"index.html": "<html>SPA</html>"})
+	docs := t.TempDir()
+	writeTree(t, docs, map[string]string{
+		"index.html":                       "<html>DOCS ROOT</html>",
+		"guide/index.html":                 "<html>GUIDE</html>",
+		"guide/getting-started/index.html": "<html>GETTING STARTED</html>",
+		"assets/app.js":                    "asset",
+		"404.html":                         "<html>DOCS 404</html>",
+	})
+
+	h := newTestRouter(t, static, docs)
+
+	tests := []struct {
+		path string
+		code int
+		want string
+	}{
+		{"/docs/", http.StatusOK, "<html>DOCS ROOT</html>"},
+		// Clean URLs resolve through the directory index — the shape
+		// Docusaurus emits and the sitemap lists.
+		{"/docs/guide", http.StatusOK, "<html>GUIDE</html>"},
+		{"/docs/guide/", http.StatusOK, "<html>GUIDE</html>"},
+		{"/docs/guide/getting-started", http.StatusOK, "<html>GETTING STARTED</html>"},
+		{"/docs/assets/app.js", http.StatusOK, "asset"},
+		// Unknown paths get the build's 404 page with a 404 status —
+		// never the SPA fallback, which would render the app shell at
+		// a docs URL.
+		{"/docs/nope", http.StatusNotFound, "<html>DOCS 404</html>"},
+		{"/docs/guide/missing", http.StatusNotFound, "<html>DOCS 404</html>"},
+		// The docs mount does not leak into the SPA root.
+		{"/", http.StatusOK, "<html>SPA</html>"},
+		{"/run/123", http.StatusOK, "<html>SPA</html>"},
+	}
+	for _, tt := range tests {
+		w := get(t, h, tt.path)
+		if w.Code != tt.code || w.Body.String() != tt.want {
+			t.Errorf("GET %s = %d %q, want %d %q", tt.path, w.Code, w.Body.String(), tt.code, tt.want)
+		}
+	}
+}
+
+func TestDocsBarePrefixRedirects(t *testing.T) {
+	docs := t.TempDir()
+	writeTree(t, docs, map[string]string{"index.html": "<html>DOCS ROOT</html>"})
+
+	h := newTestRouter(t, "", docs)
+	w := get(t, h, "/docs")
+	if w.Code != http.StatusMovedPermanently {
+		t.Errorf("GET /docs = %d, want 301", w.Code)
+	}
+	if loc := w.Header().Get("Location"); loc != "/docs/" {
+		t.Errorf("GET /docs Location = %q, want /docs/", loc)
+	}
+}
+
+func TestDocsUnmountedWithoutDir(t *testing.T) {
+	// No docs dir: /docs/* is not a docs mount — it falls through to
+	// whatever else is registered (here: the SPA fallback).
+	static := t.TempDir()
+	writeTree(t, static, map[string]string{"index.html": "<html>SPA</html>"})
+	h := newTestRouter(t, static, "")
+	if body := get(t, h, "/docs/").Body.String(); body != "<html>SPA</html>" {
+		t.Errorf("GET /docs/ = %q, want the SPA fallback", body)
+	}
+
+	h = newTestRouter(t, "", "")
+	if body := get(t, h, "/docs/").Body.String(); body != "PLAYGROUND" {
+		t.Errorf("GET /docs/ without static dir = %q, want PLAYGROUND", body)
+	}
+}
+
+func TestDocsPathTraversalStaysInsideMount(t *testing.T) {
+	docs := t.TempDir()
+	writeTree(t, docs, map[string]string{
+		"index.html": "<html>DOCS ROOT</html>",
+		"404.html":   "<html>DOCS 404</html>",
+	})
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("SECRET"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := docsHandler(docs)
+	for _, path := range []string{
+		"/docs/../../secret.txt",
+		"/docs/..%2fsecret.txt",
+		"/docs/" + filepath.Clean("/../") + filepath.Base(outside),
+	} {
+		w := get(t, h, path)
+		if strings.Contains(w.Body.String(), "SECRET") {
+			t.Errorf("GET %s leaked a file outside the docs mount", path)
+		}
+		if w.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path, w.Code)
 		}
 	}
 }

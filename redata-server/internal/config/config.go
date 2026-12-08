@@ -71,6 +71,7 @@ type Ingest struct {
 type Config struct {
 	Postgres  Postgres `yaml:"postgres"`
 	StaticDir string   `yaml:"static_dir"`
+	DocsDir   string   `yaml:"docs_dir"`
 	Trino     Trino    `yaml:"trino"`
 	S3        S3       `yaml:"s3"`
 	Ingest    Ingest   `yaml:"ingest"`
@@ -204,6 +205,7 @@ func applyEnvOverrides(cfg *Config) error {
 		{"REDATA_POSTGRES_PASSWORD", &cfg.Postgres.Password},
 		{"REDATA_POSTGRES_SSLMODE", &cfg.Postgres.SSLMode},
 		{"REDATA_STATIC_DIR", &cfg.StaticDir},
+		{"REDATA_DOCS_DIR", &cfg.DocsDir},
 		{"REDATA_TRINO_URL", &cfg.Trino.URL},
 		{"REDATA_TRINO_USER", &cfg.Trino.User},
 		{"REDATA_TRINO_CATALOG", &cfg.Trino.Catalog},

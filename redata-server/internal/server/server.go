@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // NewRouter builds the server's HTTP handler:
@@ -16,16 +17,29 @@ import (
 //     slice; pass ingest.UnavailableHandler when timeseries is unconfigured
 //     so the endpoint answers 503 with the reason instead of falling
 //     through to the SPA)
+//   - docsDir, when set and a directory, is served at /docs: the Docusaurus
+//     build ships inside the image (REDATA_DOCS_DIR), same-origin with the
+//     app. It is a separate static app, not part of the SPA: unknown paths
+//     get the build's 404 page, never the SPA fallback.
 //   - if staticDir exists and is a directory, it is served at / with SPA
 //     fallback (unknown paths return index.html so client-side routes like
 //     /run/123 survive a hard reload); otherwise / serves the playground,
 //     so a local `go run` without a frontend build still has a browsable
 //     entry point.
-func NewRouter(graphql, playground, upload http.Handler, staticDir string) http.Handler {
+func NewRouter(graphql, playground, upload http.Handler, staticDir, docsDir string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/query", graphql)
 	mux.Handle("/playground", playground)
 	mux.Handle("POST /api/v1/runs/{runId}/timeseries", upload)
+
+	if docsDir != "" && isDir(docsDir) {
+		// The bare /docs redirects into the mount, so the docs app's own
+		// relative links never resolve against the SPA root.
+		mux.Handle("/docs", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/docs/", http.StatusMovedPermanently)
+		}))
+		mux.Handle("/docs/", docsHandler(docsDir))
+	}
 
 	if staticDir != "" && isDir(staticDir) {
 		mux.Handle("/", spaHandler(staticDir))
@@ -38,6 +52,65 @@ func NewRouter(graphql, playground, upload http.Handler, staticDir string) http.
 func isDir(path string) bool {
 	fi, err := os.Stat(path)
 	return err == nil && fi.IsDir()
+}
+
+// docsHandler serves the Docusaurus build under dir at /docs/. Page routes
+// resolve as <path>/index.html — Docusaurus emits directory-shaped pages
+// with clean URLs (the sitemap lists /docs/api/mutations; the file is
+// api/mutations/index.html) — while real files (hashed assets) serve
+// directly. Unknown paths get the build's 404 page with a 404 status,
+// never the SPA fallback: the docs are a separate app mounted under /docs.
+//
+// Paths resolve per request, like the SPA entry point, so a docs rebuild
+// is picked up without a restart. Clean+Join keep the resolution inside
+// dir: Clean collapses any ".." segments (and drops leading ones on an
+// absolute path), so no request can escape the mount.
+func docsHandler(dir string) http.Handler {
+	files := http.FileServer(http.Dir(dir))
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rel := strings.TrimPrefix(r.URL.Path, "/docs")
+		for _, candidate := range []string{rel, rel + "/index.html", rel + ".html"} {
+			clean := filepath.Clean(candidate)
+			full := filepath.Join(dir, clean)
+			if fi, err := os.Stat(full); err != nil || fi.IsDir() {
+				continue
+			}
+			// Directory-shaped pages (Docusaurus emits <page>/index.html)
+			// are served by pointing the FileServer at the directory with
+			// a trailing slash — it finds and serves the index itself.
+			// Rewriting to the literal ".../index.html" path would trip
+			// FileServer's canonicalization, which 301s any path ending
+			// in "/index.html" to "./" (an endless loop under this
+			// mount).
+			if strings.HasSuffix(clean, "/index.html") {
+				clean = strings.TrimSuffix(clean, "/index.html")
+				if clean == "" {
+					clean = "/"
+				} else {
+					clean += "/"
+				}
+			}
+			// Serve through the FileServer (content types, ranges,
+			// conditional requests) with the resolved path; drop the
+			// stale escape encoding so it keys off the new Path.
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = filepath.ToSlash(clean)
+			r2.URL.RawPath = ""
+			files.ServeHTTP(w, r2)
+			return
+		}
+
+		// The build's 404 page, read per request; a plain 404 when the
+		// build somehow lacks it.
+		if page, err := os.ReadFile(filepath.Join(dir, "404.html")); err == nil {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write(page)
+			return
+		}
+		http.NotFound(w, r)
+	})
 }
 
 // spaHandler serves files under dir. Requests that do not match a regular

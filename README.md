@@ -157,12 +157,16 @@ verified to work, each with its verification status. See the
 (requirements, user stories, test plan, design proposals) live alongside in
 `/docs`.
 
+The built site ships inside the Docker image and is served same-origin at
+`/docs` (`REDATA_DOCS_DIR`) — the app header's **Docs** link opens it, so
+the docs always match the running build.
+
 To preview locally:
 
 ```sh
 cd docs/site
 yarn install
-yarn start   # http://localhost:3000/redata/
+yarn start   # http://localhost:3000/docs/
 ```
 
 Keeping it honest: any change to behavior updates the docs in the same

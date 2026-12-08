@@ -21,6 +21,10 @@ export default defineConfig({
       // e.g. REDATA_DEV_PROXY=http://localhost:18090 bun run dev.
       '/query': process.env.REDATA_DEV_PROXY ?? 'http://localhost:8080',
       '/api': process.env.REDATA_DEV_PROXY ?? 'http://localhost:8080',
+      // The docs app ships with the server (REDATA_DOCS_DIR) and is
+      // served same-origin at /docs; without a docs-enabled dev server
+      // the link falls through to the SPA (see docs/site/docs/development.md).
+      '/docs': process.env.REDATA_DEV_PROXY ?? 'http://localhost:8080',
     },
   },
 });

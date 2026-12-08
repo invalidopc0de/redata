@@ -7,8 +7,12 @@
 **/node_modules
 redata-frontend/dist
 
-# Docs site is not part of the runtime image
-docs
+# Docs site: the in-image build (docs-build stage) needs docs/site's
+# source; engineering docs and the local build output stay out of context.
+docs/*
+!docs/site
+docs/site/build
+docs/site/.docusaurus
 
 # Former Rust build artifacts (server moved to Go)
 target
