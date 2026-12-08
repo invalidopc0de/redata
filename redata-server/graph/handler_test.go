@@ -184,9 +184,10 @@ func TestTimeseriesQueriesOverGraphQL(t *testing.T) {
 	r := newTsTestResolver(channels, &fakeIngestStore{}, reader)
 	runID, ch := tsChannelFixture(r)
 
-	// runChannels returns the channel with its display metadata.
+	// runChannels returns the channel with its display metadata — and, per
+	// design D6, its qualified identity and stream (non-null on the wire).
 	data := execGraphQL(t, r, `{ runChannels(runId: "`+runID.String()+`") {
-		id name unit sourceColumn rowCount tsMin createdAt
+		id name unit sourceColumn rowCount tsMin createdAt qualifiedName stream { label channelCount }
 	} }`)
 	list := data["runChannels"].([]any)
 	if len(list) != 1 {
@@ -202,6 +203,37 @@ func TestTimeseriesQueriesOverGraphQL(t *testing.T) {
 	if item["tsMin"] != nil {
 		t.Errorf("tsMin = %v, want null (not set on the fixture)", item["tsMin"])
 	}
+	if item["qualifiedName"] != "thrust" {
+		t.Errorf("qualifiedName = %v, want the implicit stream's bare name", item["qualifiedName"])
+	}
+	stream := item["stream"].(map[string]any)
+	if stream["label"] != "" || stream["channelCount"].(float64) != 1 {
+		t.Errorf("stream = %v, want the implicit stream with count 1", stream)
+	}
+
+	// runStreams serves the tree's stream level (design D6): the run's
+	// streams with their counts and the parent run stamped; the streamId
+	// filter is the tree's per-stream lazy load.
+	data = execGraphQL(t, r, `{ runStreams(runId: "`+runID.String()+`") {
+		id label channelCount run { name }
+	} }`)
+	streams := data["runStreams"].([]any)
+	if len(streams) != 1 {
+		t.Fatalf("runStreams = %v, want the fixture's implicit stream", streams)
+	}
+	s0 := streams[0].(map[string]any)
+	if s0["label"] != "" || s0["channelCount"].(float64) != 1 {
+		t.Errorf("stream = %v, want implicit with count 1", s0)
+	}
+	if s0["run"].(map[string]any)["name"] != "run" {
+		t.Errorf("stream.run = %v, want the fixture run stamped", s0["run"])
+	}
+	data = execGraphQL(t, r, `{ runChannels(runId: "`+runID.String()+`", streamId: "`+ch.StreamID.String()+`") {
+		qualifiedName
+	} }`)
+	if filtered := data["runChannels"].([]any); len(filtered) != 1 {
+		t.Errorf("runChannels(streamId) = %v, want the stream's channel", filtered)
+	}
 
 	// ingestJobs for the same run serializes as [] when empty.
 	data = execGraphQL(t, r, `{ ingestJobs(runId: "`+runID.String()+`") { id status } }`)
@@ -215,12 +247,13 @@ func TestTimeseriesQueriesOverGraphQL(t *testing.T) {
 		t.Errorf("ingestJob(unknown) = %v, want null", data["ingestJob"])
 	}
 
-	// series returns the dense grid; gaps serialize as null values.
+	// series returns the dense grid; gaps serialize as null values. The
+	// channel carries its D6 identity over the wire too.
 	reader.rows = [][]any{{ch.ID.String(), 0.0, 7.5}}
 	from := time.Unix(0, 0).UTC().Format(time.RFC3339)
 	to := time.Unix(10, 0).UTC().Format(time.RFC3339)
 	data = execGraphQL(t, r, `{ series(input: {channelIds: ["`+ch.ID.String()+`"], from: "`+from+`", to: "`+to+`"}) {
-		channel { id name }
+		channel { id name qualifiedName stream { label } }
 		timestamps
 		values
 	} }`)
@@ -229,8 +262,12 @@ func TestTimeseriesQueriesOverGraphQL(t *testing.T) {
 		t.Fatalf("series = %v, want 1", series)
 	}
 	s := series[0].(map[string]any)
-	if s["channel"].(map[string]any)["name"] != "thrust" {
-		t.Errorf("series channel = %v", s["channel"])
+	sc := s["channel"].(map[string]any)
+	if sc["name"] != "thrust" {
+		t.Errorf("series channel = %v", sc)
+	}
+	if sc["qualifiedName"] != "thrust" || sc["stream"].(map[string]any)["label"] != "" {
+		t.Errorf("series channel identity = %v, want the implicit stream's bare name", sc)
 	}
 	stamps := s["timestamps"].([]any)
 	vals := s["values"].([]any)
@@ -253,6 +290,14 @@ func TestTimeseriesQueriesOverGraphQL(t *testing.T) {
 	msgs = srv(`query { runChannels(runId: "` + uuid.New().String() + `") { id } }`)
 	if len(msgs) == 0 || contains(msgs, "run not found") == false {
 		t.Errorf("runChannels(unknown) = %v, want 'run not found'", msgs)
+	}
+	msgs = srv(`query { runStreams(runId: "` + uuid.New().String() + `") { id } }`)
+	if len(msgs) == 0 || !contains(msgs, "run not found") {
+		t.Errorf("runStreams(unknown) = %v, want 'run not found'", msgs)
+	}
+	msgs = srv(`query { runChannels(runId: "` + runID.String() + `", streamId: "banana") { id } }`)
+	if len(msgs) == 0 || !contains(msgs, "must be a UUID") {
+		t.Errorf("runChannels(bad streamId) = %v, want UUID error", msgs)
 	}
 }
 

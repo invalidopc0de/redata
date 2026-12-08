@@ -1333,6 +1333,31 @@ func TestSeriesStampsRunOncePerDistinctRun(t *testing.T) {
 	}
 }
 
+func TestSeriesMissingStreamFailsLoud(t *testing.T) {
+	// A channel whose stream is missing is data corruption (the FK makes it
+	// impossible in a healthy DB): the series path must fail loud rather than
+	// serialize `stream: null` against `Stream!` (review CR-3-2 — the
+	// runChannels twin is pinned by TestRunChannelsStreamFilter).
+	channels := &fakeChannelStore{}
+	reader := &fakeSeriesReader{}
+	r := newTsTestResolver(channels, &fakeIngestStore{}, reader)
+	_, ch := tsChannelFixture(r)
+	// Strip the stream: the channel now references a stream its run doesn't list.
+	r.StreamStore.(*fakeStreamStore).byRun = nil
+
+	epoch := float64(time.Unix(0, 0).Unix())
+	reader.rows = [][]any{{ch.ID.String(), epoch, 1.0}}
+	from := time.Unix(0, 0).UTC()
+	_, err := r.Query().Series(context.Background(), model.SeriesInput{
+		ChannelIds: []string{ch.ID.String()},
+		From:       from.Format(time.RFC3339),
+		To:         from.Add(10 * time.Second).Format(time.RFC3339),
+	})
+	if err == nil || err.Error() != "internal server error" {
+		t.Errorf("series with a missing stream: err = %v, want internal error", err)
+	}
+}
+
 func TestSeriesResolverPassesThroughInvalid(t *testing.T) {
 	channels := &fakeChannelStore{}
 	r := newTsTestResolver(channels, &fakeIngestStore{}, &fakeSeriesReader{})
