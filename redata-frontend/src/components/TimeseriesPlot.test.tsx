@@ -176,6 +176,21 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
     expect(pixels[1] - pixels[0]).toBeCloseTo(lines[1] - lines[0], 6);
   });
 
+  it('normalizes deltaMode: one page == 480 pixels', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    wheel(-1, 2); // deltaMode 2 (pages) × 1 == 480 px
+    const pages = mocks.graphs[0].lastDateWindow!;
+
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    wheel(-480, 0);
+    const pixels = mocks.graphs[1].lastDateWindow!;
+    // Same contract as the line mode above: the pages branch (×480) is the
+    // one real Firefox/Chrome "page" scrolls send — pinning it keeps the
+    // branch from being deleted silently (CR-5-5).
+    expect(pages).not.toBeNull();
+    expect(pixels[1] - pixels[0]).toBeCloseTo(pages[1] - pages[0], 6);
+  });
+
   it('clamps the span at the degenerate minimum, however hard it is zoomed', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
     for (let i = 0; i < 80; i++) wheel(-100);

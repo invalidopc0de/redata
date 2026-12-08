@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useRef, useState } from 'react';
+import { Fragment, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   CaretDownIcon,
   CaretRightIcon,
@@ -65,6 +65,12 @@ export type TreeSelection =
 interface ChannelTreeProps {
   /** The runs IN SCOPE (D11) — the tree never lists runs outside them. */
   runs: RunNodeData[];
+  /**
+   * Optional ref to the filter input. Explore restores focus here after
+   * removing a run row (CR-5-2) — the input is the pane's stable control
+   * while any run is scoped.
+   */
+  filterInputRef?: RefObject<HTMLInputElement | null>;
   filter: string;
   onFilterChange: (filter: string) => void;
   /** Expansion state by node key (runs, stream boundaries, groups). */
@@ -345,6 +351,7 @@ interface FocusEntry {
  */
 export function ChannelTree({
   runs,
+  filterInputRef,
   filter,
   onFilterChange,
   expanded,
@@ -663,6 +670,7 @@ export function ChannelTree({
     <>
       <div className="flex shrink-0 items-center gap-1.5 border-b p-2">
         <Input
+          ref={filterInputRef}
           type="search"
           aria-label="Filter runs and channels"
           placeholder="Filter loaded nodes…"

@@ -772,16 +772,34 @@ function Explore() {
     runId: string;
     runName: string;
     channels: PlotChannel[];
+    /** snapshotGenRef at dialog-open — CR-5-3's staleness guard. */
+    gen: number;
   } | null>(null);
   // The page behind the confirm dialog goes inert (native-modal semantics).
   useInertBackground(scopeRemoval !== null);
+  // CR-5-2: focus restoration after a removal — the tree pane's filter
+  // input is the stable neighbor (mounted while any run is scoped); the
+  // ref rides into ChannelTree so both removal paths can reach it.
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  // Set by confirmScopeRemoval so the dialog's onCloseAutoFocus can tell a
+  // confirm (trigger unmounted — restore focus here) from a cancel (trigger
+  // still mounted — Radix's own restore is correct).
+  const removalConfirmedRef = useRef(false);
 
   const applyRunRemoval = useCallback((runId: string) => {
     setScopedRunIds((prev) =>
       prev.includes(runId) ? prev.filter((id) => id !== runId) : prev,
     );
+    // CR-5-1: clear BOTH selection kinds that belong to the removed run —
+    // a surviving channel selection left the inspector offering "Add to
+    // plot" for a channel whose run just left the tree, re-creating the
+    // run/plot split this removal exists to eliminate.
     setSelection((sel) =>
-      sel?.kind === 'run' && sel.id === runId ? null : sel,
+      sel?.kind === 'run' && sel.id === runId
+        ? null
+        : sel?.kind === 'channel' && sel.channel.runId === runId
+          ? null
+          : sel,
     );
   }, []);
 
@@ -803,6 +821,7 @@ function Explore() {
         runId,
         runName: plotted[0].runName,
         channels: plotted,
+        gen: snapshotGenRef.current,
       });
     },
     [plotChannels, seriesStatus, capturing, seeding, announce, applyRunRemoval],
@@ -811,6 +830,25 @@ function Explore() {
   const confirmScopeRemoval = useCallback(() => {
     const removal = scopeRemoval;
     if (!removal) return;
+    // CR-5-3: the dialog survives browser Back/Forward (inert does not
+    // block history, and Explore renders the same component for /explore
+    // and /explore/snapshot/:code) — a seed landing underneath it means
+    // the enumerated channels no longer describe the plot. Drop the
+    // confirm instead of filtering a state the user never saw (CR-2-1's
+    // generation pattern).
+    if (snapshotGenRef.current !== removal.gen) {
+      setScopeRemoval(null);
+      announce('The explore view changed — nothing was removed');
+      return;
+    }
+    // The busy window was checked at dialog-open; re-check at confirm —
+    // an add/zoom-reload can land while the dialog is open, and the
+    // removal IS a plot operation (Amendment 2 reuses the busy window).
+    if (seriesStatus === 'loading' || capturing || seeding) {
+      announce('Plot is updating — try again shortly');
+      return;
+    }
+    removalConfirmedRef.current = true;
     applyRunRemoval(removal.runId);
     // The same client-side drop removeChannel does, batched over the run's
     // channels: chips AND series filter in one commit, no re-query (the
@@ -843,7 +881,35 @@ function Explore() {
       `Removed ${removal.runName} from explore; ${removal.channels.length} plotted ` +
         `${removal.channels.length === 1 ? 'channel' : 'channels'} removed from the plot`,
     );
-  }, [scopeRemoval, applyRunRemoval, plotChannels, seriesStatus, announce]);
+  }, [
+    scopeRemoval,
+    applyRunRemoval,
+    plotChannels,
+    seriesStatus,
+    capturing,
+    seeding,
+    announce,
+  ]);
+
+  // CR-5-2: removing a run unmounts its row — and with it the × button or
+  // tree row that held focus — and the browser ejects focus to <body> (jsdom
+  // may leave it on the detached node; both count as "ejected"). The confirm
+  // path restores focus via the dialog's onCloseAutoFocus; this covers the
+  // instant path (nothing plotted) and the Delete-key path: when a run left
+  // scope AND focus was ejected, land on the tree pane's stable control
+  // instead of making the user Tab back through the Nav.
+  const prevScopedIdsRef = useRef<string[] | null>(null);
+  useEffect(() => {
+    const prev = prevScopedIdsRef.current;
+    prevScopedIdsRef.current = scopedRuns.map((r) => r.id);
+    if (!prev) return;
+    const gone = prev.some((id) => !scopedRuns.some((r) => r.id === id));
+    if (!gone) return;
+    const ae = document.activeElement;
+    if (ae === null || ae === document.body || !document.body.contains(ae)) {
+      filterInputRef.current?.focus();
+    }
+  }, [scopedRuns]);
 
   const reloadAtRange = useCallback(() => {
     const visible = plotRef.current?.getVisibleXRange();
@@ -1145,6 +1211,7 @@ function Explore() {
           ) : (
             <ChannelTree
               runs={scopedRuns}
+              filterInputRef={filterInputRef}
               filter={filter}
               onFilterChange={setFilter}
               expanded={expanded}
@@ -1416,6 +1483,18 @@ function Explore() {
         <DialogContent
           className="sm:max-w-md"
           onInteractOutside={(e) => e.preventDefault()}
+          onCloseAutoFocus={(event) => {
+            // CR-5-2: cancel → Radix returns focus to the × trigger, which
+            // is still mounted (nothing was removed) — correct, leave it.
+            // Confirm → the trigger unmounted with the row and Radix would
+            // drop focus on <body>; land it on the tree pane's filter input
+            // (if the scope went empty the input is gone too, and there is
+            // nothing to land on — the announcement already fired).
+            if (!removalConfirmedRef.current) return;
+            removalConfirmedRef.current = false;
+            event.preventDefault();
+            filterInputRef.current?.focus();
+          }}
         >
           <DialogHeader>
             <DialogTitle asChild>

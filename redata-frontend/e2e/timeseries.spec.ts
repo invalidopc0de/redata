@@ -863,6 +863,85 @@ test.describe('explore', () => {
   // but the add path still works). The remove half of R-4 is gone by
   // construction since the demo pass: removal is pure client-side (chips
   // AND series filter in one commit, no re-query), so it cannot fail —
+  /**
+   * The confirm-removal flow end to end (round-5 G-1's browser coverage):
+   * the × on a run WITH plotted channels opens a dialog listing exactly
+   * what the plot loses; cancel keeps everything; confirm drops run + chip
+   * in one client-side commit. Includes an axe scan of the open dialog —
+   * the scan waits out the 100ms entry animation first, because
+   * mid-animation opacity blending reads as contrast violations (the
+   * round-5 reviewer's probes caught exactly that flake; the dialog's
+   * centering translate means the computed transform is never 'none', so
+   * a fixed settle delay is the honest signal).
+   */
+  test('removing a run with plotted channels: confirm lists the loss; cancel keeps; confirm drops both', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page, [runA.name]);
+    const tree = page.getByRole('tree', {
+      name: 'Runs and telemetry channels',
+    });
+    const plot = page.getByRole('region', { name: 'Plot' });
+
+    // Plot run A's thrust, so the removal has something to lose.
+    await tree
+      .getByRole('treeitem', { name: runA.name })
+      .getByRole('button', { name: `Expand ${runA.name}` })
+      .click();
+    const thrustChip = plot.getByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    await tree
+      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
+      .getByRole('button', { name: 'Add thrust to plot' })
+      .click();
+    await expect(thrustChip).toBeVisible();
+
+    // × on the run row → the confirm dialog.
+    const removeRunButton = tree
+      .getByRole('treeitem', { name: runA.name })
+      .getByRole('button', { name: `Remove ${runA.name} from explore` });
+    await removeRunButton.click();
+    const dialog = page.getByRole('dialog', {
+      name: new RegExp(`remove ${runA.name} from explore`, 'i'),
+    });
+    await expect(dialog).toBeVisible();
+    // The disclosure IS the list — name + unit, exactly one channel.
+    await expect(dialog).toContainText('1 plotted channel');
+    await expect(dialog.getByRole('listitem')).toHaveText(['thrust (lbf)']);
+
+    // Settle the entry animation before the axe scan (see doc comment).
+    await page.waitForTimeout(250);
+    await expectNoViolations(page, 'explore removal confirm open');
+
+    // Cancel keeps run + chip.
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(
+      tree.getByRole('treeitem', { name: runA.name }),
+    ).toBeVisible();
+    await expect(thrustChip).toBeVisible();
+
+    // × again → confirm → run row + chip drop together (one client-side
+    // commit, no re-query; the outage variant is pinned by the next test).
+    await removeRunButton.click();
+    await expect(dialog).toBeVisible();
+    await dialog
+      .getByRole('button', { name: 'Remove run and channels' })
+      .click();
+    await expect(dialog).toBeHidden();
+    await expect(
+      tree.getByRole('treeitem', { name: runA.name }),
+    ).toHaveCount(0);
+    await expect(thrustChip).toHaveCount(0);
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
   // (b) pins that it stays instant under a query outage, (c) pins the
   // stale-error cleanup. Injected failures produce console resource errors
   // by design, so this test does not run the console-error watcher

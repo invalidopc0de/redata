@@ -1370,6 +1370,46 @@ describe('Explore seed window busy rules (CR-2-2)', () => {
       screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
     ).toBeEnabled();
   });
+
+  it('removing a run with plotted channels during the window announces instead of confirming', async () => {
+    // G-1's busy branch: the removal IS a plot operation (Amendment 2) —
+    // inside the seed window it takes the guard + announce idiom like the
+    // tree's add path, because the channel list the confirm would show
+    // could be overwritten by the seed landing underneath it.
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+
+    // Keep the seed lookup pending: the busy window is open.
+    const impl = mocks.clientQuery.getMockImplementation()!;
+    mocks.clientQuery.mockImplementation(
+      (doc: { kind?: string }, vars: { runId?: string; code?: string }) => {
+        if (doc?.kind === 'snapshot' && vars.code === 'alpha01') {
+          return { toPromise: () => new Promise(() => {}) };
+        }
+        return impl(doc, vars);
+      },
+    );
+    await user.click(screen.getByRole('button', { name: 'alpha' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/alpha01'),
+    );
+
+    await user.click(
+      screen.getByRole('button', {
+        name: `Remove ${RUN_A.name} from explore`,
+      }),
+    );
+    await waitFor(() =>
+      expect(statusRegion()).toHaveTextContent('Plot is updating'),
+    );
+    // No confirm dialog — and the run is still in scope.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      screen.getByRole('treeitem', { name: RUN_A.name }),
+    ).toBeInTheDocument();
+  });
 });
 
 // --- ?run= entry hint (D6) + reloadAtRange rollback ------------------------------
@@ -1501,6 +1541,95 @@ describe('Explore run scope removal (CR-4-1 + Mark confirm ask)', () => {
     await screen.findByRole('button', {
       name: 'Remove thrust (lbf) from plot',
     });
+  });
+
+  it('removing a run clears its channel selection — the inspector stops offering the orphaned channel (CR-5-1)', async () => {
+    const user = userEvent.setup();
+    renderExplore('/explore?run=run-a');
+    await screen.findByRole('button', { name: 'Add thrust to plot' });
+    // Select the thrust row (the row click, not the + button): the
+    // inspector now offers the channel.
+    await user.click(screen.getByRole('treeitem', { name: /thrust \(lbf\)/ }));
+    // (getByRole name strings match the FULL accessible name, so this
+    // never matches the tree row's "Add thrust to plot" button.)
+    await screen.findByRole('button', { name: 'Add to plot' });
+    // Remove the run (nothing plotted → the straight-away path).
+    await user.click(
+      screen.getByRole('button', {
+        name: `Remove ${RUN_A.name} from explore`,
+      }),
+    );
+    expect(screen.queryByRole('treeitem', { name: RUN_A.name })).toBeNull();
+    // The selection left with the run: no orphaned "Add to plot" remains
+    // for a channel whose run is gone — clicking it would re-plot a
+    // channel of an out-of-scope run, the exact split Amendment 2
+    // eliminates (CR-5-1).
+    expect(
+      screen.queryByRole('button', { name: 'Add to plot' }),
+    ).toBeNull();
+  });
+
+  it('an instant removal lands focus on the tree filter, not <body> (CR-5-2)', async () => {
+    const user = userEvent.setup();
+    renderExplore('/explore?run=run-a');
+    await screen.findByRole('button', { name: 'Add thrust to plot' });
+    // A second run in scope, so removing the first leaves the tree (and
+    // its filter input — the focus target) mounted.
+    await user.click(
+      screen.getByRole('button', { name: 'Add run to explore' }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: /add runs/i });
+    await user.click(within(dialog).getByRole('checkbox', { name: RUN_B.name }));
+    await user.click(within(dialog).getByRole('button', { name: /^add/i }));
+    await screen.findByRole('treeitem', { name: RUN_B.name });
+    // Remove run A (nothing plotted → straight-away path). The × button
+    // unmounts with the row; focus must land on the pane's stable control.
+    await user.click(
+      screen.getByRole('button', {
+        name: `Remove ${RUN_A.name} from explore`,
+      }),
+    );
+    expect(screen.queryByRole('treeitem', { name: RUN_A.name })).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByLabelText('Filter runs and channels'),
+    );
+  });
+
+  it('confirming a removal lands focus on the tree filter, not <body> (CR-5-2)', async () => {
+    const user = userEvent.setup();
+    renderExplore('/explore?run=run-a');
+    await screen.findByRole('button', { name: 'Add thrust to plot' });
+    await user.click(
+      screen.getByRole('button', { name: 'Add run to explore' }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: /add runs/i });
+    await user.click(within(dialog).getByRole('checkbox', { name: RUN_B.name }));
+    await user.click(within(dialog).getByRole('button', { name: /^add/i }));
+    await screen.findByRole('treeitem', { name: RUN_B.name });
+    // Plot run A's thrust, then remove it: the confirm path's trigger also
+    // unmounts — the dialog's onCloseAutoFocus must land focus on the
+    // filter input (Radix would otherwise drop it on <body>).
+    await user.click(
+      screen.getByRole('button', { name: 'Add thrust to plot' }),
+    );
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+    await user.click(
+      screen.getByRole('button', {
+        name: `Remove ${RUN_A.name} from explore`,
+      }),
+    );
+    const confirm = await screen.findByRole('dialog', {
+      name: new RegExp(`remove ${RUN_A.name} from explore`, 'i'),
+    });
+    await user.click(
+      within(confirm).getByRole('button', { name: 'Remove run and channels' }),
+    );
+    expect(screen.queryByRole('treeitem', { name: RUN_A.name })).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByLabelText('Filter runs and channels'),
+    );
   });
 });
 

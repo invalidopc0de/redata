@@ -138,7 +138,10 @@ describe('TelemetrySection jobs columns', () => {
 
   const toggleFor = (title: string) =>
     screen.getByRole('button', { name: new RegExp(`^${title}`) });
-  // The list is labelled by its toggle button; collapsed → no list at all.
+  // The list is labelled by its toggle button. queryByRole('list') canNOT
+  // see a hidden (collapsed) list under either semantic — unmount or the
+  // CR-4-5 hidden-mount — so the collapsed DOM contract is asserted with
+  // getElementById below, not through this helper.
   const listFor = (title: string) =>
     screen.queryByRole('list', { name: new RegExp(`^${title}`) });
 
@@ -155,12 +158,19 @@ describe('TelemetrySection jobs columns', () => {
     expect(listFor('In progress')).toBeTruthy();
     expect(listFor('Ingested')).toBeTruthy();
 
-    // Fold ONE column: its list goes, its count stays in the header, and
-    // the other columns are untouched.
+    // Fold ONE column: its list is HIDDEN, not unmounted (CR-4-5 — the
+    // toggle's aria-controls must keep resolving), its count stays in the
+    // header, and the other columns are untouched.
     fireEvent.click(toggleFor('Queued'));
     expect(toggleFor('Queued')).toHaveAttribute('aria-expanded', 'false');
     expect(toggleFor('Queued')).toHaveTextContent('(1)');
-    expect(listFor('Queued')).toBeNull();
+    const queuedList = document.getElementById('jobs-queued-list');
+    expect(queuedList).toBeTruthy();
+    expect(queuedList?.hidden).toBe(true);
+    expect(toggleFor('Queued')).toHaveAttribute(
+      'aria-controls',
+      'jobs-queued-list',
+    );
     expect(listFor('In progress')).toBeTruthy();
     expect(listFor('Ingested')).toBeTruthy();
 
