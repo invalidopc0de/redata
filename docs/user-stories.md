@@ -829,7 +829,7 @@ recorded and drill from the whole vehicle down to one stream's channels.
 - **Derived requirements:** REQ-stream.model (realized by this slice),
   REQ-stream.time-domains (compat constraint honored — multiple timestamps stay
   unblocked, not implemented here)
-- **Status:** proposed (design: `docs/design/stream-hierarchy/`; PDR pending)
+- **Status:** implemented & verified — CDR 2026-12-08 (review records under `docs/design/stream-hierarchy/`)
 
 ### US-ts.client-push: Push live telemetry from a test stand
 

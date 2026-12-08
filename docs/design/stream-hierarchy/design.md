@@ -1,6 +1,6 @@
 # Stream Hierarchy & Additive Channel Evolution (stream-hierarchy) — Design Proposal
 
-Status: PDR passed 2026-12-07 — implementing
+Status: implemented — CDR passed 2026-12-08
 Author: OpenCode agent (with Mark Saunders)
 Date: 2026-12-07
 
@@ -702,9 +702,45 @@ code review throughout; the register opens at the first half-1 commit.
 
 ## Implementation deviations
 
-<!-- Filled in during/after Phase 4. -->
+The slice shipped the PDR-passed design, with the design itself growing
+mid-slice through three recorded directives — all inline above, all
+Mark's: **D11** (Explore run scoping + the reusable run selector,
+2026-12-07) with its **Amendment** (scope shrinks in a session) and
+**Amendment 2** (removal confirms and drops the run's plotted channels,
+2026-12-08, post-demo), and **D12** (demo-pass UI refinements,
+2026-12-08). What follows is where the implementation refined the
+approved text rather than following it literally — each recorded in the
+review register with its finding.
 
-_None yet — implementation has not started._
+1. **Tree markup/ARIA refinements beyond D7's literal sketch** (register
+   CR-4-2/CR-4-3, round 4):
+   - Empty-state notices render OUTSIDE the `role="tree"` element (a tree
+     whose only children are plain text violates
+     `aria-required-children`); the role element stays mounted (a
+     full-height box) so "loaded empty" remains assertable — the
+     deep-link unknown-run contract depends on it.
+   - `aria-level` is depth-based in the rendered trie: run=1, group=2,
+     boundary=3 (under a group), leaf=4 — D7's sketch described a flatter
+     contract; the register's disposition records the real one.
+   - The boundary mark is an sr-only " stream" suffix in the accessible
+     name (the waveform icon is aria-hidden).
+2. **Run-selector list height pinned** (`h-72`; register observation +
+   `b7d495b`): D11's mockup had a content-height list. The dialog is
+   translate-centered, so a content-height list let the preview panel
+   resize — and re-center — the dialog mid-click, swallowing real clicks
+   on a run checkbox (reproduced 10/10 on the production bundle; dev
+   6/10). Pinning the list height makes the dialog's layout height
+   provably constant across filter → preview; side benefit: filtering no
+   longer collapses the dialog under the cursor. Residual (recorded,
+   deferred): the stacked `<sm` layout still re-centers on preview.
+3. **D8 client surface as designed, minus two polish items** — deferred
+   at D8, scheduled as a follow-up slice by the CDR (Mark, 2026-12-08):
+   `Series.values` keyed by bare channel name, and `run_channels` without
+   the stream filter GraphQL already supports.
+
+The dataflow diagram (above) was reviewed at CDR: still accurate — the
+UI-tree node and the per-boundary lazy load it implies shipped as drawn;
+D11 scoping is UI state over the same flows.
 
 ## Requirements traceability (see `docs/test-plan.md`)
 
