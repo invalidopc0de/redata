@@ -941,6 +941,19 @@ func TestQualifyChannels(t *testing.T) {
 			t.Errorf("err = %v, want a time-column rejection", err)
 		}
 	})
+
+	t.Run("an over-long qualified name fails loud", func(t *testing.T) {
+		// The qualified name lands in a varchar(255) catalog column; the
+		// stream label counts toward it, so the check runs on the qualified
+		// name, not the bare channel name (252 + "fc1." = 256).
+		schema := FileSchema{Channels: []ChannelSpec{
+			{SourceColumn: strings.Repeat("n", 252), Name: strings.Repeat("n", 252), SQLType: "double"},
+		}}
+		err := qualifyChannels("fc1", schema)
+		if err == nil || !strings.Contains(err.Error(), "255-character") {
+			t.Errorf("err = %v, want a length-limit rejection", err)
+		}
+	})
 }
 
 // TestResolveStreamLabel pins design D2's stream-label resolution: the label
@@ -983,6 +996,34 @@ func TestResolveStreamLabel(t *testing.T) {
 		})
 		if err == nil || !strings.Contains(err.Error(), "multiple streams") {
 			t.Errorf("err = %v, want a mixed-label rejection", err)
+		}
+	})
+
+	t.Run("null rows are ignored; the one real label decides", func(t *testing.T) {
+		// A file mixing null and "fc1" stream_id values resolves to "fc1":
+		// the staged read filters nulls (WHERE stream_id IS NOT NULL), so a
+		// null means "no label", not "a second stream" (design D2).
+		label, err := resolve(t, true, func(q string) ([][]any, error) {
+			if !strings.Contains(q, "IS NOT NULL") {
+				t.Errorf("staged read does not filter null labels: %s", q)
+			}
+			return [][]any{{"fc1"}}, nil
+		})
+		if err != nil || label != "fc1" {
+			t.Errorf("label = %q, err = %v; want fc1, nil", label, err)
+		}
+	})
+
+	t.Run("an over-long label fails loud", func(t *testing.T) {
+		// The catalog column is varchar(255); an over-long label would
+		// otherwise fail the stream upsert with a raw "value too long"
+		// error mid-job.
+		long := strings.Repeat("x", 256)
+		_, err := resolve(t, true, func(string) ([][]any, error) {
+			return [][]any{{long}}, nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "255-character limit") {
+			t.Errorf("err = %v, want a length-limit rejection", err)
 		}
 	})
 }

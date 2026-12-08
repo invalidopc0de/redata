@@ -299,6 +299,15 @@ func TestTsChannelCascadeDelete(t *testing.T) {
 	if len(channels) != 0 {
 		t.Errorf("channels survived run deletion: %+v", channels)
 	}
+	// The streams table cascades with the run too (review CR-1-6d): a deleted
+	// run leaves no stream rows behind, listed or not.
+	streams, err := p.ListStreams(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("ListStreams: %v", err)
+	}
+	if len(streams) != 0 {
+		t.Errorf("streams survived run deletion: %+v", streams)
+	}
 }
 
 func TestIngestJobLifecycle(t *testing.T) {
