@@ -18,6 +18,7 @@ REQ-stream.time-domains), `docs/user-stories.md` (US-stream.hierarchy).
 | 2 | 2026-12-07 | `473a40e..50b5566` — the review-response batch, 3 commits: `473a40e` fix(ingest) pre-load catalog collision check (+ pipeline ordering test) · `3913121` fix(server) minors (empty-stream hiding, ts reservation, evolve surface) · `50b5566` chore(server) test-gap closure (backfill, length limits, cascade, mixed-NULL) — plus closure verification of CR-1-1/2/3/4/6/7 | 0/0/0/1 | every round-1 closure **verified** by the reviewer against committed code and live test runs; CR-2-1 (nit) fixed in `6f9246d`; three observations recorded (+ P-5). Next round covers D6 and beyond |
 | 3 | 2026-12-07 | `97e07b2` — D6 GraphQL surface: `Stream` type + `runStreams(runId:)`, `RunChannel.{name, qualifiedName, stream}` stamped on both RunChannel paths, `runChannels(runId:, streamId:)` filter, resolver/handler tests, gqlgen + docs-site regen (+ `0c13141` register) — plus CR-1-5 closure verification | 0/0/0/3 | CR-1-5 **verified closed**; CR-3-1/2/3 (nits) fixed in `a8345c8` (tests) + the docs commit (mechanism reword); multi-stream GraphQL live-checked; **server-half gate complete** |
 | 4 | 2026-12-08 | `02799f7..c6094ed` — the half-2 frontend: scoped Explore tree + run selector dialog + plot readout/wheel zoom (`02799f7`), UTC x-axis fix (`66ed23f`), demo-pass refinements D12 (`5ccc409`), design-pick record (`2965654`), collapsed-column shrink fix (`c6094ed`) | 0/2/3/4 | Verdict: **ship-with-fixes**. All nine dispositioned same-day in the fix batch (`ad1056b`) + the feature batch (`358eb1a`); Mark's post-review ask (scope removal also drops plotted channels, behind a confirm) folded into the CR-4-1 rework — see Notes. Closure verification rides round 5 |
+| 5 | 2026-12-08 | `c6094ed..b7d495b` — the round-4 disposition batch: CR-4-1…9 fixes + the e2e suite repairs (`ad1056b`), the confirm-removal feature + D11 Amendment 2 (`358eb1a`), the run-selector height pin (`b7d495b`) — review unit: the three code commits (`f7e7e88`'s register/test-plan rows checked against reality) | 0/3/0/2 | Verdict: **ship-with-fixes** — all nine round-4 closures **verified** (committed code + green gates + live probes; the `b7d495b` fix re-measured exactly as claimed: 432/432/432 px, 6/6 real-click toggles, dy=0.0). Five new findings + one test gap, all dispositioned same-day: CR-5-1/2/3, the CR-5-4/5 pins, and G-1's confirm-flow e2e + busy pin in `eea4cd4`; the channel-tree e2e + multistream fixtures + shared-helpers extraction in `9967f60`. **Frontend-half gate: PASS** — see Gate |
 
 Docs commits `36450fc` + `22c8524` (D7 row-count removal, RunInfo
 "Ingested channels" removal) are design-record commits with no code — not
@@ -47,6 +48,11 @@ review rounds; both land with the half-2 frontend work.
 | CR-4-7 | 4 | nit (test gap) | `src/components/TimeseriesPlot.test.tsx` (absent) | D12's wheel zoom had no unit coverage: deltaMode normalization, the exponential factor, the degenerate-span and extent clamps, reset-on-full-extent, `preventDefault`, and the crosshair contract were all unpinned. | test strategy | Fixed in `ad1056b`: new test file with a fake dygraphs (mirroring Explore.test.tsx's stub) — 6 tests pinning every clause above plus the CR-4-4 recreation reset | closed |
 | CR-4-8 | 4 | nit | `src/components/RunSelectorDialog.tsx` (:223) | `aria-label="Runs by system"` on a bare `<div>` — a label without a role is dropped by some AT. | ARIA | Fixed in `ad1056b`: `role="group"` | closed |
 | CR-4-9 | 4 | nit | `src/components/ChannelTree.tsx` (exported `nodeKey`, `TreeNodeRef`) | Non-component exports from a component file → react-refresh warning; the lint known-set grew from the two upstream shadcn files to three. | lint hygiene | Fixed in `ad1056b`: moved to `src/lib/treeKeys.ts`; the known-set is back to 2 | closed |
+| CR-5-1 | 5 | minor | `src/pages/Explore.tsx` (`applyRunRemoval`) | The confirm-removal flow left a stale selection: `applyRunRemoval` cleared only `kind:'run'` selections, so a **channel** selection on the removed run survived — the inspector kept offering "Add to plot" for it, and clicking re-plotted a channel whose run had left the tree (reviewer live-verified, reachable in four clicks on both removal paths) — re-creating the exact run/plot split Amendment 2 exists to eliminate. | D11 Amendment 2; US-stream.hierarchy; CR-4-1 lineage | Fixed in `eea4cd4`: the clear covers both kinds (`sel.channel.runId === runId`); a page-level test pins the orphaned "Add to plot" disappearing with the run | closed |
+| CR-5-2 | 5 | minor | `src/pages/Explore.tsx`, `src/components/ChannelTree.tsx` | Focus landed on `<body>` after a removal on **both** paths (live-verified): the × trigger and the run row unmount together, so Radix has nowhere to return focus to — Delete/Backspace is the design's named keyboard path, and at vehicle scale every removal ejected the user from the tree (Tab back past the Nav). | D11 (keyboard parity); WCAG 2.4.3 | Fixed in `eea4cd4`: the instant path (nothing plotted / Delete key) restores focus to the tree pane's filter input — an effect on the scoped-run list gated on focus ejection, with the input reached via a new `filterInputRef` prop on ChannelTree; the confirm path uses the dialog's `onCloseAutoFocus` (preventDefault + same target; cancel still restores to the still-mounted ×, Radix's behavior correct there). Two page-level tests pin both paths | closed |
+| CR-5-3 | 5 | minor | `src/pages/Explore.tsx` (`confirmScopeRemoval`) | The only plot-operation path without the codebase's staleness/generation guard: the confirm dialog survives browser Back/Forward (inert doesn't block history; Explore renders the same component for `/explore` and `/explore/snapshot/:code`), so a seed landing underneath it could have the confirm filter a plot state the user never saw — stranded, unremovable chips until reload. The busy check also ran only at dialog-open, not at confirm. | CR-2-1/CR-3-2 precedent; D11 Amendment 2 | Fixed in `eea4cd4`: the dialog captures `snapshotGenRef` at open; the confirm drops (announce + close) if the generation changed, and re-checks the busy window at confirm time. The navigation interleaving itself stays a reviewer-verified manual-probe scenario | closed |
+| CR-5-4 | 5 | nit | `src/components/TelemetrySection.test.tsx` | The CR-4-5 fix (the `<ul>` stays mounted with `hidden`) was unpinned: `listFor` used `queryByRole('list')`, which excludes hidden elements under **both** the old unmount and the new hidden-mount — reverting to `{open && <ul>}` kept the suite green. | CR-4-5; ARIA disclosure pattern | Fixed in `eea4cd4`: the collapsed-state test asserts the DOM contract directly (`#jobs-queued-list` still in the document with `hidden` + the toggle's `aria-controls` resolving to it) | closed |
+| CR-5-5 | 5 | nit | `src/components/TimeseriesPlot.test.tsx` | The CR-4-7 disposition claimed the tests pinned "every clause" of the wheel handler, but `deltaMode === 2` (pages, ×480) was unpinned — deleting the mode-2 branch would pass the suite. | CR-4-7; D12 | Fixed in `eea4cd4`: one assertion pins `wheel(-1, 2)` == `wheel(-480, 0)` from the same start | closed |
 
 ### Pre-existing (recorded, not gated)
 
@@ -216,14 +222,59 @@ review rounds; both land with the half-2 frontend work.
 - **Lint known-set:** back to the two upstream shadcn files (badge, button)
   after CR-4-9; no project-code warnings.
 
+- **Reviewer's verification environment (round 5):** all five gates re-run
+  green (151 vitest / `tsc -b --force` / eslint known-set / build / 24/24
+  e2e at review time); live browser probes on the dev stack — empty-tree
+  ARIA + axe, aria-levels on the bench probe run, the full confirm flow
+  (Esc/Cancel/Confirm/Delete-key, inert, focus, announcements), the
+  stale-selection edge, h-72 geometry at 1440×900 / 1024×600 / 375×667,
+  real-click timing, drag-surface geometry, axe on all three dialogs
+  (settled — mid-animation opacity blending reads as contrast violations;
+  the new confirm-dialog scan waits the animation out for exactly this).
+  Both recorded observations re-measured independently: the drag-surface
+  text is exact (the `+` button's center sits at 51% of a short-name
+  row's width; the spec's 25% press point resolves to the label), and the
+  `b7d495b` fix measures exactly as claimed (432/432/432 px, 6/6
+  real-click toggles at human timing, dy=0.0). The stacked-<sm preview
+  residual and the 15+-properties residual stand as recorded.
+- **Round-5 disposition batch:** CR-5-1/2/3 + both test pins + G-1's busy
+  pin + G-1's confirm-flow e2e in `eea4cd4`; the channel-tree e2e
+  (5 tests: merged-segment trie shape + boundary marks + D7 leaf labels,
+  per-boundary lazy load, the WAI-ARIA tree keyboard pattern,
+  filter-forced subtrees, axe at depth 4) + the multistream fixture pair
+  + the shared-helpers extraction (uploadViaApi/jobState/
+  uploadAndWaitComplete/scopeRuns → `helpers.ts`; the two specs that
+  carried copies now import) in `9967f60`. The fixture pair surfaced two
+  server-contract facts now recorded in the generator's comments: the
+  reserved `stream_id` column must travel with `msg_id` (the dedup key is
+  the pair — the job fails loud without it), and `msg_id` is a STRING
+  column by contract. Suite after the batch: 156 vitest / 30/30 e2e.
+- **Gate semantics note:** the reviewer's stated pass condition was "fix
+  CR-5-1/2/3 (all local and cheap), disposition the nits and G-1, and the
+  frontend half can pass" — met within the same batch. Round 5's own
+  fixes are therefore verified by their pinning tests (page-level for
+  CR-5-1/2, DOM-level for CR-5-4/5, e2e for G-1) plus the green gates
+  rather than by a round 6; recorded here so the CDR can spot-check any
+  of them.
+
 ## Gate
 
 - [x] All blockers fixed (or user-approved deferrals recorded) — CR-1-1 closed, round-2 verified
 - [x] All majors fixed, or deferred with rationale presented at CDR — CR-1-2/CR-1-3 closed, round-2 verified
 - [x] All minors/nits dispositioned — rounds 1-3: CR-1-4/5/6/7, CR-2-1, CR-3-1/2/3 all closed (CR-1-5 verified round 3; the round-3 nits fixed in `a8345c8` + the docs commit)
-- [ ] Round 4 (frontend half): all nine findings dispositioned same-day (`ad1056b` + `358eb1a`); closure verification (CR-4-1/2/3 first) rides round 5 — the frontend-half gate passes when round 5 verifies the closures against committed code and a green suite run
+- [x] Round 4 (frontend half): all nine findings dispositioned same-day (`ad1056b` + `358eb1a`) — **closures verified round 5** against committed code and a green suite run
+- [x] Round 5: all five findings + G-1 dispositioned same-day (`eea4cd4`
+  + `9967f60`); the reviewer's pass condition met — fixes land, nits +
+  gap dispositioned, suite green (156 vitest / 30/30 e2e)
 - Escalated to user: none
 
 **Server-half gate passed: 2026-12-07** (rounds 1-3). The half-2
 frontend/client work (tree, RunInfo cleanup, client polish, e2e) rides its
 own rounds before the CDR.
+
+**Frontend-half gate passed: 2026-12-08** (rounds 4-5). CDR carry-ins
+recorded: the system-tier design question (tree surfacing the run's
+system — asked twice, unanswered; considered-and-deferred), the D8
+deferreds (`Series.values` keyed by bare channel name; `runChannels`
+without the stream filter), the dialog's stacked-<sm re-center residual,
+and the drag-surface affordance placement (visual-design follow-up).
