@@ -463,11 +463,31 @@ domain) and **must not design out multiple timestamps**:
   The benchmark `stress_test.py` evolves from one-run-per-stream to
   one-run-50-streams as the acceptance test.
 - **Half 2 (frontend + client):** `ChannelTree` full qualified-path trie (D7);
-  the RunInfo Telemetry section drops its **"Ingested channels"** table (Mark,
-  PDR follow-up: redundant now that Explore is the channel browser — a flat
-  channel list is unusable at the vehicle scale; the jump-to-Explore stays);
-  client `stream`/`qualified_name` polish (D8); integration + Playwright e2e
-  (tree, lazy-load, keyboard/ARIA, axe).
+  Explore **run scoping + the reusable run selector dialog** (D11); the RunInfo
+  Telemetry section drops its **"Ingested channels"** table (Mark, PDR
+  follow-up: redundant now that Explore is the channel browser — a flat channel
+  list is unusable at the vehicle scale; the jump-to-Explore stays); client
+  `stream`/`qualified_name` polish (D8); integration + Playwright e2e (tree,
+  lazy-load, keyboard/ARIA, axe).
+
+### D11 — Explore run scoping + the reusable run selector (Mark, 2026-12-07, mid-slice directive)
+
+- The tree no longer lists **all** runs by default. Explore's tree is
+  **scoped**: the default scope is empty; arriving from a run page
+  (`/explore?run=<id>`) scopes to that run alone — the entry hint becomes the
+  scope seed (it keeps auto-expanding the run; an unknown id is still ignored
+  silently).
+- A **"+" button** in the tree pane opens a **reusable run selector dialog**
+  (OS file-picker style: searchable list, multi-select, Add — the runs already
+  in scope show as added). The dialog is a shared component with no
+  Explore-specific logic: reusable wherever runs need choosing.
+- Snapshot seeding unions the snapshot's distinct run ids into scope (the
+  session gains its captured channels' context); scope only grows within a
+  session. Scope is session state — not URL-persisted in this slice
+  (shareable scope is a noted follow-up).
+- Rationale: at vehicle scale a fleet-wide tree is unusable — the same reason
+  the flat "Ingested channels" table goes (D10 half 2); the run page's deep
+  link already carries single-run intent.
 
 ## Interface contracts
 
@@ -479,6 +499,7 @@ domain) and **must not design out multiple timestamps**:
 | Additive evolution | exposes (server) | new channels `ALTER ADD COLUMN` (the column added is the channel's **sanitized qualified name**); shared columns type-checked (drift → `SchemaMismatch`); extra table columns allowed; serialized per run | proposed |
 | `Stream` type + `Run.streams` + `RunChannel.{stream,name,qualifiedName}` | exposes | D6; `Stream.label` = the dedup `stream_id`; `qualifiedName` = `label` + `.` + `name` | proposed |
 | Channel-tree levels | exposes (frontend) | run → **full qualified-path trie** → channel, lazy, ARIA tree; shared segments merged, declared stream boundary marked, sub-groups display-only (no hardcoded semantic level) | proposed |
+| Explore run scope | exposes (frontend) | the tree shows only **in-scope runs**: default empty, `?run=` seeds that run alone; "+" opens the reusable run selector dialog (searchable multi-add; in-scope runs shown as added); snapshot seeding unions its runs into scope; scope is session state (D11) | proposed |
 | Per-row `stream_id` dedup label | depends | unchanged (REQ-ts.message-dedup); now equals `Stream.label` | final (shipped) |
 | Run Iceberg table (flat, per run) | depends | unchanged shape; widens via evolution (qualified column names) | final |
 | Client `session(run, stream=...)` | depends | subsumed as the stream binder; channel names may be dotted; no API break | final (shipped) |
