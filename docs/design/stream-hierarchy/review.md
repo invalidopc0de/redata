@@ -164,6 +164,38 @@ review rounds; both land with the half-2 frontend work.
   `toBeChecked`. Open question for round 5: dev-only (StrictMode double
   effects) or does it reproduce on a production build — if users can hit it,
   the dialog needs a fix (e.g. preview not re-rendering the run list).
+  **Resolved 2026-12-08 (follow-up to `f7e7e88`): NOT dev-only — reproduced
+  10/10 on the production bundle** (served from a fresh `vite build`; the
+  dev server showed 6/10 at the same timing). Measured root cause, via
+  geometry snapshots around the click: the checkbox physically moves between
+  mousedown and mouseup because the dialog is translate-centered
+  (`top-1/2 -translate-y-1/2`) and two things change its on-screen size —
+  (a) a real reflow: with a short filtered list the old `max-h-72` list
+  shrank to its content, so the preview panel (placeholder → loading →
+  detail list, driven by the checkbox's `onFocus → preview`) could outgrow
+  the left column and resize/re-center the dialog mid-click; and (b) the
+  dialog's one-shot 100ms `zoom-in-95` entry animation — `getBoundingClientRect`
+  includes the transform, so a click inside that window (only reachable by
+  machine-speed scripts, not humans) tracks a moving target. The original
+  "focus races the click / node replacement" hypothesis was wrong: the node
+  is never replaced (`isConnected` stays true) and the re-render is innocent.
+  **Fix:** the run list is a pinned `h-72` instead of `max-h-72` — the left
+  column (~324px) now always out-tops the preview panel's worst case
+  (~190px), so the dialog's layout height is provably constant across
+  filter→preview (measured: 432/432/432 px) and nothing reflows on preview.
+  Verified: real mouse clicks at human timing (250ms settle) toggle 6/6 on
+  BOTH the production bundle and the dev server, with zero checkbox
+  movement (`dy=0.0`); the sub-100ms machine-speed miss remains (entry
+  animation) and is not user-reachable — reaction + mouse travel exceeds
+  200ms. The `scopeRuns` helpers keep dispatching the click (coordinate-free,
+  deterministic); their comments now record the measured cause. Side benefit:
+  the dialog no longer collapses ~200px and re-centers when a filter narrows
+  the list — rows stopped jumping under the cursor while typing. Residual
+  (accepted): a run with ~15+ properties could still out-top the pinned left
+  column and resize the dialog when its details land; pathological, and the
+  growth then lands after the click window. The stacked (<sm) mobile layout
+  still re-centers on preview — desktop-only bug report, no mobile e2e
+  surface; noted for a future dialog-design pass.
 - **Observation from the drag-test repair (not gated):** the channel row's
   flex layout packs caret-slot + icon + label + the `+`/check affordance to
   the left, so for short channel names the 24px `+` button sits near the

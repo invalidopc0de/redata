@@ -219,10 +219,22 @@ export function RunSelectorDialog({
                 onChange={(event) => setSearch(event.target.value)}
                 className="h-7 text-xs"
               />
+              {/* FIXED height, not max-height: the dialog is translate-
+                  centered, so any content-height change re-centers it and
+                  shifts every row vertically. The preview panel grows on
+                  checkbox focus (onFocus → preview), and with a short
+                  filtered list the right column used to drive the dialog
+                  height — the re-centering moved the checkbox out from under
+                  the cursor between mousedown and mouseup, so the click never
+                  fired and the box never toggled (reproduced 10/10 on the
+                  production bundle; the old max-h let the dialog shrink with
+                  the filter into exactly that regime). A fixed list height
+                  keeps the left column taller than the preview panel can
+                  ever get, so nothing reflows on preview or filter. */}
               <div
                 role="group"
                 aria-label="Runs by system"
-                className="mt-2 max-h-72 overflow-y-auto pr-1"
+                className="mt-2 h-72 overflow-y-auto pr-1"
               >
                 {runs.length === 0 && (
                   <p className="px-2 py-1 text-sm text-muted-foreground">

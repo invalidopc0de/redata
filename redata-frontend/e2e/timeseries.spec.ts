@@ -398,11 +398,17 @@ test.describe('explore', () => {
       await dialog.getByLabel('Search runs').fill(name);
       const checkbox = dialog.getByRole('checkbox', { name });
       await expect(checkbox).toBeVisible();
-      // NOT check()/click(): the row's focus→preview re-render races the
-      // mouse click, and the focused checkbox can fail to toggle (measured
-      // on the dev server). The dispatched click travels React's
-      // synthetic-event path with no focus side effect, and toBeChecked
-      // proves the dialog's own onChange ran.
+      // NOT check()/click(): the dialog opens with a 100ms zoom-in scale,
+      // and a programmatic fill→click lands inside that window — the
+      // checkbox is still moving on screen (getBoundingClientRect includes
+      // the transform), so the synthetic mouseup misses it and no click
+      // event fires. Measured: 10/10 missed on the production bundle at
+      // machine speed; 0/6 at human timing (250ms settle) with the list
+      // height pinned (h-72 — a content-height list let the preview panel
+      // resize the translate-centered dialog and re-center it mid-click).
+      // The dispatched click travels React's synthetic-event path with no
+      // coordinates and no focus side effect; toBeChecked proves the
+      // dialog's own onChange ran.
       await checkbox.dispatchEvent('click');
       await expect(checkbox).toBeChecked();
     }
