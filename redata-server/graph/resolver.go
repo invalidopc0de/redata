@@ -20,6 +20,7 @@ type Resolver struct {
 	RunStore      store.RunStore
 	PropertyStore store.PropertyStore
 	ChannelStore  store.TsChannelStore
+	StreamStore   store.StreamStore
 	IngestStore   store.IngestStore
 	SnapshotStore store.PlotSnapshotStore
 

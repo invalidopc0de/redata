@@ -112,10 +112,11 @@ func toModelRun(run store.Run) *model.Run {
 
 func toModelRunChannel(ch store.TsChannel) *model.RunChannel {
 	m := &model.RunChannel{
-		ID:           ch.ID.String(),
-		Name:         ch.Name,
-		SourceColumn: ch.SourceColumn,
-		CreatedAt:    ch.CreatedAt.Format(time.RFC3339),
+		ID:            ch.ID.String(),
+		Name:          ch.Name,
+		QualifiedName: ch.QualifiedName,
+		SourceColumn:  ch.SourceColumn,
+		CreatedAt:     ch.CreatedAt.Format(time.RFC3339),
 	}
 	if ch.Unit != nil {
 		unit := *ch.Unit
@@ -135,6 +136,39 @@ func toModelRunChannel(ch store.TsChannel) *model.RunChannel {
 		m.TsMax = &tsMax
 	}
 	return m
+}
+
+// toModelStream maps a store stream for the schema's Stream type
+// (design D6). ChannelCount comes from ListStreams (the grouped count;
+// ResolveStream leaves it zero, so stream reads go through ListStreams).
+// The parent run is stamped by the caller — the schema promises
+// `run: Run!` (the S-1 convention).
+func toModelStream(s store.Stream, run *model.Run) *model.Stream {
+	return &model.Stream{
+		ID:           s.ID.String(),
+		Run:          run,
+		Label:        s.Label,
+		ChannelCount: int32(s.ChannelCount),
+		CreatedAt:    s.CreatedAt.Format(time.RFC3339),
+	}
+}
+
+// streamModelMap fetches a run's streams once and maps each stream id to
+// its model, for stamping RunChannel.stream (the schema promises it
+// non-null — the S-1 convention). ListStreams hides channel-less streams;
+// a channel's own stream always carries at least the channel itself, so a
+// channel's stream is always in the map — a miss is data corruption and
+// the caller surfaces it.
+func (r *Resolver) streamModelMap(ctx context.Context, runID uuid.UUID, run *model.Run) (map[uuid.UUID]*model.Stream, error) {
+	streams, err := r.StreamStore.ListStreams(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]*model.Stream, len(streams))
+	for _, s := range streams {
+		out[s.ID] = toModelStream(s, run)
+	}
+	return out, nil
 }
 
 // toModelIngestJobStatus maps the store's lowercase status onto the schema

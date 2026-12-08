@@ -375,6 +375,16 @@ type RunChannel {
 - The dedup `stream_id` label and `Stream.label` are the same string — a client
   reading either sees one concept. `qualifiedName` = `Stream.label` + `.` +
   `RunChannel.name` (the implicit stream contributes no prefix).
+- **Implementation note (D6, landed):** the tree feed is the `runStreams(runId:)`
+  query, not a `Run.streams` field — gqlgen field resolvers don't receive the
+  parent object, so a field would have to be stamped at run construction and
+  the runs list would pay a streams query per run; the query costs only when
+  the tree asks (the bullet's sanctioned alternative). An unknown `streamId`
+  filter yields an empty list (the filter is a query), while an unknown run
+  stays a loud "run not found" (the existing convention). `PlotSnapshotChannel`
+  (the frozen rows) keeps its shape in this slice: a snapshot plotting
+  same-named channels from different streams shows ambiguous bare-name chips —
+  half-2 may add `qualifiedName` there (additive) when the tree work lands.
 
 ### D7 — Frontend tree: the full qualified-path hierarchy (run → … → channel)
 

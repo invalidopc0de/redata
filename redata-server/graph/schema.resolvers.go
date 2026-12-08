@@ -356,11 +356,45 @@ func (r *queryResolver) RunProperties(ctx context.Context, runID string) ([]*mod
 	return models, nil
 }
 
+// RunStreams is the resolver for the runStreams field (design D6): the
+// run's streams, implicit ” first (the store orders by label), each with
+// its channel count; streams with no channels are not listed (a failed
+// ingest can leave a stream row behind — the tree must not grow empty
+// stream nodes). An unknown run is a "run not found" error, the same
+// convention runChannels uses.
+func (r *queryResolver) RunStreams(ctx context.Context, runID string) ([]*model.Stream, error) {
+	id, err := parseID(runID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	run, err := r.RunStore.GetRun(ctx, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("runStreams", err)
+	}
+	streams, err := r.StreamStore.ListStreams(ctx, id)
+	if err != nil {
+		return nil, internalError("runStreams", err)
+	}
+	// The schema promises Stream.run is non-null: stamp the parent run
+	// (already fetched for the existence check) on every stream.
+	runModel := toModelRun(run)
+	models := make([]*model.Stream, 0, len(streams))
+	for _, s := range streams {
+		models = append(models, toModelStream(s, runModel))
+	}
+	return models, nil
+}
+
 // RunChannels is the resolver for the runChannels field. The tree lazy-loads
 // a run's channels on expand; an unknown run is a "run not found" error (the
 // design's 404-style), not an empty list, so the UI can tell "no channels"
-// from "wrong id".
-func (r *queryResolver) RunChannels(ctx context.Context, runID string) ([]*model.RunChannel, error) {
+// from "wrong id". The optional streamId is the tree's per-stream lazy load
+// (design D6): an unknown (or another run's) stream id yields an empty list
+// — the filter is a query, while the run itself stays a loud reference.
+func (r *queryResolver) RunChannels(ctx context.Context, runID string, streamID *string) ([]*model.RunChannel, error) {
 	id, err := parseID(runID, "runId")
 	if err != nil {
 		return nil, err
@@ -372,18 +406,43 @@ func (r *queryResolver) RunChannels(ctx context.Context, runID string) ([]*model
 		}
 		return nil, internalError("runChannels", err)
 	}
-	channels, err := r.ChannelStore.ListTsChannels(ctx, id)
+	var channels []store.TsChannel
+	if streamID != nil {
+		sid, err := parseID(*streamID, "streamId")
+		if err != nil {
+			return nil, err
+		}
+		channels, err = r.ChannelStore.ListTsChannelsByStream(ctx, id, sid)
+		if err != nil {
+			return nil, internalError("runChannels", err)
+		}
+	} else {
+		channels, err = r.ChannelStore.ListTsChannels(ctx, id)
+		if err != nil {
+			return nil, internalError("runChannels", err)
+		}
+	}
+	// The schema promises RunChannel.run and RunChannel.stream are non-null:
+	// stamp the parent run (the one the caller asked channels for) and each
+	// channel's stream (design D6). Both are single fetches for the whole
+	// list — the run for the existence check, the streams for the stamp map.
+	runModel := toModelRun(run)
+	streamModels, err := r.streamModelMap(ctx, id, runModel)
 	if err != nil {
 		return nil, internalError("runChannels", err)
 	}
-	// The schema promises RunChannel.run is non-null: stamp the parent run
-	// (the one the caller asked channels for) on every channel. The run was
-	// already fetched for the existence check, so this costs nothing extra.
-	runModel := toModelRun(run)
 	models := make([]*model.RunChannel, 0, len(channels))
 	for _, channel := range channels {
 		m := toModelRunChannel(channel)
 		m.Run = runModel
+		sm, ok := streamModels[channel.StreamID]
+		if !ok {
+			// A channel's stream always exists and carries at least the
+			// channel itself; a miss is data corruption.
+			return nil, internalError("runChannels",
+				fmt.Errorf("channel %s references unknown stream %s", channel.ID, channel.StreamID))
+		}
+		m.Stream = sm
 		models = append(models, m)
 	}
 	return models, nil
@@ -488,11 +547,14 @@ func (r *queryResolver) Series(ctx context.Context, input model.SeriesInput) ([]
 		return nil, internalError("series", err)
 	}
 
-	// Stamp each channel's parent run (schema: RunChannel.run is
-	// non-null). Channels in one query usually share a run; each distinct
-	// run is fetched once. The fetch is one indexed row lookup per run —
-	// noise against the Trino scan this query already pays for.
+	// Stamp each channel's parent run and stream (schema: RunChannel.run
+	// and RunChannel.stream are non-null — the S-1 convention, design D6).
+	// Channels in one query usually share a run; each distinct run is
+	// fetched once, and its streams come from one ListStreams. The fetches
+	// are indexed row lookups per run — noise against the Trino scan this
+	// query already pays for.
 	runModels := make(map[uuid.UUID]*model.Run)
+	streamModels := make(map[uuid.UUID]map[uuid.UUID]*model.Stream)
 	models := make([]*model.Series, 0, len(results))
 	for _, result := range results {
 		runModel, ok := runModels[result.Channel.RunID]
@@ -504,9 +566,22 @@ func (r *queryResolver) Series(ctx context.Context, input model.SeriesInput) ([]
 				return nil, internalError("series", err)
 			}
 			runModels[result.Channel.RunID] = runModel
+			sm, err := r.streamModelMap(ctx, result.Channel.RunID, runModel)
+			if err != nil {
+				return nil, internalError("series", err)
+			}
+			streamModels[result.Channel.RunID] = sm
 		}
 		channel := toModelRunChannel(result.Channel)
 		channel.Run = runModel
+		stream, ok := streamModels[result.Channel.RunID][result.Channel.StreamID]
+		if !ok {
+			// A channel's stream always exists and carries at least the
+			// channel itself; a miss is data corruption.
+			return nil, internalError("series",
+				fmt.Errorf("channel %s references unknown stream %s", result.Channel.ID, result.Channel.StreamID))
+		}
+		channel.Stream = stream
 		models = append(models, &model.Series{
 			Channel:    channel,
 			Timestamps: result.Timestamps,

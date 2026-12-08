@@ -109,8 +109,9 @@ type ComplexityRoot struct {
 		IngestJobs    func(childComplexity int, runID string) int
 		PlotSnapshot  func(childComplexity int, code string) int
 		Run           func(childComplexity int, id string) int
-		RunChannels   func(childComplexity int, runID string) int
+		RunChannels   func(childComplexity int, runID string, streamID *string) int
 		RunProperties func(childComplexity int, runID string) int
+		RunStreams    func(childComplexity int, runID string) int
 		Runs          func(childComplexity int, limit *int32, offset *int32) int
 		Series        func(childComplexity int, input model.SeriesInput) int
 		Systems       func(childComplexity int) int
@@ -126,15 +127,17 @@ type ComplexityRoot struct {
 	}
 
 	RunChannel struct {
-		CreatedAt    func(childComplexity int) int
-		ID           func(childComplexity int) int
-		Name         func(childComplexity int) int
-		RowCount     func(childComplexity int) int
-		Run          func(childComplexity int) int
-		SourceColumn func(childComplexity int) int
-		TsMax        func(childComplexity int) int
-		TsMin        func(childComplexity int) int
-		Unit         func(childComplexity int) int
+		CreatedAt     func(childComplexity int) int
+		ID            func(childComplexity int) int
+		Name          func(childComplexity int) int
+		QualifiedName func(childComplexity int) int
+		RowCount      func(childComplexity int) int
+		Run           func(childComplexity int) int
+		SourceColumn  func(childComplexity int) int
+		Stream        func(childComplexity int) int
+		TsMax         func(childComplexity int) int
+		TsMin         func(childComplexity int) int
+		Unit          func(childComplexity int) int
 	}
 
 	RunProperty struct {
@@ -154,6 +157,14 @@ type ComplexityRoot struct {
 		Channel    func(childComplexity int) int
 		Timestamps func(childComplexity int) int
 		Values     func(childComplexity int) int
+	}
+
+	Stream struct {
+		ChannelCount func(childComplexity int) int
+		CreatedAt    func(childComplexity int) int
+		ID           func(childComplexity int) int
+		Label        func(childComplexity int) int
+		Run          func(childComplexity int) int
 	}
 
 	System struct {
@@ -177,7 +188,8 @@ type QueryResolver interface {
 	Run(ctx context.Context, id string) (*model.Run, error)
 	Runs(ctx context.Context, limit *int32, offset *int32) ([]*model.Run, error)
 	RunProperties(ctx context.Context, runID string) ([]*model.RunProperty, error)
-	RunChannels(ctx context.Context, runID string) ([]*model.RunChannel, error)
+	RunStreams(ctx context.Context, runID string) ([]*model.Stream, error)
+	RunChannels(ctx context.Context, runID string, streamID *string) ([]*model.RunChannel, error)
 	IngestJobs(ctx context.Context, runID string) ([]*model.IngestJob, error)
 	IngestJob(ctx context.Context, id string) (*model.IngestJob, error)
 	Series(ctx context.Context, input model.SeriesInput) ([]*model.Series, error)
@@ -595,7 +607,7 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 			return 0, false
 		}
 
-		return e.complexity.Query.RunChannels(childComplexity, args["runId"].(string)), true
+		return e.complexity.Query.RunChannels(childComplexity, args["runId"].(string), args["streamId"].(*string)), true
 
 	case "Query.runProperties":
 		if e.complexity.Query.RunProperties == nil {
@@ -608,6 +620,18 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Query.RunProperties(childComplexity, args["runId"].(string)), true
+
+	case "Query.runStreams":
+		if e.complexity.Query.RunStreams == nil {
+			break
+		}
+
+		args, err := ec.field_Query_runStreams_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Query.RunStreams(childComplexity, args["runId"].(string)), true
 
 	case "Query.runs":
 		if e.complexity.Query.Runs == nil {
@@ -703,6 +727,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.RunChannel.Name(childComplexity), true
 
+	case "RunChannel.qualifiedName":
+		if e.complexity.RunChannel.QualifiedName == nil {
+			break
+		}
+
+		return e.complexity.RunChannel.QualifiedName(childComplexity), true
+
 	case "RunChannel.rowCount":
 		if e.complexity.RunChannel.RowCount == nil {
 			break
@@ -723,6 +754,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.RunChannel.SourceColumn(childComplexity), true
+
+	case "RunChannel.stream":
+		if e.complexity.RunChannel.Stream == nil {
+			break
+		}
+
+		return e.complexity.RunChannel.Stream(childComplexity), true
 
 	case "RunChannel.tsMax":
 		if e.complexity.RunChannel.TsMax == nil {
@@ -814,6 +852,41 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Series.Values(childComplexity), true
+
+	case "Stream.channelCount":
+		if e.complexity.Stream.ChannelCount == nil {
+			break
+		}
+
+		return e.complexity.Stream.ChannelCount(childComplexity), true
+
+	case "Stream.createdAt":
+		if e.complexity.Stream.CreatedAt == nil {
+			break
+		}
+
+		return e.complexity.Stream.CreatedAt(childComplexity), true
+
+	case "Stream.id":
+		if e.complexity.Stream.ID == nil {
+			break
+		}
+
+		return e.complexity.Stream.ID(childComplexity), true
+
+	case "Stream.label":
+		if e.complexity.Stream.Label == nil {
+			break
+		}
+
+		return e.complexity.Stream.Label(childComplexity), true
+
+	case "Stream.run":
+		if e.complexity.Stream.Run == nil {
+			break
+		}
+
+		return e.complexity.Stream.Run(childComplexity), true
 
 	case "System.id":
 		if e.complexity.System.ID == nil {
@@ -1244,6 +1317,11 @@ func (ec *executionContext) field_Query_runChannels_args(ctx context.Context, ra
 		return nil, err
 	}
 	args["runId"] = arg0
+	arg1, err := ec.field_Query_runChannels_argsStreamID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["streamId"] = arg1
 	return args, nil
 }
 func (ec *executionContext) field_Query_runChannels_argsRunID(
@@ -1259,6 +1337,19 @@ func (ec *executionContext) field_Query_runChannels_argsRunID(
 	return zeroVal, nil
 }
 
+func (ec *executionContext) field_Query_runChannels_argsStreamID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (*string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("streamId"))
+	if tmp, ok := rawArgs["streamId"]; ok {
+		return ec.unmarshalOID2ᚖstring(ctx, tmp)
+	}
+
+	var zeroVal *string
+	return zeroVal, nil
+}
+
 func (ec *executionContext) field_Query_runProperties_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -1270,6 +1361,29 @@ func (ec *executionContext) field_Query_runProperties_args(ctx context.Context, 
 	return args, nil
 }
 func (ec *executionContext) field_Query_runProperties_argsRunID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("runId"))
+	if tmp, ok := rawArgs["runId"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_runStreams_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Query_runStreams_argsRunID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["runId"] = arg0
+	return args, nil
+}
+func (ec *executionContext) field_Query_runStreams_argsRunID(
 	ctx context.Context,
 	rawArgs map[string]any,
 ) (string, error) {
@@ -3725,6 +3839,73 @@ func (ec *executionContext) fieldContext_Query_runProperties(ctx context.Context
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_runStreams(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Query_runStreams(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Query().RunStreams(rctx, fc.Args["runId"].(string))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]*model.Stream)
+	fc.Result = res
+	return ec.marshalNStream2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐStreamᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Query_runStreams(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_Stream_id(ctx, field)
+			case "run":
+				return ec.fieldContext_Stream_run(ctx, field)
+			case "label":
+				return ec.fieldContext_Stream_label(ctx, field)
+			case "channelCount":
+				return ec.fieldContext_Stream_channelCount(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_Stream_createdAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type Stream", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_runStreams_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query_runChannels(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_Query_runChannels(ctx, field)
 	if err != nil {
@@ -3739,7 +3920,7 @@ func (ec *executionContext) _Query_runChannels(ctx context.Context, field graphq
 	}()
 	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
 		ctx = rctx // use context from middleware stack in children
-		return ec.resolvers.Query().RunChannels(rctx, fc.Args["runId"].(string))
+		return ec.resolvers.Query().RunChannels(rctx, fc.Args["runId"].(string), fc.Args["streamId"].(*string))
 	})
 	if err != nil {
 		ec.Error(ctx, err)
@@ -3770,6 +3951,10 @@ func (ec *executionContext) fieldContext_Query_runChannels(ctx context.Context, 
 				return ec.fieldContext_RunChannel_run(ctx, field)
 			case "name":
 				return ec.fieldContext_RunChannel_name(ctx, field)
+			case "qualifiedName":
+				return ec.fieldContext_RunChannel_qualifiedName(ctx, field)
+			case "stream":
+				return ec.fieldContext_RunChannel_stream(ctx, field)
 			case "unit":
 				return ec.fieldContext_RunChannel_unit(ctx, field)
 			case "sourceColumn":
@@ -4650,6 +4835,106 @@ func (ec *executionContext) fieldContext_RunChannel_name(_ context.Context, fiel
 	return fc, nil
 }
 
+func (ec *executionContext) _RunChannel_qualifiedName(ctx context.Context, field graphql.CollectedField, obj *model.RunChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RunChannel_qualifiedName(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.QualifiedName, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RunChannel_qualifiedName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RunChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RunChannel_stream(ctx context.Context, field graphql.CollectedField, obj *model.RunChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RunChannel_stream(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Stream, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(*model.Stream)
+	fc.Result = res
+	return ec.marshalNStream2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐStream(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RunChannel_stream(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RunChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_Stream_id(ctx, field)
+			case "run":
+				return ec.fieldContext_Stream_run(ctx, field)
+			case "label":
+				return ec.fieldContext_Stream_label(ctx, field)
+			case "channelCount":
+				return ec.fieldContext_Stream_channelCount(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_Stream_createdAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type Stream", field.Name)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _RunChannel_unit(ctx context.Context, field graphql.CollectedField, obj *model.RunChannel) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_RunChannel_unit(ctx, field)
 	if err != nil {
@@ -5283,6 +5568,10 @@ func (ec *executionContext) fieldContext_Series_channel(_ context.Context, field
 				return ec.fieldContext_RunChannel_run(ctx, field)
 			case "name":
 				return ec.fieldContext_RunChannel_name(ctx, field)
+			case "qualifiedName":
+				return ec.fieldContext_RunChannel_qualifiedName(ctx, field)
+			case "stream":
+				return ec.fieldContext_RunChannel_stream(ctx, field)
 			case "unit":
 				return ec.fieldContext_RunChannel_unit(ctx, field)
 			case "sourceColumn":
@@ -5385,6 +5674,240 @@ func (ec *executionContext) fieldContext_Series_values(_ context.Context, field 
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Stream_id(ctx context.Context, field graphql.CollectedField, obj *model.Stream) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Stream_id(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ID, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNID2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Stream_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Stream",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Stream_run(ctx context.Context, field graphql.CollectedField, obj *model.Stream) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Stream_run(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Run, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(*model.Run)
+	fc.Result = res
+	return ec.marshalNRun2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRun(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Stream_run(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Stream",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_Run_id(ctx, field)
+			case "name":
+				return ec.fieldContext_Run_name(ctx, field)
+			case "system":
+				return ec.fieldContext_Run_system(ctx, field)
+			case "properties":
+				return ec.fieldContext_Run_properties(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_Run_createdAt(ctx, field)
+			case "updatedAt":
+				return ec.fieldContext_Run_updatedAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type Run", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Stream_label(ctx context.Context, field graphql.CollectedField, obj *model.Stream) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Stream_label(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Label, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Stream_label(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Stream",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Stream_channelCount(ctx context.Context, field graphql.CollectedField, obj *model.Stream) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Stream_channelCount(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ChannelCount, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int32)
+	fc.Result = res
+	return ec.marshalNInt2int32(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Stream_channelCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Stream",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Stream_createdAt(ctx context.Context, field graphql.CollectedField, obj *model.Stream) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Stream_createdAt(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.CreatedAt, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Stream_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Stream",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -8212,6 +8735,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "runStreams":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_runStreams(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "runChannels":
 			field := field
 
@@ -8434,6 +8979,16 @@ func (ec *executionContext) _RunChannel(ctx context.Context, sel ast.SelectionSe
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "qualifiedName":
+			out.Values[i] = ec._RunChannel_qualifiedName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "stream":
+			out.Values[i] = ec._RunChannel_stream(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "unit":
 			out.Values[i] = ec._RunChannel_unit(ctx, field, obj)
 		case "sourceColumn":
@@ -8601,6 +9156,65 @@ func (ec *executionContext) _Series(ctx context.Context, sel ast.SelectionSet, o
 			}
 		case "values":
 			out.Values[i] = ec._Series_values(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var streamImplementors = []string{"Stream"}
+
+func (ec *executionContext) _Stream(ctx context.Context, sel ast.SelectionSet, obj *model.Stream) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, streamImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("Stream")
+		case "id":
+			out.Values[i] = ec._Stream_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "run":
+			out.Values[i] = ec._Stream_run(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "label":
+			out.Values[i] = ec._Stream_label(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "channelCount":
+			out.Values[i] = ec._Stream_channelCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createdAt":
+			out.Values[i] = ec._Stream_createdAt(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -9560,6 +10174,60 @@ func (ec *executionContext) marshalNSeries2ᚖgithubᚗcomᚋinvalidopc0deᚋred
 func (ec *executionContext) unmarshalNSeriesInput2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐSeriesInput(ctx context.Context, v any) (model.SeriesInput, error) {
 	res, err := ec.unmarshalInputSeriesInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNStream2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐStreamᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.Stream) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNStream2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐStream(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNStream2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐStream(ctx context.Context, sel ast.SelectionSet, v *model.Stream) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._Stream(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalNString2string(ctx context.Context, v any) (string, error) {

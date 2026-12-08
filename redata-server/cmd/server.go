@@ -77,6 +77,7 @@ func main() {
 			RunStore:      db,
 			PropertyStore: db,
 			ChannelStore:  db,
+			StreamStore:   db,
 			IngestStore:   db,
 			SnapshotStore: db,
 			Plot:          seriesService,

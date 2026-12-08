@@ -514,7 +514,7 @@ func TestStampedRunNestedPropertiesCarryTheirRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := r.Query().RunChannels(context.Background(), runID.String())
+	got, err := r.Query().RunChannels(context.Background(), runID.String(), nil)
 	if err != nil {
 		t.Fatalf("RunChannels: %v", err)
 	}
@@ -673,6 +673,29 @@ func (f *fakeChannelStore) ListTsChannelsByStream(_ context.Context, runID uuid.
 	return out, nil
 }
 
+// fakeStreamStore serves the run's streams to the stream-stamping paths
+// (runChannels, series) and the runStreams query. The real ListStreams
+// hides channel-less streams and orders by label; the fake returns what a
+// test seeds, so the graph tests pin the stamping/query logic while the
+// ordering/hiding rules stay pinned by the store's integration tests.
+type fakeStreamStore struct {
+	byRun     map[uuid.UUID][]store.Stream
+	listCalls int
+	err       error
+}
+
+func (f *fakeStreamStore) ResolveStream(_ context.Context, _ uuid.UUID, _ string) (store.Stream, error) {
+	panic("unused in resolver tests")
+}
+
+func (f *fakeStreamStore) ListStreams(_ context.Context, runID uuid.UUID) ([]store.Stream, error) {
+	f.listCalls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.byRun[runID], nil
+}
+
 type fakeIngestStore struct {
 	jobs []store.IngestJob
 	err  error
@@ -772,23 +795,35 @@ func (f *fakeSeriesReader) QueryRows(_ context.Context, query string) ([][]any, 
 func newTsTestResolver(channels *fakeChannelStore, ingest *fakeIngestStore, reader *fakeSeriesReader) *Resolver {
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
 	r.ChannelStore = channels
+	r.StreamStore = &fakeStreamStore{}
 	r.IngestStore = ingest
 	r.SnapshotStore = &fakeSnapshotStore{}
 	r.Plot = series.NewService(channels, reader, series.Config{Catalog: "iceberg", Namespace: "telemetry"})
 	return r
 }
 
-// tsChannelFixture registers a run and a channel under it, and returns both
-// ids plus the channel. The run is seeded into the resolver's run store so
-// the run-existence check in RunChannels/IngestJobs passes.
+// tsChannelFixture registers a run, its implicit stream, and a channel
+// under that stream, and returns the run id plus the channel. The run is
+// seeded into the resolver's run store so the run-existence check in
+// RunChannels/IngestJobs passes; the stream so the RunChannel.stream
+// stamping (design D6) finds the channel's stream.
 func tsChannelFixture(r *Resolver) (uuid.UUID, store.TsChannel) {
 	runID := uuid.New()
 	seedRun(r, runID, "run")
 	unit := "lbf"
+	stream := store.Stream{
+		ID: uuid.New(), RunID: runID, Label: "",
+		ChannelCount: 1,
+		CreatedAt:    time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC),
+		UpdatedAt:    time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC),
+	}
+	r.StreamStore.(*fakeStreamStore).byRun = map[uuid.UUID][]store.Stream{runID: {stream}}
 	ch := store.TsChannel{
 		ID:            uuid.New(),
 		RunID:         runID,
+		StreamID:      stream.ID,
 		Name:          "thrust",
+		QualifiedName: "thrust",
 		Unit:          &unit,
 		SourceColumn:  "thrust [lbf]",
 		IcebergColumn: "thrust",
@@ -808,7 +843,7 @@ func TestRunChannelsListsAndErrors(t *testing.T) {
 	r := newTsTestResolver(channels, &fakeIngestStore{}, &fakeSeriesReader{})
 	runID, ch := tsChannelFixture(r)
 
-	got, err := r.Query().RunChannels(context.Background(), runID.String())
+	got, err := r.Query().RunChannels(context.Background(), runID.String(), nil)
 	if err != nil {
 		t.Fatalf("RunChannels: %v", err)
 	}
@@ -835,14 +870,156 @@ func TestRunChannelsListsAndErrors(t *testing.T) {
 	if got[0].Run.Properties == nil {
 		t.Error("channel.run.properties is nil; non-null list must serialize as []")
 	}
+	// Design D6: the channel carries its qualified identity and its stream.
+	if got[0].QualifiedName != "thrust" {
+		t.Errorf("qualifiedName = %q, want the implicit stream's bare name", got[0].QualifiedName)
+	}
+	// The schema promises RunChannel.stream is non-null: the channel's
+	// stream rides along, labelled and counted, with its run stamped (S-1).
+	if got[0].Stream == nil {
+		t.Fatal("channel.stream is nil; non-null field must be populated")
+	}
+	if got[0].Stream.Label != "" || got[0].Stream.ChannelCount != 1 {
+		t.Errorf("channel.stream = %+v, want the implicit stream with count 1", got[0].Stream)
+	}
+	if got[0].Stream.Run == nil || got[0].Stream.Run.ID != runID.String() {
+		t.Errorf("channel.stream.run = %+v, want the fixture run", got[0].Stream.Run)
+	}
 
-	unknown, err := r.Query().RunChannels(context.Background(), uuid.New().String())
+	unknown, err := r.Query().RunChannels(context.Background(), uuid.New().String(), nil)
 	if err == nil || err.Error() != "run not found" {
 		t.Errorf("unknown run = (%v, %v), want 'run not found'", unknown, err)
 	}
-	if _, err := r.Query().RunChannels(context.Background(), "nope"); err == nil ||
+	if _, err := r.Query().RunChannels(context.Background(), "nope", nil); err == nil ||
 		!strings.Contains(err.Error(), "must be a UUID") {
 		t.Errorf("bad id err = %v, want UUID validation", err)
+	}
+}
+
+func TestRunStreams(t *testing.T) {
+	channels := &fakeChannelStore{}
+	r := newTsTestResolver(channels, &fakeIngestStore{}, &fakeSeriesReader{})
+	runID, ch := tsChannelFixture(r)
+
+	// A second, labelled stream carrying a channel of its own — the fixture
+	// seeded the run's implicit '' stream with "thrust".
+	gps := store.Stream{
+		ID: uuid.New(), RunID: runID, Label: "fc1.gps1", ChannelCount: 1,
+		CreatedAt: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC),
+		UpdatedAt: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC),
+	}
+	ss := r.StreamStore.(*fakeStreamStore)
+	ss.byRun[runID] = append(ss.byRun[runID], gps)
+	cs := r.ChannelStore.(*fakeChannelStore)
+	altitude := store.TsChannel{
+		ID: uuid.New(), RunID: runID, StreamID: gps.ID,
+		Name: "altitude", QualifiedName: "fc1.gps1.altitude",
+		SourceColumn: "altitude", IcebergColumn: "fc1_gps1_altitude",
+		CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
+	}
+	cs.byRun[runID] = append(cs.byRun[runID], altitude)
+
+	got, err := r.Query().RunStreams(context.Background(), runID.String())
+	if err != nil {
+		t.Fatalf("RunStreams: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("RunStreams = %d streams, want 2", len(got))
+	}
+	// The fake serves seed order; the store's label ordering (implicit
+	// first) is pinned by the store integration tests. Assert by label.
+	byLabel := map[string]*model.Stream{}
+	for _, s := range got {
+		byLabel[s.Label] = s
+	}
+	implicit, ok := byLabel[""]
+	if !ok {
+		t.Fatalf("streams = %+v, want the implicit '' stream", got)
+	}
+	if implicit.ChannelCount != 1 || implicit.ID != ch.StreamID.String() {
+		t.Errorf("implicit stream = %+v, want the fixture's (count 1)", implicit)
+	}
+	labeled, ok := byLabel["fc1.gps1"]
+	if !ok || labeled.ChannelCount != 1 {
+		t.Errorf("labeled stream = %+v, want fc1.gps1 with count 1", labeled)
+	}
+	// The schema promises Stream.run is non-null (S-1): every stream
+	// carries its run, stamped once for the whole list.
+	for _, s := range got {
+		if s.Run == nil || s.Run.ID != runID.String() || s.Run.Name != "run" {
+			t.Errorf("stream %q run = %+v, want the fixture run", s.Label, s.Run)
+		}
+	}
+
+	// An unknown run is a loud "run not found" (the runChannels convention);
+	// a malformed id fails UUID validation.
+	if _, err := r.Query().RunStreams(context.Background(), uuid.New().String()); err == nil ||
+		err.Error() != "run not found" {
+		t.Errorf("unknown run err = %v, want 'run not found'", err)
+	}
+	if _, err := r.Query().RunStreams(context.Background(), "nope"); err == nil ||
+		!strings.Contains(err.Error(), "must be a UUID") {
+		t.Errorf("bad id err = %v, want UUID validation", err)
+	}
+}
+
+func TestRunChannelsStreamFilter(t *testing.T) {
+	channels := &fakeChannelStore{}
+	r := newTsTestResolver(channels, &fakeIngestStore{}, &fakeSeriesReader{})
+	runID, _ := tsChannelFixture(r)
+
+	gps := store.Stream{
+		ID: uuid.New(), RunID: runID, Label: "fc1.gps1", ChannelCount: 1,
+		CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
+	}
+	r.StreamStore.(*fakeStreamStore).byRun[runID] = append(
+		r.StreamStore.(*fakeStreamStore).byRun[runID], gps)
+	cs := r.ChannelStore.(*fakeChannelStore)
+	cs.byRun[runID] = append(cs.byRun[runID], store.TsChannel{
+		ID: uuid.New(), RunID: runID, StreamID: gps.ID,
+		Name: "altitude", QualifiedName: "fc1.gps1.altitude",
+		SourceColumn: "altitude", IcebergColumn: "fc1_gps1_altitude",
+		CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
+	})
+
+	// The filter is the tree's per-stream lazy load (design D6): only the
+	// stream's channels, each carrying its qualified identity.
+	got, err := r.Query().RunChannels(context.Background(), runID.String(), strPtr(gps.ID.String()))
+	if err != nil {
+		t.Fatalf("RunChannels(streamId): %v", err)
+	}
+	if len(got) != 1 || got[0].QualifiedName != "fc1.gps1.altitude" {
+		t.Fatalf("filtered channels = %+v, want only fc1.gps1.altitude", got)
+	}
+	if got[0].Stream == nil || got[0].Stream.Label != "fc1.gps1" {
+		t.Errorf("channel.stream = %+v, want fc1.gps1", got[0].Stream)
+	}
+
+	// An unknown (or another run's) stream id yields an empty list — the
+	// filter is a query, while the run itself stays a loud reference.
+	none, err := r.Query().RunChannels(context.Background(), runID.String(), strPtr(uuid.New().String()))
+	if err != nil || len(none) != 0 {
+		t.Errorf("unknown streamId = (%v, %v), want (empty, nil)", none, err)
+	}
+	if _, err := r.Query().RunChannels(context.Background(), runID.String(), strPtr(gps.ID.String())); err != nil {
+		t.Errorf("run-not-found precedence broken: %v", err)
+	}
+	if _, err := r.Query().RunChannels(context.Background(), uuid.New().String(), strPtr(gps.ID.String())); err == nil ||
+		err.Error() != "run not found" {
+		t.Errorf("unknown run err = %v, want 'run not found'", err)
+	}
+	if _, err := r.Query().RunChannels(context.Background(), runID.String(), strPtr("nope")); err == nil ||
+		!strings.Contains(err.Error(), "must be a UUID") {
+		t.Errorf("bad streamId err = %v, want UUID validation", err)
+	}
+
+	// A channel whose stream is missing is data corruption (the FK makes it
+	// impossible in a healthy DB): fail loud, never a nil non-null `stream`
+	// — the S-1 discipline extended to the stream stamp.
+	r.StreamStore.(*fakeStreamStore).byRun = nil
+	if _, err := r.Query().RunChannels(context.Background(), runID.String(), nil); err == nil ||
+		err.Error() != "internal server error" {
+		t.Errorf("missing stream: err = %v, want internal error", err)
 	}
 }
 
@@ -1070,6 +1247,14 @@ func TestSeriesResolverHappyPath(t *testing.T) {
 	if got[0].Channel.Run == nil || got[0].Channel.Run.ID != runID.String() {
 		t.Errorf("series channel.run = %+v, want the fixture run", got[0].Channel.Run)
 	}
+	// Design D6: the series path stamps the channel's stream too (the
+	// schema promises it non-null), with its qualified identity.
+	if got[0].Channel.Stream == nil || got[0].Channel.Stream.Label != "" {
+		t.Errorf("series channel.stream = %+v, want the fixture's implicit stream", got[0].Channel.Stream)
+	}
+	if got[0].Channel.QualifiedName != "thrust" {
+		t.Errorf("series channel.qualifiedName = %q, want the bare name", got[0].Channel.QualifiedName)
+	}
 	// 10s span, default buckets -> width 1; the grid is 10 dense points.
 	if len(got[0].Timestamps) != 10 || len(got[0].Values) != 10 {
 		t.Fatalf("grid = %d/%d, want 10/10", len(got[0].Timestamps), len(got[0].Values))
@@ -1093,13 +1278,22 @@ func TestSeriesStampsRunOncePerDistinctRun(t *testing.T) {
 	runA, runB := uuid.New(), uuid.New()
 	seedRun(r, runA, "run-a")
 	seedRun(r, runB, "run-b")
-	mk := func(runID uuid.UUID, name string) store.TsChannel {
+	// Each run carries a stream: the series path stamps RunChannel.stream
+	// (design D6), and a channel's stream must be in its run's list.
+	ss := r.StreamStore.(*fakeStreamStore)
+	streamA := store.Stream{ID: uuid.New(), RunID: runA, Label: "", ChannelCount: 2,
+		CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC()}
+	streamB := store.Stream{ID: uuid.New(), RunID: runB, Label: "", ChannelCount: 1,
+		CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC()}
+	ss.byRun = map[uuid.UUID][]store.Stream{runA: {streamA}, runB: {streamB}}
+	mk := func(runID, streamID uuid.UUID, name string) store.TsChannel {
 		return store.TsChannel{
-			ID: uuid.New(), RunID: runID, Name: name, SourceColumn: name,
+			ID: uuid.New(), RunID: runID, StreamID: streamID,
+			Name: name, QualifiedName: name, SourceColumn: name,
 			IcebergColumn: name, CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
 		}
 	}
-	chA, chA2, chB := mk(runA, "thrust"), mk(runA, "ego"), mk(runB, "pressure")
+	chA, chA2, chB := mk(runA, streamA.ID, "thrust"), mk(runA, streamA.ID, "ego"), mk(runB, streamB.ID, "pressure")
 	channels.byRun = map[uuid.UUID][]store.TsChannel{runA: {chA, chA2}, runB: {chB}}
 	channels.runNames = map[uuid.UUID]string{runA: "run-a", runB: "run-b"}
 	epoch := float64(time.Unix(0, 0).Unix())
@@ -1129,9 +1323,13 @@ func TestSeriesStampsRunOncePerDistinctRun(t *testing.T) {
 			t.Errorf("channel %q run = %+v, want %v", s.Channel.ID, s.Channel.Run, want)
 		}
 	}
-	// One fetch per DISTINCT run — not per channel (the cache claim).
+	// One fetch per DISTINCT run — not per channel (the cache claim), for
+	// both the run and the stream stamp maps.
 	if runs.getCalls != 2 {
 		t.Errorf("GetRun calls = %d, want 2 (one per distinct run)", runs.getCalls)
+	}
+	if ss.listCalls != 2 {
+		t.Errorf("ListStreams calls = %d, want 2 (one per distinct run)", ss.listCalls)
 	}
 }
 

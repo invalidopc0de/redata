@@ -22,6 +22,20 @@ type Run {
   updatedAt: String!
 }
 
+# Logical data stream: a run's disjoint data sources. The label IS the
+# dedup stream_id value stamped on the run table's rows; "" is the
+# implicit run-wide stream that plain uploads land in. A run's streams
+# share one Iceberg table, which widens as each stream's files arrive
+# (stream-hierarchy design D1/D4). The tree feeds off `runStreams` and
+# lazy-loads channels per stream (`runChannels(runId:, streamId:)`).
+type Stream {
+  id: ID!
+  run: Run!
+  label: String! # the dedup stream_id value; "" = implicit run-wide stream
+  channelCount: Int!
+  createdAt: String!
+}
+
 type RunProperty {
   id: ID!
   run: Run!
@@ -31,11 +45,15 @@ type RunProperty {
 
 # Telemetry channel: one value column discovered in a run's ingested Parquet
 # files. The samples live in Iceberg; this row is the catalog entry the
-# channel tree and plot queries resolve ids against.
+# channel tree and plot queries resolve ids against. A channel belongs to
+# exactly one stream; its canonical identity is the qualified name
+# (<stream label>.<within-stream name>), unique per run.
 type RunChannel {
   id: ID!
   run: Run!
-  name: String!
+  name: String! # within-stream name; may be dotted ("position.altitude")
+  qualifiedName: String! # canonical identity: "<stream label>.<name>"
+  stream: Stream! # the channel's stream (populated; NOT NULL after backfill)
   unit: String
   sourceColumn: String!
   rowCount: Int64
@@ -178,7 +196,15 @@ type Query {
   run(id: ID!): Run
   runs(limit: Int, offset: Int): [Run!]!
   runProperties(runId: ID!): [RunProperty!]!
-  runChannels(runId: ID!): [RunChannel!]!
+  # The run's streams, implicit '' first (label order), each with its
+  # channel count; streams with no channels are not listed. An unknown
+  # run is a "run not found" error (the runChannels convention).
+  runStreams(runId: ID!): [Stream!]!
+  # The run's channels (lazy-loads on tree expand). streamId filters to
+  # one stream's channels — the tree's per-stream lazy load; an unknown
+  # streamId yields an empty list (the filter is a query, the run stays
+  # a loud reference). An unknown run is a "run not found" error.
+  runChannels(runId: ID!, streamId: ID): [RunChannel!]!
   ingestJobs(runId: ID!): [IngestJob!]!
   ingestJob(id: ID!): IngestJob
   series(input: SeriesInput!): [Series!]!
