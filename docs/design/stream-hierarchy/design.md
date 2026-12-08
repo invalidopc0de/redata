@@ -496,10 +496,23 @@ domain) and **must not design out multiple timestamps**:
   each run row carries a remove affordance (a trailing ×; Delete/Backspace
   on the focused row is the keyboard path). Removal keeps the run's fetch
   guards, expansion keys and streams/channels cache, so re-adding restores
-  its view instantly without refetching; channels of a removed run that are
-  already plotted stay plotted (the plot session is independent of tree
-  scope; chips carry their own remove). The original "only grows" wording
+  its view instantly without refetching. The original "only grows" wording
   was an over-reading of the directive — Mark hit the gap in the demo.
+  **Amendment 2 (Mark, 2026-12-08, post-demo): removing a run also removes
+  its plotted channels.** The first amendment kept plotted channels of a
+  removed run on the graph ("the plot session is independent of tree
+  scope"); Mark flagged that split as the wrong default — a run leaving the
+  explore tree while its series stay plotted is confusing. Now: a run with
+  plotted channels confirms first (the dialog lists exactly the channels the
+  plot loses, by name and unit); a run with none removes straight away.
+  Confirmation drops chips and series in one client-side commit (no
+  re-query — each channel aggregates independently, so the survivors are
+  unaffected) and reuses the plot's busy window. This also closes CR-4-1's
+  resurrection vector by construction: the removed run's channels no longer
+  linger in `plotChannels` for a reactive scope union to re-add from (the
+  union effect is gone regardless — scope changes only at the explicit
+  entry points: the `?run=` seed, the selector dialog, the snapshot seed,
+  and removal).
 - Rationale: at vehicle scale a fleet-wide tree is unusable — the same reason
   the flat "Ingested channels" table goes (D10 half 2); the run page's deep
   link already carries single-run intent.

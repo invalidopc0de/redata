@@ -1374,37 +1374,120 @@ describe('Explore seed window busy rules (CR-2-2)', () => {
 
 // --- ?run= entry hint (D6) + reloadAtRange rollback ------------------------------
 
-describe('Explore run scope removal (CR-4-1)', () => {
-  it('a removed run stays removed across later plot commits — the scope union is no longer reactive', async () => {
-    // CR-4-1: the reactive [plotChannels] union effect resurrected a run
-    // the user removed from scope on any later plot change. The union now
-    // lives only in the seed paths — a removal sticks, even when a later
-    // plotChannels commit (here: a chip removal) would have re-scoped from
-    // the removed run's still-plotted channels.
+describe('Explore run scope removal (CR-4-1 + Mark confirm ask)', () => {
+  it('a run with NO plotted channels removes straight away — no dialog', async () => {
     const user = userEvent.setup();
     renderExplore('/explore?run=run-a');
     await screen.findByRole('button', { name: 'Add thrust to plot' });
-    await user.click(
-      screen.getByRole('button', { name: 'Add thrust to plot' }),
-    );
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
-    // The × removes the row straight away (D11 amendment: scope shrinks in
-    // a session; this slice keeps the removed run's channels plotted — the
-    // plot session is independent of tree scope).
+    // Nothing plotted: the × removes the row with nothing to lose — no
+    // confirm, because the plot would lose nothing (Mark, 2026-12-08).
     await user.click(
       screen.getByRole('button', {
         name: `Remove ${RUN_A.name} from explore`,
       }),
     );
     expect(screen.queryByRole('treeitem', { name: RUN_A.name })).toBeNull();
-    // A later plotChannels commit — the exact trigger the old effect used
-    // — must NOT bring the row back.
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('a run WITH plotted channels confirms first — and confirming drops both', async () => {
+    const user = userEvent.setup();
+    renderExplore('/explore?run=run-a');
+    await screen.findByRole('button', { name: 'Add thrust to plot' });
     await user.click(
+      screen.getByRole('button', { name: 'Add thrust to plot' }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
+    await screen.findByRole('button', { name: 'Remove ego from plot' });
+
+    // The × on a run whose channels are plotted opens the confirm — the
+    // list IS the disclosure: exactly what the plot loses, named, before
+    // anything is dropped.
+    await user.click(
+      screen.getByRole('button', {
+        name: `Remove ${RUN_A.name} from explore`,
+      }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAccessibleName(
+      `Remove ${RUN_A.name} from explore?`,
+    );
+    expect(within(dialog).getByText('thrust (lbf)')).toBeTruthy();
+    expect(within(dialog).getByText('ego')).toBeTruthy();
+
+    // Cancel leaves everything untouched…
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Cancel' }),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      screen.getByRole('treeitem', { name: RUN_A.name }),
+    ).toBeTruthy();
+    expect(
       screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+    ).toBeTruthy();
+
+    // …confirming drops the run AND its plotted channels (the old
+    // "channels stay plotted" split is gone — a run leaving the tree with
+    // its series still on the graph was the inconsistency Mark flagged).
+    await user.click(
+      screen.getByRole('button', {
+        name: `Remove ${RUN_A.name} from explore`,
+      }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Remove run and channels' }),
     );
     expect(screen.queryByRole('treeitem', { name: RUN_A.name })).toBeNull();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Remove thrust (lbf) from plot',
+      }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Remove ego from plot' }),
+    ).toBeNull();
+    // Both channels gone → the plot returns to its idle state.
+    expect(screen.queryByText('plotted:')).toBeNull();
+  });
+
+  it('the removed run stays removed across later renders — the scope union is no longer reactive', async () => {
+    // CR-4-1's resurrection bug needed the removed run's channels to STAY
+    // plotted for the reactive [plotChannels] effect to re-scope from. The
+    // confirm flow drops them with the run, so the vector is gone by
+    // construction — this pins the outcome: after a confirmed removal the
+    // row is gone and nothing brings it back on its own.
+    const user = userEvent.setup();
+    renderExplore('/explore?run=run-a');
+    await screen.findByRole('button', { name: 'Add thrust to plot' });
+    await user.click(
+      screen.getByRole('button', { name: 'Add thrust to plot' }),
+    );
+    await screen.findByRole('button', { name: 'Remove thrust (lbf) from plot' });
+    await user.click(
+      screen.getByRole('button', {
+        name: `Remove ${RUN_A.name} from explore`,
+      }),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Remove run and channels' }),
+    );
+    expect(screen.queryByRole('treeitem', { name: RUN_A.name })).toBeNull();
+    // Re-adding is the explicit entry point again (the dialog), and the
+    // row comes back — removal is scope state, not a cache wipe.
+    await user.click(
+      screen.getByRole('button', { name: 'Add run to explore' }),
+    );
+    const dialog = await screen.findByRole('dialog', {
+      name: /add runs/i,
+    });
+    await user.click(
+      within(dialog).getByRole('checkbox', { name: RUN_A.name }),
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: /^add/i }),
+    );
+    await screen.findByRole('treeitem', { name: RUN_A.name });
   });
 
   it('the snapshot seed still scopes to its captured run', async () => {

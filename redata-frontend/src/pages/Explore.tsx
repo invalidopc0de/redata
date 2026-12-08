@@ -52,7 +52,16 @@ import TimeseriesPlot, {
 } from '@/components/TimeseriesPlot';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
+import { useInertBackground } from '@/a11y/useInertBackground';
 import { cn } from '@/lib/utils';
 
 type SeriesStatus = 'idle' | 'loading' | 'ok' | 'error';
@@ -229,22 +238,6 @@ function Explore() {
     },
     [fetchChannels],
   );
-
-  // Removing a run from scope (D11 amendment: scope grows AND shrinks in a
-  // session — the row's × / Delete key). The run's fetch guards, expansion
-  // keys and streams/channels cache stay put, so re-adding it restores its
-  // view instantly without refetching. Channels of the removed run that are
-  // already plotted stay plotted: the plot session is independent of tree
-  // scope (chips carry their own remove), and silently dropping a user's
-  // series would be worse than the mild inconsistency.
-  const removeRunFromScope = useCallback((runId: string) => {
-    setScopedRunIds((prev) =>
-      prev.includes(runId) ? prev.filter((id) => id !== runId) : prev,
-    );
-    setSelection((sel) =>
-      sel?.kind === 'run' && sel.id === runId ? null : sel,
-    );
-  }, []);
 
   // --- Plot state ------------------------------------------------------------
   const [plotChannels, setPlotChannels] = useState<PlotChannel[]>([]);
@@ -765,6 +758,92 @@ function Explore() {
     },
     [plotChannels, seriesStatus, capturing, seeding, announce],
   );
+
+  // --- Run removal from scope (D11 amendment + Mark's 2026-12-08 ask) --------
+  // Removing a run from scope (the row's × / Delete key) ALSO drops that
+  // run's plotted channels: a run leaving the explore tree while its series
+  // stay on the graph was the inconsistency Mark flagged post-demo. Losing
+  // plotted data silently is worse than asking, so a run WITH plotted
+  // channels confirms first — the dialog lists exactly what will be lost —
+  // and a run with none removes straight away (nothing to lose). The run's
+  // fetch guards, expansion keys and streams/channels cache stay put either
+  // way, so re-adding it restores its view instantly without refetching.
+  const [scopeRemoval, setScopeRemoval] = useState<{
+    runId: string;
+    runName: string;
+    channels: PlotChannel[];
+  } | null>(null);
+  // The page behind the confirm dialog goes inert (native-modal semantics).
+  useInertBackground(scopeRemoval !== null);
+
+  const applyRunRemoval = useCallback((runId: string) => {
+    setScopedRunIds((prev) =>
+      prev.includes(runId) ? prev.filter((id) => id !== runId) : prev,
+    );
+    setSelection((sel) =>
+      sel?.kind === 'run' && sel.id === runId ? null : sel,
+    );
+  }, []);
+
+  const removeRunFromScope = useCallback(
+    (runId: string) => {
+      const plotted = plotChannels.filter((c) => c.runId === runId);
+      if (plotted.length === 0) {
+        applyRunRemoval(runId);
+        return;
+      }
+      // Dropping channels is a plot operation: the same busy window as
+      // add/remove/seed — an in-flight commit would carry a plotChannels
+      // array computed before this removal (the CR-2-2 window).
+      if (seriesStatus === 'loading' || capturing || seeding) {
+        announce('Plot is updating — try again shortly');
+        return;
+      }
+      setScopeRemoval({
+        runId,
+        runName: plotted[0].runName,
+        channels: plotted,
+      });
+    },
+    [plotChannels, seriesStatus, capturing, seeding, announce, applyRunRemoval],
+  );
+
+  const confirmScopeRemoval = useCallback(() => {
+    const removal = scopeRemoval;
+    if (!removal) return;
+    applyRunRemoval(removal.runId);
+    // The same client-side drop removeChannel does, batched over the run's
+    // channels: chips AND series filter in one commit, no re-query (the
+    // survivors' buckets at the queried range are exactly what the server
+    // already returned — each channel aggregates independently).
+    const removedIds = new Set(removal.channels.map((c) => c.id));
+    const next = plotChannels.filter((c) => c.runId !== removal.runId);
+    setPlotChannels(next);
+    // A user operation: the seeded frozen zoom must not ride the recreation.
+    setSeededZoom(null);
+    if (next.length === 0) {
+      // Last channel: nothing left to show.
+      setQueriedRange(null);
+      setSeries(null);
+      setSeriesStatus('idle');
+      setSeriesError(null);
+    } else {
+      setSeries((prev) =>
+        (prev ?? []).filter((s) => !removedIds.has(s.channel.id)),
+      );
+      // A stale error no longer describes anything visible — the chart on
+      // screen is a subset of the last successful one (removeChannel's rule).
+      if (seriesStatus === 'error') {
+        setSeriesStatus('ok');
+        setSeriesError(null);
+      }
+    }
+    setScopeRemoval(null);
+    announce(
+      `Removed ${removal.runName} from explore; ${removal.channels.length} plotted ` +
+        `${removal.channels.length === 1 ? 'channel' : 'channels'} removed from the plot`,
+    );
+  }, [scopeRemoval, applyRunRemoval, plotChannels, seriesStatus, announce]);
 
   const reloadAtRange = useCallback(() => {
     const visible = plotRef.current?.getVisibleXRange();
@@ -1324,6 +1403,53 @@ function Explore() {
           })
         }
       />
+
+      {/* The confirm that drops the run's plotted channels (Mark,
+          2026-12-08): the list IS the disclosure — exactly what the plot
+          loses, named, before anything is dropped. */}
+      <Dialog
+        open={scopeRemoval !== null}
+        onOpenChange={(open) => {
+          if (!open) setScopeRemoval(null);
+        }}
+      >
+        <DialogContent
+          className="sm:max-w-md"
+          onInteractOutside={(e) => e.preventDefault()}
+        >
+          <DialogHeader>
+            <DialogTitle asChild>
+              <h2 className="font-heading text-sm font-medium">
+                Remove {scopeRemoval?.runName} from explore?
+              </h2>
+            </DialogTitle>
+            <DialogDescription>
+              Removing the run also removes{' '}
+              {scopeRemoval?.channels.length} plotted{' '}
+              {scopeRemoval?.channels.length === 1
+                ? 'channel'
+                : 'channels'}{' '}
+              from the plot.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-40 space-y-1 overflow-y-auto pr-1 text-sm">
+            {scopeRemoval?.channels.map((c) => (
+              <li key={c.id}>
+                {c.name}
+                {c.unit ? ` (${c.unit})` : ''}
+              </li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setScopeRemoval(null)}>
+              Cancel
+            </Button>
+            <Button onClick={confirmScopeRemoval}>
+              Remove run and channels
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
