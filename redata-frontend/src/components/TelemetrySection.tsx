@@ -271,7 +271,12 @@ export function TelemetrySection({
             </Alert>
           )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {/* items-start: each column hugs ITS content. The grid default
+              (stretch) would keep a collapsed column's bordered shell at
+              the row's full height — "contents hidden, background not"
+              (Mark, 2026-12-08) — and pad short open columns with empty
+              card. Collapsed = header-only card; open = header + list. */}
+          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-3">
             <JobColumn
               columnKey="queued"
               title="Queued"
