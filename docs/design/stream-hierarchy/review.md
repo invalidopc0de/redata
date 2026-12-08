@@ -17,6 +17,7 @@ REQ-stream.time-domains), `docs/user-stories.md` (US-stream.hierarchy).
 | 1 | 2026-12-07 | `c30ccfc` — server core: migration 00006 + streams store + stream-aware ingest (staging-first, label resolution, qualification) + additive evolution + qualified-name catalog | 1/2/3/1 | all dispositioned same-day: blocker + both majors fixed in `473a40e`, minors/nit in `3913121`, test gaps in `50b5566`; closure re-verification rides round 2 |
 | 2 | 2026-12-07 | `473a40e..50b5566` — the review-response batch, 3 commits: `473a40e` fix(ingest) pre-load catalog collision check (+ pipeline ordering test) · `3913121` fix(server) minors (empty-stream hiding, ts reservation, evolve surface) · `50b5566` chore(server) test-gap closure (backfill, length limits, cascade, mixed-NULL) — plus closure verification of CR-1-1/2/3/4/6/7 | 0/0/0/1 | every round-1 closure **verified** by the reviewer against committed code and live test runs; CR-2-1 (nit) fixed in `6f9246d`; three observations recorded (+ P-5). Next round covers D6 and beyond |
 | 3 | 2026-12-07 | `97e07b2` — D6 GraphQL surface: `Stream` type + `runStreams(runId:)`, `RunChannel.{name, qualifiedName, stream}` stamped on both RunChannel paths, `runChannels(runId:, streamId:)` filter, resolver/handler tests, gqlgen + docs-site regen (+ `0c13141` register) — plus CR-1-5 closure verification | 0/0/0/3 | CR-1-5 **verified closed**; CR-3-1/2/3 (nits) fixed in `a8345c8` (tests) + the docs commit (mechanism reword); multi-stream GraphQL live-checked; **server-half gate complete** |
+| 4 | 2026-12-08 | `02799f7..c6094ed` — the half-2 frontend: scoped Explore tree + run selector dialog + plot readout/wheel zoom (`02799f7`), UTC x-axis fix (`66ed23f`), demo-pass refinements D12 (`5ccc409`), design-pick record (`2965654`), collapsed-column shrink fix (`c6094ed`) | 0/2/3/4 | Verdict: **ship-with-fixes**. All nine dispositioned same-day in the fix batch (`ad1056b`) + the feature batch (`358eb1a`); Mark's post-review ask (scope removal also drops plotted channels, behind a confirm) folded into the CR-4-1 rework — see Notes. Closure verification rides round 5 |
 
 Docs commits `36450fc` + `22c8524` (D7 row-count removal, RunInfo
 "Ingested channels" removal) are design-record commits with no code — not
@@ -37,6 +38,15 @@ review rounds; both land with the half-2 frontend work.
 | CR-3-1 | 3 | nit | `design.md` D6 implementation note (repeated in this register's CR-1-5 disposition) | The note's mechanism claim was false: "gqlgen field resolvers don't receive the parent object". Verified against the gqlgen v0.17.64 source (`codegen/field.go:535-538`): object-field resolvers receive the parent (`obj *model.Run`) when the field is declared `resolver: true` in gqlgen.yml's `models:`; undeclared, modelgen makes the field model-backed (both halves confirmed empirically in a scratch copy). The query-form choice remains sound — the field form fires a `ListStreams` per parent on every selection that asks, with no client control — but the stated reason was wrong. | — | design.md note reworded with the verified mechanism and the real trade-off; the CR-1-5 disposition here aligned | closed |
 | CR-3-2 | 3 | nit | `schema.resolvers.go` (series missing-stream branch) | The corruption branch was unpinned: mutation-tested (silent nil pass-through instead of fail-loud) it still passed `go test ./graph/` — it would serialize `stream: null` against `Stream!`. The runChannels twin was pinned; the series one wasn't. Same class as CR-2-1. The code itself was correct. | S-1 discipline | fixed in `a8345c8`: `TestSeriesMissingStreamFailsLoud` (a channel whose StreamID is absent from its run's stream list → internal error) | closed |
 | CR-3-3 | 3 | nit | `graph/handler_test.go` | No wire-level coverage of the D6 surface: nothing exercised `runStreams`, the `streamId` arg, or the new fields over HTTP (resolver tests bypass gqlgen's arg marshaling/serialization). Mitigated: generated code verified byte-identical to a fresh regeneration, signatures match the generated interfaces, and the reviewer re-verified every wire case live. | test conventions | fixed in `a8345c8`: the handler test now covers runStreams (labels/counts/run stamping), the streamId filter, the new RunChannel fields, the series channel identity, and both new error paths | closed |
+| CR-4-1 | 4 | major | `src/pages/Explore.tsx` (reactive `useEffect` on `[plotChannels]`) | Scope resurrection: D11's amendment made scope shrinkable (the run row's × / Delete), but the union effect re-added every plotted channel's run to scope on ANY later `plotChannels` commit — while a removed run's channels stayed plotted (the old semantics), removing a chip silently resurrected the run's tree row. | D11 amendment; US-stream.hierarchy | Fixed in `ad1056b`: the effect is gone; the union lives in `scopePlottedRuns`, called in the same batch as `setPlotChannels` on both snapshot-seed success paths — scope changes only at the explicit entry points (`?run=` seed, selector dialog, snapshot seed, removal). Page-level scope-removal tests added. **Reworked by Mark's post-review ask (`358eb1a`)**: removing a run now also drops its plotted channels behind a confirm dialog (D11 amendment 2), which closes the resurrection vector by construction — a removed run's channels no longer linger in `plotChannels` for any union to re-add from | closed (round-5 verification) |
+| CR-4-2 | 4 | major | `e2e/timeseries.spec.ts`, `e2e/plot-link.spec.ts`, `e2e/run-management.spec.ts`, `src/components/ChannelTree.tsx` | Red browser suite. Reported mechanism: row-count tree locators (`/thrust \(lbf\) 600 rows/`) — the tree renders name+unit only (D7 / PDR follow-up). **The fix exposed six more stacked causes the report missed**: (a) the specs predate D11 scoping — a bare `/explore` starts EMPTY, so every "run rows are listed" expectation hung (the specs never added runs through the selector dialog; the unknown-code snapshot test too); (b) `#group-<runId>` locators stale — the slice's tree ids runs `#group-run-<runId>`; (c) the RunInfo specs assert the removed "Ingested channels" table, the row-based jobs list, the renamed/moved "Explore channels" jump, and the replaced "Set a property" card; (d) the drag test drives a "Drag thrust to plot" grip button that no longer exists — Mark's demo-pass nit made the whole channel row the drag surface; (e) the failed-remove half of the R-4 test asserts a rollback path the demo pass deleted — removal is pure client-side now (no re-query), so it cannot fail; (f) component-side: the empty-scope tree rendered its notice `<p>` INSIDE `role="tree"`, violating ARIA required-owned-elements (axe `aria-required-children`, caught by the snapshot-not-found AA test). `02799f7` touched no e2e file. | D7, D11, D12; test-plan REQ-ts.browse-channels / -explore-page / -runinfo-telemetry | Fixed in `ad1056b`: name+unit locators; a `scopeRuns` helper drives the real "+" dialog (search → dispatched click → "Add N runs"; see the click-race note below) and `gotoExplore` scopes the fixture runs (the deleted-source and unknown-code tests scope their own); group ids corrected; both RunInfo tests rewritten against the columns UI + header jump + explore-jump-lands-on-channels; the property flow through the Add-property dialog; the drag test rewritten as a row pointer-drag (4px threshold, `data-dropping` target→over, drop adds); the R-4 test's (b)/(c) rewritten to the client-side-removal contract (chip leaves under a query outage, zero series requests for the removal, stale error clears on last-channel removal); ChannelTree's empty states moved outside `role="tree"` (the role element stays mounted, empty, so locators are state-invariant). Suite re-run green against the dev stack (24/24 e2e green against the dev stack, 2026-12-08) | closed (re-run evidence) |
+| CR-4-3 | 4 | minor | `src/components/ChannelTree.tsx` (models memo seeded `projectChildren` at depth 0) | aria-level off-by-one: the run row AND its direct children (groups/boundaries) rendered `aria-level="1"` — the treegrid level contract violated; the tests' doc comment acknowledged the divergence and pinned the as-rendered values "so a fix flips them deliberately". | WAI-ARIA tree pattern | Fixed in `ad1056b`: seeded at depth 1 (run=1, folders=2, boundaries=3, leaves=4); the pinned assertions flipped | closed |
+| CR-4-4 | 4 | minor | `src/components/TimeseriesPlot.tsx` (creation effect) | Stale crosshair across graph recreations: dygraphs' `destroy()` never fires `deselect`, so a chip add/remove, series reload, or seeded-zoom commit left the hairline visible and the readout showing the previous graph's bucket — and the same-bucket dedup guard could swallow the new graph's first select. | D12 | Fixed in `ad1056b`: cleanup resets `lastSelRef` and hides the hairline (ref value captured locally for exhaustive-deps); setup resets the readout. Pinned by the CR-4-7 file's recreation test | closed |
+| CR-4-5 | 4 | minor | `src/components/TelemetrySection.tsx` (collapsible job columns) | Dangling `aria-controls`: folding a column unmounted the jobs `<ul>`, so the toggle pointed `aria-controls` at nothing. | ARIA disclosure pattern | Fixed in `ad1056b`: the `<ul>` stays mounted with `hidden={!open}` — the pattern RunSelectorDialog's columns already used | closed |
+| CR-4-6 | 4 | nit | `src/api/operations.ts` (:155-157 comment) | Stale comment: "the inspector/RunInfo reuse it" — RunInfo's "Ingested channels" consumer was removed by this slice (`22c8524`). | — | Fixed in `ad1056b`: reworded to the tree + inspector | closed |
+| CR-4-7 | 4 | nit (test gap) | `src/components/TimeseriesPlot.test.tsx` (absent) | D12's wheel zoom had no unit coverage: deltaMode normalization, the exponential factor, the degenerate-span and extent clamps, reset-on-full-extent, `preventDefault`, and the crosshair contract were all unpinned. | test strategy | Fixed in `ad1056b`: new test file with a fake dygraphs (mirroring Explore.test.tsx's stub) — 6 tests pinning every clause above plus the CR-4-4 recreation reset | closed |
+| CR-4-8 | 4 | nit | `src/components/RunSelectorDialog.tsx` (:223) | `aria-label="Runs by system"` on a bare `<div>` — a label without a role is dropped by some AT. | ARIA | Fixed in `ad1056b`: `role="group"` | closed |
+| CR-4-9 | 4 | nit | `src/components/ChannelTree.tsx` (exported `nodeKey`, `TreeNodeRef`) | Non-component exports from a component file → react-refresh warning; the lint known-set grew from the two upstream shadcn files to three. | lint hygiene | Fixed in `ad1056b`: moved to `src/lib/treeKeys.ts`; the known-set is back to 2 | closed |
 
 ### Pre-existing (recorded, not gated)
 
@@ -127,11 +137,59 @@ review rounds; both land with the half-2 frontend work.
   "Ingested channels" table) are design-record commits `36450fc`/`22c8524`,
   implemented with the half-2 frontend work.
 
+- **Round-4 verdict (reviewer):** the frontend half is **ship-with-fixes** — no
+  blockers; the removal/capture/disclosure contracts were verified as pinned;
+  the two majors are the scope-resurrection effect and the red browser suite.
+- **Round-4 disposition (parent, 2026-12-08):** all nine fixed in the
+  disposition batch. CR-4-2's mechanism was far broader than the report:
+  fixing the row-count locators exposed six more stacked causes — the specs
+  predate D11 scoping entirely (empty scope on bare `/explore`), the slice's
+  tree changed the run group ids, the RunInfo/property flows moved, the drag
+  test drives a grip button the demo pass deleted (the row is the drag
+  surface), the failed-remove test asserts a rollback path the demo pass
+  deleted (removal is client-side, no re-query), and the empty-scope tree
+  violated axe `aria-required-children` (notice `<p>` inside `role="tree"` —
+  the one component-side fix of the batch). `02799f7` touched no e2e file,
+  so the whole browser suite had been silently red since the batch landed.
+  The fix adds a `scopeRuns` helper (the real "+" dialog path), not locator
+  surgery alone.
+- **Observation from the CR-4-2 fix (potential component issue, not gated
+  here):** in the run selector dialog, a REAL mouse click on a run checkbox
+  sometimes does not toggle it — reproducible on the dev server for the
+  checkbox that mounts fresh after a search-filter change (a reused row
+  clicks fine), consistent with the row's `onFocus → preview` state update
+  racing the click. Playwright's `check()` fails the same way ("clicking the
+  checkbox did not change its state"); the spec helper therefore dispatches
+  the click (React's synthetic-event path, no focus side effect) and asserts
+  `toBeChecked`. Open question for round 5: dev-only (StrictMode double
+  effects) or does it reproduce on a production build — if users can hit it,
+  the dialog needs a fix (e.g. preview not re-rendering the run list).
+- **Observation from the drag-test repair (not gated):** the channel row's
+  flex layout packs caret-slot + icon + label + the `+`/check affordance to
+  the left, so for short channel names the 24px `+` button sits near the
+  row's horizontal middle. "Press anywhere on the row and it grabs" is
+  therefore "anywhere except the ~24px affordance zone" (interactive
+  children opt out — by design). The drag spec presses at 25% of the row
+  width (the label). Round-5 may want to confirm the drag surface is large
+  enough in practice, or push the affordance to the row's right edge
+  (label `flex-1 min-w-0`) — a visual-design change, so not done here.
+- **Mark's post-review ask (2026-12-08, after the demo pass):** removing a
+  run from the explore scope also removes its plotted channels, behind a
+  confirm dialog that lists exactly what the plot loses (a run with nothing
+  plotted removes straight away). Recorded as D11 amendment 2; it reworks
+  CR-4-1's fix and tests and closes the resurrection vector by construction.
+- **D8 client half (`5606193`)** landed alongside round 4; parent-verified
+  (69 unit tests + the 4 env-gated `test_streams.py` integration tests
+  against the dev stack) — not part of the reviewer's round-4 diff.
+- **Lint known-set:** back to the two upstream shadcn files (badge, button)
+  after CR-4-9; no project-code warnings.
+
 ## Gate
 
 - [x] All blockers fixed (or user-approved deferrals recorded) — CR-1-1 closed, round-2 verified
 - [x] All majors fixed, or deferred with rationale presented at CDR — CR-1-2/CR-1-3 closed, round-2 verified
 - [x] All minors/nits dispositioned — rounds 1-3: CR-1-4/5/6/7, CR-2-1, CR-3-1/2/3 all closed (CR-1-5 verified round 3; the round-3 nits fixed in `a8345c8` + the docs commit)
+- [ ] Round 4 (frontend half): all nine findings dispositioned same-day (`ad1056b` + `358eb1a`); closure verification (CR-4-1/2/3 first) rides round 5 — the frontend-half gate passes when round 5 verifies the closures against committed code and a green suite run
 - Escalated to user: none
 
 **Server-half gate passed: 2026-12-07** (rounds 1-3). The half-2
