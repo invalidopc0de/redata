@@ -1,18 +1,17 @@
-import {
-  test,
-  expect,
-  type APIRequestContext,
-  type Page,
-} from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
+  FIXTURE_DIR,
   createRun,
   deleteRunById,
   expectNoViolations,
   gql,
+  jobState,
+  scopeRuns,
   uniqueName,
+  uploadAndWaitComplete,
+  uploadViaApi,
   watchConsoleErrors,
 } from './helpers';
 
@@ -36,74 +35,13 @@ import {
 // twice in beforeAll).
 test.describe.configure({ timeout: 180_000 });
 
-const FIXTURE_DIR = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  'fixtures',
-);
 const FIXTURE_PATH = path.join(FIXTURE_DIR, 'telemetry-fixture.parquet');
-const FIXTURE_BYTES = fs.readFileSync(FIXTURE_PATH);
 const NO_TIME_BYTES = fs.readFileSync(
   path.join(FIXTURE_DIR, 'no-time-column.parquet'),
 );
 
 /** The fixture's UTC time range, as the UI renders it. */
 const TS_RANGE_TEXT = '00:00:00 → 00:09:59 UTC';
-
-/** Upload bytes to a run through the REST endpoint and wait for the job. */
-async function uploadViaApi(
-  request: APIRequestContext,
-  runId: string,
-  name: string,
-  bytes: Buffer,
-): Promise<void> {
-  const res = await request.post(`/api/v1/runs/${runId}/timeseries`, {
-    multipart: {
-      file: { name, mimeType: 'application/vnd.apache.parquet', buffer: bytes },
-    },
-  });
-  expect(
-    res.ok(),
-    `upload failed: HTTP ${res.status()} ${await res.text()}`,
-  ).toBeTruthy();
-}
-
-/** Poll the job list: 'waiting' / 'ingesting' / 'complete' / 'failed: <err>'. */
-async function jobState(
-  request: APIRequestContext,
-  runId: string,
-): Promise<string> {
-  const data = await gql<{
-    ingestJobs: { status: string; error: string | null }[];
-  }>(
-    request,
-    'query($runId: ID!) { ingestJobs(runId: $runId) { status error } }',
-    { runId },
-  );
-  const jobs = data.ingestJobs;
-  if (jobs.length === 0) return 'waiting';
-  if (jobs.some((j) => j.status === 'RECEIVED' || j.status === 'INGESTING')) {
-    return 'ingesting';
-  }
-  const failed = jobs.find((j) => j.status === 'FAILED');
-  if (failed) return `failed: ${failed.error ?? 'unknown error'}`;
-  return 'complete';
-}
-
-/** Upload + wait for the job to reach COMPLETE (the happy path). */
-async function uploadAndWaitComplete(
-  request: APIRequestContext,
-  runId: string,
-  name = 'telemetry-fixture.parquet',
-  bytes: Buffer = FIXTURE_BYTES,
-): Promise<void> {
-  await uploadViaApi(request, runId, name, bytes);
-  await expect
-    .poll(() => jobState(request, runId), {
-      timeout: 120_000,
-      intervals: [2000],
-    })
-    .toBe('complete');
-}
 
 // --- RunInfo Telemetry -------------------------------------------------------
 
@@ -383,41 +321,6 @@ test.describe('explore', () => {
       page.getByRole('tree', { name: 'Runs and telemetry channels' }),
     ).toBeVisible();
     await scopeRuns(page, runs);
-  }
-
-  /**
-   * Add runs to the explore scope through the run selector dialog: the
-   * search filter matches one row per fixture name (unique-per-suite),
-   * the checkboxes select, and one "Add N runs" click commits the batch.
-   */
-  async function scopeRuns(page: Page, names: string[]) {
-    await page.getByRole('button', { name: 'Add run to explore' }).click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-    for (const name of names) {
-      await dialog.getByLabel('Search runs').fill(name);
-      const checkbox = dialog.getByRole('checkbox', { name });
-      await expect(checkbox).toBeVisible();
-      // NOT check()/click(): the dialog opens with a 100ms zoom-in scale,
-      // and a programmatic fill→click lands inside that window — the
-      // checkbox is still moving on screen (getBoundingClientRect includes
-      // the transform), so the synthetic mouseup misses it and no click
-      // event fires. Measured: 10/10 missed on the production bundle at
-      // machine speed; 0/6 at human timing (250ms settle) with the list
-      // height pinned (h-72 — a content-height list let the preview panel
-      // resize the translate-centered dialog and re-center it mid-click).
-      // The dispatched click travels React's synthetic-event path with no
-      // coordinates and no focus side effect; toBeChecked proves the
-      // dialog's own onChange ran.
-      await checkbox.dispatchEvent('click');
-      await expect(checkbox).toBeChecked();
-    }
-    await dialog
-      .getByRole('button', {
-        name: `Add ${names.length} run${names.length === 1 ? '' : 's'}`,
-      })
-      .click();
-    await expect(dialog).toBeHidden();
   }
 
   test('tree: lazy channels, filter, selection never plots', async ({
