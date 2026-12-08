@@ -449,6 +449,9 @@ domain) and **must not design out multiple timestamps**:
   The benchmark `stress_test.py` evolves from one-run-per-stream to
   one-run-50-streams as the acceptance test.
 - **Half 2 (frontend + client):** `ChannelTree` full qualified-path trie (D7);
+  the RunInfo Telemetry section drops its **"Ingested channels"** table (Mark,
+  PDR follow-up: redundant now that Explore is the channel browser — a flat
+  channel list is unusable at the vehicle scale; the jump-to-Explore stays);
   client `stream`/`qualified_name` polish (D8); integration + Playwright e2e
   (tree, lazy-load, keyboard/ARIA, axe).
 
