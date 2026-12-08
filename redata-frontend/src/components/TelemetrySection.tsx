@@ -30,8 +30,8 @@ function isInflight(status: IngestJobStatus): boolean {
 /**
  * One job row in a status column: filename, size, and the status detail.
  * A divider-separated row inside the column card — the bordered-card look
- * (option A on the 2026-12-08 design pick page), applied as the interim
- * default while the pick is pending.
+ * (option A on the 2026-12-08 design pick page), confirmed by Mark the
+ * same day.
  */
 function JobItem({ job }: { job: { id: string; filename: string; sizeBytes: number; status: IngestJobStatus; timeColumn: string | null } }) {
   return (

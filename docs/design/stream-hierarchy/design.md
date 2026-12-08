@@ -522,8 +522,8 @@ surfaced on the way:
    in a compact destructive strip above the columns, never as a fourth
    column. The In progress column re-opens on the 0→non-zero transition
    of live ingestion; a manual fold mid-burst is respected until the next
-   burst. Look: a bordered card per column (interim default from the
-   2026-12-08 design pick page; the pick itself is pending).
+   burst. Look: a bordered card per column — option A on the 2026-12-08
+   design pick page, confirmed by Mark the same day.
 3. **Wheel zoom on the plot.** Scroll zooms around the cursor — a native
    non-passive `wheel` listener, because React attaches wheel passively
    and cannot preventDefault (the page would scroll while the plot
