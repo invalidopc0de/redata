@@ -530,8 +530,11 @@ deltas; no behavioral deviation from the approved design:
    re-queries at the resolution the pixels deserve, and Reset zoom returns
    to the full-run overview. Fork D's deferred half and D7's "wheel zoom
    stays local" are superseded. The plot reports the settled visible
-   window — 250 ms of quiet after wheel notches / pointerup / pointercancel,
-   one report per gesture; `Explore` re-queries when the window escapes the
+   window — a full second of quiet after wheel notches / pointerup /
+   pointercancel (Mark's tuning on the A1 re-presentation: a continuous
+   zoom sequence, natural notch pauses included, settles into one report
+   and the re-query lands after the gesture — never under an in-flight
+   lens), one report per gesture; `Explore` re-queries when the window escapes the
    queried range or needs a bucket width more than 2% finer than the
    committed one (the deadband keeps accidental notches and sub-pixel
    resizes from burning queries), committing only on success so the old

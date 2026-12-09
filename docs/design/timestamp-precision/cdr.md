@@ -169,7 +169,7 @@ to the full-run overview, and "Reload at this range" stays as the explicit
 override.
 
 Frontend-only implementation on `feature/timestamp-precision`:
-`TimeseriesPlot` reports the settled visible window (250 ms debounce after
+`TimeseriesPlot` reports the settled visible window (1 s debounce after
 wheel notches / pointerup / pointercancel, one report per gesture);
 `Explore`'s settle handler re-queries when the window escapes the queried
 range or needs a bucket width more than 2% finer than the committed one
@@ -191,6 +191,25 @@ queried range), and the Reset-zoom parity pins the full-run overview.
 Gates re-run on the final HEAD: frontend e2e 32/32 (48.3 s, stack rebuilt);
 docs site build clean. Go and client gates unchanged — A1 touches no
 server code.
+
+Re-presentation round (2026-12-09): Mark held again — the feature was
+"looking much better", with two tuning asks: wait about a second after a
+zoom gesture before querying, and fetch/reload in the background without
+interrupting the zoom. The first is applied — `ZOOM_SETTLE_MS` 250 →
+1000: a continuous zoom sequence, natural notch pauses included, settles
+into one report, and the re-query lands after the gesture instead of
+replacing the lens mid-zoom (the 250 ms period fired between notches, so
+the landing rebuilt the plot under an active gesture). The second was
+already the design and needs no service worker: the fetch is an async
+urql call — nothing runs on the main thread while the network is in
+flight — the old series stays on screen until the new one lands, and the
+wheel/drag gestures stay live during the load; a service worker would add
+cache staleness for live telemetry with no gain. The one remaining
+interruption is deliberate-pause territory: a full-second pause followed
+by further zooming can still land mid-gesture (the rebuild snaps the lens
+to the queried range); the next settle re-reports the window, so it
+converges. Gates re-run after the tuning: frontend vitest 178/178;
+frontend e2e 32/32 (51.6 s, stack rebuilt); docs site build clean.
 
 ## Decisions (CDR form)
 
