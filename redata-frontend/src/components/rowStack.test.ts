@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest';
+import type { SeriesResult } from '@/api/timeseries';
+import {
+  ROW_CHANNEL_CAP,
+  flattenRows,
+  mergeIntoRow,
+  moveChannelToRow,
+  newRow,
+  removeChannelFromRows,
+  rowOfChannel,
+  valuesAtCursorTime,
+} from './rowStack';
+
+/** A series fixture on a 1-second grid starting at epoch s0. */
+function seriesFixture(
+  id: string,
+  values: (number | null)[],
+  s0 = 1_796_429_580,
+): SeriesResult {
+  const timestamps = values.map((_, i) => s0 + i);
+  return {
+    channel: { id, name: id, unit: null },
+    timestamps,
+    values,
+    valuesMin: [...values],
+    valuesMax: [...values],
+  };
+}
+
+describe('row model', () => {
+  it('flattens in row order and locates a channel', () => {
+    const rows = [newRow(['a', 'b'], 'r1'), newRow(['c'], 'r2')];
+    expect(flattenRows(rows)).toEqual(['a', 'b', 'c']);
+    expect(rowOfChannel(rows, 'c')?.id).toBe('r2');
+    expect(rowOfChannel(rows, 'zzz')).toBeNull();
+  });
+
+  it('merges a channel into an existing row', () => {
+    const rows = [newRow(['a'], 'r1'), newRow(['b'], 'r2')];
+    const result = mergeIntoRow(rows, 'r1', 'b');
+    expect(result.error).toBeNull();
+    // The source row empties and leaves with its last channel.
+    expect(result.rows.map((r) => r.channelIds)).toEqual([['a', 'b']]);
+  });
+
+  it('moves a plotted channel instead of duplicating it', () => {
+    const rows = [newRow(['a', 'b'], 'r1'), newRow(['c'], 'r2')];
+    const result = mergeIntoRow(rows, 'r2', 'b');
+    expect(result.error).toBeNull();
+    expect(result.rows.map((r) => r.channelIds)).toEqual([['a'], ['c', 'b']]);
+    expect(flattenRows(result.rows)).toEqual(['a', 'c', 'b']);
+  });
+
+  it('rejects an over-cap merge with a visible reason and touches nothing', () => {
+    const full = newRow(
+      Array.from({ length: ROW_CHANNEL_CAP }, (_, i) => `c${i}`),
+      'r1',
+    );
+    const rows = [full, newRow(['x'], 'r2')];
+    const result = mergeIntoRow(rows, 'r1', 'x');
+    expect(result.error).toContain(String(ROW_CHANNEL_CAP));
+    expect(result.rows).toBe(rows);
+  });
+
+  it('rejects a merge of a channel the row already holds', () => {
+    const rows = [newRow(['a'], 'r1')];
+    const result = mergeIntoRow(rows, 'r1', 'a');
+    expect(result.error).toContain('already');
+    expect(result.rows).toBe(rows);
+  });
+
+  it('rejects a merge into an unknown row', () => {
+    const rows = [newRow(['a'], 'r1')];
+    expect(mergeIntoRow(rows, 'nope', 'b').error).toBe('Row not found');
+  });
+
+  it('drops a row that loses its last channel', () => {
+    const rows = [newRow(['a', 'b'], 'r1'), newRow(['c'], 'r2')];
+    expect(removeChannelFromRows(rows, 'c')).toEqual([
+      { id: 'r1', kind: 'numeric', channelIds: ['a', 'b'] },
+    ]);
+    expect(removeChannelFromRows(rows, 'a')).toEqual([
+      { id: 'r1', kind: 'numeric', channelIds: ['b'] },
+      { id: 'r2', kind: 'numeric', channelIds: ['c'] },
+    ]);
+  });
+
+  it('moves a channel onto a row, out to a fresh row, or nowhere', () => {
+    const rows = [newRow(['a'], 'r1'), newRow(['b'], 'r2')];
+    const onto = moveChannelToRow(rows, 'a', 'r2');
+    // The emptied source row leaves with its last channel.
+    expect(onto.rows.map((r) => r.channelIds)).toEqual([['b', 'a']]);
+    expect(removeChannelFromRows(onto.rows, 'a')).toEqual([
+      { id: 'r2', kind: 'numeric', channelIds: ['b'] },
+    ]);
+
+    const out = moveChannelToRow(rows, 'a', null);
+    expect(out.error).toBeNull();
+    expect(out.rows).toHaveLength(2);
+    expect(out.rows[1].channelIds).toEqual(['a']);
+
+    const same = moveChannelToRow(rows, 'a', 'r1');
+    expect(same.rows).toBe(rows);
+    const capped = moveChannelToRow(
+      [
+        newRow(['a'], 'r1'),
+        newRow(Array.from({ length: ROW_CHANNEL_CAP }, (_, i) => `c${i}`), 'r2'),
+      ],
+      'a',
+      'r2',
+    );
+    expect(capped.error).toContain(String(ROW_CHANNEL_CAP));
+    expect(capped.rows).toHaveLength(2);
+  });
+});
+
+describe('valuesAtCursorTime', () => {
+  it('snaps to the nearest bucket holding a value, ties to the left', () => {
+    const a = seriesFixture('a', [1, 2, 3]);
+    const b = seriesFixture('b', [null, 20, null]);
+    // Union axis: 1796429580..582 s. Cursor midway between 580 and 581:
+    // bucket 580 holds a value in both, 581 holds b only — nearest wins.
+    const at = valuesAtCursorTime([a, b], (1_796_429_580 + 0.2) * 1000);
+    expect(at.x).toBe(1_796_429_580_000);
+    expect(at.values).toEqual([1, null]);
+    const mid = valuesAtCursorTime([a, b], (1_796_429_580 + 0.6) * 1000);
+    expect(mid.values).toEqual([2, 20]);
+  });
+
+  it('reports null values where every bucket is empty and null x with no data', () => {
+    const a = seriesFixture('a', [null, null]);
+    expect(valuesAtCursorTime([a], 1_796_429_580_000).values).toEqual([null]);
+    expect(valuesAtCursorTime([], 0)).toEqual({ x: null, values: [] });
+  });
+
+  it('aligns a channel missing from the axis to null cells', () => {
+    const a = seriesFixture('a', [1, 2]);
+    const late = seriesFixture('late', [null, null, 9], 1_796_429_581);
+    // Nearest data row to 582.9 s is the 583 s bucket (late's 9); `a` has
+    // no bucket there and reads null — the union axis's alignment.
+    const at = valuesAtCursorTime([a, late], (1_796_429_582 + 0.9) * 1000);
+    expect(at.values).toEqual([null, 9]);
+  });
+});

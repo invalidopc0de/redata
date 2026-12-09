@@ -194,6 +194,30 @@ interface TimeseriesPlotProps {
    * reload is the only re-query path.
    */
   onZoomSettle?: (range: [number, number]) => void;
+  /**
+   * Row mode (row-plot D4): report the snapped cursor time (epoch ms)
+   * whenever the hovered bucket changes, and null when the pointer leaves
+   * the plot — the stack broadcasts it to the other rows so one hover moves
+   * every crosshair. Without it the plot keeps its self-contained cursor.
+   */
+  onCursor?: (t: number | null) => void;
+  /**
+   * Row mode: the stack's shared cursor time (epoch ms). On a row that is
+   * NOT the cursor's source, the hairline snaps to the nearest data row at
+   * this time; null clears it.
+   */
+  externalCursorTime?: number | null;
+  /**
+   * Row mode: true when this row is the one the pointer hovers — the
+   * cursor's source, whose own setCursor hook owns the hairline.
+   */
+  isCursorSource?: boolean;
+  /**
+   * Row mode: hide the floating readout table — the row's legend column
+   * carries the values at the cursor. Defaults to true (the standalone
+   * chart's readout stays).
+   */
+  showReadoutTable?: boolean;
 }
 
 /**
@@ -214,7 +238,16 @@ interface TimeseriesPlotProps {
  */
 const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
   function TimeseriesPlot(
-    { channels, series, initialDateWindow, onZoomSettle },
+    {
+      channels,
+      series,
+      initialDateWindow,
+      onZoomSettle,
+      onCursor,
+      externalCursorTime,
+      isCursorSource = false,
+      showReadoutTable = true,
+    },
     ref,
   ) {
     const containerRef = useRef<HTMLDivElement>(null);
@@ -230,6 +263,11 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
     // over this ref instead.
     const onZoomSettleRef = useRef(onZoomSettle);
     onZoomSettleRef.current = onZoomSettle;
+    // The latest cursor reporter, read by the setCursor hook: like the
+    // settle callback, the creation effect must not depend on the prop's
+    // identity (the stack's handler changes with its own state).
+    const onCursorRef = useRef(onCursor);
+    onCursorRef.current = onCursor;
     // The data extent in epoch ms, refreshed on every effect run: the
     // reset-zoom target and the "is the user zoomed" derivation (a visible
     // window equal to the extent is not a zoom).
@@ -768,6 +806,8 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
                     lastIdxRef.current = null;
                     cursorRef.current?.classList.add('hidden');
                     setReadout(null);
+                    // Row mode: the stack clears its shared cursor.
+                    onCursorRef.current?.(null);
                   }
                   return;
                 }
@@ -781,6 +821,9 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
                   return; // same point — nothing changed
                 }
                 lastIdxRef.current = idx;
+                // Row mode: report the snapped time upward so the stack can
+                // broadcast it to the other rows' crosshairs.
+                onCursorRef.current?.(grid.xColumn[idx]);
                 const cursor = cursorRef.current;
                 if (cursor) {
                   const gutter =
@@ -949,6 +992,36 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // destruction.
     }, [channels, series, initialDateWindow, disposePlot]);
 
+    // The shared cursor arriving from the stack (row-plot D4): on a row
+    // that is NOT the cursor's source, snap the hairline to this row's own
+    // nearest data row at the broadcast time — grids can differ per row
+    // (per-row density caps), so each row places its own crosshair. The
+    // source row's own hook owns its hairline; null clears every non-source
+    // hairline.
+    useEffect(() => {
+      if (isCursorSource) return;
+      const cursor = cursorRef.current;
+      const u = uplotRef.current;
+      const grid = plotDataRef.current;
+      if (!cursor) return;
+      if (externalCursorTime == null || !u || !grid) {
+        lastIdxRef.current = null;
+        cursor.classList.add('hidden');
+        return;
+      }
+      const idx = grid.nearestDataRow(externalCursorTime);
+      if (idx == null) {
+        lastIdxRef.current = null;
+        cursor.classList.add('hidden');
+        return;
+      }
+      lastIdxRef.current = idx;
+      const gutter =
+        u.rect.left - (containerRef.current?.getBoundingClientRect().left ?? 0);
+      cursor.style.left = `${gutter + u.valToPos(grid.xColumn[idx], 'x')}px`;
+      cursor.classList.remove('hidden');
+    }, [externalCursorTime, isCursorSource]);
+
     // Unmount-only teardown: the plot outlives the effect runs, so THIS
     // cleanup owns destruction (StrictMode's simulated remount rides it
     // too: the first plot is disposed, the re-run recreates).
@@ -976,7 +1049,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
             bucket's full UTC timestamp + every series' value at it: the
             plot's built-in legend stays off (this mini table replaces it).
             pointer-events-none: it must never block the plot underneath. */}
-        {channels.length > 0 && (
+        {channels.length > 0 && showReadoutTable && (
           <div className="pointer-events-none absolute right-2 top-2 max-h-[75%] overflow-hidden rounded border border-border bg-background/85 px-2 py-1.5 text-xs">
             <div className="mb-1 font-mono text-[0.6875rem] tabular-nums text-muted-foreground">
               {readout
