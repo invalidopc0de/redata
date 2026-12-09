@@ -10,7 +10,7 @@
 > The design's research evidence lives under
 > [`research/`](research/).
 
-Date: 2026-12-08 (held; verdict below pending Mark's decision)
+Date: 2026-12-08 (held; **passed** 2026-12-09)
 Participants: Mark Saunders (user), OpenCode agent
 Design reviewed: design.md @ `cff414d` (PDR passed 2026-12-08) as realized
 on `feature/plot-resolution` — reviewed range `cff414d..446e591` (8 commits,
@@ -125,7 +125,19 @@ row approved → implemented; REQ-ts.plot-resolution approved → implemented;
 US-ts.plot-resolution status updated; `review.md` frozen at the round-3
 gate (done).
 
-**Verdict:** <pending — Mark Saunders>
+**Verdict:** **Approved** (2026-12-09, Mark Saunders — sign-off in chat:
+"sounds good, you can merge"). The slice meets its design and requirements;
+review and verification are complete (register: [`review.md`](review.md);
+frozen evidence: addendum below). Statuses flipped at sign-off: design INDEX
+row, REQ-ts.plot-resolution, and US-ts.plot-resolution → implemented;
+`review.md` frozen at the round-3 gate. Post-review work that does **not**
+reopen the verdict: the 1 Gsps stress-run evidence
+([`research/rf-1gsps-stress-run.md`](research/rf-1gsps-stress-run.md)), the
+sats-generator realism fix (`328e386`), and the Trino OOM hardening
+(`fix/stack-resilience` #1–#4). One finding from the stress run is carried
+forward, registered there and not a condition of this verdict: catalog
+`tsMin`/`tsMax` truncate to the second (sub-second runs report zero-width
+bounds) — a precision-slice item for µs-precision catalog bounds.
 
 ## Actions
 

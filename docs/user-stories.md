@@ -1034,7 +1034,7 @@ legacy no-msg_id path unchanged); none can run until the slice is implemented.
   passed 2026-12-06 (approved; verification addendum frozen in the slice
   record).
 
-## Stories — plot resolution (slice: plot-resolution — proposed)
+## Stories — plot resolution (slice: plot-resolution — implemented)
 
 ### US-ts.plot-resolution: See high-rate telemetry faithfully at any zoom and window size
 
@@ -1073,4 +1073,4 @@ zoom level or window size.
 - **States:** unchanged from US-ts.series (idle / re-querying / error).
 - **Entry/exit:** Explore; exits via tree changes or navbar.
 - **Derived requirements:** REQ-ts.plot-resolution
-- **Status:** approved (PDR 2026-12-08; implementation starting on `feature/plot-resolution`)
+- **Status:** implemented (CDR passed 2026-12-09; verified on `feature/plot-resolution`, merged to `develop`)
