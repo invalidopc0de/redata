@@ -11,6 +11,7 @@ import {
 } from 'react-router';
 import Explore from './Explore';
 import type { PlotChannel, SeriesResult, Snapshot } from '@/api/timeseries';
+import { installDrivableResizeObserver } from '@/test-utils/resizeObserver';
 
 // Explore is a page, not a leaf component: the harness mocks its data edges
 // the same way TelemetrySection.test.tsx mocks urql — the urql hook, the
@@ -115,38 +116,15 @@ vi.mock('dygraphs', () => ({
 }));
 
 // --- Drivable ResizeObserver (plot-resolution D1) -----------------------------
-// setupTests' ResizeObserver is a no-op stub, and the plot's width reporting
-// rides a REAL observer callback — so these tests replace the global with a
-// recording stub and DRIVE it: resizeTo defines clientWidth on the latest
-// container (what the plot component reports — the same read dygraphs'
-// zero-arg resize() draws to) and fires the latest observer's callback,
-// exactly as a browser resize would. Without a resizeTo the width stays
-// unmeasured (null) and live queries fall back to DEFAULT_BUCKETS — the
-// pre-measurement behavior the other tests in this file pin.
-class RecordingResizeObserver {
-  readonly callback: ResizeObserverCallback;
-  constructor(callback: ResizeObserverCallback) {
-    this.callback = callback;
-    observers.push(this);
-  }
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-}
-const observers: RecordingResizeObserver[] = [];
-globalThis.ResizeObserver =
-  RecordingResizeObserver as unknown as typeof globalThis.ResizeObserver;
-
-/** Resize the latest plot container to `width` CSS px and fire the observer. */
-const resizeTo = (width: number) => {
-  const container = mocks.containers[mocks.containers.length - 1];
-  Object.defineProperty(container, 'clientWidth', {
-    configurable: true,
-    value: width,
-  });
-  const observer = observers[observers.length - 1];
-  observer.callback([], observer);
-};
+// The shared idiom lives in src/test-utils/resizeObserver.ts (review CR-2-3):
+// it replaces the no-op global with a recording stub and drives the real
+// callback inside act() (review CR-2-1), against this suite's latest mock
+// container. Without a resize the width stays unmeasured (null) and live
+// queries fall back to DEFAULT_BUCKETS — the pre-measurement behavior the
+// other tests in this file pin.
+const { resizeTo, observers } = installDrivableResizeObserver(
+  () => mocks.containers[mocks.containers.length - 1],
+);
 
 // --- Fixtures ------------------------------------------------------------------
 

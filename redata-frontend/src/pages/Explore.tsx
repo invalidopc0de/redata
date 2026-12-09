@@ -386,7 +386,10 @@ function Explore() {
       // measured width — falling back to DEFAULT_BUCKETS only before the
       // first measurement (no plot mounted yet, or jsdom's zero-width
       // container). The committed triple below records whichever count was
-      // used, so a live capture stores the pixel-derived number.
+      // used, so a live capture stores the pixel-derived number; for widths
+      // above the server's MaxBuckets clamp it records the requested
+      // (pre-clamp) count — ClampBuckets is deterministic and shared with
+      // capture, so replay re-clamps identically and stays faithful.
       const buckets =
         opts?.buckets ??
         plotRef.current?.getPlotWidth() ??

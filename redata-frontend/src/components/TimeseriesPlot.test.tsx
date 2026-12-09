@@ -5,6 +5,7 @@ import type { PlotChannel, SeriesResult } from '@/api/timeseries';
 import TimeseriesPlot, {
   type TimeseriesPlotHandle,
 } from './TimeseriesPlot';
+import { installDrivableResizeObserver } from '@/test-utils/resizeObserver';
 
 // The wheel-zoom handler (design D12) is a plain DOM listener over the
 // graph's PUBLIC methods — so a fake dygraphs pins its contract without a
@@ -51,36 +52,13 @@ interface PluginStub {
 }
 
 // --- Drivable ResizeObserver (plot-resolution D1) -----------------------------
-// setupTests' ResizeObserver is a no-op stub, and the plot's width reporting
-// rides a REAL observer callback — so these tests replace the global with a
-// recording stub and DRIVE it: resizeTo defines clientWidth on the latest
-// container (what the component reports — the same read dygraphs' zero-arg
-// resize() draws to) and fires the latest observer's callback, exactly as a
-// browser resize would.
-class RecordingResizeObserver {
-  readonly callback: ResizeObserverCallback;
-  constructor(callback: ResizeObserverCallback) {
-    this.callback = callback;
-    observers.push(this);
-  }
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-}
-const observers: RecordingResizeObserver[] = [];
-globalThis.ResizeObserver =
-  RecordingResizeObserver as unknown as typeof globalThis.ResizeObserver;
-
-/** Resize the latest plot container to `width` CSS px and fire the observer. */
-const resizeTo = (width: number) => {
-  const container = mocks.containers[mocks.containers.length - 1];
-  Object.defineProperty(container, 'clientWidth', {
-    configurable: true,
-    value: width,
-  });
-  const observer = observers[observers.length - 1];
-  observer.callback([], observer);
-};
+// The shared idiom lives in src/test-utils/resizeObserver.ts (review CR-2-3):
+// it replaces the no-op global with a recording stub and drives the real
+// callback inside act() (review CR-2-1), against this suite's latest mock
+// container.
+const { resizeTo, observers } = installDrivableResizeObserver(
+  () => mocks.containers[mocks.containers.length - 1],
+);
 
 vi.mock('dygraphs', () => ({
   default: class FakeDygraph {
