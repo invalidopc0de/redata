@@ -131,10 +131,10 @@ type StreamStore interface {
 // and the snapshot JSONB payload alike) as fixed-width RFC3339 with six
 // fractional digits: microsecond precision at a uniform string shape
 // (RFC3339Nano's trailing-zero trimming would make the shape variable, and
-// second-precision rendering truncated up to 999999 µs of a bound the
+// second-precision rendering truncated up to 999999 microseconds of a bound the
 // plot's sub-second zoom keys off). The parse side stays time.Parse(time.
 // RFC3339), which accepts fractional seconds whether or not the layout has
-// them — payloads written before µs bounds (and any fraction-less strings)
+// them — payloads written before microsecond bounds (and any fraction-less strings)
 // keep parsing, so the wire-shape change is additive.
 const TsBoundLayout = "2006-01-02T15:04:05.000000Z07:00"
 

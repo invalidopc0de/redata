@@ -123,8 +123,8 @@ func channel(rowCount int64, tsMin, tsMax time.Time) store.TsChannel {
 }
 
 // sampleRows renders one window's rows the way the query returns them:
-// (win int64, ts varchar, val float64|nil), stamps at the given epoch-µs
-// instants.
+// (win int64, ts varchar, val float64|nil), stamps at the given
+// epoch-microsecond instants.
 func sampleRows(win int64, stampUs []int64, vals []float64) [][]any {
 	rows := make([][]any, 0, len(stampUs))
 	for i, us := range stampUs {
@@ -219,7 +219,7 @@ func TestConfigDefaults(t *testing.T) {
 
 func TestParseTrinoTimestamp(t *testing.T) {
 	// The varchar cast renders the column's declared precision: 6 digits
-	// on µs tables, 3 on legacy ms-declared ones, none on whole seconds.
+	// on microsecond tables, 3 on legacy ms-declared ones, none on whole seconds.
 	// time.Parse accepts the fractional field even though the layout omits
 	// it — the stdlib behavior the design flagged for confirmation, pinned
 	// here.
@@ -709,7 +709,8 @@ func TestEnsureDropoutRate(t *testing.T) {
 	if st.SampleRateHz == nil {
 		t.Fatal("rate = nil, want a value")
 	}
-	// 999 stamps → 998 deltas: 997×1000µs + 1×2000µs → mean 999000/998 µs.
+	// 999 stamps → 998 deltas: 997 at 1000 microseconds and 1 at 2000 →
+	// mean 999000/998 microseconds.
 	want := 1e6 / (float64(997*1000+2000) / 998)
 	if !f64close(*st.SampleRateHz, want, 0.5) {
 		t.Errorf("rate = %v, want ~%v", *st.SampleRateHz, want)

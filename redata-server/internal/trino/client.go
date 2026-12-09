@@ -219,7 +219,7 @@ func SQLLiteral(s string) string {
 // TimestampLayout is Trino's TIMESTAMP literal format: fixed six fractional
 // digits, so a rendered literal round-trips microsecond precision exactly
 // (the storage floor; the digits also render losslessly over legacy
-// millisecond-declared columns, whose stored values are µs-native).
+// millisecond-declared columns, whose stored values are microsecond-native).
 const TimestampLayout = "2006-01-02 15:04:05.000000"
 
 // TimestampLiteral renders a time as a Trino TIMESTAMP literal in UTC —

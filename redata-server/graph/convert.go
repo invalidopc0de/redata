@@ -246,9 +246,11 @@ func toModelIngestJob(job store.IngestJob) (*model.IngestJob, error) {
 const snapshotTimeLayout = "2006-01-02T15:04:05.000Z07:00"
 
 // toModelPlotSnapshot maps a store snapshot. Channels is always a non-nil
-// slice because the schema field is a non-null list; timestamps render as
-// RFC3339 (the schema's timestamp convention), normalized to UTC — the
-// replay boundaries at millisecond precision (snapshotTimeLayout).
+// slice because the schema field is a non-null list; timestamps normalize
+// to UTC — the replay boundaries at millisecond precision
+// (snapshotTimeLayout) and the channel bounds at the shared six-digit
+// microsecond layout (store.TsBoundLayout, matching the live RunChannel
+// rendering).
 func toModelPlotSnapshot(snap store.PlotSnapshot) *model.PlotSnapshot {
 	m := &model.PlotSnapshot{
 		Code:      snap.Code,

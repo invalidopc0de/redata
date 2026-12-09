@@ -234,8 +234,8 @@ func TestAssembleSubSecondRange(t *testing.T) {
 	}
 	for j := range res.Timestamps {
 		// The seconds field is the integer divided by 10^6 — one rounding
-		// each way, so the round trip lands within a fraction of a µs of
-		// the integer (exact for second-aligned anchors, as here).
+		// each way, so the round trip lands within a fraction of a
+		// microsecond of the integer (exact for second-aligned anchors, as here).
 		if d := math.Abs(res.Timestamps[j]*1e6 - res.TimestampsUs[j]); d > 1 {
 			t.Errorf("timestamps[%d]*1e6 = %v disagrees with timestampsUs[%d] = %v",
 				j, res.Timestamps[j]*1e6, j, res.TimestampsUs[j])
@@ -243,7 +243,7 @@ func TestAssembleSubSecondRange(t *testing.T) {
 	}
 }
 
-// TestAssembleMicrosecondGrid pins the µs grid at unit granularity
+// TestAssembleMicrosecondGrid pins the microsecond grid at unit granularity
 // (timestamp-precision D5): the anchor sits on an absolute microsecond
 // boundary even when `from` carries a sub-width offset, rows land by the
 // floor assignment SQL's bucket expression produces, and TimestampsUs
@@ -253,18 +253,18 @@ func TestAssembleMicrosecondGrid(t *testing.T) {
 	ch := channel(runID, "thrust", "thrust")
 	refs := []ChannelRef{{Channel: ch}}
 
-	// from/to carry a 250µs/3250µs offset from the epoch-aligned base;
-	// 3 buckets over the 3000µs span -> width 1000µs. The anchor floors to
-	// the width boundary at or before `from` — base is epoch-aligned, so
-	// the anchor is base_us even though `from` sits 250µs into the first
-	// bucket.
+	// from/to carry offsets of 250 and 3250 microseconds from the
+	// epoch-aligned base; 3 buckets over the 3000-microsecond span ->
+	// width 1000 microseconds. The anchor floors to the width boundary at
+	// or before `from` — base is epoch-aligned, so the anchor is base_us
+	// even though `from` sits 250 microseconds into the first bucket.
 	from := base.Add(250 * time.Microsecond)
 	to := base.Add(3250 * time.Microsecond)
 	anchorUs := base.UnixMicro()
 
-	// Samples at +1250µs and +2250µs: SQL's floor expression assigns them
-	// to the +1000µs and +2000µs buckets, rendered here as epoch-seconds
-	// floats — what the query returns for those rows.
+	// Samples at +1250 and +2250 microseconds: SQL's floor expression
+	// assigns them to the +1000 and +2000-microsecond buckets, rendered
+	// here as epoch-seconds floats — what the query returns for those rows.
 	render := func(bucketUs int64) float64 { return float64(anchorUs+bucketUs) / 1e6 }
 	rows := [][]any{
 		{ch.ID.String(), render(1000), 1.0, 1.5, 2.0},
@@ -276,7 +276,8 @@ func TestAssembleMicrosecondGrid(t *testing.T) {
 		t.Fatalf("Assemble: %v", err)
 	}
 	res := results[0]
-	// Buckets +0/+1000/+2000/+3000µs start before `to` (+3250µs): four.
+	// Buckets at +0/+1000/+2000/+3000 microseconds start before `to`
+	// (+3250): four.
 	if len(res.Values) != 4 {
 		t.Fatalf("grid size = %d, want 4", len(res.Values))
 	}

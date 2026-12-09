@@ -177,7 +177,7 @@ func TestSnapshotChannelWireRoundTrip(t *testing.T) {
 }
 
 // TestUnmarshalSnapshotChannelsLegacyBounds pins the additive parse-back:
-// payloads written before µs bounds carried fraction-less RFC3339 seconds;
+// payloads written before microsecond bounds carried fraction-less RFC3339 seconds;
 // time.Parse(RFC3339) accepts both shapes, so old snapshot rows keep
 // decoding (no migration) while new ones carry six fractional digits.
 func TestUnmarshalSnapshotChannelsLegacyBounds(t *testing.T) {

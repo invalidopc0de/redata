@@ -559,7 +559,7 @@ func TestRunChannelStatsAndBoundsOverGraphQL(t *testing.T) {
 	r := newTsTestResolver(channels, &fakeIngestStore{}, reader)
 	runID, _ := tsChannelFixture(r)
 
-	// Give the fixture channel a µs-fractioned time range and a row count
+	// Give the fixture channel a microsecond-fractioned time range and a row count
 	// the stats sampler can key on: 32 samples at 1 ms on a 0.5-value grid.
 	tsMin := time.Date(2026, 6, 15, 8, 30, 15, 123456000, time.UTC)
 	tsMax := tsMin.Add(31 * time.Millisecond)
@@ -593,12 +593,12 @@ func TestRunChannelStatsAndBoundsOverGraphQL(t *testing.T) {
 	item := items[0].(map[string]any)
 
 	// Bounds render fixed-width with six fractional digits (the D6 wire
-	// shape): the µs fraction survives, whole seconds carry .000000.
+	// shape): the microsecond fraction survives, whole seconds carry .000000.
 	if item["tsMin"] != "2026-06-15T08:30:15.123456Z" {
-		t.Errorf("tsMin = %v, want the fixed six-digit µs rendering", item["tsMin"])
+		t.Errorf("tsMin = %v, want the fixed six-digit microsecond rendering", item["tsMin"])
 	}
 	if item["tsMax"] != "2026-06-15T08:30:15.154456Z" {
-		t.Errorf("tsMax = %v, want the fixed six-digit µs rendering", item["tsMax"])
+		t.Errorf("tsMax = %v, want the fixed six-digit microsecond rendering", item["tsMax"])
 	}
 
 	// The stats fields carry the sampled estimates: a 1 kHz channel with
