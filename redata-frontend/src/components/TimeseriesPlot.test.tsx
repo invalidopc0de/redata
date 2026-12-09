@@ -29,7 +29,7 @@ interface GraphStub {
       label?: string;
       stroke?: string;
       width?: number;
-      points?: { show?: boolean; size?: number };
+      points?: { show?: boolean | (() => boolean); size?: number };
     }[];
     bands?: { series: [number, number]; fill?: string; dir?: 1 | -1 }[];
     scales?: {
@@ -48,6 +48,8 @@ interface GraphStub {
   rect: { left: number; top: number; width: number; height: number };
   /** setSize() call count — a container resize must REDRAW, not recreate. */
   setSizeCalls: number;
+  /** setData() call count — an in-place swap replaces the data, not the plot. */
+  setDataCalls: number;
   destroyed: boolean;
 }
 
@@ -65,6 +67,7 @@ vi.mock('uplot', () => ({
     cursor = { idx: null as number | null };
     rect = { left: 0, top: 0, width: WIDTH, height: 100 };
     setSizeCalls = 0;
+    setDataCalls = 0;
     destroyed = false;
 
     constructor(
@@ -91,8 +94,20 @@ vi.mock('uplot', () => ({
       mocks.graphs.push(this as unknown as GraphStub);
     }
 
-    setScale(key: 'x', limits: { min: number; max: number }): void {
-      this.scales[key] = { min: limits.min, max: limits.max };
+    setScale(key: 'x' | 'y', limits: { min: number; max: number }): void {
+      // The component re-pins the y frame after an in-place swap; the stub
+      // tracks the x window only.
+      if (key === 'x') this.scales.x = { min: limits.min, max: limits.max };
+    }
+
+    // The in-place swap: replace the data and re-range x over the new
+    // grid's extent (uPlot's setData default scale reset) — the same view
+    // a recreation would open at.
+    setData(data: (number | null)[][]): void {
+      this.setDataCalls += 1;
+      this.data = data;
+      const xs = data[0] as number[];
+      this.scales.x = { min: xs[0], max: xs[xs.length - 1] };
     }
 
     // px within the plot area → data x (epoch ms), through the CURRENT
@@ -160,6 +175,30 @@ const series = (id = 'ch-1'): SeriesResult[] => [
   },
 ];
 
+// A 1s-bucket grid over [20s, 30s] — the in-place swap's test data: the
+// bucket width (1000 ms) sits at or under the CHANNEL's ~1010 ms average
+// interval, so the dots gate is ON, and the narrower extent proves the x
+// re-range a swap performs (uPlot's setData default scale reset).
+const DEEP_SERIES = (id = 'ch-1'): SeriesResult[] => [
+  {
+    channel: { id, name: CHANNEL.name, unit: CHANNEL.unit },
+    timestamps: [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30],
+    values: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    valuesMin: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    valuesMax: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+  },
+];
+
+// A second channel for the layout-change pins: the plot recreates when the
+// channel set changes (columns, colors, and bands are per-layout).
+const CHANNEL2: PlotChannel = {
+  ...CHANNEL,
+  id: 'ch-2',
+  name: 'ego',
+  unit: null,
+  sourceColumn: 'ego',
+};
+
 const wheel = (
   deltaY: number,
   deltaMode = 0,
@@ -173,8 +212,9 @@ const wheel = (
     cancelable: true,
     bubbles: true,
   });
-  // The LATEST container: a rerender recreates the plot, and the previous
-  // container's listener was removed by the cleanup.
+  // The LATEST container: the same DOM node survives in-place swaps and
+  // is re-pushed on a recreation, so the latest entry is always the live
+  // plot's container.
   mocks.containers[mocks.containers.length - 1].dispatchEvent(event);
   return event;
 };
@@ -327,8 +367,8 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
   });
 });
 
-describe('TimeseriesPlot recreation reset (CR-4-4)', () => {
-  it('a recreated plot starts with no stale hairline or readout', async () => {
+describe('TimeseriesPlot in-place update reset (CR-4-4)', () => {
+  it('an in-place swap starts with no stale hairline or readout', async () => {
     const view = render(
       <TimeseriesPlot channels={[CHANNEL]} series={series()} />,
     );
@@ -340,8 +380,9 @@ describe('TimeseriesPlot recreation reset (CR-4-4)', () => {
     await screen.findByText('1970-01-01 00:00:50 UTC');
     expect(hairline()!.classList.contains('hidden')).toBe(false);
 
-    // Series change → the effect recreates the plot (cleanup destroys the
-    // old one WITHOUT a cursor event).
+    // Series change with the same channel layout → the effect swaps the
+    // data IN PLACE (setData); the plot instance survives — and setData
+    // fires no null-idx setCursor, so the effect owns the reset.
     view.rerender(
       <TimeseriesPlot channels={[CHANNEL]} series={series('ch-2')} />,
     );
@@ -350,6 +391,92 @@ describe('TimeseriesPlot recreation reset (CR-4-4)', () => {
     // stale bucket's values must not linger until the next pointer move.
     expect(hairline()!.classList.contains('hidden')).toBe(true);
     await screen.findByText('Hover the chart for values');
+    // The swap really was in place: one plot, never destroyed, one setData.
+    expect(mocks.graphs.length).toBe(1);
+    expect(mocks.graphs[0].destroyed).toBe(false);
+    expect(mocks.graphs[0].setDataCalls).toBe(1);
+  });
+});
+
+describe('TimeseriesPlot in-place series swap (setData)', () => {
+  it('a same-layout commit replaces the data without recreating the plot', () => {
+    const view = render(
+      <TimeseriesPlot channels={[CHANNEL]} series={series()} />,
+    );
+    const first = mocks.graphs[0];
+
+    // A re-query at a narrower window: same channel, 1s buckets over
+    // [20s, 30s].
+    view.rerender(
+      <TimeseriesPlot channels={[CHANNEL]} series={DEEP_SERIES()} />,
+    );
+
+    // The SAME plot instance: no new graph, the old one never destroyed.
+    expect(mocks.graphs.length).toBe(1);
+    expect(first.destroyed).toBe(false);
+    expect(first.setDataCalls).toBe(1);
+    // The new grid is the live data, and x re-ranged over its extent —
+    // the view a recreation would have opened at.
+    expect(first.data[0]).toEqual(
+      Array.from({ length: 11 }, (_, i) => 20000 + i * 1000),
+    );
+    expect(first.scales.x).toEqual({ min: 20000, max: 30000 });
+  });
+
+  it('a layout change (chip add) still recreates', () => {
+    const view = render(
+      <TimeseriesPlot channels={[CHANNEL]} series={series()} />,
+    );
+    const first = mocks.graphs[0];
+
+    view.rerender(
+      <TimeseriesPlot
+        channels={[CHANNEL, CHANNEL2]}
+        series={[...series(), ...series('ch-2')]}
+      />,
+    );
+
+    expect(mocks.graphs.length).toBe(2);
+    expect(first.destroyed).toBe(true);
+    expect(first.setDataCalls).toBe(0);
+  });
+
+  it('a seeded zoom window forces recreation — the window rides creation', () => {
+    const view = render(
+      <TimeseriesPlot channels={[CHANNEL]} series={series()} />,
+    );
+    const first = mocks.graphs[0];
+
+    view.rerender(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        initialDateWindow={[30000, 60000]}
+      />,
+    );
+
+    expect(mocks.graphs.length).toBe(2);
+    expect(first.destroyed).toBe(true);
+    expect(mocks.graphs[1].scales.x).toEqual({ min: 30000, max: 60000 });
+  });
+
+  it('the dots gate flips in place — points.show reads the live grid', () => {
+    const view = render(
+      <TimeseriesPlot channels={[CHANNEL]} series={series()} />,
+    );
+    const g = mocks.graphs[0];
+    const show = g.opts.series![3]!.points!.show as () => boolean;
+    // 10s buckets against the channel's ~1010ms average interval: the
+    // bucket is NOT a sample — no dots.
+    expect(show()).toBe(false);
+
+    // The 1s-bucket commit (same layout): the gate flips through the ref
+    // on the SAME instance — dots now on.
+    view.rerender(
+      <TimeseriesPlot channels={[CHANNEL]} series={DEEP_SERIES()} />,
+    );
+    expect(mocks.graphs.length).toBe(1);
+    expect(show()).toBe(true);
   });
 });
 
@@ -491,8 +618,14 @@ describe('TimeseriesPlot envelope + width reporting (plot-resolution D1/D5)', ()
 
   it('draws points only where a bucket holds ≈ one sample (D5 amendment)', () => {
     // The avg line is the third column of the first channel (index 3).
-    const drewPoints = () =>
-      mocks.graphs[mocks.graphs.length - 1].opts.series?.[3]?.points?.show;
+    // The gate is a FUNCTION uPlot evaluates at draw time: it reads the
+    // live grid (an in-place swap flips it without a recreation), so the
+    // pin calls it.
+    const drewPoints = () => {
+      const show =
+        mocks.graphs[mocks.graphs.length - 1].opts.series?.[3]?.points?.show;
+      return typeof show === 'function' ? show() : show;
+    };
 
     // DENSE: the default fixture's grid step is 10 s while its catalog row
     // averages ~1.01 s/sample (100 rows over 100 s) — a dot there is a

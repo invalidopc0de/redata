@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -161,12 +162,13 @@ interface TimeseriesPlotProps {
 }
 
 /**
- * Thin wrapper over uPlot: created on mount, destroyed on unmount,
- * recreated when the data changes (≤20 series × ≤10k
- * buckets is well within canvas performance, and recreation keeps options
- * correct after a re-query). Numeric epoch-ms x values with uPlot's `ms: 1`
- * get the time axis; UTC formatting via the exported tzDate; null values
- * render as gaps.
+ * Thin wrapper over uPlot: created on mount, destroyed on unmount, and
+ * kept alive across same-layout data commits — a re-query with the same
+ * channels swaps the data IN PLACE (uPlot's setData), so the landing reads
+ * as detail arriving rather than the chart redrawing. A layout change
+ * (chip add/remove) or a seeded zoom window still recreates. Numeric
+ * epoch-ms x values with uPlot's `ms: 1` get the time axis; UTC formatting
+ * via the exported tzDate; null values render as gaps.
  *
  * Plot-resolution (D5): every series draws as a min/avg/max ENVELOPE —
  * uPlot's `bands` feature fills the low↔high region between two invisible
@@ -193,10 +195,46 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
     // over this ref instead.
     const onZoomSettleRef = useRef(onZoomSettle);
     onZoomSettleRef.current = onZoomSettle;
-    // The data extent in epoch ms, refreshed on every (re)creation: the
+    // The data extent in epoch ms, refreshed on every effect run: the
     // reset-zoom target and the "is the user zoomed" derivation (a visible
     // window equal to the extent is not a zoom).
     const extentRef = useRef<{ lo: number; hi: number } | null>(null);
+    // The live grid for everything attached at CREATION that outlives a
+    // single effect run: the setCursor hook, the wheel handler, and the
+    // dots gate read through these refs, because a same-layout series
+    // commit swaps the data in place (setData) instead of recreating the
+    // plot — creation-time captures would go stale under the new grid.
+    const plotDataRef = useRef<{
+      xColumn: number[];
+      columns: EnvelopeCell[][];
+      nearestDataRow: (x: number) => number | null;
+      clampLo: number;
+      clampHi: number;
+    } | null>(null);
+    // The dots gate as a live read: points.show is a function uPlot
+    // evaluates at draw time, so a re-query that crosses the depth
+    // boundary flips the dots in place — no recreation, no option surgery.
+    const showPointsRef = useRef<boolean[]>([]);
+    // The live plot's channel-id list and its attachment teardown
+    // (wheel/pointer listeners, settle timer, resize observer). The plot
+    // outlives the effect runs, so destruction is manual: recreate, the
+    // empty-channels case, or unmount — never a per-run cleanup.
+    const layoutIdsRef = useRef<string[] | null>(null);
+    const teardownRef = useRef<(() => void) | null>(null);
+
+    // Tears the live plot down completely: attachments first
+    // (teardownRef), then the graph, then the published grid. Called on
+    // recreate, on empty channels, and on unmount.
+    const disposePlot = useCallback(() => {
+      teardownRef.current?.();
+      teardownRef.current = null;
+      uplotRef.current?.destroy();
+      uplotRef.current = null;
+      layoutIdsRef.current = null;
+      extentRef.current = null;
+      plotDataRef.current = null;
+      showPointsRef.current = [];
+    }, []);
 
     // The hover readout: the snapped data point's timestamp (epoch ms) and
     // every series' value at that row. null = not hovering (the panel shows
@@ -243,17 +281,29 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
 
     useEffect(() => {
       const container = containerRef.current;
-      if (!container || channels.length === 0) return;
+      if (!container) return;
 
-      // CR-4-4: a recreated plot (chip add/remove, series reload, seeded-
-      // zoom commit) must not inherit the previous plot's readout —
-      // destroy() never fires a null-idx setCursor — so reset here, on
-      // every creation.
+      if (channels.length === 0) {
+        // Nothing to draw: the plot goes down with its attachments — the
+        // lifecycle is manual, so destruction happens HERE, on recreate,
+        // and on unmount, not in a per-run cleanup.
+        disposePlot();
+        // CR-4-4 parity: destroy() fires no null-idx setCursor, so the
+        // hairline and the dedup guard must not outlive the plot they
+        // describe (the readout state stays as the old early return left
+        // it).
+        lastIdxRef.current = null;
+        cursorRef.current?.classList.add('hidden');
+        return;
+      }
+
+      // CR-4-4: an in-place swap or a recreation must not inherit the
+      // previous grid's readout — destroy() never fires a null-idx
+      // setCursor, and the guard could swallow the new grid's first cursor
+      // update — so reset on every effect run.
       setReadout(null);
       lastIdxRef.current = null;
-      // Local copy for the cleanup: react-hooks requires the ref's value to
-      // be captured inside the effect, not read at cleanup time.
-      const cursorEl = cursorRef.current;
+      cursorRef.current?.classList.add('hidden');
 
       const labels = seriesLabels(channels);
       const byId = new Map(series.map((s) => [s.channel.id, s]));
@@ -405,6 +455,41 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
           : intervalMs !== null && bucketMs <= intervalMs;
       });
 
+      // Publish the live grid BEFORE anything can read it: the setCursor
+      // hook, the wheel handler, and the dots gate all outlive this run (a
+      // same-layout commit swaps data in place), so they read through the
+      // refs — never the creation-time captures.
+      plotDataRef.current = {
+        xColumn,
+        columns,
+        nearestDataRow,
+        clampLo,
+        clampHi,
+      };
+      showPointsRef.current = showPoints;
+
+      const existing = uplotRef.current;
+      const sameLayout =
+        existing !== null &&
+        layoutIdsRef.current !== null &&
+        layoutIdsRef.current.length === channels.length &&
+        layoutIdsRef.current.every((id, i) => id === channels[i].id);
+      if (sameLayout && initialDateWindow == null) {
+        // IN-PLACE SWAP: a re-query with the same channel layout replaces
+        // the data under the LIVE plot instead of destroying and recreating
+        // it — canvas, cursor, listeners, and axes persist, and the landing
+        // reads as detail arriving rather than the chart redrawing.
+        // setData's default scale reset re-ranges x over the new grid (the
+        // queried window's own extent — the view a recreation would open
+        // at); the pinned y frame is re-seeded to the new data's extent
+        // right after, and the dots gate flips through showPointsRef.
+        existing.setData(data);
+        if (yPinned) {
+          existing.setScale('y', { min: yLo - yPad, max: yHi + yPad });
+        }
+        return;
+      }
+
       // Series definitions + bands: THREE columns per channel — two invisible
       // band edges (their stroke PATHS drive the band's clip geometry, but
       // nothing is painted: transparent strokes) and the visible avg line.
@@ -451,7 +536,10 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
             // between, not isolated samples. µs-stamped data (every run
             // since the timestamp-precision slice) reaches true one-sample
             // dots. See showPoints for the gate.
-            points: { show: showPoints[i], size: 4 },
+            // The gate reads showPointsRef AT DRAW TIME (uPlot evaluates a
+            // function `show` per render): an in-place swap that crosses
+            // the depth boundary flips the dots without a recreation.
+            points: { show: () => showPointsRef.current[i], size: 4 },
           },
         );
         bands.push({
@@ -473,6 +561,14 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // theme variables above).
       const gridStroke = 'rgba(255, 255, 255, 0.10)';
       const borderStroke = 'rgba(255, 255, 255, 0.35)';
+
+      // Recreate: the previous plot's attachments go through the teardown
+      // and the graph itself here — the grid published above stays, the
+      // new plot's closures read it through the refs.
+      teardownRef.current?.();
+      teardownRef.current = null;
+      existing?.destroy();
+      uplotRef.current = null;
 
       const graph = new uPlot(
         {
@@ -555,20 +651,25 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
             // update per point crossed.
             setCursor: [
               (u: uPlot) => {
+                // The hook outlives this effect run (an in-place swap keeps
+                // the plot), so the grid comes from the published ref —
+                // never the creation-time captures.
+                const grid = plotDataRef.current;
                 const rawIdx = u.cursor.idx;
                 if (rawIdx == null) {
                   if (lastIdxRef.current !== null) {
                     lastIdxRef.current = null;
-                    cursorEl?.classList.add('hidden');
+                    cursorRef.current?.classList.add('hidden');
                     setReadout(null);
                   }
                   return;
                 }
+                if (!grid) return;
                 // The pointer's bucket remapped to the nearest row that
                 // holds a value (dataRows): the hairline and the readout
                 // describe a drawn point, never an empty bucket between
                 // dots. With no data anywhere the raw bucket stands.
-                const idx = nearestDataRow(xColumn[rawIdx]) ?? rawIdx;
+                const idx = grid.nearestDataRow(grid.xColumn[rawIdx]) ?? rawIdx;
                 if (lastIdxRef.current === idx) {
                   return; // same point — nothing changed
                 }
@@ -578,18 +679,18 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
                   const gutter =
                     u.rect.left - container.getBoundingClientRect().left;
                   cursor.style.left = `${
-                    gutter + u.valToPos(xColumn[idx], 'x')
+                    gutter + u.valToPos(grid.xColumn[idx], 'x')
                   }px`;
                   cursor.classList.remove('hidden');
                 }
                 setReadout({
-                  x: xColumn[idx],
+                  x: grid.xColumn[idx],
                   row: idx,
                   // The band's MIDDLE — the bucket's AVG (plot-resolution
                   // D5): the readout keeps today's one-value-per-series
                   // table while the band carries the min/max spread
                   // visually.
-                  values: columns.map((col) => col[idx]?.[1] ?? null),
+                  values: grid.columns.map((col) => col[idx]?.[1] ?? null),
                 });
               },
             ],
@@ -653,6 +754,12 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       const onWheel = (event: WheelEvent) => {
         const u = uplotRef.current;
         if (!u || u !== graph) return;
+        // The lens ceiling rides the published ref: this handler outlives
+        // effect runs (an in-place swap keeps the plot), and the ceiling
+        // follows the data extent.
+        const grid = plotDataRef.current;
+        if (!grid) return;
+        const { clampLo, clampHi } = grid;
         event.preventDefault();
         // Normalize deltaMode: 0 = pixels, 1 = lines (Firefox), 2 = pages.
         const dy =
@@ -710,33 +817,35 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       container.addEventListener('pointerup', onPointerUp);
       container.addEventListener('pointercancel', onPointerUp);
 
-      return () => {
+      // The attachments' teardown, held in a ref: the plot outlives the
+      // effect runs (an in-place swap keeps it), so destruction is NOT the
+      // per-run cleanup's job — recreate, empty channels, and unmount call
+      // this (disposePlot above, the unmount effect below).
+      teardownRef.current = () => {
         container.removeEventListener('wheel', onWheel);
         container.removeEventListener('pointerup', onPointerUp);
         container.removeEventListener('pointercancel', onPointerUp);
         window.clearTimeout(settleTimer);
         observer.disconnect();
-        graph.destroy();
-        uplotRef.current = null;
-        // CR-4-4: uPlot's destroy() does NOT fire a null-idx setCursor, so
-        // the hairline and the same-bucket dedup guard would survive a
-        // recreation (chip add/remove, series reload, seeded-zoom commit)
-        // as stale DOM + state — and the guard could swallow the new
-        // plot's first cursor update when it snaps to the same bucket. The
-        // readout state resets at setup instead (setting state in cleanup
-        // would also fire on unmount).
-        lastIdxRef.current = null;
-        cursorEl?.classList.add('hidden');
       };
+      layoutIdsRef.current = channels.map((c) => c.id);
       // initialDateWindow rides the deps deliberately: the seeded window
-      // is committed in the same batch as the series, so the creation
-      // effect sees both together — and a user operation clears the prop
-      // alongside its own series commit (the parent's onCommit), never on
-      // its own, so no recreation is triggered by the prop alone.
+      // is committed in the same batch as the series, so this effect sees
+      // both together — and a user operation clears the prop alongside its
+      // own series commit (the parent's onCommit), never on its own, so no
+      // recreation is triggered by the prop alone.
       // The measured width (D1) is deliberately NOT among the deps: it
       // reaches the parent through widthRef/getPlotWidth, so a resize
-      // redraws (setSize) without recreating the plot.
-    }, [channels, series, initialDateWindow]);
+      // redraws (setSize) without touching the plot.
+      // This effect carries NO cleanup: the plot's lifecycle is manual
+      // (in-place swap, recreate, empty, unmount) and disposePlot owns the
+      // destruction.
+    }, [channels, series, initialDateWindow, disposePlot]);
+
+    // Unmount-only teardown: the plot outlives the effect runs, so THIS
+    // cleanup owns destruction (StrictMode's simulated remount rides it
+    // too: the first plot is disposed, the re-run recreates).
+    useEffect(() => () => disposePlot(), [disposePlot]);
 
     const labels = seriesLabels(channels);
 

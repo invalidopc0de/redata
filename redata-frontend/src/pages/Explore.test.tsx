@@ -131,9 +131,21 @@ vi.mock('uplot', () => ({
       mocks.graphs.push(this);
     }
 
-    setScale(_key: 'x', limits: { min: number; max: number }): void {
-      this.scales.x = { min: limits.min, max: limits.max };
-      this.setScaleCalls += 1;
+    setScale(key: 'x' | 'y', limits: { min: number; max: number }): void {
+      // The component re-pins the y frame after an in-place swap; the stub
+      // tracks the x window (and its call count) only.
+      if (key === 'x') {
+        this.scales.x = { min: limits.min, max: limits.max };
+        this.setScaleCalls += 1;
+      }
+    }
+
+    // The in-place swap: replace the data and re-range x over the new
+    // grid's extent (uPlot's setData default scale reset) — the same view
+    // a recreation would open at.
+    setData(data: (number | null)[][]): void {
+      const xs = data[0] as number[];
+      this.scales.x = { min: xs[0], max: xs[xs.length - 1] };
     }
 
     // The scale math the component's wheel-zoom handler reads (the plot's

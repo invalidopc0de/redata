@@ -582,6 +582,13 @@ test.describe('explore', () => {
     // "Reload at this range" stays as the explicit override: it commits
     // the visible x-range — server-side re-downsample at the density cap
     // (REQ-ts.plot-query).
+    //
+    // The commit swaps the data IN PLACE: the canvas element itself
+    // survives (no destroy + fresh uPlot) — a marker set before the
+    // commit must still be on the canvas after it. The e2e pin for the
+    // in-place swap (the map-tile landing): the plot never enters a
+    // rebuild gap, so no beat is needed before the next gesture.
+    await canvas.evaluate((el) => el.setAttribute('data-inplace', '1'));
     await reloadButton.click();
     await expect
       .poll(() => seriesQueries.length, { timeout: 15_000 })
@@ -590,10 +597,10 @@ test.describe('explore', () => {
     expect(Date.parse(zoomed.from)).toBeGreaterThan(Date.parse(fullRange.from));
     expect(Date.parse(zoomed.to)).toBeLessThan(Date.parse(fullRange.to));
     await expect(reloadButton).toBeEnabled(); // the override committed
-    // The chart survived, and the plot REBUILDS after the commit (destroy
-    // + fresh uPlot): give it a beat, or the wheel could land in the gap.
+    // The chart survived — and it is the SAME chart: the marker rode the
+    // commit (in-place swap), the canvas never went away.
     await expect(canvas).toBeVisible();
-    await page.waitForTimeout(250);
+    await expect(canvas).toHaveAttribute('data-inplace', '1');
 
     // Zoom back OUT past the committed range: the lens ceiling is the
     // full-run bounds, so the window escapes — and the settle AUTO re-
