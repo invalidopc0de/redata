@@ -133,7 +133,7 @@ snapshots are fully immutable (no rename, no update, no delete).
 mutation($input: PlotSnapshotInput!) {
   createPlotSnapshot(input: $input) { code }
 }
-# variables: {"input": {"channelIds": ["<channel-uuid>"], "from": "2026-12-05T00:13:00.000Z", "to": "2026-12-05T00:13:08.000Z", "buckets": 4, "zoomFrom": "2026-12-05T00:13:02.000Z", "zoomTo": "2026-12-05T00:13:06.000Z"}}
+# variables: {"input": {"channelIds": ["<channel-uuid>"], "from": "2026-12-05T00:13:00.000000Z", "to": "2026-12-05T00:13:08.000000Z", "buckets": 4, "zoomFrom": "2026-12-05T00:13:02.000000Z", "zoomTo": "2026-12-05T00:13:06.000000Z"}}
 ```
 
 - `channelIds` are the plotted channels **in plot order**: 1–20 of them (the

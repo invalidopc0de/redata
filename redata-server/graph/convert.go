@@ -230,20 +230,21 @@ func toModelIngestJob(job store.IngestJob) (*model.IngestJob, error) {
 }
 
 // snapshotTimeLayout renders the snapshot's replay-boundary timestamps
-// (from/to, zoomFrom/zoomTo) with MILLISECOND precision: the captured
-// boundary is a query parameter — the recipient's re-query and seeded
-// viewport replay it — and second-precision rendering truncated up to
-// 999 ms of it (at 10k buckets the truncation spans several buckets;
-// round-3 review nit, directed fix 2026-12-06). Storage keeps full
-// timestamptz precision; the echo is lossless for the millisecond-
-// precision strings the frontend sends (toRFC3339 renders exactly three
-// fractional digits, so the round trip is byte-identical). Fixed three
-// digits (truncating beyond ms) keep the wire shape uniform and
-// spec-safe for JS date parsing — RFC3339Nano's trailing-zero trimming
-// would make the string shape variable. createdAt stays at the
-// second-precision display convention (it is a label, not a replay
-// parameter — the repo-wide convention for display timestamps).
-const snapshotTimeLayout = "2006-01-02T15:04:05.000Z07:00"
+// (from/to, zoomFrom/zoomTo) at SIX fractional digits — the microsecond
+// precision the plot queries at now that deep zoom reaches below the
+// millisecond: a captured boundary is a query parameter (the recipient's
+// re-query and seeded viewport replay it), and a coarser rendering would
+// truncate sub-ms bounds away on the round trip. Storage keeps full
+// timestamptz precision; the echo is lossless for the six-digit strings
+// the frontend sends (toRFC3339 renders exactly six fractional digits, so
+// the round trip is byte-identical). Fixed width keeps the wire shape
+// uniform and spec-safe for JS date parsing — RFC3339Nano's trailing-zero
+// trimming would make the string shape variable. It also matches the
+// shared microsecond-bound layout (store.TsBoundLayout) the channel bounds
+// render at. createdAt stays at the second-precision display convention
+// (it is a label, not a replay parameter — the repo-wide convention for
+// display timestamps).
+const snapshotTimeLayout = "2006-01-02T15:04:05.000000Z07:00"
 
 // toModelPlotSnapshot maps a store snapshot. Channels is always a non-nil
 // slice because the schema field is a non-null list; timestamps normalize

@@ -405,3 +405,35 @@ machinery. The load path emits no ts cast: the target column's (reported)
 type governs, and it preserves. Risk note: preservation is Trino 484 +
 Iceberg v2 implicit-coercion behavior; if a future engine rounds instead,
 the degradation is the old ms-floor behavior, not corruption.
+
+### Post-CDR amendment (2026-12-09): sub-ms axis, µs query wire, 1 Msps loader
+
+Three follow-ons off the verified µs plane, all additive and all driven by
+deep-zoom plots on the kept 1 Gsps burst run:
+
+1. **Sub-millisecond time axis.** uPlot's built-in time ladder is
+   Date-based and floors at 1 ms, so a window deeper than that rendered
+   duplicate or empty labels. The plot now owns the whole ladder in
+   `timeAxis.ts`: width-aware 1-2-5 increment selection (label chars × px
+   + gap), integer-step epoch-multiple walks below a month and whole-month
+   / whole-year calendar walks above it, label regimes clock-face /
+   `MM-DD` / `YYYY-MM` / `YYYY`, and `AXIS_FLOOR_MS = 1e-3` as the single
+   constant Phase 2 (ns) lowers. The hover readout renders the µs
+   fraction of the second (six digits, omitted at whole-second depth).
+2. **µs query wire.** `toRFC3339` quantized to milliseconds, so a
+   sub-ms window collapsed `from`/`to` onto the same ms and the server
+   rejected it (`from must be before to`). The frontend now sends fixed
+   six-digit RFC3339 bounds, widens a lens below the 1 µs storage floor
+   about its centre (`plotQueryRange`), and parses boundary strings at µs
+   (`parseEpochUs` — `Date.parse` drops fraction digits past the third).
+   The server matches: snapshot replay boundaries echo at six digits
+   (`snapshotTimeLayout`), the same layout the catalog bounds already
+   used, and the frontend caps the bucket grid at the span in
+   microseconds so a floor-width window never asks for a grid wider than
+   itself.
+3. **1 Msps burst loader.** `scripts/rf_burst_demo.py` ran at 1 Gsps to
+   stress the ns→µs coercion; with the coercion verified (kept run
+   `rf-1gsps-burst-ns`), the loader's shape becomes the precision the
+   lakehouse supports: 1 Msps, stamps at exact µs multiples (the
+   connector's round-to-nearest is the identity), stored stamps
+   consecutive end to end. Run `rf-1msps-burst`, 12/12 checks.

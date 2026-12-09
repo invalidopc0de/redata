@@ -3,11 +3,14 @@ import {
   densityCappedBuckets,
   finestSampleIntervalMs,
   formatBytes,
+  formatEpochMsUtc,
   formatUtcDateTime,
   formatUtcRange,
   formatUtcTime,
   fullRunBounds,
+  parseEpochUs,
   plotRange,
+  plotQueryRange,
   sampleIntervalMs,
   seriesLabels,
   toPlotChannels,
@@ -44,8 +47,8 @@ describe('plotRange', () => {
       ],
       null,
     );
-    expect(range.from).toBe('2026-12-01T00:00:00.000Z');
-    expect(range.to).toBe('2026-12-01T00:09:59.000Z');
+    expect(range.from).toBe('2026-12-01T00:00:00.000000Z');
+    expect(range.to).toBe('2026-12-01T00:09:59.000000Z');
   });
 
   it('widens a current range to cover added channels (union, not replace)', () => {
@@ -58,8 +61,8 @@ describe('plotRange', () => {
       ],
       { from: '2026-12-01T00:00:00Z', to: '2026-12-01T00:09:59Z' },
     );
-    expect(wider.from).toBe('2025-01-01T00:00:00.000Z');
-    expect(wider.to).toBe('2026-12-01T00:09:59.000Z');
+    expect(wider.from).toBe('2025-01-01T00:00:00.000000Z');
+    expect(wider.to).toBe('2026-12-01T00:09:59.000000Z');
   });
 
   it('keeps the current range when channels sit inside it', () => {
@@ -73,8 +76,8 @@ describe('plotRange', () => {
       { from: '2026-12-01T00:00:00Z', to: '2026-12-01T00:09:59Z' },
     );
     expect(same).toEqual({
-      from: '2026-12-01T00:00:00.000Z',
-      to: '2026-12-01T00:09:59.000Z',
+      from: '2026-12-01T00:00:00.000000Z',
+      to: '2026-12-01T00:09:59.000000Z',
     });
   });
 
@@ -142,10 +145,62 @@ describe('formatBytes', () => {
   });
 });
 
+describe('parseEpochUs', () => {
+  it('keeps the microsecond fraction Date.parse drops', () => {
+    expect(parseEpochUs('2026-12-09T22:13:15Z')).toBe(1796854395000000);
+    expect(parseEpochUs('2026-12-09T22:13:15.5Z')).toBe(1796854395500000);
+    expect(parseEpochUs('2026-12-09T22:13:15.500001Z')).toBe(1796854395500001);
+    // Past the sixth digit: truncated, matching the server's rendering.
+    expect(parseEpochUs('2026-12-09T22:13:15.1239999Z')).toBe(1796854395123999);
+  });
+
+  it('returns null for shapes it cannot vouch for', () => {
+    expect(parseEpochUs('not a date')).toBeNull();
+    expect(parseEpochUs('2026-12-09T22:13:15+00:00')).toBeNull();
+    expect(parseEpochUs('2026-12-09 22:13:15Z')).toBeNull();
+  });
+});
+
 describe('toRFC3339', () => {
-  it('converts epoch seconds', () => {
-    expect(toRFC3339(0)).toBe('1970-01-01T00:00:00.000Z');
-    expect(toRFC3339(1796083200)).toBe('2026-12-01T00:00:00.000Z');
+  it('converts epoch seconds at microsecond precision', () => {
+    expect(toRFC3339(0)).toBe('1970-01-01T00:00:00.000000Z');
+    expect(toRFC3339(1796083200)).toBe('2026-12-01T00:00:00.000000Z');
+  });
+
+  it('carries the microsecond fraction a sub-ms query needs', () => {
+    expect(toRFC3339(1796854395.5)).toBe('2026-12-09T22:13:15.500000Z');
+    expect(toRFC3339(1796854395.500001)).toBe(
+      '2026-12-09T22:13:15.500001Z',
+    );
+    // One float ulp below the half-second (2^-22 at this magnitude):
+    // the ×1e6 lands just under the µs grid and rounds back onto it.
+    expect(toRFC3339(1796854395.5 - 2 ** -22)).toBe(
+      '2026-12-09T22:13:15.500000Z',
+    );
+  });
+});
+
+describe('plotQueryRange', () => {
+  it('passes a window at or above the floor through unchanged', () => {
+    expect(plotQueryRange(0, 10)).toEqual({
+      from: '1970-01-01T00:00:00.000000Z',
+      to: '1970-01-01T00:00:00.010000Z',
+    });
+    expect(plotQueryRange(0, 0.001)).toEqual({
+      from: '1970-01-01T00:00:00.000000Z',
+      to: '1970-01-01T00:00:00.000001Z',
+    });
+  });
+
+  it('widens a sub-floor lens about its centre to one microsecond', () => {
+    // A 0.4µs lens: below the storage floor, so the query widens about
+    // its centre to the 1µs the bounds can carry. Parsed at µs — the
+    // widened bounds are sub-ms, where Date.parse floors.
+    const range = plotQueryRange(5.0, 5.0004);
+    const from = parseEpochUs(range.from)!;
+    const to = parseEpochUs(range.to)!;
+    expect(to - from).toBe(1);
+    expect((from + to) / 2000).toBeCloseTo(5.0002, 3);
   });
 });
 
@@ -213,6 +268,36 @@ describe('formatUtcDateTime', () => {
     expect(formatUtcDateTime(null)).toBe('—');
     expect(formatUtcDateTime(undefined)).toBe('—');
     expect(formatUtcDateTime('not a date')).toBe('—');
+  });
+});
+
+describe('formatEpochMsUtc', () => {
+  it('renders a whole-second stamp without a fraction', () => {
+    expect(formatEpochMsUtc(Date.UTC(2026, 11, 6, 10, 20, 30))).toBe(
+      '2026-12-06 10:20:30 UTC',
+    );
+  });
+
+  it('renders the sub-second position at microsecond precision', () => {
+    const sec = Date.UTC(2026, 11, 6, 10, 20, 30);
+    expect(formatEpochMsUtc(sec + 0.001)).toBe('2026-12-06 10:20:30.000001 UTC');
+    expect(formatEpochMsUtc(sec + 0.5)).toBe('2026-12-06 10:20:30.000500 UTC');
+    expect(formatEpochMsUtc(sec + 215.3)).toBe('2026-12-06 10:20:30.215300 UTC');
+  });
+
+  it('rounds the float noise to the nearest µs and rolls the second over', () => {
+    const sec = Date.UTC(2026, 11, 6, 10, 20, 30, 999);
+    // 999.0006 ms into the minute: the fraction rounds to …999001 µs.
+    expect(formatEpochMsUtc(sec + 0.0006)).toBe('2026-12-06 10:20:30.999001 UTC');
+    // A hair under the next second rounds up onto it, fraction dropped.
+    expect(formatEpochMsUtc(Date.UTC(2026, 11, 6, 10, 20, 31) - 0.0001)).toBe(
+      '2026-12-06 10:20:31 UTC',
+    );
+  });
+
+  it('falls back to an em dash for non-finite input', () => {
+    expect(formatEpochMsUtc(Number.NaN)).toBe('—');
+    expect(formatEpochMsUtc(Number.POSITIVE_INFINITY)).toBe('—');
   });
 });
 
@@ -338,6 +423,35 @@ describe('density floor', () => {
       tsMax: SPAN_599S.to,
     });
     expect(densityCappedBuckets([slow, fast], SPAN_599S, 900)).toBe(900);
+  });
+
+  it('caps the grid at the span in microseconds — the storage floor', () => {
+    // A 300µs window over a 1ns-interval channel: the sample floor would
+    // ask for 300000 buckets, the pixels for 700 — the server's 1µs
+    // bucket width floors the grid to the window's own width instead.
+    const micro = ch('micro', {
+      rowCount: 300001,
+      tsMin: '2026-12-01T00:00:00.000000Z',
+      tsMax: '2026-12-01T00:00:00.000300Z',
+    });
+    expect(
+      densityCappedBuckets(
+        [micro],
+        { from: micro.tsMin!, to: micro.tsMax! },
+        700,
+      ),
+    ).toBe(300);
+    // A 1µs window: a single bucket — the grid is the window.
+    expect(
+      densityCappedBuckets(
+        [micro],
+        {
+          from: '2026-12-01T00:00:00.000000Z',
+          to: '2026-12-01T00:00:00.000001Z',
+        },
+        700,
+      ),
+    ).toBe(1);
   });
 
   it('passes the request through when no channel vouches for an interval', () => {

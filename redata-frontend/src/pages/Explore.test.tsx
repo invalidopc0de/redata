@@ -509,8 +509,8 @@ describe('Explore snapshot capture (one click, D7)', () => {
     expect(mutationVars).toStrictEqual({
       input: {
         channelIds: ['ch-thrust'],
-        from: '2026-12-01T00:00:00.000Z',
-        to: '2026-12-01T00:09:59.000Z',
+        from: '2026-12-01T00:00:00.000000Z',
+        to: '2026-12-01T00:09:59.000000Z',
         buckets: 1200,
       },
     });
@@ -681,11 +681,11 @@ describe('Explore snapshot capture (one click, D7)', () => {
     expect(mutationVars).toStrictEqual({
       input: {
         channelIds: ['ch-thrust'],
-        from: '2026-12-01T00:00:00.000Z',
-        to: '2026-12-01T00:09:59.000Z',
+        from: '2026-12-01T00:00:00.000000Z',
+        to: '2026-12-01T00:09:59.000000Z',
         buckets: 1200,
-        zoomFrom: '2026-12-01T00:02:00.000Z',
-        zoomTo: '2026-12-01T00:04:00.000Z',
+        zoomFrom: '2026-12-01T00:02:00.000000Z',
+        zoomTo: '2026-12-01T00:04:00.000000Z',
       },
     });
     // Non-mutating here too: the user stays on the live page.
@@ -1263,8 +1263,8 @@ describe('Explore pixel-derived bucket count (D1/D6)', () => {
     expect(mutationVars).toStrictEqual({
       input: {
         channelIds: ['ch-thrust', 'ch-ego'],
-        from: '2026-12-01T00:00:00.000Z',
-        to: '2026-12-01T00:09:59.000Z',
+        from: '2026-12-01T00:00:00.000000Z',
+        to: '2026-12-01T00:09:59.000000Z',
         buckets: 900,
       },
     });
@@ -2084,8 +2084,8 @@ describe('Explore reloadAtRange rollback', () => {
       return calls[calls.length - 1]?.[1];
     };
     expect(lastRange()).toStrictEqual({
-      from: '2026-12-01T00:00:00.000Z',
-      to: '2026-12-01T00:09:59.000Z',
+      from: '2026-12-01T00:00:00.000000Z',
+      to: '2026-12-01T00:09:59.000000Z',
     });
 
     // Zoom/pan OUT beyond the data, then fail the re-query. (A window
@@ -2117,8 +2117,8 @@ describe('Explore reloadAtRange rollback', () => {
       expect(mocks.fetchSeries).toHaveBeenCalledTimes(3),
     );
     expect(lastRange()).toStrictEqual({
-      from: '2026-12-01T00:00:00.000Z',
-      to: '2026-12-01T00:09:59.000Z',
+      from: '2026-12-01T00:00:00.000000Z',
+      to: '2026-12-01T00:09:59.000000Z',
     });
   });
 });

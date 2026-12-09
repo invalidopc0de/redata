@@ -71,8 +71,17 @@ Each scoped run expands into its **qualified-path hierarchy**:
   **Reload at this range** re-queries the visible window on demand (the
   explicit override); **Reset zoom** returns to the full-run overview —
   the union of the plotted channels' time bounds.
-- Hovering shows the **snapped crosshair** with full UTC timestamps; the
-  readout's value is the bucket average — the band's centerline.
+- The **time axis scales with zoom depth**: ticks and labels walk a
+  1-2-5 ladder from whole years, through `YYYY-MM` months and `MM-DD`
+  days, down to clock-face seconds — and below a millisecond the labels
+  carry microsecond fractions (`22:13:15.47916`), so the axis keeps
+  reading true at any depth the data reaches. Wheel zoom clamps its
+  visible span at 10 ms; **drag-select** goes deeper than that, down to
+  the microsecond storage floor.
+- Hovering shows the **snapped crosshair** with a full UTC timestamp at
+  microsecond precision (six fractional digits, omitted once the depth
+  is whole seconds); the readout's value is the bucket average — the
+  band's centerline.
 - The **inspector** (right pane) shows the selection's facts — a run's
   metadata, or the selected channel's sheet — and can add channels to the
   plot.

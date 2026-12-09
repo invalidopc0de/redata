@@ -40,9 +40,12 @@ expose a reData instance to untrusted networks without adding auth.
 Catalog time bounds (`tsMin` / `tsMax` on channels and snapshot channels)
 render at **stored precision**: fixed six fractional digits, e.g.
 `2026-12-05T00:08:34.123456Z` (whole seconds carry `.000000`). Plot-snapshot
-replay boundaries (`from`/`to`, `zoomFrom`/`zoomTo`) are the exception: they
-echo at **millisecond precision** (UTC), because they are re-query
-parameters, not labels. The series query's bucket axis comes in two
+replay boundaries (`from`/`to`, `zoomFrom`/`zoomTo`) render at the same
+stored precision — they are re-query parameters, not labels, and deep zoom
+queries windows below the millisecond, so a coarser echo would truncate
+the boundaries on the round trip. Series-query bounds (`SeriesInput.from/to`)
+accept any RFC 3339 fraction digits; the web UI sends six, matching the
+echo. The series query's bucket axis comes in two
 agreeing shapes — `timestamps` (epoch seconds) and `timestampsUs` (exact
 integer epoch microseconds) — see the series query.
 

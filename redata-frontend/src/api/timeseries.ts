@@ -34,6 +34,26 @@ export interface PlotChannel {
 }
 
 /**
+ * Parse an RFC3339 UTC timestamp to integer epoch microseconds.
+ *
+ * Date.parse stops at milliseconds — V8 drops any fraction digits past
+ * the third — and the catalog bounds, query ranges and snapshot echoes
+ * now carry six (the storage precision the plot's deep zoom queries
+ * at): a 300µs span would parse as zero width and a sub-ms bound as its
+ * millisecond floor. This parser keeps every digit the string carries;
+ * fraction digits past the sixth truncate, matching the server's fixed
+ * six-digit rendering. Shapes without a fraction parse at whole seconds.
+ */
+export function parseEpochUs(iso: string): number | null {
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/.exec(iso);
+  if (!m) return null;
+  const ms = Date.parse(`${m[1]}Z`);
+  if (Number.isNaN(ms)) return null;
+  const fracUs = m[2] ? Number(m[2].padEnd(6, '0').slice(0, 6)) : 0;
+  return ms * 1000 + fracUs;
+}
+
+/**
  * The full-run time window of the plotted channels, in epoch milliseconds:
  * the union of their catalog bounds. The map-zoom contract (plot-resolution
  * amendment A1) anchors the x-scale's extent, the wheel's zoom-out reset and
@@ -48,8 +68,11 @@ export function fullRunBounds(
   let hi = -Infinity;
   for (const c of channels) {
     if (c.tsMin === null || c.tsMax === null) continue;
-    const a = Date.parse(c.tsMin);
-    const b = Date.parse(c.tsMax);
+    const aUs = parseEpochUs(c.tsMin);
+    const bUs = parseEpochUs(c.tsMax);
+    if (aUs === null || bUs === null) continue;
+    const a = aUs / 1000;
+    const b = bUs / 1000;
     if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
     if (a < lo) lo = a;
     if (b > hi) hi = b;
@@ -70,7 +93,10 @@ export function sampleIntervalMs(c: PlotChannel): number | null {
   if (c.rowCount === null || c.rowCount <= 1 || !c.tsMin || !c.tsMax) {
     return null;
   }
-  const spanMs = Date.parse(c.tsMax) - Date.parse(c.tsMin);
+  const fromUs = parseEpochUs(c.tsMin);
+  const toUs = parseEpochUs(c.tsMax);
+  if (fromUs === null || toUs === null) return null;
+  const spanMs = (toUs - fromUs) / 1000;
   return spanMs > 0 ? spanMs / (c.rowCount - 1) : null;
 }
 
@@ -103,17 +129,33 @@ export function finestSampleIntervalMs(channels: PlotChannel[]): number | null {
  * deterministic from the channels' frozen rows and the range, so a snapshot
  * replay of the stored count re-derives the same grid. Passes the request
  * through unchanged when no channel vouches for an interval.
+ *
+ * A second cap keeps the grid inside the span at the STORAGE floor: the
+ * server's bucket width ceils at 1 µs, so a window finer than the bucket
+ * count would otherwise come back as a grid wider than the window it was
+ * queried for (700 empty µs-buckets for a 1-µs lens). Capping at the span
+ * in microseconds makes the grid's width the window's width at the floor.
  */
 export function densityCappedBuckets(
   channels: PlotChannel[],
   range: Range,
   requested: number,
 ): number {
-  const interval = finestSampleIntervalMs(channels);
-  if (interval === null) return requested;
-  const spanMs = Date.parse(range.to) - Date.parse(range.from);
+  const fromUs = parseEpochUs(range.from);
+  const toUs = parseEpochUs(range.to);
+  if (fromUs === null || toUs === null) return requested;
+  const spanMs = (toUs - fromUs) / 1000;
   if (!(spanMs > 0)) return requested;
-  return Math.max(1, Math.min(requested, Math.floor(spanMs / interval)));
+  // Rounded, not floored: the µs difference of two parsed bounds carries
+  // float noise (~1e-13 ms at a 300µs span) that would floor one bucket
+  // short of the window's own width.
+  const storageCap = Math.max(1, Math.round(spanMs * 1000));
+  const interval = finestSampleIntervalMs(channels);
+  if (interval === null) return Math.min(requested, storageCap);
+  return Math.max(
+    1,
+    Math.min(requested, Math.floor(spanMs / interval), storageCap),
+  );
 }
 
 /** A frozen plot definition (the GraphQL `PlotSnapshot`, non-null). */
@@ -197,9 +239,47 @@ export async function fetchSeries(
   }));
 }
 
-/** RFC3339 (UTC) from Unix epoch seconds. */
+/**
+ * RFC3339 (UTC) from Unix epoch seconds, at SIX fractional digits — the
+ * microsecond precision the lakehouse stores and the plot's deep zoom
+ * queries at. A sub-ms window's bounds collapse to the same millisecond
+ * under Date's three digits, and a zero-width range is rejected
+ * server-side; six digits keep every queried window non-empty down to
+ * the storage floor. (Rounded to the nearest µs: the float's ulp at this
+ * magnitude is a fraction of one.)
+ */
 export function toRFC3339(epochSeconds: number): string {
-  return new Date(epochSeconds * 1000).toISOString();
+  const totalUs = Math.round(epochSeconds * 1e6);
+  const sec = Math.floor(totalUs / 1e6);
+  const us = totalUs - sec * 1e6;
+  const base = new Date(sec * 1000).toISOString();
+  return `${base.slice(0, 19)}.${String(us).padStart(6, '0')}Z`;
+}
+
+/**
+ * The smallest window a plot query may carry: one microsecond, the
+ * storage precision floor. A lens deeper than this still renders its
+ * dots, but the query bounds would round onto the same microsecond and
+ * the server rejects a from == to range — so a settle or reload at this
+ * depth widens the window about its centre to the floor instead.
+ */
+export const MIN_QUERY_SPAN_MS = 0.001;
+
+/**
+ * A plot query's RFC3339 range from a visible window in epoch ms, widened
+ * to at least MIN_QUERY_SPAN_MS about its centre (see the constant).
+ */
+export function plotQueryRange(fromMs: number, toMs: number): Range {
+  const span = toMs - fromMs;
+  if (span >= MIN_QUERY_SPAN_MS) {
+    return { from: toRFC3339(fromMs / 1000), to: toRFC3339(toMs / 1000) };
+  }
+  const centre = (fromMs + toMs) / 2;
+  const half = MIN_QUERY_SPAN_MS / 2;
+  return {
+    from: toRFC3339((centre - half) / 1000),
+    to: toRFC3339((centre + half) / 1000),
+  };
 }
 
 /**
@@ -236,12 +316,20 @@ export function plotRange(
   current: Range | null,
 ): Range {
   let min = current
-    ? Date.parse(current.from) / 1000
+    ? (parseEpochUs(current.from) ?? Number.POSITIVE_INFINITY) / 1e6
     : Number.POSITIVE_INFINITY;
-  let max = current ? Date.parse(current.to) / 1000 : Number.NEGATIVE_INFINITY;
+  let max = current
+    ? (parseEpochUs(current.to) ?? Number.NEGATIVE_INFINITY) / 1e6
+    : Number.NEGATIVE_INFINITY;
   for (const c of channels) {
-    if (c.tsMin) min = Math.min(min, Date.parse(c.tsMin) / 1000);
-    if (c.tsMax) max = Math.max(max, Date.parse(c.tsMax) / 1000);
+    if (c.tsMin) {
+      const a = parseEpochUs(c.tsMin);
+      if (a !== null) min = Math.min(min, a / 1e6);
+    }
+    if (c.tsMax) {
+      const b = parseEpochUs(c.tsMax);
+      if (b !== null) max = Math.max(max, b / 1e6);
+    }
   }
   if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
     const now = Math.floor(Date.now() / 1000);
@@ -282,6 +370,26 @@ export function formatUtcDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const p = utcParts(iso);
   return p ? `${p.day} ${p.time} UTC` : '—';
+}
+
+/**
+ * "YYYY-MM-DD HH:MM:SS.ffffff UTC" — the hover readout's stamp from the
+ * raw epoch-ms x value: the fraction carries the bucket's position within
+ * the second at microsecond precision (the axis unit's floor — see
+ * timeAxis.ts), omitted at whole-second depth where every fraction is
+ * zero. Rounded to the nearest µs, since the float's ulp at this
+ * magnitude is a fraction of one.
+ */
+export function formatEpochMsUtc(msEpoch: number): string {
+  if (!Number.isFinite(msEpoch)) return '—';
+  const totalUs = Math.round(msEpoch * 1000);
+  const wholeMs = Math.floor(totalUs / 1000);
+  const d = new Date(wholeMs);
+  if (Number.isNaN(d.getTime())) return '—';
+  const s = d.toISOString();
+  const usInSecond = totalUs - Math.floor(totalUs / 1_000_000) * 1_000_000;
+  const frac = usInSecond > 0 ? '.' + String(usInSecond).padStart(6, '0') : '';
+  return `${s.slice(0, 10)} ${s.slice(11, 19)}${frac} UTC`;
 }
 
 /** Human byte size for the ingest-jobs table ("8.4 KB"). */

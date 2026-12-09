@@ -9,13 +9,14 @@ import {
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import {
-  formatUtcDateTime,
+  formatEpochMsUtc,
   fullRunBounds,
   sampleIntervalMs,
   seriesLabels,
   type PlotChannel,
   type SeriesResult,
 } from '@/api/timeseries';
+import { timeAxisSplits, timeAxisValues } from './timeAxis';
 
 /**
  * How long a zoom gesture must stay quiet before the visible window is
@@ -708,12 +709,24 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
           // expose the invisible min/max edge series as empty rows.
           legend: { show: false },
           axes: [
-            // x (bottom): time values, gridlines from the splits.
+            // x (bottom): time values, gridlines from the splits. The tick
+            // ladder and labels are ours (timeAxis), not uPlot's: its
+            // Date-based generator floors at 1 ms and leaves a sub-ms
+            // window with no gridline and no label finer than ms. Spacing
+            // is chosen against the label width the depth needs, so µs-
+            // depth ticks spread to fit instead of colliding; the ladder
+            // already carries ns entries — what floors it at µs is the
+            // epoch-ms axis unit, which Phase 2's ns slice replaces (see
+            // timeAxis.ts).
             {
               stroke: axisStroke,
               font: axisFont,
               grid: { stroke: gridStroke },
               border: { stroke: borderStroke },
+              splits: (self, _axisIdx, min, max) =>
+                timeAxisSplits(min, max, self.bbox.width / uPlot.pxRatio),
+              values: (_self, splits) =>
+                timeAxisValues(splits, (ts) => uPlot.tzDate(new Date(ts), 'Etc/UTC')),
             },
             // y (left): units on the axis label only when every plotted
             // series shares one (uPlot's native axis label).
@@ -967,7 +980,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
           <div className="pointer-events-none absolute right-2 top-2 max-h-[75%] overflow-hidden rounded border border-border bg-background/85 px-2 py-1.5 text-xs">
             <div className="mb-1 font-mono text-[0.6875rem] tabular-nums text-muted-foreground">
               {readout
-                ? formatUtcDateTime(new Date(readout.x).toISOString())
+                ? formatEpochMsUtc(readout.x)
                 : 'Hover the chart for values'}
             </div>
             <table className="border-collapse">

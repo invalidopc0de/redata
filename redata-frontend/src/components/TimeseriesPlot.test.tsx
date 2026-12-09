@@ -51,6 +51,18 @@ interface GraphStub {
       x?: { min?: number; max?: number };
       y?: { auto?: boolean; min?: number; max?: number };
     };
+    /** The x axis's tick hooks (timeAxis): the wiring test drives them. */
+    axes?: {
+      splits?: (
+        self: { bbox: { width: number } },
+        axisIdx: number,
+        min: number,
+        max: number,
+        incr: number,
+        space: number,
+      ) => number[];
+      values?: (self: GraphStub, splits: number[]) => string[];
+    }[];
     hooks?: { setCursor?: ((u: GraphStub) => void)[] };
   };
   /** The columns handed to the constructor: [x, min…, max…, avg…]. */
@@ -61,6 +73,8 @@ interface GraphStub {
   cursor: { idx: number | null };
   /** jsdom's getBoundingClientRect is all zeros, so left: 0 IS the gutter. */
   rect: { left: number; top: number; width: number; height: number };
+  /** The plot area in device px — the axis hooks divide by pxRatio. */
+  bbox: { left: number; top: number; width: number; height: number };
   /** setSize() call count — a container resize must REDRAW, not recreate. */
   setSizeCalls: number;
   /** setData() call count — an in-place swap replaces the data, not the plot. */
@@ -70,17 +84,23 @@ interface GraphStub {
 
 vi.mock('uplot', () => ({
   default: class FakeUPlot {
-    // The component's tzDate option references the static; jsdom never
-    // formats a tick, so identity is all the contract needs.
+    // The component's tzDate option and the axis values hook reference the
+    // static; jsdom never formats a tick through uPlot itself, so identity
+    // is all the contract needs. pxRatio: the axis splits hook divides the
+    // device-px bbox by it to get CSS px (the wiring test's fake bbox is
+    // 2× the stub width, so the hook sees the same 1000 px as posToVal).
     static tzDate(d: Date): Date {
       return d;
     }
+
+    static pxRatio = 2;
 
     opts: GraphStub['opts'];
     data: (number | null)[][];
     scales: { x: { min: number; max: number } };
     cursor = { idx: null as number | null };
     rect = { left: 0, top: 0, width: WIDTH, height: 100 };
+    bbox = { left: 0, top: 0, width: WIDTH * 2, height: 200 };
     setSizeCalls = 0;
     setDataCalls = 0;
     destroyed = false;
@@ -1003,5 +1023,36 @@ describe('TimeseriesPlot seeded zoom window (design D7)', () => {
     // A window equal to the extent is not a zoom — capture falls back to
     // the queried range.
     expect(ref.current?.getZoomedXRange()).toBeNull();
+  });
+});
+
+describe('TimeseriesPlot x-axis tick hooks (sub-ms timeAxis)', () => {
+  it('a sub-ms window gets 50-µs ticks with five-digit fraction labels', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    const g = mocks.graphs[0];
+    const axis = g.opts.axes![0];
+    const min = 1_796_854_395_500.0;
+    // The hook sees the plot width through bbox/pxRatio — 2000 device px
+    // at ratio 2 is the same 1000 CSS px the rest of the stub uses.
+    const splits = axis.splits!(g, 0, min, min + 0.5, 1, 50);
+    expect(splits.length).toBeGreaterThanOrEqual(8);
+    const labels = axis.values!(g, splits);
+    expect(labels).toHaveLength(splits.length);
+    // The first tick carries the full clock face with the increment's
+    // five fraction digits; the rest sit in one second and omit it.
+    expect(labels[0]).toMatch(/^\d{2}:\d{2}:\d{2}\.\d{5}$/);
+    expect(labels[1]).toMatch(/^:\d{2}\.\d{5}$/);
+  });
+
+  it('a ten-second window gets second-scale labels without fractions', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    const g = mocks.graphs[0];
+    const axis = g.opts.axes![0];
+    const min = 1_796_854_395_000;
+    const splits = axis.splits!(g, 0, min, min + 10_000, 1000, 50);
+    expect(splits.length).toBeGreaterThanOrEqual(8);
+    const labels = axis.values!(g, splits);
+    expect(labels[0]).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+    expect(labels[1]).toMatch(/^:\d{2}$/);
   });
 });

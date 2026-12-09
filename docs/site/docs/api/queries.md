@@ -446,7 +446,11 @@ query($input: SeriesInput!) {
   found: <id>`.
 - `from` / `to` are RFC 3339 strings and `from` must be strictly before
   `to` (`from must be before to`); malformed → `invalid from: must be an
-  RFC3339 timestamp`.
+  RFC3339 timestamp`. Any number of fractional digits is accepted (parsed
+  at microsecond precision); the web UI sends fixed six, so a deep-zoom
+  window below the millisecond survives the round trip — a window narrower
+  than the microsecond storage floor is widened about its centre before the
+  query leaves the browser.
 - Request-caused failures pass through with their message; anything else
   (e.g. an unreachable lakehouse) exits as `internal server error`. A server
   without timeseries configuration says so plainly: `series queries are not
@@ -492,11 +496,11 @@ query($code: String!) {
     "plotSnapshot": {
       "code": "k7m2xq4wne",
       "createdAt": "2026-12-05T00:20:15Z",
-      "from": "2026-12-05T00:13:00.000Z",
-      "to": "2026-12-05T00:13:08.000Z",
+      "from": "2026-12-05T00:13:00.000000Z",
+      "to": "2026-12-05T00:13:08.000000Z",
       "buckets": 4,
-      "zoomFrom": "2026-12-05T00:13:02.000Z",
-      "zoomTo": "2026-12-05T00:13:06.000Z",
+      "zoomFrom": "2026-12-05T00:13:02.000000Z",
+      "zoomTo": "2026-12-05T00:13:06.000000Z",
       "channels": [
         {
           "id": "a3f8...",
@@ -522,10 +526,11 @@ query($code: String!) {
   auth at this stage, a code is a citation address, not an access control.
 - `from`/`to` (the queried range) and `zoomFrom`/`zoomTo` (the visible zoom
   window when the capture was zoomed; both null when unzoomed) echo the
-  captured boundaries at **millisecond precision**, normalized to UTC —
-  they are re-query parameters, so the round trip is lossless. `createdAt`
+  captured boundaries at **stored precision** — fixed six fractional digits,
+  normalized to UTC — because they are re-query parameters and deep zoom
+  queries sub-millisecond windows: the round trip is lossless. `createdAt`
   stays at the second-precision display convention. The frozen channels'
-  `tsMin`/`tsMax` are catalog bounds and render at stored precision
+  `tsMin`/`tsMax` are catalog bounds and render at the same stored precision
   (six fractional digits, like the live `runChannels`).
 - `channels` are frozen catalog rows — labels, units, and run identity as
   captured; renames after capture don't leak in. A snapshot has no `name`:

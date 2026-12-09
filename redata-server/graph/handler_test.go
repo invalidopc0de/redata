@@ -337,13 +337,13 @@ func TestPlotSnapshotsOverGraphQL(t *testing.T) {
 
 	// Capture: the frozen definition comes back under a fresh code. The
 	// zoom window rides alongside the queried range (D7 zoom refinement).
-	// Timestamps are millisecond-precision RFC3339 (the replay-boundary
+	// Timestamps are microsecond-precision RFC3339 (the replay-boundary
 	// rendering — snapshotTimeLayout), so the echo is byte-identical to
-	// the input for ms-precision captures.
-	from := "2026-01-01T00:00:00.000Z"
-	to := "2026-01-01T01:00:00.000Z"
-	zoomFrom := "2026-01-01T00:10:00.000Z"
-	zoomTo := "2026-01-01T00:20:00.000Z"
+	// the six-digit input the frontend sends.
+	from := "2026-01-01T00:00:00.000000Z"
+	to := "2026-01-01T01:00:00.000000Z"
+	zoomFrom := "2026-01-01T00:10:00.000000Z"
+	zoomTo := "2026-01-01T00:20:00.000000Z"
 	data := execGraphQL(t, r, fmt.Sprintf(`mutation {
 		createPlotSnapshot(input: {channelIds: ["%s"], from: "%s", to: "%s", buckets: 10, zoomFrom: "%s", zoomTo: "%s"}) {
 			code createdAt from to buckets zoomFrom zoomTo
@@ -446,50 +446,50 @@ func TestPlotSnapshotsOverGraphQL(t *testing.T) {
 }
 
 // TestPlotSnapshotsSubSecondTimestamps is the directed fix for the
-// round-3 deferred nit (Mark, 2026-12-06): the replay-boundary timestamps
-// render with MILLISECOND precision, so a captured sub-second boundary
-// survives store→GraphQL rendering unchanged — the recipient's re-query
-// replays the same boundary the capturing user queried (second-precision
-// rendering truncated up to 999 ms of it; at 10k buckets the truncation
-// spans several buckets).
+// round-3 deferred nit (Mark, 2026-12-06), extended to the microsecond
+// wire: the replay-boundary timestamps render at the six-digit precision
+// the plot queries at, so a captured sub-millisecond boundary survives
+// store→GraphQL rendering unchanged — the recipient's re-query replays the
+// same boundary the capturing user queried (a coarser rendering truncated
+// it; at deep zoom the truncation spans the whole window).
 func TestPlotSnapshotsSubSecondTimestamps(t *testing.T) {
 	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
 	_, ch := tsChannelFixture(r)
 
 	data := execGraphQL(t, r, fmt.Sprintf(`mutation {
-		createPlotSnapshot(input: {channelIds: ["%s"], from: "2026-01-01T00:00:00.123Z", to: "2026-01-01T01:00:00.456Z", zoomFrom: "2026-01-01T00:10:00.789Z", zoomTo: "2026-01-01T00:50:00Z"}) {
+		createPlotSnapshot(input: {channelIds: ["%s"], from: "2026-01-01T00:00:00.123456Z", to: "2026-01-01T01:00:00.456789Z", zoomFrom: "2026-01-01T00:10:00.789012Z", zoomTo: "2026-01-01T00:50:00Z"}) {
 			code from to zoomFrom zoomTo createdAt
 		}
 	}`, ch.ID.String()))
 	snap := data["createPlotSnapshot"].(map[string]any)
 
-	// The echoed strings carry the captured milliseconds exactly.
-	if snap["from"] != "2026-01-01T00:00:00.123Z" {
-		t.Errorf("from = %v, want the .123 boundary carried unchanged", snap["from"])
+	// The echoed strings carry the captured microseconds exactly.
+	if snap["from"] != "2026-01-01T00:00:00.123456Z" {
+		t.Errorf("from = %v, want the .123456 boundary carried unchanged", snap["from"])
 	}
-	if snap["to"] != "2026-01-01T01:00:00.456Z" {
-		t.Errorf("to = %v, want the .456 boundary carried unchanged", snap["to"])
+	if snap["to"] != "2026-01-01T01:00:00.456789Z" {
+		t.Errorf("to = %v, want the .456789 boundary carried unchanged", snap["to"])
 	}
-	if snap["zoomFrom"] != "2026-01-01T00:10:00.789Z" {
-		t.Errorf("zoomFrom = %v, want the .789 boundary carried unchanged", snap["zoomFrom"])
+	if snap["zoomFrom"] != "2026-01-01T00:10:00.789012Z" {
+		t.Errorf("zoomFrom = %v, want the .789012 boundary carried unchanged", snap["zoomFrom"])
 	}
-	// A whole-second input renders with explicit .000 — the wire shape is
-	// uniform (fixed three digits), and the echo stays byte-identical to
-	// the ms-precision strings the frontend sends.
-	if snap["zoomTo"] != "2026-01-01T00:50:00.000Z" {
-		t.Errorf("zoomTo = %v, want the .000 rendering", snap["zoomTo"])
+	// A whole-second input renders with explicit .000000 — the wire shape
+	// is uniform (fixed six digits), and the echo stays byte-identical to
+	// the microsecond-precision strings the frontend sends.
+	if snap["zoomTo"] != "2026-01-01T00:50:00.000000Z" {
+		t.Errorf("zoomTo = %v, want the .000000 rendering", snap["zoomTo"])
 	}
-	// Truncation, not rounding (CR-6-2): sub-millisecond input renders
-	// with the fixed three digits TRUNCATED (.1239 → .123) — the echo
+	// Truncation, not rounding (CR-6-2): sub-microsecond input renders
+	// with the fixed six digits TRUNCATED (.1239999 → .123999) — the echo
 	// stays a string the frontend parses and sends back byte-identically.
 	dataTrunc := execGraphQL(t, r, fmt.Sprintf(`mutation {
-		createPlotSnapshot(input: {channelIds: ["%s"], from: "2026-01-01T00:00:00.1239Z", to: "2026-01-01T01:00:00Z"}) {
+		createPlotSnapshot(input: {channelIds: ["%s"], from: "2026-01-01T00:00:00.1239999Z", to: "2026-01-01T01:00:00Z"}) {
 			code from
 		}
 	}`, ch.ID.String()))
 	snapTrunc := dataTrunc["createPlotSnapshot"].(map[string]any)
-	if snapTrunc["from"] != "2026-01-01T00:00:00.123Z" {
-		t.Errorf("from = %v, want .1239 truncated to .123 (fixed three digits, truncating beyond ms)", snapTrunc["from"])
+	if snapTrunc["from"] != "2026-01-01T00:00:00.123999Z" {
+		t.Errorf("from = %v, want .1239999 truncated to .123999 (fixed six digits, truncating beyond µs)", snapTrunc["from"])
 	}
 	// createdAt keeps the second-precision display convention (a label,
 	// not a replay parameter — the repo-wide convention for display
@@ -509,8 +509,8 @@ func TestPlotSnapshotsSubSecondTimestamps(t *testing.T) {
 	code := snap["code"].(string)
 	data = execGraphQL(t, r, fmt.Sprintf(`query { plotSnapshot(code: %q) { from to zoomFrom zoomTo } }`, code))
 	got := data["plotSnapshot"].(map[string]any)
-	if got["from"] != "2026-01-01T00:00:00.123Z" || got["to"] != "2026-01-01T01:00:00.456Z" ||
-		got["zoomFrom"] != "2026-01-01T00:10:00.789Z" || got["zoomTo"] != "2026-01-01T00:50:00.000Z" {
+	if got["from"] != "2026-01-01T00:00:00.123456Z" || got["to"] != "2026-01-01T01:00:00.456789Z" ||
+		got["zoomFrom"] != "2026-01-01T00:10:00.789012Z" || got["zoomTo"] != "2026-01-01T00:50:00.000000Z" {
 		t.Errorf("plotSnapshot = %v, want the sub-second boundaries carried unchanged", got)
 	}
 }

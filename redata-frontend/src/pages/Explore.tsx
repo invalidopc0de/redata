@@ -23,10 +23,11 @@ import {
   fetchSeries,
   finestSampleIntervalMs,
   fullRunBounds,
+  parseEpochUs,
   plotRange,
+  plotQueryRange,
   seriesLabels,
   toPlotChannels,
-  toRFC3339,
   type PlotChannel,
   type Range,
   type SeriesResult,
@@ -86,10 +87,10 @@ type SnapshotOutcome =
  */
 function snapshotZoomWindow(snap: Snapshot): [number, number] | null {
   if (!snap.zoomFrom || !snap.zoomTo) return null;
-  const from = Date.parse(snap.zoomFrom);
-  const to = Date.parse(snap.zoomTo);
-  if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) return null;
-  return [from, to];
+  const fromUs = parseEpochUs(snap.zoomFrom);
+  const toUs = parseEpochUs(snap.zoomTo);
+  if (fromUs === null || toUs === null || fromUs >= toUs) return null;
+  return [fromUs / 1000, toUs / 1000];
 }
 
 /**
@@ -953,10 +954,7 @@ function Explore() {
       announce('Plot is updating — try again shortly');
       return;
     }
-    const range: Range = {
-      from: toRFC3339(visible[0] / 1000),
-      to: toRFC3339(visible[1] / 1000),
-    };
+    const range: Range = plotQueryRange(visible[0], visible[1]);
     const prevRange = queriedRange;
     // The range commit moves into the success path (the add/remove
     // onCommit/onFailure pattern — plot-link's adjacent-wart fix): a failed
@@ -1010,7 +1008,9 @@ function Explore() {
       const [fromMs, toMs] = range;
       const visibleSpan = toMs - fromMs;
       const queriedSpan =
-        Date.parse(queriedRange.to) - Date.parse(queriedRange.from);
+        ((parseEpochUs(queriedRange.to) ?? 0) -
+          (parseEpochUs(queriedRange.from) ?? 0)) /
+        1000;
       if (visibleSpan <= 0 || queriedSpan <= 0) return;
       const currentWidth = queriedSpan / queriedBuckets;
       // The required width is floor-aware: a query at this window runs at
@@ -1031,13 +1031,12 @@ function Explore() {
       // envelope is already on screen; refetching at finer buckets would
       // buy nothing. The deadband keeps accidental notches and sub-pixel
       // resizes from burning queries.
-      const escapes = fromMs < Date.parse(queriedRange.from) || toMs > Date.parse(queriedRange.to);
+      const escapes =
+        fromMs < (parseEpochUs(queriedRange.from) ?? 0) / 1000 ||
+        toMs > (parseEpochUs(queriedRange.to) ?? 0) / 1000;
       const deeper = 1 - requiredWidth / currentWidth > 0.02;
       if (!escapes && !deeper) return;
-      const next: Range = {
-        from: toRFC3339(fromMs / 1000),
-        to: toRFC3339(toMs / 1000),
-      };
+      const next: Range = plotQueryRange(fromMs, toMs);
       const gen = snapshotGenRef.current;
       void loadSeries(plotChannels, next, {
         gen,
@@ -1070,8 +1069,8 @@ function Explore() {
     if (!full) return;
     if (
       queriedRange &&
-      Math.abs(Date.parse(queriedRange.from) - full[0]) <= 1 &&
-      Math.abs(Date.parse(queriedRange.to) - full[1]) <= 1
+      Math.abs((parseEpochUs(queriedRange.from) ?? 0) / 1000 - full[0]) <= 1 &&
+      Math.abs((parseEpochUs(queriedRange.to) ?? 0) / 1000 - full[1]) <= 1
     ) {
       return;
     }
@@ -1079,10 +1078,7 @@ function Explore() {
     // capture or seed the lens resets and the refetch waits for the next
     // click.
     if (seriesStatus === 'loading' || capturing || seeding) return;
-    const next: Range = {
-      from: toRFC3339(full[0] / 1000),
-      to: toRFC3339(full[1] / 1000),
-    };
+    const next: Range = plotQueryRange(full[0], full[1]);
     const gen = snapshotGenRef.current;
     void loadSeries(plotChannels, next, {
       gen,
@@ -1138,17 +1134,19 @@ function Explore() {
       // both fields are omitted. The guard drops a half-specified window
       // — the server validates both-or-neither anyway.
       const zoom = plotRef.current?.getZoomedXRange();
+      // The zoom window rides the same minimum-span clamp as a query
+      // range: a lens deeper than the storage floor would otherwise
+      // capture as a zero-width window.
+      const zr =
+        zoom && Number.isFinite(zoom[0]) && Number.isFinite(zoom[1])
+          ? plotQueryRange(zoom[0], zoom[1])
+          : null;
       const input = {
         channelIds: plotChannels.map((c) => c.id),
         from: queriedRange.from,
         to: queriedRange.to,
         buckets: queriedBuckets,
-        ...(zoom && Number.isFinite(zoom[0]) && Number.isFinite(zoom[1])
-          ? {
-              zoomFrom: toRFC3339(zoom[0] / 1000),
-              zoomTo: toRFC3339(zoom[1] / 1000),
-            }
-          : {}),
+        ...(zr ? { zoomFrom: zr.from, zoomTo: zr.to } : {}),
       };
       const result = await client
         .mutation(createPlotSnapshotDocument, { input })
