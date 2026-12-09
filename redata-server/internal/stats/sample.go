@@ -24,7 +24,7 @@ import (
 // instant (zero span) gets one window covering it.
 func BuildSQL(cfg Config, ch store.TsChannel, windows, perWindow int) string {
 	table := fmt.Sprintf("%s.%s.%s", cfg.Catalog, cfg.Namespace, ingest.RunTableName(ch.RunID))
-	column := quoteIdent(ch.IcebergColumn)
+	column := trino.QuoteIdent(ch.IcebergColumn)
 
 	tsMin, tsMax := *ch.TsMin, *ch.TsMax
 	if !tsMax.After(tsMin) {
@@ -157,11 +157,4 @@ func deltaStats(diffs []int64) (meanUs, stddevUs *float64) {
 	s := math.Sqrt(sq / float64(len(diffs)-1))
 	stddevUs = &s
 	return meanUs, stddevUs
-}
-
-// quoteIdent quotes a Trino identifier (double quotes, embedded quotes
-// doubled). Iceberg columns are sanitized identifiers; quoting is the
-// belt-and-braces form.
-func quoteIdent(name string) string {
-	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }

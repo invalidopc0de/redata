@@ -24,3 +24,12 @@ func TestBuildDSN(t *testing.T) {
 		})
 	}
 }
+
+func TestQuoteIdent(t *testing.T) {
+	if got, want := QuoteIdent(`thrust [lbf]`), `"thrust [lbf]"`; got != want {
+		t.Errorf("QuoteIdent = %q, want %q", got, want)
+	}
+	if got, want := QuoteIdent(`we"ird`), `"we""ird"`; got != want {
+		t.Errorf("QuoteIdent embedded quote = %q, want %q", got, want)
+	}
+}

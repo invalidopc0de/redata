@@ -221,7 +221,7 @@ func BuildSQL(cfg Config, refs []ChannelRef, from, to time.Time, buckets int) st
 				"cast(%s AS double) AS val "+
 				"FROM %s WHERE ts >= TIMESTAMP '%s' AND ts < TIMESTAMP '%s'",
 			uuidLiteral(ref.Channel.ID), bucketUs, bucketUs,
-			quoteIdent(ref.Channel.IcebergColumn), table, fromLit, toLit))
+			trino.QuoteIdent(ref.Channel.IcebergColumn), table, fromLit, toLit))
 	}
 	return "SELECT channel_id, bucket, min(val) AS val_min, avg(val) AS val_avg, max(val) AS val_max FROM (" +
 		strings.Join(branches, " UNION ALL ") +
@@ -334,11 +334,4 @@ func Assemble(refs []ChannelRef, rows [][]any, from, to time.Time, buckets int) 
 // through String(), so the literal can only contain hex and dashes.
 func uuidLiteral(id uuid.UUID) string {
 	return "'" + id.String() + "'"
-}
-
-// quoteIdent quotes a Trino identifier (double quotes, embedded quotes
-// doubled). Iceberg columns are sanitized identifiers; quoting is the
-// belt-and-braces form.
-func quoteIdent(name string) string {
-	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }

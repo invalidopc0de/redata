@@ -1458,15 +1458,6 @@ func TestNamingHelpers(t *testing.T) {
 	}
 }
 
-func TestQuoteIdent(t *testing.T) {
-	if got, want := quoteIdent(`thrust [lbf]`), `"thrust [lbf]"`; got != want {
-		t.Errorf("quoteIdent = %q, want %q", got, want)
-	}
-	if got, want := quoteIdent(`we"ird`), `"we""ird"`; got != want {
-		t.Errorf("quoteIdent embedded quote = %q, want %q", got, want)
-	}
-}
-
 func TestTypesCompatible(t *testing.T) {
 	tests := []struct {
 		required, existing string

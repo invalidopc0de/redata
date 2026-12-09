@@ -444,8 +444,8 @@ func (s *Service) resolveStreamLabel(ctx context.Context, stagingTable string, s
 		return "", nil
 	}
 	q := fmt.Sprintf("SELECT %s FROM %s.ingest.%s WHERE %s IS NOT NULL GROUP BY %s LIMIT 2",
-		quoteIdent(ReservedStreamIDColumn), s.cfg.StagingCatalog, stagingTable,
-		quoteIdent(ReservedStreamIDColumn), quoteIdent(ReservedStreamIDColumn))
+		trino.QuoteIdent(ReservedStreamIDColumn), s.cfg.StagingCatalog, stagingTable,
+		trino.QuoteIdent(ReservedStreamIDColumn), trino.QuoteIdent(ReservedStreamIDColumn))
 	rows, err := s.sql.QueryRows(ctx, q)
 	if err != nil {
 		return "", fmt.Errorf("reading the file's stream label: %w", err)
@@ -603,15 +603,15 @@ func createRunTableSQL(cfg TrinoConfig, table string, schema FileSchema) string 
 func createStagingTableSQL(cfg TrinoConfig, stagingTable, bucket string, jobID uuid.UUID, schema FileSchema) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "CREATE TABLE %s.ingest.%s (%s timestamp(6)",
-		cfg.StagingCatalog, stagingTable, quoteIdent(schema.TimeColumn))
+		cfg.StagingCatalog, stagingTable, trino.QuoteIdent(schema.TimeColumn))
 	if schema.HasMsgID {
-		fmt.Fprintf(&b, ", %s %s", quoteIdent(ReservedMsgIDColumn), ReservedColumnSQLType)
+		fmt.Fprintf(&b, ", %s %s", trino.QuoteIdent(ReservedMsgIDColumn), ReservedColumnSQLType)
 	}
 	if schema.HasStreamID {
-		fmt.Fprintf(&b, ", %s %s", quoteIdent(ReservedStreamIDColumn), ReservedColumnSQLType)
+		fmt.Fprintf(&b, ", %s %s", trino.QuoteIdent(ReservedStreamIDColumn), ReservedColumnSQLType)
 	}
 	for _, ch := range schema.Channels {
-		fmt.Fprintf(&b, ", %s %s", quoteIdent(ch.SourceColumn), ch.SQLType)
+		fmt.Fprintf(&b, ", %s %s", trino.QuoteIdent(ch.SourceColumn), ch.SQLType)
 	}
 	fmt.Fprintf(&b, ") WITH (external_location = 's3a://%s/%s')", bucket, UploadDir(jobID))
 	return b.String()
@@ -626,7 +626,7 @@ func createStagingTableSQL(cfg TrinoConfig, stagingTable, bucket string, jobID u
 // mergeSQL.
 func insertSQL(cfg TrinoConfig, table, stagingTable string, schema FileSchema) string {
 	targets := append([]string{"ts"}, channelColumns(schema)...)
-	sources := append([]string{quoteIdent(schema.TimeColumn)}, channelSources(schema)...)
+	sources := append([]string{trino.QuoteIdent(schema.TimeColumn)}, channelSources(schema)...)
 	return fmt.Sprintf("INSERT INTO %s.%s.%s (%s) SELECT %s FROM %s.ingest.%s",
 		cfg.Catalog, cfg.Namespace, table,
 		strings.Join(targets, ", "),
@@ -649,20 +649,20 @@ func insertSQL(cfg TrinoConfig, table, stagingTable string, schema FileSchema) s
 func mergeSQL(cfg TrinoConfig, table, stagingTable string, schema FileSchema) string {
 	targets := []string{"ts", ReservedMsgIDColumn, ReservedStreamIDColumn}
 	sources := []string{
-		"s." + quoteIdent(schema.TimeColumn),
-		"s." + quoteIdent(ReservedMsgIDColumn),
-		"s." + quoteIdent(ReservedStreamIDColumn),
+		"s." + trino.QuoteIdent(schema.TimeColumn),
+		"s." + trino.QuoteIdent(ReservedMsgIDColumn),
+		"s." + trino.QuoteIdent(ReservedStreamIDColumn),
 	}
 	for _, ch := range schema.Channels {
 		targets = append(targets, ch.IcebergColumn)
-		sources = append(sources, "s."+quoteIdent(ch.SourceColumn))
+		sources = append(sources, "s."+trino.QuoteIdent(ch.SourceColumn))
 	}
 	return fmt.Sprintf(
 		"MERGE INTO %s.%s.%s t USING %s.ingest.%s s ON t.%s = s.%s AND t.%s = s.%s WHEN NOT MATCHED THEN INSERT (%s) VALUES (%s)",
 		cfg.Catalog, cfg.Namespace, table,
 		cfg.StagingCatalog, stagingTable,
-		ReservedMsgIDColumn, quoteIdent(ReservedMsgIDColumn),
-		ReservedStreamIDColumn, quoteIdent(ReservedStreamIDColumn),
+		ReservedMsgIDColumn, trino.QuoteIdent(ReservedMsgIDColumn),
+		ReservedStreamIDColumn, trino.QuoteIdent(ReservedStreamIDColumn),
 		strings.Join(targets, ", "),
 		strings.Join(sources, ", "))
 }
@@ -685,7 +685,7 @@ func (s *Service) precheckChunk(ctx context.Context, stagingTable string) error 
 	contractSQL := fmt.Sprintf(
 		"SELECT count(*) FROM %s.ingest.%s WHERE %s IS NOT NULL AND %s IS NULL",
 		s.cfg.StagingCatalog, stagingTable,
-		quoteIdent(ReservedMsgIDColumn), quoteIdent(ReservedStreamIDColumn))
+		trino.QuoteIdent(ReservedMsgIDColumn), trino.QuoteIdent(ReservedStreamIDColumn))
 	rows, err := s.sql.QueryRows(ctx, contractSQL)
 	if err != nil {
 		return fmt.Errorf("pre-checking the msg_id/stream_id contract: %w", err)
@@ -708,11 +708,11 @@ func (s *Service) precheckChunk(ctx context.Context, stagingTable string) error 
 	// a NULL msg_id is likewise not a dedup key).
 	dupsSQL := fmt.Sprintf(
 		"SELECT %s, %s, count(*) FROM %s.ingest.%s WHERE %s IS NOT NULL AND %s IS NOT NULL GROUP BY %s, %s HAVING count(*) > 1 ORDER BY %s, %s LIMIT %d",
-		quoteIdent(ReservedStreamIDColumn), quoteIdent(ReservedMsgIDColumn),
+		trino.QuoteIdent(ReservedStreamIDColumn), trino.QuoteIdent(ReservedMsgIDColumn),
 		s.cfg.StagingCatalog, stagingTable,
-		quoteIdent(ReservedMsgIDColumn), quoteIdent(ReservedStreamIDColumn),
-		quoteIdent(ReservedStreamIDColumn), quoteIdent(ReservedMsgIDColumn),
-		quoteIdent(ReservedStreamIDColumn), quoteIdent(ReservedMsgIDColumn),
+		trino.QuoteIdent(ReservedMsgIDColumn), trino.QuoteIdent(ReservedStreamIDColumn),
+		trino.QuoteIdent(ReservedStreamIDColumn), trino.QuoteIdent(ReservedMsgIDColumn),
+		trino.QuoteIdent(ReservedStreamIDColumn), trino.QuoteIdent(ReservedMsgIDColumn),
 		maxDuplicateKeysReported)
 	rows, err = s.sql.QueryRows(ctx, dupsSQL)
 	if err != nil {
@@ -754,15 +754,9 @@ func channelColumns(schema FileSchema) []string {
 func channelSources(schema FileSchema) []string {
 	srcs := make([]string, len(schema.Channels))
 	for i, ch := range schema.Channels {
-		srcs[i] = quoteIdent(ch.SourceColumn)
+		srcs[i] = trino.QuoteIdent(ch.SourceColumn)
 	}
 	return srcs
-}
-
-// quoteIdent quotes a Trino identifier (double quotes, embedded quotes
-// doubled). Staging columns keep their exact parquet names this way.
-func quoteIdent(name string) string {
-	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
 // typesCompatible compares normalized type strings. timestamp(p) types are

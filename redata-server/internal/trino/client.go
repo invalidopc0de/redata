@@ -216,6 +216,14 @@ func SQLLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
+// QuoteIdent quotes an identifier (column or table name) as a Trino
+// double-quoted ident, doubling any embedded quote. Catalog-sourced names
+// (channel columns, reserved columns) can contain anything a source header
+// carried; quoting makes them inert inside the statement by construction.
+func QuoteIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
 // TimestampLayout is Trino's TIMESTAMP literal format: fixed six fractional
 // digits, so a rendered literal round-trips microsecond precision exactly
 // (the storage floor; the digits also render losslessly over legacy
