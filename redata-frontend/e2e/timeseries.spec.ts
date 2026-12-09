@@ -947,6 +947,128 @@ test.describe('explore', () => {
     await page.unroute('**/query');
   });
 
+  // plot-resolution: the wire carries the bucket count the plot actually
+  // used. Live queries derive it from the measured plot width (D1 — one
+  // bucket per pixel column, after the pre-measurement fallback); a
+  // snapshot freezes that count and the seed path replays it verbatim
+  // (D6), never re-deriving from the recipient's width.
+  test('series requests carry the pixel-derived bucket count; snapshot replay freezes it', async ({
+    page,
+    context,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoExplore(page, [runA.name]);
+    const tree = page.getByRole('tree', {
+      name: 'Runs and telemetry channels',
+    });
+    await tree
+      .getByRole('treeitem', { name: runA.name })
+      .getByRole('button', { name: `Expand ${runA.name}` })
+      .click();
+
+    // Capture every series query's input plus the capture mutation's input;
+    // the createPlotSnapshot mutation is forwarded untouched so the app
+    // sees the real response (the code below is read from it).
+    const seriesInputs: { buckets?: number }[] = [];
+    let storedBuckets: number | undefined;
+    let snapshotCode = '';
+    await page.route('**/query', async (route) => {
+      const body = route.request().postData() ?? '';
+      if (body.includes('series(input')) {
+        try {
+          const input = JSON.parse(body).variables?.input;
+          if (input) seriesInputs.push(input);
+        } catch {
+          // unexpected body shape — the assertions below fail loudly
+        }
+        await route.fallback();
+        return;
+      }
+      if (body.includes('createPlotSnapshot(input')) {
+        const resp = await route.fetch();
+        const json = await resp.json();
+        snapshotCode = json?.data?.createPlotSnapshot?.code ?? '';
+        storedBuckets = JSON.parse(body).variables?.input?.buckets;
+        await route.fulfill({ response: resp });
+        return;
+      }
+      await route.fallback();
+    });
+
+    const addChannel = async (nameRegex: RegExp) => {
+      await tree.getByRole('treeitem', { name: nameRegex }).focus();
+      await page.keyboard.press('Enter');
+    };
+    const plotRegion = page.getByRole('region', { name: 'Plot' });
+
+    // First add: the plot is not mounted yet — the pre-measurement
+    // fallback (the schema default) is the only count available.
+    await addChannel(/thrust/);
+    await expect(
+      plotRegion.getByRole('button', {
+        name: 'Remove thrust (lbf) from plot',
+      }),
+    ).toBeVisible();
+    expect(seriesInputs[0]?.buckets).toBe(1200);
+
+    // The plot is mounted and measured; the second add derives the count
+    // from its width (D1).
+    const plotWidth = await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      return canvas?.parentElement?.clientWidth ?? 0;
+    });
+    expect(plotWidth).toBeGreaterThan(0);
+    await addChannel(/^ego$/);
+    await expect(
+      plotRegion.getByRole('button', { name: 'Remove ego from plot' }),
+    ).toBeVisible();
+    expect(seriesInputs[1]?.buckets).toBe(plotWidth);
+
+    // Capture freezes the count in use (the queriedBuckets the last
+    // successful load committed).
+    await page
+      .context()
+      .grantPermissions(['clipboard-read', 'clipboard-write'], {
+        origin: process.env.REDATA_E2E_BASE_URL ?? 'http://localhost:8080',
+      });
+    await plotRegion.getByRole('button', { name: 'Snapshot', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('Snapshot created');
+    expect(snapshotCode).toMatch(/[a-z0-9]{10}/);
+    expect(storedBuckets).toBe(plotWidth);
+
+    // The seed replays the stored count verbatim — even on a differently
+    // sized recipient page, where width derivation would pick a different
+    // number (D6).
+    const recipient = await context.newPage();
+    await recipient.setViewportSize({ width: 1000, height: 800 });
+    const seedInputs: { buckets?: number }[] = [];
+    await recipient.route('**/query', async (route) => {
+      const body = route.request().postData() ?? '';
+      if (body.includes('series(input')) {
+        try {
+          const input = JSON.parse(body).variables?.input;
+          if (input) seedInputs.push(input);
+        } catch {
+          // see above
+        }
+      }
+      await route.fallback();
+    });
+    await recipient.goto(`/explore/snapshot/${snapshotCode}`);
+    await expect(
+      recipient.getByRole('button', {
+        name: 'Remove thrust (lbf) from plot',
+      }),
+    ).toBeVisible();
+    expect(seedInputs[0]?.buckets).toBe(plotWidth);
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
   test('explore + RunInfo telemetry pass axe WCAG 2.x AA', async ({ page }) => {
     await gotoExplore(page);
     await expectNoViolations(page, 'explore idle');

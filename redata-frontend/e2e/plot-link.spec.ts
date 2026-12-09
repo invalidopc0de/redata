@@ -192,7 +192,7 @@ test.describe('plot snapshots', () => {
     const seriesInputs = captureSeriesInputs(page);
 
     // Plot the fixture's two channels from run A (the committed triple:
-    // both ids in plot order, the union range, the default buckets).
+    // both ids in plot order, the union range, the bucket count in use).
     await gotoExplore(page);
     await expandRun(page, runA.name);
     const ids = await channelIdsByName(page.request, runA.id);
@@ -213,9 +213,20 @@ test.describe('plot snapshots', () => {
 
     // The truth of what capture freezes: the last series query before the
     // click (the add path commits range/buckets only on success).
+    // plot-resolution: the FIRST add ran before the plot mounted — the
+    // pre-measurement fallback (D1) — and the second add derives the
+    // count from the mounted plot's measured pixel width; the frozen
+    // count is the last committed one.
+    const first = seriesInputs[0];
     const captured = seriesInputs[seriesInputs.length - 1];
+    expect(first.buckets).toBe(1200);
+    const plotWidth = await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      return canvas?.parentElement?.clientWidth ?? 0;
+    });
+    expect(plotWidth).toBeGreaterThan(0);
     expect(captured.channelIds).toEqual([ids.thrust, ids.ego]);
-    expect(captured.buckets).toBe(1200);
+    expect(captured.buckets).toBe(plotWidth);
     expect(Date.parse(captured.from)).toBeLessThan(Date.parse(captured.to));
 
     // One click: the link lands in the clipboard (the click gesture
@@ -518,7 +529,10 @@ test.describe('plot snapshots', () => {
     expect(snapshotMutations).toHaveLength(1);
     const frozen = snapshotMutations[0];
     expect(frozen.channelIds).toEqual(queried.channelIds);
-    expect(frozen.buckets).toBe(queried.buckets);
+    // plot-resolution: the frozen count is the one the last committed
+    // query used — the reload's width-derived count — not the first
+    // add's pre-measurement fallback (`queried.buckets`).
+    expect(frozen.buckets).toBe(w1.buckets);
     // from/to are the QUERIED range (W1) — the same instants the session
     // committed at the reload…
     expect(Date.parse(frozen.from)).toBe(Date.parse(w1.from));

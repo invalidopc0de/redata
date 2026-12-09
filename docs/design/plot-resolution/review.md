@@ -102,15 +102,23 @@ nor activates them; re-verified against the pre-diff code where noted):
    by the design doc as evidence but are untracked (hygiene question for
    Mark: commit, gitignore, or leave local).
 
-## Later-half checklist (sequencing notes from round 1b)
+## Later-half checklist (round 1b sequencing notes — all discharged)
 
-- The smoke envelope case must carry the **live-data** min ≤ avg ≤ max
-  invariant (the unit test pins column placement only — CR-1-2).
-- The Python client's "ignores extra server fields" acceptance criterion
-  needs its check in the client/docs half.
-- The `SeriesInput` schema comment describes the pixel-derived frontend
-  default in the present tense — consistent once the frontend half lands;
-  the docs-sync pass (policy rule 4) must not "fix" it before then.
+- [x] The smoke envelope case carries the **live-data** min ≤ avg ≤ max
+  invariant — and more: exact per-bucket min/max on the known fixture
+  (thrust ramp 60k..60k+59, temp 20..29), the all-or-nothing null contract
+  per bucket, and a sub-second grid case (2 s span / 4 buckets → 500 ms
+  buckets). `values`' exact-avg assertions keep passing untouched.
+- [x] The Python client's "ignores extra server fields" acceptance
+  criterion has its check: `test_series_ignores_extra_server_fields`
+  (`clients/python/tests/unit/test_query.py`) — a payload row carrying
+  valuesMin/valuesMax parses identically; the python-client guide now
+  says the client exposes the avg centerline only.
+- [x] The `SeriesInput` schema comment's present-tense pixel-derived
+  default is now consistent (the frontend half landed); policy rule 4
+  ran: `yarn sync-schema` regenerated `schema.md` (it had drifted — the
+  server half changed the schema without regenerating) and `bun run
+  codegen` confirmed the generated frontend artifact is drift-free.
 
 ## Live visual pass (2026-12-08, Docker image with both halves)
 

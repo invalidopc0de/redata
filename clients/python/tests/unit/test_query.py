@@ -216,6 +216,25 @@ def test_series_multi_channel_shared_grid() -> None:
     assert series.values["ego"] == [None, 21.0]
 
 
+def test_series_ignores_extra_server_fields() -> None:
+    # plot-resolution: the server grows valuesMin/valuesMax on Series. The
+    # client parses the fields it knows and ignores the rest — the
+    # documented contract in query.py ("extra server fields are ignored"),
+    # so a newer server against an older client keeps working.
+    router = GqlRouter()
+    router.route("series(input", default=lambda body: {"series": [
+        {"channel": channel_payload("thrust"), "timestamps": [1.0, 2.0],
+         "values": [10.0, None],
+         "valuesMin": [9.0, None], "valuesMax": [11.0, None]},
+    ]})
+    c = make_client(router)
+
+    series = c.series([channel("thrust")])
+
+    assert series.timestamps == [1.0, 2.0]
+    assert series.values["thrust"] == [10.0, None]
+
+
 def test_series_rejects_duplicate_names_and_misaligned_grids() -> None:
     router = GqlRouter()
     router.route("series(input", default=lambda body: {"series": [
