@@ -1101,3 +1101,171 @@ zoom level or window size.
 - **Entry/exit:** Explore; exits via tree changes or navbar.
 - **Derived requirements:** REQ-ts.plot-resolution
 - **Status:** implemented (CDR passed 2026-12-09; verified on `feature/plot-resolution`, merged to `develop`; map-zoom amendment A1, 2026-12-09 — settled zooms auto re-query; field-report round, 2026-12-09 — density floor + full-run lens ceiling)
+
+## Stories — row plot (slice: row-plot — proposed)
+
+The main plot becomes a **row stack**, in the spirit of Surfer's lanes or the
+QuestaSim Wave window (from memory, unverified): drag a channel from the tree
+and it lands in its own **row** (lane); drag onto an existing row to add it to
+that row's group; every row shares one time cursor and one zoom lens, so
+signals compare at the same instant. A per-row **expand** control focuses one
+row at full plot height — today's-view detail — with the other rows collapsing
+to header strips. The row model carries a kind discriminator so enum (text),
+log, and digital-bus rows — and eventually FPGA simulation data — can join
+later without rework. Slice 1 is numeric rows only, session-only (no snapshot
+or schema change); the row stack replaces the overlaid multi-channel plot
+(Mark, direction round 2026-12-09).
+
+Flow map (screens and states; the data flow lives in
+`docs/design/row-plot/design.md`):
+
+```d2
+direction: right
+
+explore: Explore page {
+  tree: Channel tree {
+    drag: drag channel row
+    keys: Enter / + on focused channel
+  }
+  stack: Row stack {
+    empty: empty state (drop hint)
+    row: row (numeric lane) {
+      loading: per-row loading (traces stay)
+      error: per-row error (retry)
+      loaded: loaded (traces + legend)
+    }
+    focus: focus mode (one row full height, others collapsed strips)
+  }
+  inspector: Inspector
+}
+
+explore.tree.drag -> explore.stack.row: create row / merge into row
+explore.tree.keys -> explore.stack.row: create row
+explore.stack.row.loaded -> explore.stack.focus: expand control
+explore.stack.focus -> explore.stack.row.loaded: expand control (restore)
+explore.stack.row.loaded -> explore.stack.row.loaded: hover = shared cursor + legend values; settled zoom/pan = shared lens re-query
+```
+
+### US-ts.row-create: Every channel lands in its own lane
+
+As a test engineer reviewing telemetry, I want dragging a channel from the
+tree onto the plot area to create a **row** (lane) containing it — with the
+same keyboard path as today's add actions — so that each signal gets its own
+time-aligned lane, the way a waveform viewer lays them out, instead of being
+squeezed onto one shared y-axis.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the Explore plot area (row stack); the channel tree's drag
+  and keyboard add actions; the `series` GraphQL query unchanged.
+- **Acceptance criteria:**
+  - Given an empty plot area, when a channel row is dragged and dropped onto
+    it, then a new row appears containing that channel, drawn as a trace on a
+    y-axis auto-fit to the row's channels, with a legend naming the channel
+    and its unit.
+  - Given a channel row focused in the tree, pressing Enter (or activating
+    its **+** action) creates the same row — no pointer required (parity with
+    today's add actions).
+  - Given a channel already plotted, dragging it onto empty plot space moves
+    it into a new row: a channel lives in exactly one row.
+  - Given a row, its controls remove the row (and its channels) from the plot
+    with no dead ends (parity with today's chip removal, including the
+    confirm pattern where a loss is involved).
+  - Given a snapshot replay or RunInfo deep link, the captured channels seed
+    as a single row (overlay), preserving today's replay semantics until row
+    layouts persist (out of scope this slice).
+  - Given the stack, its state set is complete: stack-level empty (drop
+    hint), per-row loading (previous traces stay until new ones land),
+    per-row error with a retry that never kills the rest of the stack.
+- **States:** stack empty; row loading / error / loaded.
+- **Entry/exit:** Explore; exits via tree changes, navbar, or snapshot /
+  RunInfo deep links.
+- **Derived requirements:** REQ-ts.row-create, REQ-ts.row-query
+- **Status:** proposed (PDR pending)
+
+### US-ts.row-merge: Related signals share a lane
+
+As a test engineer, I want to drag a channel onto an existing row to add it
+to that row's group, so that related signals compare on one auto-scaled axis
+while the rest of the stack stays out of the way.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the row stack's drop surfaces; the `series` query unchanged.
+- **Acceptance criteria:**
+  - Given an existing row, when a channel is dropped onto it (legend column
+    or plot area — the whole row is the drop surface, matching today's row
+    drag semantics), then the channel joins that row's traces and legend and
+    the row's y-scale refits to include it.
+  - Given a row already holding the series query's channel cap (20), a
+    further add is rejected with a visible reason naming the cap — a row never
+    silently loses a channel.
+- **States:** unchanged from US-ts.row-create.
+- **Entry/exit:** within Explore.
+- **Derived requirements:** REQ-ts.row-merge
+- **Status:** proposed (PDR pending)
+
+### US-ts.row-cursor: One instant across every lane
+
+As a test engineer, I want a single shared cursor and one shared zoom lens
+across all rows, so that I can compare signals at the same instant and the
+whole stack re-queries to the visible range together.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the row stack; the `series` query (one per row, shared
+  range); the legend values read from the returned buckets.
+- **Acceptance criteria:**
+  - Given any row, when the pointer hovers, then a crosshair at the cursor
+    time draws on every row and each row's legend shows its channels' value
+    at that time (null where the bucket is empty).
+  - Given any row, when a zoom or pan gesture settles, then every row
+    re-queries at the shared visible window under the existing settle /
+    deadband rules — a row that cannot resolve a finer window burns no query
+    — and the previous traces stay on screen until the new ones land (in-place
+    swap, per row).
+  - Given the stack, the time axis renders once at the bottom of the stack
+    for the shared lens; each row keeps its own auto-scaled y-axis.
+- **States:** per-row loading during a shared re-query.
+- **Entry/exit:** within Explore.
+- **Derived requirements:** REQ-ts.row-cursor, REQ-ts.row-query
+- **Status:** proposed (PDR pending)
+
+### US-ts.row-expand: Focus one group at full height
+
+As a test engineer, I want a button on a row that expands it to the full plot
+area — the other rows collapsing to thin header strips — and the same button
+restores the stack, so that I can examine one group at today's level of
+detail and return to the comparison view.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the row stack; focus mode is a layout state, not a new view.
+- **Acceptance criteria:**
+  - Given a stack of at least two rows, when the expand control on row R is
+    activated, then R fills the plot area and every other row collapses to a
+    header strip (name, channel count, its own expand control); the control's
+    state is announced to assistive tech (expanded/collapsed).
+  - Given the expanded row, activating its control again — or any collapsed
+    strip's control — restores the stack.
+  - Given focus mode, cursor and zoom semantics are unchanged: the shared
+    cursor still spans the stack's lens; collapsed strips draw no traces.
+- **States:** stack vs focus; otherwise unchanged.
+- **Entry/exit:** within Explore.
+- **Derived requirements:** REQ-ts.row-expand
+- **Status:** proposed (PDR pending)
+
+### US-ts.row-types: The stack grows new row kinds
+
+As a maintainer — and as an engineer who will eventually plot FPGA simulation
+data — I want the row model to carry a row-kind discriminator with numeric as
+the only implemented kind, so that enum (text), log, and digital-bus row
+types can be added later without reworking the stack or existing rows.
+
+- **Priority:** 2 (should ship)
+- **Interface:** the client row model and the stack's row renderer dispatch.
+- **Acceptance criteria:**
+  - Given the row model, each row carries a `kind`; the stack renders rows
+    through a kind-dispatched renderer; slice 1 ships `numeric` only.
+  - Given a future kind, the numeric path and existing rows are untouched
+    (design-level contract, verified by inspection at review).
+- **States:** n/a.
+- **Entry/exit:** n/a.
+- **Derived requirements:** REQ-ts.row-types
+- **Status:** proposed (PDR pending)
