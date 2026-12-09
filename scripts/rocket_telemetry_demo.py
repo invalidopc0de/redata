@@ -33,6 +33,15 @@ Iceberg table widens additively as each stream's chunks arrive, and
 every row carries its stream's own monotonically increasing message
 counter (zero-padded, as transmitters do).
 
+Device timing: no two devices share a clock. The GPS/nav receiver is
+PPS-disciplined to GPS time — the campaign reference — while the other
+four free-run on their own crystals: a constant offset plus a skew in
+ppm (DEVICE_TIMING). Cross-stream events therefore land up to ~240 ms
+apart in recorded time, and the gap grows across the flight with the
+skew. That is what real multi-device TM looks like — and what the
+sub-second plot resolution is for: zoom into ignition on two streams
+and watch the transient stagger.
+
 Usage:
     clients/python/.venv/bin/python scripts/rocket_telemetry_demo.py \
         [base_url]                      # default http://localhost:8080
@@ -99,9 +108,26 @@ RUN_PROPERTIES = {
     "operator": "reData demo",
 }
 
+# Inter-device timing: no two devices share a clock. The GPS/nav receiver
+# is PPS-disciplined to GPS time — the campaign reference — so it gets
+# (0, 0); the other four free-run on their own crystals: a constant
+# offset (s) plus a skew (ppm) relative to the reference. Over the 600 s
+# flight the skew adds up to ~11 ms; the worst cross-device
+# misalignment stays under ~250 ms — well inside the ±2 s timing-bound
+# checks below, and exactly the scale the sub-second plot resolution
+# exposes (zoom into ignition on two streams: the transient staggers).
+DEVICE_TIMING = {
+    # label: (offset seconds, skew ppm)
+    "nav.gps":       (0.0,    0.0),   # PPS-disciplined reference
+    "prop.thrmcl":   (0.042, -6.0),   # thermocouple scanner
+    "struct.strain": (-0.115, 11.0),  # strain-bridge recorder
+    "imu.core":      (0.008, -2.5),   # IMU A/B unit
+    "eng.vib":       (-0.230, 18.0),  # vibration/acoustic recorder
+}
+
 # Failure variants (--variant): one simulated downlink fault each, on top
 # of the same flight profile. See the module docstring for the demo story.
-T_BLACKOUT = (300.0, 332.0)   # dropout: no samples with t in this closed window
+T_BLACKOUT = (300.0, 332.0)   # dropout: wall-clock window (rel. to start), closed
 OUTLIERS = {                  # outliers: channel spec -> (t seconds, value)
     "imu.core": {"accel_x_a [m/s2]": (150.0, 490.0)},       # stuck ADC, ~50 g
     "prop.thrmcl": {"nozzle_ext [degC]": (140.0, -60.0)},   # TC blip
@@ -407,11 +433,11 @@ def write_chunks(stream_label: str, rate: int, msg_offset: int,
     """Slice one stream's channels into <= SEGMENT_ROWS-row Parquet chunks
     with the reserved stream_id/msg_id columns, client-convention types.
 
-    ts_ms/msg_idx override the derived uniform grid: dropout drops rows
-    and keeps the ORIGINAL message counters (the transmitter kept
-    counting through the blackout), buffered jitters the arrival-time
-    timestamps. Both default to the nominal arange(n)/rate grid, so the
-    nominal path is byte-identical to before the variants existed.
+    ts_ms is the device-timed wall grid the caller derives (offset+skew
+    per DEVICE_TIMING, then any variant fault on top); msg_idx overrides
+    the message counters — dropout keeps the ORIGINAL ones (the
+    transmitter kept counting through the blackout). The defaults (the
+    uniform arange(n)/rate grid) remain for standalone use.
     """
     slug = stream_label.replace(".", "_")
     paths: list[Path] = []
@@ -470,6 +496,12 @@ def main() -> int:
     print(f"  server:  {args.base_url}")
     if variant != "nominal":
         print(f"  variant: {variant} — {VARIANT_BLURB[variant]}")
+    print("  device clocks vs the GPS/PPS reference:")
+    for label, _rate, _wc, _gen, _off, _seed in STREAMS:
+        off_s, skew_ppm = DEVICE_TIMING[label]
+        ref = "   (reference)" if (off_s, skew_ppm) == (0.0, 0.0) else ""
+        print(f"    {label:<14} {off_s * 1000.0:+7.1f} ms  "
+              f"{skew_ppm:+5.1f} ppm{ref}")
     print("  profile: pad hold → ignition T+45 → liftoff T+50 → MECO T+125")
     flight = Flight()
     print(f"           → apogee {flight.h.max()/1000:.1f} km at T+{flight.t_apo:.0f}s,"
@@ -493,12 +525,22 @@ def main() -> int:
             channels = gen(flight, t, rng)
             check(len(channels) == want_channels,
                   f"{label}: {want_channels} channels", f"got {len(channels)}")
+            # -- device clock: this device's offset+skew vs the GPS reference.
+            #    Values stay on the shared physics grid (events happen
+            #    simultaneously); only each device's RECORDED times differ —
+            #    exactly how real multi-device TM looks.
+            off_s, skew_ppm = DEVICE_TIMING[label]
+            rel = off_s + t * (1.0 + skew_ppm * 1e-6)  # wall seconds, rel. start
+            wall = start_epoch + rel
             # -- variant fault injection (the module docstring tells the story)
             ts_ms = msg_idx = None
             if variant == "dropout":
-                keep = (t < T_BLACKOUT[0]) | (t > T_BLACKOUT[1])
+                # The blackout is a ground-station event: it hits every
+                # device over the same WALL-clock window; each device's
+                # recorded gap shifts by its own offset/skew.
+                keep = (rel < T_BLACKOUT[0]) | (rel > T_BLACKOUT[1])
                 channels = {k: v[keep] for k, v in channels.items()}
-                ts_ms = np.round((start_epoch + t[keep]) * 1000.0).astype(np.int64)
+                ts_ms = np.round(wall[keep] * 1000.0).astype(np.int64)
                 # Original counters: the transmitter kept counting through
                 # the blackout, so msg_ids gap exactly where data is missing.
                 msg_idx = np.nonzero(keep)[0]
@@ -506,13 +548,16 @@ def main() -> int:
                 for spec, (t_spike, value) in OUTLIERS.get(label, {}).items():
                     channels[spec][int(round(t_spike * rate))] = value
             elif variant == "buffered":
-                # Arrival-time stamps: ±max(1 ms, 0.4 intervals). The 1 ms
-                # floor keeps the jitter visible in the ms-precision column;
-                # at >=1 kHz it legitimately reorders samples, as real
-                # arrival-time stamps do.
+                # Arrival-time stamps on top of the device clock:
+                # ±max(1 ms, 0.4 intervals). The 1 ms floor keeps the jitter
+                # visible in the ms-precision column; at >=1 kHz it
+                # legitimately reorders samples, as real arrival-time stamps
+                # do.
                 span = max(1.0, 400.0 / rate)
-                ts_ms = np.round((start_epoch + t) * 1000.0
+                ts_ms = np.round(wall * 1000.0
                                  + rng.uniform(-span, span, t.size)).astype(np.int64)
+            if ts_ms is None:
+                ts_ms = np.round(wall * 1000.0).astype(np.int64)
             n_out = len(next(iter(channels.values())))
             expected_rows[label] = n_out
             paths = write_chunks(label, rate, msg_offset, channels, n_out,
@@ -673,7 +718,10 @@ def main() -> int:
             if variant == "dropout":
                 # Buckets fully inside the blackout come back null in ALL
                 # THREE arrays (the all-or-nothing contract) — band and line
-                # break there; the buckets on either side carry data.
+                # break there; the buckets on either side carry data. The
+                # GPS stream is the PPS-disciplined reference (zero offset,
+                # zero skew), so its recorded times ARE the campaign wall
+                # times and the window below needs no device correction.
                 row = client._gql(ENVELOPE_QUERY, {"input": {
                     "channelIds": [by_q["nav.gps.alt"].id],
                     "from": iso(298), "to": iso(334), "buckets": 36}}
