@@ -145,12 +145,15 @@
    (color + font ride the chart options in TimeseriesPlot) and its legend
    is off (the DOM hover-readout panel replaces it), so the only DOM-side
    chrome is the drag-zoom selection rect — uPlot's default is black at 7%
-   opacity, invisible on the dark scheme. The native crosshair lines are
+   opacity, invisible on the dark scheme, so it gets a clearly visible
+   fill plus an edge. uPlot styles the rect's geometry inline only, so
+   these properties ride the stylesheet. The native crosshair lines are
    disabled via chart options (the snapped hairline is a sibling DOM
-   element). The app is dark-only, so the value below targets the dark
+   element). The app is dark-only, so the values below target the dark
    scheme. */
 .u-select {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.5);
 }
 
 /* Respect reduced-motion system preference (accessibility checklist; also
