@@ -32,7 +32,10 @@ interface GraphStub {
       points?: { show?: boolean; size?: number };
     }[];
     bands?: { series: [number, number]; fill?: string; dir?: 1 | -1 }[];
-    scales?: { x?: { min?: number; max?: number } };
+    scales?: {
+      x?: { min?: number; max?: number };
+      y?: { auto?: boolean; min?: number; max?: number };
+    };
     hooks?: { setCursor?: ((u: GraphStub) => void)[] };
   };
   /** The columns handed to the constructor: [x, min…, max…, avg…]. */
@@ -92,20 +95,20 @@ vi.mock('uplot', () => ({
       this.scales[key] = { min: limits.min, max: limits.max };
     }
 
-    // px within the plot area → data x (epoch ms).
+    // px within the plot area → data x (epoch ms), through the CURRENT
+    // window — uPlot's posToVal maps via the live scale, so a fake that
+    // mapped via the full extent would hide anchor-drift bugs in the
+    // wheel handler.
     posToVal(px: number): number {
-      const xs = this.data[0] as number[];
-      const lo = xs[0];
-      const hi = xs[xs.length - 1];
-      return lo + (px / WIDTH) * (hi - lo);
+      const { min, max } = this.scales.x;
+      return min + (px / WIDTH) * (max - min);
     }
 
-    // data x (epoch ms) → px within the plot area.
+    // data x (epoch ms) → px within the plot area, through the CURRENT
+    // window (the scale's max lands on the plot area's right edge).
     valToPos(val: number): number {
-      const xs = this.data[0] as number[];
-      const lo = xs[0];
-      const hi = xs[xs.length - 1];
-      return ((val - lo) / (hi - lo)) * WIDTH;
+      const { min, max } = this.scales.x;
+      return ((val - min) / (max - min)) * WIDTH;
     }
 
     setSize(): void {
@@ -210,6 +213,19 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
     expect(max - min).toBeCloseTo(2 * 50000 * Math.exp(-0.15), 0);
     // …centred on the cursor (px 500 = the midpoint of the stub's width).
     expect((min + max) / 2).toBeCloseTo(50000, -1);
+  });
+
+  it('keeps the value under the cursor stable across repeated notches', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    // Cursor at 30% of the plot width: the value under it is 30000ms.
+    for (let i = 0; i < 12; i++) wheel(-120, 0, 300);
+    const { min, max } = mocks.graphs[0].scales.x;
+    // The anchor stays at the cursor's FRACTIONAL position. A handler that
+    // re-centered the window on the cursor's value would walk the window
+    // toward the near edge (the extent clamps pin it) and the value under
+    // the cursor would drift away from 30000.
+    expect(min).toBeGreaterThan(0);
+    expect(min + 0.3 * (max - min)).toBeCloseTo(30000, 6);
   });
 
   it('normalizes deltaMode: one line (Firefox) == 16 pixels', () => {
@@ -335,6 +351,20 @@ describe('TimeseriesPlot envelope + width reporting (plot-resolution D1/D5)', ()
     expect(g.opts.series?.[1]?.stroke).toBe('transparent');
     expect(g.opts.series?.[2]?.stroke).toBe('transparent');
     expect(g.opts.series?.[3]?.stroke).toBe('#38bdf8');
+  });
+
+  it('pins the y scale to the full data extent, opted out of auto-ranging', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    // The fixture's envelope spans -10..110 across all buckets: the pinned
+    // window is that extent ± 10% (uPlot's rangePad). uPlot re-ranges AUTO
+    // scales over the visible x window on every explicit x change, so the
+    // pin + auto:false are what keep a zoom horizontal-only — without
+    // them the y axis rescales vertically as the user zooms in.
+    expect(mocks.graphs[0].opts.scales?.y).toMatchObject({
+      auto: false,
+      min: -22,
+      max: 122,
+    });
   });
 
   it('draws points only where a bucket holds ≈ one sample (D5 amendment)', () => {

@@ -139,8 +139,8 @@ interface TimeseriesPlotProps {
 }
 
 /**
- * Thin wrapper over uPlot (the spike's chart candidate): created on mount,
- * destroyed on unmount, recreated when the data changes (≤20 series × ≤10k
+ * Thin wrapper over uPlot: created on mount, destroyed on unmount,
+ * recreated when the data changes (≤20 series × ≤10k
  * buckets is well within canvas performance, and recreation keeps options
  * correct after a re-query). Numeric epoch-ms x values with uPlot's `ms: 1`
  * get the time axis; UTC formatting via the exported tzDate; null values
@@ -267,6 +267,27 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       const dataHi = xColumn[xColumn.length - 1];
       extentRef.current = { lo: dataLo, hi: dataHi };
 
+      // The y frame: the FULL queried range's extent (every bucket of every
+      // channel), pinned with uPlot's usual 10% padding (its rangePad) and
+      // opted out of auto-ranging. uPlot re-ranges auto scales over the
+      // visible x window on every explicit x change, so an auto y would
+      // rescale vertically while the user zooms horizontally — pinning the
+      // window keeps zoom horizontal-only (the dygraphs behavior this
+      // renderer replaces). All-null data has no extent to pin; the
+      // default auto-range handles that degenerate case as before.
+      let yLo = Infinity;
+      let yHi = -Infinity;
+      for (const column of columns) {
+        for (const cell of column) {
+          if (cell === null) continue;
+          if (cell[0] < yLo) yLo = cell[0];
+          if (cell[2] > yHi) yHi = cell[2];
+        }
+      }
+      const yPinned = yLo <= yHi;
+      const ySpan = yHi - yLo;
+      const yPad = yPinned ? (ySpan > 0 ? ySpan * 0.1 : 1) : 0;
+
       // Column layout: per channel [min, max, avg] — the band references the
       // min/max pair; the avg line draws through the middle.
       const data: uPlot.AlignedData = [xColumn];
@@ -389,6 +410,14 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
                 ? { min: initialDateWindow[0], max: initialDateWindow[1] }
                 : {}),
             },
+            // The pinned vertical frame (see the yLo/yHi computation):
+            // auto: false keeps uPlot from re-ranging y over the visible x
+            // window on zoom — the explicit min/max ride the scale's
+            // creation-time seed, and with auto off no later x change ever
+            // re-enters y in the re-range pass.
+            ...(yPinned
+              ? { y: { auto: false, min: yLo - yPad, max: yHi + yPad } }
+              : {}),
           },
           series: seriesDefs,
           bands,
@@ -523,25 +552,37 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         const range = xWindow(u);
         if (!range) return; // the scale isn't ranged yet — nothing to zoom
         const [lo, hi] = range;
-        // clientX → plot-area px (u.rect is the plot area's global rect) →
-        // data x (epoch ms).
-        const centerAt = u.posToVal(event.clientX - u.rect.left, 'x');
-        const center = Number.isFinite(centerAt) ? centerAt : (lo + hi) / 2;
-        const half = Math.max(((hi - lo) / 2) * factor, MIN_HALF_MS);
-        if (half * 2 >= dataHi - dataLo) {
+        // clientX → plot-area px (u.rect is the plot area's global rect).
+        const cursorPx = event.clientX - u.rect.left;
+        // The data value (epoch ms) under the cursor in the CURRENT window.
+        const anchorAt = u.posToVal(cursorPx, 'x');
+        const anchor = Number.isFinite(anchorAt) ? anchorAt : (lo + hi) / 2;
+        const span = Math.max((hi - lo) * factor, MIN_HALF_MS * 2);
+        if (span >= dataHi - dataLo) {
           u.setScale('x', { min: dataLo, max: dataHi });
           return;
         }
-        let from = center - half;
-        let to = center + half;
+        // Keep the anchor at the cursor's FRACTIONAL position in the plot
+        // area. Centering the window ON the anchor value instead (the naive
+        // lens, and what the dygraphs handler did) walks the window toward
+        // the near edge on successive notches: every redraw moves the value
+        // under the cursor, so the "center" migrates and the extent clamps
+        // pin one edge until the window collapses there.
+        const plotWid = u.valToPos(hi, 'x');
+        const pct =
+          plotWid > 0
+            ? Math.min(1, Math.max(0, cursorPx / plotWid))
+            : 0.5;
+        let from = anchor - pct * span;
+        let to = from + span;
         // Clamp to the data extent, keeping the span.
         if (from < dataLo) {
           from = dataLo;
-          to = dataLo + half * 2;
+          to = dataLo + span;
         }
         if (to > dataHi) {
           to = dataHi;
-          from = dataHi - half * 2;
+          from = dataHi - span;
         }
         u.setScale('x', { min: from, max: to });
       };
