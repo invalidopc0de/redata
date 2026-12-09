@@ -160,6 +160,38 @@ integration green (real Postgres, migration 00007); client pytest 77/77
 (unchanged since); frontend vitest 172/172 and e2e 32/32 (re-run after both
 post-review fixes, stack rebuilt); docs site build clean.
 
+### Post-CDR addition: map-zoom amendment A1 (2026-12-09)
+
+Mark's CDR answer was **Hold — changes needed**: the map-like zoom contract
+lands on this branch before its merge, amending plot-resolution's Fork D /
+D7 — a settled zoom gesture re-queries at pixel density, Reset zoom returns
+to the full-run overview, and "Reload at this range" stays as the explicit
+override.
+
+Frontend-only implementation on `feature/timestamp-precision`:
+`TimeseriesPlot` reports the settled visible window (250 ms debounce after
+wheel notches / pointerup / pointercancel, one report per gesture);
+`Explore`'s settle handler re-queries when the window escapes the queried
+range or needs a bucket width more than 2% finer than the committed one
+(the deadband), committing only on success (the old series stays on screen)
+and skipping — not queueing — while a plot operation is in flight; "Reset
+zoom" re-queries at the union of the channels' catalog bounds
+(`fullRunBounds`). Recorded in the plot-resolution design (Implementation
+deviations item 5; Fork D / D7 pointers), requirements (REQ-ts.plot-link
+reset clause + changelog row), user stories (US-ts.series,
+US-ts.plot-resolution), and both user guides.
+
+Tests: the Vitest map-zoom block (auto re-query after a gesture, deadband
+pin, settle reports on fake timers, `fullRunBounds`) — frontend vitest
+178/178; the two e2e zoom pins reworked for the new semantics: the manual
+"Reload at this range" commit step gives way to waiting for the settle
+re-query, the `zoomFrom`/`zoomTo` wire pin rides the sub-deadband wheel
+path (the live path that leaves the visible window strictly inside the
+queried range), and the Reset-zoom parity pins the full-run overview.
+Gates re-run on the final HEAD: frontend e2e 32/32 (48.3 s, stack rebuilt);
+docs site build clean. Go and client gates unchanged — A1 touches no
+server code.
+
 ## Decisions (CDR form)
 
 *(pending — Mark Saunders)*

@@ -240,7 +240,8 @@ The existing **"Reload at this range"** button (builds the range from
 `getVisibleXRange()`, respects the one-operation-at-a-time guard) vs a
 debounced wheel re-query (new plumbing from a local native listener + guard
 interaction). **→ button in this slice; wheel→re-query deferred** (report
-out-of-slice list).
+out-of-slice list). *(The deferred half landed later as amendment A1 — see
+Implementation deviations, item 5.)*
 
 ### Fork E — Pixel→bucket policy
 
@@ -344,7 +345,8 @@ The button re-queries with the visible range + the pixel-derived bucket count
 (D1) at ms granularity (D2): a 1 s window on a ~1200 px plot resolves ~1 ms
 buckets — data the old floor could not show. Wheel zoom stays a local
 interaction this slice (Fork D); the readout/crosshair already work at any
-zoom.
+zoom. *(Wheel zoom stopped being local-only with amendment A1 —
+Implementation deviations, item 5.)*
 
 ### D8 — Slice shape
 
@@ -522,3 +524,22 @@ deltas; no behavioral deviation from the approved design:
    dot; a channel whose catalog bounds are missing draws none. Chosen
    over "dots off under the envelope" (loses true points at deep zoom)
    and "dots on bucket means" (the misread it fixes).
+5. **Map-zoom auto re-query (post-CDR amendment A1, 2026-12-09).** Mark's
+   CDR hold on the timestamp-precision slice directed the map-like zoom
+   contract onto that branch before its merge: a settled zoom gesture
+   re-queries at the resolution the pixels deserve, and Reset zoom returns
+   to the full-run overview. Fork D's deferred half and D7's "wheel zoom
+   stays local" are superseded. The plot reports the settled visible
+   window — 250 ms of quiet after wheel notches / pointerup / pointercancel,
+   one report per gesture; `Explore` re-queries when the window escapes the
+   queried range or needs a bucket width more than 2% finer than the
+   committed one (the deadband keeps accidental notches and sub-pixel
+   resizes from burning queries), committing only on success so the old
+   series never blanks the plot, and skipping — not queueing — while
+   another plot operation is in flight. "Reload at this range" stays as
+   the explicit override; "Reset zoom" re-queries at the union of the
+   channels' catalog bounds (`fullRunBounds`). The capture contract is
+   unchanged: a settled zoom commits as the QUERIED range, and the zoom
+   window rides alongside only when the visible window sits strictly
+   inside it — the sub-deadband wheel zoom is the live path that produces
+   one now.

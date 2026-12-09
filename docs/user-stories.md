@@ -451,19 +451,24 @@ I'm looking at, so that deep zoom into a huge run stays usable.
     the toolbar, each with a remove button; removing updates the chart, is
     announced politely, and flips the channel's inspector button back to
     "Add to plot".
-  - Given dygraphs drag-select zoom, then the chart zooms client-side;
-    "Reset zoom" returns to the full queried range.
+  - Given a drag-select or wheel zoom, then the chart zooms client-side and
+    the settled gesture re-queries the visible range when the pixels deserve
+    a different bucket width (or the window escapes the queried range) — the
+    previous chart stays visible until the new one lands; "Reset zoom"
+    returns to the full-run overview (the union of the plotted channels'
+    time bounds).
   - Given "Reload at this range", then the `series` query re-runs with
     from/to = the currently visible x-range and the chart redraws at the new
     resolution (server-side re-downsample — this is what makes 100M-sample
-    runs navigable; REQ-ts.plot-query).
+    runs navigable; REQ-ts.plot-query); the button stays as the explicit
+    override of the automatic settle re-query.
   - Given a zoom re-query fails, then the previous chart stays visible and an
     alert-role callout explains the failure.
 - **States:** idle / re-querying (toolbar busy, chart kept) / error (callout,
   chart kept).
 - **Entry/exit:** Explore; exits via tree changes or navbar.
 - **Derived requirements:** REQ-ts.plot-query, REQ-scale.100m, REQ-ts.explore-page
-- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`)
+- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`); zoom contract amended by map-zoom A1 (2026-12-09)
 
 ### US-ts.upload: Upload a telemetry file to a run
 
@@ -967,9 +972,11 @@ the browser contract:
     channel node, press Enter, assert a series chip + canvas series appear;
     assert the node's `+` and the inspector button produce the same result;
     cross-run add asserted via two runs' channels.
-  - **US-ts.series**: chip remove; "Reload at this range" asserted via
-    request capture of the re-queried from/to (the spec parses the GraphQL
-    POST bodies of every `series` query).
+  - **US-ts.series**: chip remove; the zoom re-query asserted via request
+    capture of the re-queried from/to (the spec parses the GraphQL POST
+    bodies of every `series` query) — the settle auto re-query, the explicit
+    "Reload at this range" override, and the full-run "Reset zoom" each
+    pinned.
   - **US-ts.upload / US-ts.jobs / US-ts.channels** (RunInfo): open the
     upload dialog from the header button → upload fixture → job completes →
     channel table; jobs poll-then-stop; "Explore these channels" navigates.
@@ -1058,7 +1065,8 @@ zoom level or window size.
     from the plot's rendered pixel width (one bucket per pixel column — two
     drawn points per column, the min/max envelope), not a fixed constant, and
     bucket width never goes below the stored time precision (1 ms).
-  - Given a sub-second window re-queried via "Reload at this range", then the
+  - Given a sub-second window re-queried at its pixel resolution — the
+    settled zoom's automatic re-query, or "Reload at this range" — then the
     plot resolves data below the old 1-second floor, down to the 1 ms storage
     precision.
   - Given a snapshot capture, then it stores the bucket count in effect at
@@ -1073,4 +1081,4 @@ zoom level or window size.
 - **States:** unchanged from US-ts.series (idle / re-querying / error).
 - **Entry/exit:** Explore; exits via tree changes or navbar.
 - **Derived requirements:** REQ-ts.plot-resolution
-- **Status:** implemented (CDR passed 2026-12-09; verified on `feature/plot-resolution`, merged to `develop`)
+- **Status:** implemented (CDR passed 2026-12-09; verified on `feature/plot-resolution`, merged to `develop`; map-zoom amendment A1, 2026-12-09 — settled zooms auto re-query)

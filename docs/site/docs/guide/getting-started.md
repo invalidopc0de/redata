@@ -68,8 +68,9 @@ scoped and expanded in the [Explore](exploring-and-plotting.md) tree.
 
 1. Choose a channel's **+** button (or drag its row onto the plot) to put
    its series on the graph.
-2. Scroll to zoom; **Reload at this range** re-queries the series at the
-   visible window; hover for the snapped crosshair with full UTC timestamps.
+2. Scroll to zoom or drag-select a range — the plot re-queries the series
+   at the visible window on its own; hover for the snapped crosshair with
+   full UTC timestamps.
 3. Choose **Snapshot** → **Copy link** to freeze the current plot's
    definition as a shareable short-code URL.
 
