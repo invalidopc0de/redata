@@ -167,11 +167,12 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
     // window equal to the extent is not a zoom).
     const extentRef = useRef<{ lo: number; hi: number } | null>(null);
 
-    // The hover readout: the snapped bucket's timestamp (epoch ms) and every
-    // series' value at that row. null = not hovering (the panel shows its
-    // idle state). Driven by uPlot's setCursor hook — the cursor plugin's
-    // nearest-bucket snap (closestIdx over the shared x column) — so the
-    // hairline, the hover dots, and the table always agree on the bucket.
+    // The hover readout: the snapped data point's timestamp (epoch ms) and
+    // every series' value at that row. null = not hovering (the panel shows
+    // its idle state). Driven by uPlot's setCursor hook: the plugin's
+    // nearest-bucket snap is remapped to the nearest row that holds a value
+    // (dataRows below), so the hairline, the hover dots, and the table
+    // always agree on a drawn point.
     const [readout, setReadout] = useState<{
       x: number;
       row: number;
@@ -257,6 +258,32 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         }
         return axis.map((t) => cellAt.get(t) ?? null);
       });
+      // The rows that carry data for at least one plotted channel — the
+      // cursor's snap targets. uPlot snaps the pointer to the nearest
+      // BUCKET of the query grid; at dot depth (bucket width at or under the
+      // sample interval) most buckets hold no sample, so a bare bucket snap
+      // leaves the hairline between the visible dots and the readout on an
+      // empty bucket. The cursor lands on the nearest row with a value
+      // instead: hairline and readout always describe a drawn point.
+      const dataRows: number[] = [];
+      for (let i = 0; i < axis.length; i++) {
+        if (columns.some((col) => col[i] !== null)) dataRows.push(i);
+      }
+      // Nearest data row to an epoch-ms x: binary search over the sorted
+      // row indices; an exact tie takes the left row.
+      const nearestDataRow = (x: number): number | null => {
+        if (dataRows.length === 0) return null;
+        let lo = 0;
+        let hi = dataRows.length - 1;
+        while (hi - lo > 1) {
+          const mid = (lo + hi) >> 1;
+          if (xColumn[dataRows[mid]] < x) lo = mid;
+          else hi = mid;
+        }
+        return x - xColumn[dataRows[lo]] <= xColumn[dataRows[hi]] - x
+          ? dataRows[lo]
+          : dataRows[hi];
+      };
       // The x column in epoch MILLISECONDS: uPlot's `ms: 1` makes timestamp
       // units milliseconds, so the axis, the seeded window, and the zoom math
       // all stay in the unit the capture/link contract uses. (uPlot's
@@ -472,17 +499,19 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
           hooks: {
             // The snap crosshair + readout: uPlot's cursor plugin snaps an
             // idx to the nearest bucket on the shared x axis and fires
-            // setCursor after every cursor update (null idx on leave). The
+            // setCursor after every cursor update (null idx on leave); the
+            // bucket is then remapped to the nearest row that holds a value
+            // (dataRows), so the crosshair lands on a drawn point. The
             // hairline is positioned in the plot area's CSS-pixel space:
             // u.rect is the plot area's cached global rect, valToPos the
             // position within it — the gutter between them is the axis
             // width. Direct style writes (no React state per move); the
-            // same-bucket dedup guard keeps the readout state churn at one
-            // update per bucket crossed.
+            // same-point dedup guard keeps the readout state churn at one
+            // update per point crossed.
             setCursor: [
               (u: uPlot) => {
-                const idx = u.cursor.idx;
-                if (idx == null) {
+                const rawIdx = u.cursor.idx;
+                if (rawIdx == null) {
                   if (lastIdxRef.current !== null) {
                     lastIdxRef.current = null;
                     cursorEl?.classList.add('hidden');
@@ -490,8 +519,13 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
                   }
                   return;
                 }
+                // The pointer's bucket remapped to the nearest row that
+                // holds a value (dataRows): the hairline and the readout
+                // describe a drawn point, never an empty bucket between
+                // dots. With no data anywhere the raw bucket stands.
+                const idx = nearestDataRow(xColumn[rawIdx]) ?? rawIdx;
                 if (lastIdxRef.current === idx) {
-                  return; // same bucket — nothing changed
+                  return; // same point — nothing changed
                 }
                 lastIdxRef.current = idx;
                 const cursor = cursorRef.current;
@@ -637,10 +671,10 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
     return (
       <div className="absolute inset-0">
         <div ref={containerRef} className="absolute inset-0" />
-        {/* Vertical cursor: a hairline snapped to the hovered bucket —
-            valToPos of the snapped bucket's x, so it tracks the highlight
-            dots rather than the raw pointer (uPlot's own crosshair lines
-            are disabled for exactly this reason). A SIBLING of the plot
+        {/* Vertical cursor: a hairline snapped to the hovered data point —
+            valToPos of the snapped row's x, so it tracks the drawn dots
+            rather than the raw pointer or an empty bucket (uPlot's own
+            crosshair lines are disabled for exactly this reason). A SIBLING of the plot
             container (uPlot owns that DOM), pointer-events-none so it
             cannot steal the plot's own mouse interaction, moved by direct
             style writes (no React state per cursor move). Shown only while

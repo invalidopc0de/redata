@@ -317,6 +317,42 @@ describe('TimeseriesPlot recreation reset (CR-4-4)', () => {
   });
 });
 
+describe('TimeseriesPlot cursor snap (nearest drawn point)', () => {
+  it('snaps the readout to the nearest row that holds a value, not the empty bucket under the pointer', async () => {
+    // The middle bucket holds no samples: null in all three arrays (the
+    // server's all-or-nothing gap contract). At dot depth most buckets are
+    // empty, so a bare bucket snap would park the hairline between the
+    // drawn dots and the readout on nothing.
+    const gapped: SeriesResult[] = [
+      {
+        channel: { id: 'ch-1', name: CHANNEL.name, unit: CHANNEL.unit },
+        timestamps: [0, 10, 20],
+        values: [5, null, 15],
+        valuesMin: [5, null, 15],
+        valuesMax: [5, null, 15],
+      },
+    ];
+    render(<TimeseriesPlot channels={[CHANNEL]} series={gapped} />);
+
+    // The pointer sits on the EMPTY middle bucket. The readout must
+    // describe a drawn point: the middle row ties both neighbours by
+    // distance and the tie takes the left one.
+    hover(1);
+    await screen.findByText('1970-01-01 00:00:00 UTC');
+    expect(hairline()!.classList.contains('hidden')).toBe(false);
+
+    // Nearer the right row, the readout follows it.
+    hover(2);
+    await screen.findByText('1970-01-01 00:00:20 UTC');
+  });
+
+  it('keeps a row that holds data exactly under the pointer', async () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    hover(5);
+    await screen.findByText('1970-01-01 00:00:50 UTC');
+  });
+});
+
 describe('TimeseriesPlot envelope + width reporting (plot-resolution D1/D5)', () => {
   it('feeds uPlot per-channel [min, max, avg] columns with a band between the edges; empty buckets stay null gaps', () => {
     // One bucket of the middle has no samples: null in all three arrays
