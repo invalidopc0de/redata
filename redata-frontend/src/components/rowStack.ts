@@ -1,0 +1,183 @@
+import type { SeriesResult } from '@/api/timeseries';
+
+/**
+ * The row stack's data model (row-plot design D1/D9): a row is a group of
+ * channels sharing one auto-scaled axis and one legend. The `kind`
+ * discriminator is the seam for future row types (enum text lanes, log
+ * lines, digital buses); slice 1 ships `numeric` only, and the stack
+ * dispatches rendering by kind so a new kind never touches the numeric
+ * path.
+ */
+export interface Row {
+  id: string;
+  kind: 'numeric';
+  /** The row's channels, in legend order. */
+  channelIds: string[];
+}
+
+/**
+ * A row holds at most the series query's channel cap — the server rejects
+ * more, so the stack rejects at the drop instead (REQ-ts.row-merge).
+ */
+export const ROW_CHANNEL_CAP = 20;
+
+let rowCounter = 0;
+
+/** A fresh row id; tests may pass one explicitly for determinism. */
+export function newRowId(): string {
+  rowCounter += 1;
+  return `row-${rowCounter}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** A new numeric row over the given channels. */
+export function newRow(channelIds: string[], id?: string): Row {
+  return { id: id ?? newRowId(), kind: 'numeric', channelIds: [...channelIds] };
+}
+
+/** Every channel id in the stack, in row order — the flat plotted list. */
+export function flattenRows(rows: Row[]): string[] {
+  return rows.flatMap((r) => r.channelIds);
+}
+
+/** The row holding a channel, or null when it is not plotted. */
+export function rowOfChannel(rows: Row[], channelId: string): Row | null {
+  return rows.find((r) => r.channelIds.includes(channelId)) ?? null;
+}
+
+export type RowMutationResult = { rows: Row[]; error: string | null };
+
+/**
+ * Add a channel to an existing row (a merge). A channel lives in exactly
+ * one row: when it is already plotted elsewhere it is MOVED into this row,
+ * so a merge never duplicates. An over-cap row rejects with a visible
+ * reason and leaves the stack untouched.
+ */
+export function mergeIntoRow(
+  rows: Row[],
+  rowId: string,
+  channelId: string,
+): RowMutationResult {
+  const target = rows.find((r) => r.id === rowId);
+  if (!target) return { rows, error: 'Row not found' };
+  if (target.channelIds.includes(channelId)) {
+    return { rows, error: `${channelId} is already in this row` };
+  }
+  if (target.channelIds.length >= ROW_CHANNEL_CAP) {
+    return {
+      rows,
+      error: `A row holds at most ${ROW_CHANNEL_CAP} channels`,
+    };
+  }
+  return {
+    // A merge moves the channel out of its old row; a source row left
+    // empty leaves the stack with it (a channel lives in exactly one row).
+    rows: rows
+      .map((r) =>
+        r.id === rowId
+          ? { ...r, channelIds: [...r.channelIds, channelId] }
+          : r.channelIds.includes(channelId)
+            ? { ...r, channelIds: r.channelIds.filter((id) => id !== channelId) }
+            : r,
+      )
+      .filter((r) => r.channelIds.length > 0),
+    error: null,
+  };
+}
+
+/**
+ * Drop a channel from the stack; a row left empty is removed with it.
+ * Returns null error always — removal never fails.
+ */
+export function removeChannelFromRows(
+  rows: Row[],
+  channelId: string,
+): Row[] {
+  return rows
+    .map((r) => ({
+      ...r,
+      channelIds: r.channelIds.filter((id) => id !== channelId),
+    }))
+    .filter((r) => r.channelIds.length > 0);
+}
+
+/**
+ * Move a channel into `targetRowId`, or out to its own new row when the
+ * target is null (a drop on empty plot space). The cap applies to the
+ * target row; a rejected move leaves the stack untouched.
+ */
+export function moveChannelToRow(
+  rows: Row[],
+  channelId: string,
+  targetRowId: string | null,
+): RowMutationResult {
+  const source = rowOfChannel(rows, channelId);
+  if (targetRowId === null) {
+    const without = removeChannelFromRows(rows, channelId);
+    return { rows: [...without, newRow([channelId])], error: null };
+  }
+  const target = rows.find((r) => r.id === targetRowId);
+  if (!target) return { rows, error: 'Row not found' };
+  if (source?.id === targetRowId) return { rows, error: null };
+  if (target.channelIds.length >= ROW_CHANNEL_CAP) {
+    return {
+      rows,
+      error: `A row holds at most ${ROW_CHANNEL_CAP} channels`,
+    };
+  }
+  const without = removeChannelFromRows(rows, channelId);
+  return {
+    rows: without.map((r) =>
+      r.id === targetRowId
+        ? { ...r, channelIds: [...r.channelIds, channelId] }
+        : r,
+    ),
+    error: null,
+  };
+}
+
+/**
+ * The value readout at a shared cursor time (row-plot D4/D6, Fork F): for
+ * every series, the value of the bucket nearest the cursor on the stack's
+ * union axis — the same snap the plot's hairline uses (the nearest row
+ * holding a value in ANY channel, ties to the left), so the legend and the
+ * crosshair always describe the same drawn point. A bucket with no sample
+ * is null; an axis with no data reports a null x and all-null values.
+ */
+export function valuesAtCursorTime(
+  series: SeriesResult[],
+  tMs: number,
+): { x: number | null; values: (number | null)[] } {
+  const axisSet = new Set<number>();
+  for (const s of series) {
+    for (const t of s.timestamps) axisSet.add(t * 1000);
+  }
+  const axis = [...axisSet].sort((a, b) => a - b);
+  const empty = series.map(() => null);
+  if (axis.length === 0) return { x: null, values: empty };
+
+  // Per-channel columns aligned to the union axis (a channel missing from
+  // the result contributes an all-null column, as the plot does).
+  const columns = series.map((s) => {
+    const at = new Map<number, number | null>();
+    s.timestamps.forEach((t, i) => at.set(t * 1000, s.values[i] ?? null));
+    return axis.map((t) => at.get(t) ?? null);
+  });
+  const dataRows: number[] = [];
+  for (let i = 0; i < axis.length; i++) {
+    if (columns.some((col) => col[i] !== null)) dataRows.push(i);
+  }
+  if (dataRows.length === 0) return { x: null, values: empty };
+
+  let lo = 0;
+  let hi = dataRows.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (axis[dataRows[mid]] < tMs) lo = mid;
+    else hi = mid;
+  }
+  const idx =
+    tMs - axis[dataRows[lo]] <= axis[dataRows[hi]] - tMs
+      ? dataRows[lo]
+      : dataRows[hi];
+  return { x: axis[idx], values: columns.map((col) => col[idx] ?? null) };
+}
