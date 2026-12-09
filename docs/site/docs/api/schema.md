@@ -89,7 +89,10 @@ type IngestJob {
 }
 
 # Plot query input: time bounds are RFC3339 (the schema's timestamp
-# convention); buckets clamps server-side to 1..10000 (default 1200).
+# convention); buckets clamps server-side to 1..10000 (default 1200) and
+# sizes millisecond-wide buckets (ceil(span/buckets), floored at 1 ms —
+# plot-resolution D2). The frontend's live default is derived from the
+# plot's rendered pixel width (one bucket per pixel column).
 input SeriesInput {
   channelIds: [ID!]!
   from: String!
@@ -109,13 +112,19 @@ input PlotSnapshotInput {
   zoomTo: String # user was zoomed; both-or-neither; absent when unzoomed
 }
 
-# One channel's server-side-downsampled series. Timestamps is the complete
-# bucket axis (Unix epoch seconds); Values is the same length with null
-# where a bucket holds no samples (dygraphs renders gaps natively).
+# One channel's server-side-downsampled series. Buckets are
+# millisecond-wide (ceil(span/buckets), floored at 1 ms); Timestamps is
+# the complete bucket axis (Unix epoch seconds, ms-anchored). Values is
+# the per-bucket AVG; ValuesMin/ValuesMax are the per-bucket min and max —
+# the envelope a plot draws as a band around the avg centerline. All three
+# are the same length with null where a bucket holds no samples (dygraphs
+# renders gaps natively); a filled bucket satisfies min <= avg <= max.
 type Series {
   channel: RunChannel!
   timestamps: [Float!]!
   values: [Float]!
+  valuesMin: [Float]!
+  valuesMax: [Float]!
 }
 
 # Frozen catalog rows - labels/units/run identity as captured. The view

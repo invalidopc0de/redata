@@ -89,7 +89,10 @@ df = series.to_pandas()                # needs the pandas extra
 `series(channels, buckets=1200, since=..., until=...)` — `since`/`until`
 take `"-1h"`-style offsets or RFC3339; `buckets` clamps to 1..10000. A
 single-sample channel needs explicit bounds (the auto range would be empty).
-Queries return typed models — no GraphQL anywhere in the call path.
+Queries return typed models — no GraphQL anywhere in the call path. The
+server also computes a per-bucket min/max envelope for the plot; `Series`
+exposes only the per-bucket average (`values`) and ignores the envelope
+fields, by design.
 
 ## Errors
 

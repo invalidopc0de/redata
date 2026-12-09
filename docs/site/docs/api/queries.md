@@ -345,8 +345,10 @@ query($id: ID!) {
 
 The plot query: every plotted channel's downsampled series over one time
 range in a single request — one shared bucket grid for all channels, ids
-allowed to span runs. The backing query for the Explore page (and for
-replaying a plot snapshot).
+allowed to span runs. Each bucket carries a **min/avg/max envelope**, so a
+high-rate channel plots its true amplitude band instead of a flat average
+line. The backing query for the Explore page (and for replaying a plot
+snapshot).
 
 ```graphql
 query($input: SeriesInput!) {
@@ -354,6 +356,8 @@ query($input: SeriesInput!) {
     channel { id name unit }
     timestamps
     values
+    valuesMin
+    valuesMax
   }
 }
 # variables: {"input": {"channelIds": ["<channel-uuid>"], "from": "2026-12-05T00:13:00Z", "to": "2026-12-05T00:13:08Z", "buckets": 4}}
@@ -366,7 +370,9 @@ query($input: SeriesInput!) {
       {
         "channel": {"id": "a3f8...", "name": "thrust", "unit": "lbf"},
         "timestamps": [1796429580, 1796429582, 1796429584, 1796429586],
-        "values": [12.4, null, 12.9, null]
+        "values": [12.4, null, 12.9, null],
+        "valuesMin": [11.8, null, 12.1, null],
+        "valuesMax": [13.2, null, 13.7, null]
       }
     ]
   }
@@ -374,13 +380,18 @@ query($input: SeriesInput!) {
 ```
 
 - `timestamps` is the complete bucket axis — Unix epoch seconds, ascending,
-  anchored at the first bucket boundary at or before `from`. `values` has
-  the same length with `null` where a bucket holds no samples (gaps;
-  dygraphs renders them natively). Every channel in the query shares the one
-  grid.
-- A bucket is `ceil((to − from) / buckets)` seconds wide (minimum 1s) and
-  holds the average of the samples inside it. `buckets` defaults to `1200`
-  and **clamps** to `1..10000` — clamped, never rejected.
+  anchored at the first bucket boundary at or before `from`. `values`,
+  `valuesMin` and `valuesMax` all have the same length, with `null` where a
+  bucket holds no samples (gaps; the plot renders them as envelope gaps).
+  Every channel in the query shares the one grid.
+- A bucket is `ceil((to − from) / buckets)` **milliseconds** wide, floored
+  at **1 ms** — the storage-precision floor, so a zoomed window resolves
+  below 1 s. `values` holds the bucket's average; `valuesMin`/`valuesMax`
+  hold its min/max, with `min <= avg <= max` wherever any of the three is
+  non-null. `buckets` defaults to `1200` and **clamps** to `1..10000` —
+  clamped, never rejected. The Explore frontend derives the count from the
+  plot's measured pixel width (one bucket per pixel column); a snapshot
+  freezes the count in use and replays it verbatim.
 - `channelIds`: duplicates are dropped (first occurrence wins) and results
   follow the input order. At most **20** channels — over the cap is an
   error, not a silent truncation: `too many channels: at most 20 per series

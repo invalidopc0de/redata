@@ -46,10 +46,16 @@ Each scoped run expands into its **qualified-path hierarchy**:
   shift-click to extend) and drag them as one batch; the whole row is the
   drag surface.
 - Chips above the plot remove channels again (**Remove ⟨name⟩ from plot**).
-- **Scroll to zoom**; **Reload at this range** re-queries the series at the
-  visible window (server-side downsampling, so the shape stays honest at any
-  zoom); **Reset zoom** returns to the full queried range.
-- Hovering shows the **snapped crosshair** with full UTC timestamps.
+- Each series draws as a **min/avg/max band**: the shaded envelope is the
+  bucket min–max spread and the line rides the bucket average, so a
+  high-rate channel shows its true vibration amplitude at every zoom
+  instead of flattening to a line.
+- **Scroll to zoom**; **Reload at this range** re-queries the visible window
+  at the plot's pixel resolution — bucket width drops to milliseconds, so
+  zooming below a second keeps resolving; **Reset zoom** returns to the
+  full queried range.
+- Hovering shows the **snapped crosshair** with full UTC timestamps; the
+  readout's value is the bucket average — the band's centerline.
 - The **inspector** (right pane) shows the selection's facts — a run's
   metadata, or the selected channel's sheet — and can add channels to the
   plot.
@@ -71,9 +77,11 @@ listing exactly what the plot loses — every channel by name and unit:
 ## Snapshots — share exactly what you saw
 
 **Snapshot** (in the plot region) captures the current plot's definition —
-channels and labels as captured, the queried range, the bucket count, and the
-zoom window as timestamps — as an immutable, short-code snapshot stored
-server-side. The lakehouse is never touched at capture.
+channels and labels as captured, the queried range, the bucket count in use
+(live plots derive it from the plot's pixel width, and a snapshot replays
+that frozen count verbatim), and the zoom window as timestamps — as an
+immutable, short-code snapshot stored server-side. The lakehouse is never
+touched at capture.
 
 - The capture popover offers **Copy link**: `/explore/snapshot/<code>`.
 - The recipient opens the same plot as an **exploration baseline**: they
