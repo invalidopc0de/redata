@@ -36,12 +36,35 @@ counter (zero-padded, as transmitters do).
 Usage:
     clients/python/.venv/bin/python scripts/rocket_telemetry_demo.py \
         [base_url]                      # default http://localhost:8080
-        [--run-name NAME]               # default pf07-flight
+        [--variant V]                   # nominal (default), dropout,
+                                        #   outliers, buffered — see below
+        [--run-name NAME]               # default pf07-<variant>
         [--job-timeout SECONDS]         # default 900
         [--keep-files]                  # keep the Parquet chunks
 
 The run is KEPT on success (it is the demo); failures keep everything
 for diagnosis. Rerun after a stack wipe, or pass --run-name for more.
+
+Failure variants — the same flight profile, each into its own run with
+one simulated downlink fault, so the Explore plot shows what the
+envelope and the null contract are for:
+
+    dropout    every stream goes silent T+300..T+332 (a downlink blackout
+               during quiet descent): the window's buckets come back null
+               in values/valuesMin/valuesMax, so band AND line break —
+               dropouts read as gaps, not zeros.
+    outliers   four single-sample sensor glitches (a stuck-ADC ~50 g spike
+               on IMU A, a thermocouple blip below ambient, a strain
+               spike, a 25 g bolt-tone hit on the vibration rig): each
+               becomes one tall thin envelope bucket while the bucket
+               average barely moves — what min/max carries that avg
+               hides.
+    buffered   arrival-time timestamp jitter (±max(1 ms, 0.4 sample
+               intervals)) plus the eng.vib chunks uploaded in reverse
+               segment order — a recorder buffer flushed out of order.
+               Samples sit off the nominal grid; ingest and the
+               (stream_id, msg_id) dedup must not care about arrival
+               order.
 """
 from __future__ import annotations
 
@@ -68,7 +91,6 @@ from redata import Client, IngestJobStatus  # noqa: E402
 # Campaign identity
 # --------------------------------------------------------------------------
 SYSTEM_NAME = "pathfinder"
-RUN_NAME_DEFAULT = "pf07-flight"
 RUN_PROPERTIES = {
     "vehicle": "Pathfinder SLV (sounding rocket)",
     "test-id": "PF07",
@@ -76,6 +98,37 @@ RUN_PROPERTIES = {
     "propellant": "LOX / RP-1",
     "operator": "reData demo",
 }
+
+# Failure variants (--variant): one simulated downlink fault each, on top
+# of the same flight profile. See the module docstring for the demo story.
+T_BLACKOUT = (300.0, 332.0)   # dropout: no samples with t in this closed window
+OUTLIERS = {                  # outliers: channel spec -> (t seconds, value)
+    "imu.core": {"accel_x_a [m/s2]": (150.0, 490.0)},       # stuck ADC, ~50 g
+    "prop.thrmcl": {"nozzle_ext [degC]": (140.0, -60.0)},   # TC blip
+    "struct.strain": {"skin_2 [ue]": (160.0, 8000.0)},      # strain spike
+    "eng.vib": {"turbine_lat [g]": (170.0, 25.0)},          # bolt-tone hit
+}
+RUN_NAMES = {"nominal": "pf07-flight", "dropout": "pf07-dropout",
+             "outliers": "pf07-outliers", "buffered": "pf07-buffered"}
+VARIANT_BLURB = {
+    "dropout": "downlink blackout T+300..T+332 — gaps, not zeros",
+    "outliers": "four single-sample sensor glitches — envelope spikes",
+    "buffered": "arrival-time jitter + reversed eng.vib chunk order",
+}
+
+# Raw series query WITH the envelope fields: the Python client's Series
+# deliberately exposes only averages, so the variant checks prove the
+# min/max contract through this query instead.
+ENVELOPE_QUERY = """
+query SeriesEnvelope($input: SeriesInput!) {
+  series(input: $input) {
+    timestamps
+    values
+    valuesMin
+    valuesMax
+  }
+}
+"""
 
 # --------------------------------------------------------------------------
 # Flight profile — one shared physics model every stream derives from
@@ -349,12 +402,23 @@ STREAMS = [
 # --------------------------------------------------------------------------
 def write_chunks(stream_label: str, rate: int, msg_offset: int,
                  channels: dict, n: int, start_epoch: float,
-                 out_dir: Path) -> list[Path]:
+                 out_dir: Path, ts_ms: np.ndarray | None = None,
+                 msg_idx: np.ndarray | None = None) -> list[Path]:
     """Slice one stream's channels into <= SEGMENT_ROWS-row Parquet chunks
-    with the reserved stream_id/msg_id columns, client-convention types."""
+    with the reserved stream_id/msg_id columns, client-convention types.
+
+    ts_ms/msg_idx override the derived uniform grid: dropout drops rows
+    and keeps the ORIGINAL message counters (the transmitter kept
+    counting through the blackout), buffered jitters the arrival-time
+    timestamps. Both default to the nominal arange(n)/rate grid, so the
+    nominal path is byte-identical to before the variants existed.
+    """
     slug = stream_label.replace(".", "_")
     paths: list[Path] = []
-    ts_ms = np.round((start_epoch + np.arange(n) / rate) * 1000.0).astype(np.int64)
+    if ts_ms is None:
+        ts_ms = np.round((start_epoch + np.arange(n) / rate) * 1000.0).astype(np.int64)
+    if msg_idx is None:
+        msg_idx = np.arange(n)
     names = list(channels)
     for seg, lo in enumerate(range(0, n, SEGMENT_ROWS)):
         hi = min(lo + SEGMENT_ROWS, n)
@@ -364,7 +428,7 @@ def write_chunks(stream_label: str, rate: int, msg_offset: int,
             arrays[name] = (pa.array(arr.astype(np.int64))
                             if arr.dtype == np.int64 else pa.array(arr))
         arrays["msg_id"] = pa.array(
-            [f"{msg_offset + i:08d}" for i in range(lo, hi)], type=pa.string())
+            [f"{msg_offset + i:08d}" for i in msg_idx[lo:hi]], type=pa.string())
         arrays["stream_id"] = pa.array([stream_label] * (hi - lo), type=pa.string())
         schema = pa.schema([(k, v.type) for k, v in arrays.items()])
         table = pa.Table.from_arrays(list(arrays.values()), schema=schema)
@@ -380,7 +444,10 @@ def write_chunks(stream_label: str, rate: int, msg_offset: int,
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("base_url", nargs="?", default="http://localhost:8080")
-    p.add_argument("--run-name", default=RUN_NAME_DEFAULT)
+    p.add_argument("--variant", choices=tuple(RUN_NAMES), default="nominal",
+                   help="failure-mode flight (see the module docstring)")
+    p.add_argument("--run-name", default=None,
+                   help="default: pf07-<variant>")
     p.add_argument("--job-timeout", type=float, default=900.0)
     p.add_argument("--keep-files", action="store_true")
     return p.parse_args()
@@ -388,6 +455,8 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    variant = args.variant
+    run_name = args.run_name or RUN_NAMES[variant]
     failures: list[str] = []
 
     def check(ok: bool, label: str, detail: str = "") -> bool:
@@ -399,6 +468,8 @@ def main() -> int:
 
     print("pathfinder PF07 — rocket telemetry demo loader")
     print(f"  server:  {args.base_url}")
+    if variant != "nominal":
+        print(f"  variant: {variant} — {VARIANT_BLURB[variant]}")
     print("  profile: pad hold → ignition T+45 → liftoff T+50 → MECO T+125")
     flight = Flight()
     print(f"           → apogee {flight.h.max()/1000:.1f} km at T+{flight.t_apo:.0f}s,"
@@ -413,6 +484,7 @@ def main() -> int:
     gen_total = 0.0
     try:
         # -- generate every stream's chunks --------------------------------
+        expected_rows: dict[str, int] = {}
         for label, rate, want_channels, gen, msg_offset, seed in STREAMS:
             n = int(DURATION * rate)
             t = np.arange(n) / rate
@@ -421,13 +493,37 @@ def main() -> int:
             channels = gen(flight, t, rng)
             check(len(channels) == want_channels,
                   f"{label}: {want_channels} channels", f"got {len(channels)}")
-            paths = write_chunks(label, rate, msg_offset, channels, n,
-                                 start_epoch, tmp)
+            # -- variant fault injection (the module docstring tells the story)
+            ts_ms = msg_idx = None
+            if variant == "dropout":
+                keep = (t < T_BLACKOUT[0]) | (t > T_BLACKOUT[1])
+                channels = {k: v[keep] for k, v in channels.items()}
+                ts_ms = np.round((start_epoch + t[keep]) * 1000.0).astype(np.int64)
+                # Original counters: the transmitter kept counting through
+                # the blackout, so msg_ids gap exactly where data is missing.
+                msg_idx = np.nonzero(keep)[0]
+            elif variant == "outliers":
+                for spec, (t_spike, value) in OUTLIERS.get(label, {}).items():
+                    channels[spec][int(round(t_spike * rate))] = value
+            elif variant == "buffered":
+                # Arrival-time stamps: ±max(1 ms, 0.4 intervals). The 1 ms
+                # floor keeps the jitter visible in the ms-precision column;
+                # at >=1 kHz it legitimately reorders samples, as real
+                # arrival-time stamps do.
+                span = max(1.0, 400.0 / rate)
+                ts_ms = np.round((start_epoch + t) * 1000.0
+                                 + rng.uniform(-span, span, t.size)).astype(np.int64)
+            n_out = len(next(iter(channels.values())))
+            expected_rows[label] = n_out
+            paths = write_chunks(label, rate, msg_offset, channels, n_out,
+                                 start_epoch, tmp, ts_ms=ts_ms, msg_idx=msg_idx)
             elapsed = time.monotonic() - tg
             gen_total += elapsed
-            total_rows += n
-            print(f"  {label:<14} {rate:>5} Hz  {n:>9,} rows  "
-                  f"{len(channels):>2} ch  {len(paths):>2} chunks  "
+            total_rows += n_out
+            dropped = n - n_out
+            print(f"  {label:<14} {rate:>5} Hz  {n_out:>9,} rows"
+                  + (f"  (-{dropped:,} blackout)" if dropped else "")
+                  + f"  {len(channels):>2} ch  {len(paths):>2} chunks  "
                   f"generated in {elapsed:.1f}s")
 
         with Client(args.base_url) as client:
@@ -440,14 +536,19 @@ def main() -> int:
                     "mutation($i: NewSystem!) { createSystem(input: $i) { id } }",
                     {"i": {"name": SYSTEM_NAME}})["createSystem"]["id"]
             try:
-                run = client.create_run(args.run_name, system_id=system_id)
+                run = client.create_run(run_name, system_id=system_id)
             except Exception as exc:  # noqa: BLE001 — surface a clear hint
                 sys.exit(f"createRun failed ({exc}) — a run named "
-                         f"'{args.run_name}' may already exist; pass --run-name")
+                         f"'{run_name}' may already exist; pass --run-name")
             for name, value in RUN_PROPERTIES.items():
                 client._gql(
                     "mutation($i: NewRunProperty!) { setRunProperty(input: $i) { id } }",
                     {"i": {"runId": run.id, "name": name, "value": value}})
+            if variant != "nominal":
+                client._gql(
+                    "mutation($i: NewRunProperty!) { setRunProperty(input: $i) { id } }",
+                    {"i": {"runId": run.id, "name": "demo-variant",
+                           "value": variant}})
             print(f"\n  run '{run.name}' ({run.id}) on system '{SYSTEM_NAME}'")
 
             # -- upload + wait (the server serializes jobs per run) --------
@@ -456,7 +557,12 @@ def main() -> int:
             t_up = time.monotonic()
             for label, *_ in STREAMS:
                 slug = label.replace(".", "_")
-                for path in sorted(tmp.glob(f"pf07_{slug}_seg*.parquet")):
+                paths = sorted(tmp.glob(f"pf07_{slug}_seg*.parquet"))
+                if variant == "buffered" and label == "eng.vib":
+                    # Buffered replay: the vibration recorder's buffer
+                    # flushed out of order — later segments arrive first.
+                    paths = paths[::-1]
+                for path in paths:
                     handles.append(client.upload_file(run, path))
             upload_s = time.monotonic() - t_up
             print(f" {len(handles)} chunks in {upload_s:.1f}s")
@@ -491,7 +597,6 @@ def main() -> int:
             check(len(channels) == total_ch,
                   f"{total_ch} channels total", f"got {len(channels)}")
             by_q = {ch.qualified_name: ch for ch in channels}
-            expected_rows = {s[0]: int(DURATION * s[1]) for s in STREAMS}
             wrong = [ch.qualified_name for ch in channels
                      if ch.row_count != expected_rows[ch.stream.label]]
             check(not wrong, "row counts exact per channel",
@@ -563,6 +668,66 @@ def main() -> int:
                    if vib_vals else 0.0)
             check(sane, f"engine vibration queries sane mid-burn "
                         f"(bucket-mean RMS {rms:.3f} g)", "")
+
+            # -- variant-specific proofs (the fault must be IN the data) ----
+            if variant == "dropout":
+                # Buckets fully inside the blackout come back null in ALL
+                # THREE arrays (the all-or-nothing contract) — band and line
+                # break there; the buckets on either side carry data.
+                row = client._gql(ENVELOPE_QUERY, {"input": {
+                    "channelIds": [by_q["nav.gps.alt"].id],
+                    "from": iso(298), "to": iso(334), "buckets": 36}}
+                    )["series"][0]
+
+                def nulls(field: str) -> list[int]:
+                    return [i for i, v in enumerate(row[field]) if v is None]
+
+                want = [i for i in range(36)
+                        if T_BLACKOUT[0] <= 298 + i <= T_BLACKOUT[1]]
+                check(nulls("values") == nulls("valuesMin") == nulls("valuesMax")
+                      == want,
+                      f"blackout T+{T_BLACKOUT[0]:.0f}..T+{T_BLACKOUT[1]:.0f} reads as "
+                      f"{len(want)} all-null buckets (values/valuesMin/valuesMax)",
+                      f"null indices — values {nulls('values')[:4]}, min "
+                      f"{nulls('valuesMin')[:4]}, max {nulls('valuesMax')[:4]}, "
+                      f"want {want[:4]}")
+            elif variant == "outliers":
+                # Each glitch must survive into storage inside the envelope:
+                # one bucket's min (or max) carries it. Windows/bucket counts
+                # put ~1-5 samples per bucket at the spike, so the envelope
+                # field crosses the threshold while the physics does not.
+                proofs = {
+                    "imu.core.accel_x_a": (149.5, 150.5, 100, "valuesMax", 400.0),
+                    "prop.thrmcl.nozzle_ext": (139.5, 140.5, 10, "valuesMin", -40.0),
+                    "struct.strain.skin_2": (159.5, 160.5, 100, "valuesMax", 4000.0),
+                    "eng.vib.turbine_lat": (169.5, 170.5, 1000, "valuesMax", 10.0),
+                }
+                for qname, (lo, hi, buckets, field, thresh) in proofs.items():
+                    row = client._gql(ENVELOPE_QUERY, {"input": {
+                        "channelIds": [by_q[qname].id],
+                        "from": iso(lo), "to": iso(hi), "buckets": buckets}}
+                        )["series"][0]
+                    hit = any(v is not None
+                              and (v > thresh if thresh > 0 else v < thresh)
+                              for v in row[field])
+                    check(hit, f"{qname}: glitch lands in {field} "
+                               f"({'>' if thresh > 0 else '<'} {thresh:g})", "")
+                # And on the 5 kHz rig the hit is ONE sample, not a sustained
+                # excursion: at most a bucket or two of the average is loud.
+                row = client._gql(ENVELOPE_QUERY, {"input": {
+                    "channelIds": [by_q["eng.vib.turbine_lat"].id],
+                    "from": iso(169.5), "to": iso(170.5), "buckets": 1000}}
+                    )["series"][0]
+                loud = [v for v in row["values"]
+                        if v is not None and abs(v) > 10.0]
+                check(len(loud) <= 2,
+                      "the 25 g hit touches ≤ 2 buckets of average "
+                      "(one sample, not a sustained excursion)",
+                      f"{len(loud)} loud buckets")
+            elif variant == "buffered":
+                print("      [note] arrival-time jitter + reversed eng.vib chunk "
+                      "order: deep-zoom any channel — samples sit off the "
+                      "nominal grid")
 
             # -- summary ----------------------------------------------------
             print("\n  summary")
