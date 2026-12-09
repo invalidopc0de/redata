@@ -552,3 +552,86 @@ func contains(haystack []string, needle string) bool {
 	}
 	return false
 }
+
+func TestRunChannelStatsAndBoundsOverGraphQL(t *testing.T) {
+	channels := &fakeChannelStore{}
+	reader := &fakeSeriesReader{}
+	r := newTsTestResolver(channels, &fakeIngestStore{}, reader)
+	runID, _ := tsChannelFixture(r)
+
+	// Give the fixture channel a µs-fractioned time range and a row count
+	// the stats sampler can key on: 32 samples at 1 ms on a 0.5-value grid.
+	tsMin := time.Date(2026, 6, 15, 8, 30, 15, 123456000, time.UTC)
+	tsMax := tsMin.Add(31 * time.Millisecond)
+	rowCount := int64(32)
+	cs := r.ChannelStore.(*fakeChannelStore)
+	stored := cs.byRun[runID][0]
+	stored.TsMin = &tsMin
+	stored.TsMax = &tsMax
+	stored.RowCount = &rowCount
+	cs.byRun[runID][0] = stored
+
+	// The sampled rows: one window, stamps at the sample instants, values
+	// cycling through 16 distinct grid levels.
+	rows := make([][]any, 0, 32)
+	for i := range 32 {
+		rows = append(rows, []any{
+			int64(0),
+			tsMin.Add(time.Duration(i) * time.Millisecond).Format("2006-01-02 15:04:05.000000"),
+			float64(i%16) * 0.5,
+		})
+	}
+	reader.rows = rows
+
+	data := execGraphQL(t, r, `{ runChannels(runId: "`+runID.String()+`") {
+		id tsMin tsMax sampleRateHz deltaMeanNs deltaStddevNs quantizationStep
+	} }`)
+	items, ok := data["runChannels"].([]any)
+	if !ok || len(items) != 1 {
+		t.Fatalf("runChannels = %v, want one channel", data["runChannels"])
+	}
+	item := items[0].(map[string]any)
+
+	// Bounds render fixed-width with six fractional digits (the D6 wire
+	// shape): the µs fraction survives, whole seconds carry .000000.
+	if item["tsMin"] != "2026-06-15T08:30:15.123456Z" {
+		t.Errorf("tsMin = %v, want the fixed six-digit µs rendering", item["tsMin"])
+	}
+	if item["tsMax"] != "2026-06-15T08:30:15.154456Z" {
+		t.Errorf("tsMax = %v, want the fixed six-digit µs rendering", item["tsMax"])
+	}
+
+	// The stats fields carry the sampled estimates: a 1 kHz channel with
+	// uniform 1 ms deltas (mean 1e6 ns, zero deviation) on a 0.5 grid.
+	if item["sampleRateHz"] != float64(1000) {
+		t.Errorf("sampleRateHz = %v, want 1000", item["sampleRateHz"])
+	}
+	if item["deltaMeanNs"] != float64(1e6) {
+		t.Errorf("deltaMeanNs = %v, want 1e6", item["deltaMeanNs"])
+	}
+	if item["deltaStddevNs"] != float64(0) {
+		t.Errorf("deltaStddevNs = %v, want 0", item["deltaStddevNs"])
+	}
+	if item["quantizationStep"] != float64(0.5) {
+		t.Errorf("quantizationStep = %v, want 0.5", item["quantizationStep"])
+	}
+}
+
+func TestRunChannelStatsNilService(t *testing.T) {
+	// A server without a timeseries backend reports the stats fields as
+	// null — additive decoration on channel listings, never a failure.
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	r.Stats = nil
+	runID, _ := tsChannelFixture(r)
+
+	data := execGraphQL(t, r, `{ runChannels(runId: "`+runID.String()+`") {
+		id sampleRateHz deltaMeanNs deltaStddevNs quantizationStep
+	} }`)
+	items := data["runChannels"].([]any)
+	item := items[0].(map[string]any)
+	for _, key := range []string{"sampleRateHz", "deltaMeanNs", "deltaStddevNs", "quantizationStep"} {
+		if item[key] != nil {
+			t.Errorf("%s = %v, want null without a stats service", key, item[key])
+		}
+	}
+}

@@ -125,6 +125,23 @@ autobind:
 # modelgen, the others will be allowed when binding to fields. Configure them to
 # your liking
 models:
+  # RunChannel's stats fields (timestamp-precision D9) are computed lazily
+  # on read, so they resolve through methods rather than model fields; the
+  # model itself stays auto-generated (a `model:` binding here would be
+  # circular — gqlgen unlinks models_gen.go before resolving bindings).
+  # The binding makes gqlgen require a RunChannel() accessor on the root
+  # resolver returning the generated RunChannelResolver (implemented in
+  # graph/stats.go).
+  RunChannel:
+    fields:
+      sampleRateHz:
+        resolver: true
+      deltaMeanNs:
+        resolver: true
+      deltaStddevNs:
+        resolver: true
+      quantizationStep:
+        resolver: true
   ID:
     model:
       - github.com/99designs/gqlgen/graphql.ID

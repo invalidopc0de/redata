@@ -709,3 +709,122 @@ func TestIngestJobChunkConflictAcrossRuns(t *testing.T) {
 		t.Fatalf("same-run dedup: job=%+v created=%v err=%v", again, created, err)
 	}
 }
+
+func TestTsChannelUpdateStats(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+
+	run, err := p.CreateRun(ctx, "stats run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	stream, err := p.ResolveStream(ctx, run.ID, "")
+	if err != nil {
+		t.Fatalf("ResolveStream: %v", err)
+	}
+	tsMin := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tsMax := tsMin.Add(time.Hour)
+
+	ch, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: run.ID, StreamID: stream.ID, Name: "thrust", QualifiedName: "thrust",
+		SourceColumn: "thrust", IcebergColumn: "thrust",
+		RowCount: i64ptr(1000), TsMin: tptr(tsMin), TsMax: tptr(tsMax),
+	})
+	if err != nil {
+		t.Fatalf("UpsertTsChannel: %v", err)
+	}
+	// A fresh channel carries no stats: every column null.
+	if ch.SampleRateHz != nil || ch.DeltaMeanNs != nil || ch.DeltaStddevNs != nil ||
+		ch.QuantizationStep != nil || ch.StatsRowCount != nil || ch.StatsTsMax != nil ||
+		ch.StatsComputedAt != nil {
+		t.Errorf("fresh channel carries stats: %+v", ch)
+	}
+
+	// Persist estimates under the cache key; the updated row comes back
+	// complete (the shared projection covers the stats columns).
+	rate, mean, stddev, step := 999.5, 1000500.5, 31.6, 0.25
+	updated, err := p.UpdateTsChannelStats(ctx, ch.ID, TsChannelStats{
+		SampleRateHz: &rate, DeltaMeanNs: &mean, DeltaStddevNs: &stddev, QuantizationStep: &step,
+		RowCount: i64ptr(1000), TsMax: tptr(tsMax),
+	})
+	if err != nil {
+		t.Fatalf("UpdateTsChannelStats: %v", err)
+	}
+	if updated.SampleRateHz == nil || *updated.SampleRateHz != rate {
+		t.Errorf("sample_rate_hz = %v, want %v", updated.SampleRateHz, rate)
+	}
+	if updated.DeltaMeanNs == nil || *updated.DeltaMeanNs != mean {
+		t.Errorf("delta_mean_ns = %v, want %v", updated.DeltaMeanNs, mean)
+	}
+	if updated.DeltaStddevNs == nil || *updated.DeltaStddevNs != stddev {
+		t.Errorf("delta_stddev_ns = %v, want %v", updated.DeltaStddevNs, stddev)
+	}
+	if updated.QuantizationStep == nil || *updated.QuantizationStep != step {
+		t.Errorf("quantization_step = %v, want %v", updated.QuantizationStep, step)
+	}
+	if updated.StatsRowCount == nil || *updated.StatsRowCount != 1000 {
+		t.Errorf("stats_row_count = %v, want 1000", updated.StatsRowCount)
+	}
+	if updated.StatsTsMax == nil || !updated.StatsTsMax.Equal(tsMax) {
+		t.Errorf("stats_ts_max = %v, want %v", updated.StatsTsMax, tsMax)
+	}
+	if updated.StatsComputedAt == nil {
+		t.Error("stats_computed_at = nil, want the persist timestamp")
+	}
+
+	// Reads project the stats columns back.
+	got, err := p.GetTsChannel(ctx, ch.ID)
+	if err != nil {
+		t.Fatalf("GetTsChannel: %v", err)
+	}
+	if got.SampleRateHz == nil || *got.SampleRateHz != rate || got.StatsComputedAt == nil {
+		t.Errorf("GetTsChannel lost the stats: %+v", got)
+	}
+	listed, err := p.ListTsChannels(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("ListTsChannels: %v", err)
+	}
+	if len(listed) != 1 || listed[0].DeltaMeanNs == nil || *listed[0].DeltaMeanNs != mean {
+		t.Errorf("ListTsChannels lost the stats: %+v", listed)
+	}
+
+	// A re-ingest accumulates row_count/ts_max but leaves the stats and
+	// their key untouched — the mismatch is what tells the stats service
+	// its cache entry is stale.
+	newMax := tsMax.Add(time.Minute)
+	reupserted, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: run.ID, StreamID: stream.ID, Name: "thrust", QualifiedName: "thrust",
+		SourceColumn: "thrust", IcebergColumn: "thrust",
+		RowCount: i64ptr(500), TsMin: tptr(tsMin), TsMax: tptr(newMax),
+	})
+	if err != nil {
+		t.Fatalf("UpsertTsChannel(again): %v", err)
+	}
+	if reupserted.RowCount == nil || *reupserted.RowCount != 1500 {
+		t.Errorf("row_count = %v, want 1500 (accumulated)", reupserted.RowCount)
+	}
+	if reupserted.SampleRateHz == nil || *reupserted.SampleRateHz != rate {
+		t.Errorf("re-upsert dropped the stats: %+v", reupserted)
+	}
+	if reupserted.StatsRowCount == nil || *reupserted.StatsRowCount != 1000 {
+		t.Errorf("re-upsert moved the cache key: %+v", reupserted.StatsRowCount)
+	}
+
+	// Persisting nulls clears them (an unsupported estimate must not keep
+	// a previous value's confidence).
+	cleared, err := p.UpdateTsChannelStats(ctx, ch.ID, TsChannelStats{
+		RowCount: i64ptr(1500), TsMax: tptr(newMax),
+	})
+	if err != nil {
+		t.Fatalf("UpdateTsChannelStats(clear): %v", err)
+	}
+	if cleared.SampleRateHz != nil || cleared.DeltaMeanNs != nil ||
+		cleared.DeltaStddevNs != nil || cleared.QuantizationStep != nil {
+		t.Errorf("clear left estimates behind: %+v", cleared)
+	}
+
+	// Unknown channel: ErrNotFound.
+	if _, err := p.UpdateTsChannelStats(ctx, uuid.New(), TsChannelStats{}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("UpdateTsChannelStats(unknown) err = %v, want ErrNotFound", err)
+	}
+}

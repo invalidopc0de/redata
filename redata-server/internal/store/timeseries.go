@@ -12,7 +12,10 @@ import (
 // tsChannelColumns is the shared projection for channel reads; the order
 // matches scanTsChannel.
 const tsChannelColumns = `channel_id, run_id, stream_id, name, qualified_name, unit,
-	source_column, iceberg_column, row_count, ts_min, ts_max, created_at, updated_at`
+	source_column, iceberg_column, row_count, ts_min, ts_max,
+	sample_rate_hz, delta_mean_ns, delta_stddev_ns, quantization_step,
+	stats_row_count, stats_ts_max, stats_computed_at,
+	created_at, updated_at`
 
 // ingestJobColumns is the shared projection for ingest job reads; the order
 // matches scanIngestJob.
@@ -23,7 +26,9 @@ func scanTsChannel(scan func(dest ...any) error) (TsChannel, error) {
 	var ch TsChannel
 	if err := scan(&ch.ID, &ch.RunID, &ch.StreamID, &ch.Name, &ch.QualifiedName,
 		&ch.Unit, &ch.SourceColumn, &ch.IcebergColumn, &ch.RowCount, &ch.TsMin,
-		&ch.TsMax, &ch.CreatedAt, &ch.UpdatedAt); err != nil {
+		&ch.TsMax, &ch.SampleRateHz, &ch.DeltaMeanNs, &ch.DeltaStddevNs,
+		&ch.QuantizationStep, &ch.StatsRowCount, &ch.StatsTsMax, &ch.StatsComputedAt,
+		&ch.CreatedAt, &ch.UpdatedAt); err != nil {
 		return TsChannel{}, mapErr(err)
 	}
 	return ch, nil
@@ -59,6 +64,11 @@ func scanIngestJob(scan func(dest ...any) error) (IngestJob, error) {
 // collision — the guard rejects the update (no rows come back) and the call
 // fails loud rather than silently merging one stream's data into another's
 // channel.
+//
+// The stats columns (design D9) are deliberately untouched: a re-upload
+// changes row_count/ts_max, which is exactly the stats cache key — the
+// persisted estimates stay until the next stats read notices the key
+// mismatch and recomputes.
 func (p *Postgres) UpsertTsChannel(ctx context.Context, in TsChannelUpsert) (TsChannel, error) {
 	row := p.pool.QueryRow(ctx,
 		`INSERT INTO redata_ts_channels
@@ -79,7 +89,9 @@ func (p *Postgres) UpsertTsChannel(ctx context.Context, in TsChannelUpsert) (TsC
 	var ch TsChannel
 	if err := row.Scan(&ch.ID, &ch.RunID, &ch.StreamID, &ch.Name, &ch.QualifiedName,
 		&ch.Unit, &ch.SourceColumn, &ch.IcebergColumn, &ch.RowCount, &ch.TsMin,
-		&ch.TsMax, &ch.CreatedAt, &ch.UpdatedAt); err != nil {
+		&ch.TsMax, &ch.SampleRateHz, &ch.DeltaMeanNs, &ch.DeltaStddevNs,
+		&ch.QuantizationStep, &ch.StatsRowCount, &ch.StatsTsMax, &ch.StatsComputedAt,
+		&ch.CreatedAt, &ch.UpdatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return TsChannel{}, fmt.Errorf("qualified name %q already exists in this run under a different stream: the fully qualified channel name must be unique per run", in.QualifiedName)
 		}
@@ -147,6 +159,30 @@ func (p *Postgres) ListTsChannelsByStream(ctx context.Context, runID uuid.UUID, 
 func (p *Postgres) GetTsChannel(ctx context.Context, id uuid.UUID) (TsChannel, error) {
 	row := p.pool.QueryRow(ctx,
 		`SELECT `+tsChannelColumns+` FROM redata_ts_channels WHERE channel_id = $1`, id)
+	return scanTsChannel(row.Scan)
+}
+
+// UpdateTsChannelStats persists a channel's computed stats and cache key
+// (design D9), stamping stats_computed_at. The estimates are applied
+// verbatim — a nil clears (the computation decided the value is unsupported,
+// e.g. a single-sample channel), which is what keeps "null means not
+// computed or unsupported" honest across recomputations. ErrNotFound if
+// missing.
+func (p *Postgres) UpdateTsChannelStats(ctx context.Context, id uuid.UUID, st TsChannelStats) (TsChannel, error) {
+	row := p.pool.QueryRow(ctx,
+		`UPDATE redata_ts_channels
+		 SET sample_rate_hz = $2,
+		     delta_mean_ns = $3,
+		     delta_stddev_ns = $4,
+		     quantization_step = $5,
+		     stats_row_count = $6,
+		     stats_ts_max = $7,
+		     stats_computed_at = now(),
+		     updated_at = now()
+		 WHERE channel_id = $1
+		 RETURNING `+tsChannelColumns,
+		id, st.SampleRateHz, st.DeltaMeanNs, st.DeltaStddevNs, st.QuantizationStep,
+		st.RowCount, st.TsMax)
 	return scanTsChannel(row.Scan)
 }
 

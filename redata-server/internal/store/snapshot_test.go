@@ -102,7 +102,10 @@ func TestInsertPlotSnapshotWithRetry(t *testing.T) {
 
 func TestSnapshotChannelWireRoundTrip(t *testing.T) {
 	tsMin := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	tsMax := tsMin.Add(90 * time.Minute)
+	// A microsecond fraction on tsMax pins the bound layout: bounds render
+	// fixed-width with six fractional digits (TsBoundLayout), never
+	// zero-trimmed.
+	tsMax := tsMin.Add(90*time.Minute + 123456*time.Microsecond)
 	rowCount := int64(1234)
 	unit := "lbf"
 	runID := uuid.New()
@@ -125,7 +128,9 @@ func TestSnapshotChannelWireRoundTrip(t *testing.T) {
 	}
 
 	// The payload shape is the GraphQL PlotSnapshotChannel shape: camelCase
-	// keys, RFC3339 UTC timestamp strings, explicit nulls for absent fields.
+	// keys, RFC3339 UTC timestamp strings at fixed six-digit precision,
+	// explicit nulls for absent fields. The literals are pinned by hand —
+	// not re-derived from TsBoundLayout — so a layout change fails here.
 	var raw []map[string]any
 	if err := json.Unmarshal(payload, &raw); err != nil {
 		t.Fatalf("payload is not a JSON array: %v", err)
@@ -138,8 +143,11 @@ func TestSnapshotChannelWireRoundTrip(t *testing.T) {
 			t.Errorf("payload entry missing key %q: %v", key, raw[0])
 		}
 	}
-	if raw[0]["tsMin"] != tsMin.Format(time.RFC3339) {
-		t.Errorf("tsMin = %v, want the RFC3339 UTC rendering %q", raw[0]["tsMin"], tsMin.Format(time.RFC3339))
+	if raw[0]["tsMin"] != "2026-01-01T00:00:00.000000Z" {
+		t.Errorf("tsMin = %v, want %q", raw[0]["tsMin"], "2026-01-01T00:00:00.000000Z")
+	}
+	if raw[0]["tsMax"] != "2026-01-01T01:30:00.123456Z" {
+		t.Errorf("tsMax = %v, want %q", raw[0]["tsMax"], "2026-01-01T01:30:00.123456Z")
 	}
 	if raw[1]["unit"] != nil || raw[1]["rowCount"] != nil || raw[1]["tsMin"] != nil || raw[1]["tsMax"] != nil {
 		t.Errorf("absent fields should serialize as null, got %v", raw[1])
@@ -165,6 +173,37 @@ func TestSnapshotChannelWireRoundTrip(t *testing.T) {
 	second := got[1]
 	if second.Unit != nil || second.RowCount != nil || second.TsMin != nil || second.TsMax != nil {
 		t.Errorf("absent fields came back non-nil: %+v", second)
+	}
+}
+
+// TestUnmarshalSnapshotChannelsLegacyBounds pins the additive parse-back:
+// payloads written before µs bounds carried fraction-less RFC3339 seconds;
+// time.Parse(RFC3339) accepts both shapes, so old snapshot rows keep
+// decoding (no migration) while new ones carry six fractional digits.
+func TestUnmarshalSnapshotChannelsLegacyBounds(t *testing.T) {
+	runID := uuid.New()
+	payload := []byte(`[{
+		"id": "` + uuid.New().String() + `",
+		"name": "thrust",
+		"sourceColumn": "thrust [lbf]",
+		"rowCount": null,
+		"tsMin": "2026-01-01T00:00:00Z",
+		"tsMax": "2026-01-01T00:00:01.5Z",
+		"runId": "` + runID.String() + `",
+		"runName": "legacy"
+	}]`)
+	got, err := unmarshalSnapshotChannels(payload)
+	if err != nil {
+		t.Fatalf("unmarshalSnapshotChannels(legacy bounds): %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("channels = %d, want 1", len(got))
+	}
+	if got[0].TsMin == nil || !got[0].TsMin.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("tsMin = %v, want the fraction-less second", got[0].TsMin)
+	}
+	if got[0].TsMax == nil || got[0].TsMax.UnixMicro() != time.Date(2026, 1, 1, 0, 0, 1, 500000000, time.UTC).UnixMicro() {
+		t.Errorf("tsMax = %v, want 500 ms past the second", got[0].TsMax)
 	}
 }
 

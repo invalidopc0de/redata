@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/invalidopc0de/redata-server/graph/model"
 	"github.com/invalidopc0de/redata-server/internal/series"
+	"github.com/invalidopc0de/redata-server/internal/stats"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
 
@@ -653,6 +654,32 @@ func (f *fakeChannelStore) UpsertTsChannel(_ context.Context, _ store.TsChannelU
 	panic("unused in resolver tests")
 }
 
+// UpdateTsChannelStats mirrors the real store: the estimates and cache key
+// land on the catalog row, and the updated row comes back.
+func (f *fakeChannelStore) UpdateTsChannelStats(_ context.Context, id uuid.UUID, st store.TsChannelStats) (store.TsChannel, error) {
+	if f.err != nil {
+		return store.TsChannel{}, f.err
+	}
+	for _, channels := range f.byRun {
+		for i, ch := range channels {
+			if ch.ID != id {
+				continue
+			}
+			ch.SampleRateHz = st.SampleRateHz
+			ch.DeltaMeanNs = st.DeltaMeanNs
+			ch.DeltaStddevNs = st.DeltaStddevNs
+			ch.QuantizationStep = st.QuantizationStep
+			ch.StatsRowCount = st.RowCount
+			ch.StatsTsMax = st.TsMax
+			now := time.Now()
+			ch.StatsComputedAt = &now
+			f.byRun[ch.RunID][i] = ch
+			return ch, nil
+		}
+	}
+	return store.TsChannel{}, store.ErrNotFound
+}
+
 func (f *fakeChannelStore) ListTsChannels(_ context.Context, runID uuid.UUID) ([]store.TsChannel, error) {
 	if f.err != nil {
 		return nil, f.err
@@ -784,12 +811,13 @@ func (f *fakeSnapshotStore) GetPlotSnapshot(_ context.Context, code string) (sto
 // fakeSeriesReader feeds the real series.Service canned rows.
 type fakeSeriesReader struct {
 	rows [][]any
+	err  error
 	sql  string
 }
 
 func (f *fakeSeriesReader) QueryRows(_ context.Context, query string) ([][]any, error) {
 	f.sql = query
-	return f.rows, nil
+	return f.rows, f.err
 }
 
 func newTsTestResolver(channels *fakeChannelStore, ingest *fakeIngestStore, reader *fakeSeriesReader) *Resolver {
@@ -799,6 +827,9 @@ func newTsTestResolver(channels *fakeChannelStore, ingest *fakeIngestStore, read
 	r.IngestStore = ingest
 	r.SnapshotStore = &fakeSnapshotStore{}
 	r.Plot = series.NewService(channels, reader, series.Config{Catalog: "iceberg", Namespace: "telemetry"})
+	// The stats service shares the channel store and reader; tests that do
+	// not select the stats fields never reach it.
+	r.Stats = stats.NewService(channels, reader, stats.Config{Catalog: "iceberg", Namespace: "telemetry"})
 	return r
 }
 
@@ -1744,5 +1775,37 @@ func TestPlotSnapshotUnknownIsNull(t *testing.T) {
 	got, err := r.Query().PlotSnapshot(context.Background(), "nosuchcode")
 	if err != nil || got != nil {
 		t.Errorf("PlotSnapshot(unknown) = (%v, %v), want (nil, nil)", got, err)
+	}
+}
+
+func TestRunChannelStatsResolverError(t *testing.T) {
+	// A failing query engine surfaces as the generic internal error on the
+	// stats fields (the detail is logged, not leaked to the client).
+	reader := &fakeSeriesReader{err: errors.New("trino down")}
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, reader)
+	runID, ch := tsChannelFixture(r)
+
+	// A time range so Ensure gets past the keyability guard to the reader.
+	tsMin := time.Unix(1750000000, 0).UTC()
+	tsMax := tsMin.Add(time.Second)
+	cs := r.ChannelStore.(*fakeChannelStore)
+	stored := cs.byRun[runID][0]
+	stored.TsMin = &tsMin
+	stored.TsMax = &tsMax
+	cs.byRun[runID][0] = stored
+
+	obj := &model.RunChannel{ID: ch.ID.String()}
+	rc := r.RunChannel()
+	if _, err := rc.SampleRateHz(context.Background(), obj); err == nil || err.Error() != "internal server error" {
+		t.Errorf("SampleRateHz err = %v, want the generic internal error", err)
+	}
+	if _, err := rc.DeltaMeanNs(context.Background(), obj); err == nil {
+		t.Error("DeltaMeanNs err = nil, want the failing reader's error")
+	}
+	if _, err := rc.DeltaStddevNs(context.Background(), obj); err == nil {
+		t.Error("DeltaStddevNs err = nil, want the failing reader's error")
+	}
+	if _, err := rc.QuantizationStep(context.Background(), obj); err == nil {
+		t.Error("QuantizationStep err = nil, want the failing reader's error")
 	}
 }

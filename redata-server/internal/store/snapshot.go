@@ -135,7 +135,8 @@ func (p *Postgres) GetPlotSnapshot(ctx context.Context, code string) (PlotSnapsh
 
 // snapshotChannelWire is the JSONB payload shape: the frozen catalog rows
 // with camelCase keys mirroring the GraphQL PlotSnapshotChannel fields and
-// timestamps as RFC3339 UTC strings (the API's tsMin/tsMax rendering).
+// timestamps as RFC3339 UTC strings at the shared µs-bound layout
+// (TsBoundLayout — the API's tsMin/tsMax rendering).
 type snapshotChannelWire struct {
 	ID           string  `json:"id"`
 	Name         string  `json:"name"`
@@ -161,11 +162,11 @@ func marshalSnapshotChannels(channels []PlotSnapshotChannel) ([]byte, error) {
 			RunName:      ch.RunName,
 		}
 		if ch.TsMin != nil {
-			tsMin := ch.TsMin.UTC().Format(time.RFC3339)
+			tsMin := ch.TsMin.UTC().Format(TsBoundLayout)
 			w.TsMin = &tsMin
 		}
 		if ch.TsMax != nil {
-			tsMax := ch.TsMax.UTC().Format(time.RFC3339)
+			tsMax := ch.TsMax.UTC().Format(TsBoundLayout)
 			w.TsMax = &tsMax
 		}
 		wire = append(wire, w)

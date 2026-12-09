@@ -215,3 +215,17 @@ func NormalizeType(t string) string {
 func SQLLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
+
+// TimestampLayout is Trino's TIMESTAMP literal format: fixed six fractional
+// digits, so a rendered literal round-trips microsecond precision exactly
+// (the storage floor; the digits also render losslessly over legacy
+// millisecond-declared columns, whose stored values are µs-native).
+const TimestampLayout = "2006-01-02 15:04:05.000000"
+
+// TimestampLiteral renders a time as a Trino TIMESTAMP literal in UTC —
+// the form every query's time bounds and window predicates use. The input
+// is assumed to come from a parsed value (catalog bounds, request instants),
+// never a client string.
+func TimestampLiteral(t time.Time) string {
+	return t.UTC().Format(TimestampLayout)
+}

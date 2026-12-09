@@ -16,6 +16,7 @@ import (
 	"github.com/invalidopc0de/redata-server/internal/ingest"
 	"github.com/invalidopc0de/redata-server/internal/series"
 	"github.com/invalidopc0de/redata-server/internal/server"
+	"github.com/invalidopc0de/redata-server/internal/stats"
 	"github.com/invalidopc0de/redata-server/internal/store"
 	"github.com/invalidopc0de/redata-server/internal/trino"
 	"github.com/vektah/gqlparser/v2/ast"
@@ -64,8 +65,13 @@ func main() {
 	}
 
 	var seriesService *series.Service
+	var statsService *stats.Service
 	if tsBundle != nil {
 		seriesService = series.NewService(db, tsBundle.engine, series.Config{
+			Catalog:   cfg.Trino.Catalog,
+			Namespace: cfg.Trino.Namespace,
+		})
+		statsService = stats.NewService(db, tsBundle.engine, stats.Config{
 			Catalog:   cfg.Trino.Catalog,
 			Namespace: cfg.Trino.Namespace,
 		})
@@ -81,6 +87,7 @@ func main() {
 			IngestStore:   db,
 			SnapshotStore: db,
 			Plot:          seriesService,
+			Stats:         statsService,
 		},
 	}))
 
@@ -150,4 +157,5 @@ var (
 	_ ingest.UploadSink = (*ingest.ObjectStore)(nil)
 	_ ingest.JobQueue   = (*ingest.Service)(nil)
 	_ series.Reader     = (*trino.Client)(nil)
+	_ stats.Reader      = (*trino.Client)(nil)
 )

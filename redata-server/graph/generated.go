@@ -41,6 +41,7 @@ type Config struct {
 type ResolverRoot interface {
 	Mutation() MutationResolver
 	Query() QueryResolver
+	RunChannel() RunChannelResolver
 }
 
 type DirectiveRoot struct {
@@ -127,17 +128,21 @@ type ComplexityRoot struct {
 	}
 
 	RunChannel struct {
-		CreatedAt     func(childComplexity int) int
-		ID            func(childComplexity int) int
-		Name          func(childComplexity int) int
-		QualifiedName func(childComplexity int) int
-		RowCount      func(childComplexity int) int
-		Run           func(childComplexity int) int
-		SourceColumn  func(childComplexity int) int
-		Stream        func(childComplexity int) int
-		TsMax         func(childComplexity int) int
-		TsMin         func(childComplexity int) int
-		Unit          func(childComplexity int) int
+		CreatedAt        func(childComplexity int) int
+		DeltaMeanNs      func(childComplexity int) int
+		DeltaStddevNs    func(childComplexity int) int
+		ID               func(childComplexity int) int
+		Name             func(childComplexity int) int
+		QualifiedName    func(childComplexity int) int
+		QuantizationStep func(childComplexity int) int
+		RowCount         func(childComplexity int) int
+		Run              func(childComplexity int) int
+		SampleRateHz     func(childComplexity int) int
+		SourceColumn     func(childComplexity int) int
+		Stream           func(childComplexity int) int
+		TsMax            func(childComplexity int) int
+		TsMin            func(childComplexity int) int
+		Unit             func(childComplexity int) int
 	}
 
 	RunProperty struct {
@@ -197,6 +202,12 @@ type QueryResolver interface {
 	IngestJob(ctx context.Context, id string) (*model.IngestJob, error)
 	Series(ctx context.Context, input model.SeriesInput) ([]*model.Series, error)
 	PlotSnapshot(ctx context.Context, code string) (*model.PlotSnapshot, error)
+}
+type RunChannelResolver interface {
+	SampleRateHz(ctx context.Context, obj *model.RunChannel) (*float64, error)
+	DeltaMeanNs(ctx context.Context, obj *model.RunChannel) (*float64, error)
+	DeltaStddevNs(ctx context.Context, obj *model.RunChannel) (*float64, error)
+	QuantizationStep(ctx context.Context, obj *model.RunChannel) (*float64, error)
 }
 
 type executableSchema struct {
@@ -716,6 +727,20 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.RunChannel.CreatedAt(childComplexity), true
 
+	case "RunChannel.deltaMeanNs":
+		if e.complexity.RunChannel.DeltaMeanNs == nil {
+			break
+		}
+
+		return e.complexity.RunChannel.DeltaMeanNs(childComplexity), true
+
+	case "RunChannel.deltaStddevNs":
+		if e.complexity.RunChannel.DeltaStddevNs == nil {
+			break
+		}
+
+		return e.complexity.RunChannel.DeltaStddevNs(childComplexity), true
+
 	case "RunChannel.id":
 		if e.complexity.RunChannel.ID == nil {
 			break
@@ -737,6 +762,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.RunChannel.QualifiedName(childComplexity), true
 
+	case "RunChannel.quantizationStep":
+		if e.complexity.RunChannel.QuantizationStep == nil {
+			break
+		}
+
+		return e.complexity.RunChannel.QuantizationStep(childComplexity), true
+
 	case "RunChannel.rowCount":
 		if e.complexity.RunChannel.RowCount == nil {
 			break
@@ -750,6 +782,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.RunChannel.Run(childComplexity), true
+
+	case "RunChannel.sampleRateHz":
+		if e.complexity.RunChannel.SampleRateHz == nil {
+			break
+		}
+
+		return e.complexity.RunChannel.SampleRateHz(childComplexity), true
 
 	case "RunChannel.sourceColumn":
 		if e.complexity.RunChannel.SourceColumn == nil {
@@ -3989,6 +4028,14 @@ func (ec *executionContext) fieldContext_Query_runChannels(ctx context.Context, 
 				return ec.fieldContext_RunChannel_tsMin(ctx, field)
 			case "tsMax":
 				return ec.fieldContext_RunChannel_tsMax(ctx, field)
+			case "sampleRateHz":
+				return ec.fieldContext_RunChannel_sampleRateHz(ctx, field)
+			case "deltaMeanNs":
+				return ec.fieldContext_RunChannel_deltaMeanNs(ctx, field)
+			case "deltaStddevNs":
+				return ec.fieldContext_RunChannel_deltaStddevNs(ctx, field)
+			case "quantizationStep":
+				return ec.fieldContext_RunChannel_quantizationStep(ctx, field)
 			case "createdAt":
 				return ec.fieldContext_RunChannel_createdAt(ctx, field)
 			}
@@ -5173,6 +5220,170 @@ func (ec *executionContext) fieldContext_RunChannel_tsMax(_ context.Context, fie
 	return fc, nil
 }
 
+func (ec *executionContext) _RunChannel_sampleRateHz(ctx context.Context, field graphql.CollectedField, obj *model.RunChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RunChannel_sampleRateHz(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.RunChannel().SampleRateHz(rctx, obj)
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*float64)
+	fc.Result = res
+	return ec.marshalOFloat2ᚖfloat64(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RunChannel_sampleRateHz(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RunChannel",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RunChannel_deltaMeanNs(ctx context.Context, field graphql.CollectedField, obj *model.RunChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RunChannel_deltaMeanNs(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.RunChannel().DeltaMeanNs(rctx, obj)
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*float64)
+	fc.Result = res
+	return ec.marshalOFloat2ᚖfloat64(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RunChannel_deltaMeanNs(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RunChannel",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RunChannel_deltaStddevNs(ctx context.Context, field graphql.CollectedField, obj *model.RunChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RunChannel_deltaStddevNs(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.RunChannel().DeltaStddevNs(rctx, obj)
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*float64)
+	fc.Result = res
+	return ec.marshalOFloat2ᚖfloat64(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RunChannel_deltaStddevNs(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RunChannel",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RunChannel_quantizationStep(ctx context.Context, field graphql.CollectedField, obj *model.RunChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RunChannel_quantizationStep(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.RunChannel().QuantizationStep(rctx, obj)
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*float64)
+	fc.Result = res
+	return ec.marshalOFloat2ᚖfloat64(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RunChannel_quantizationStep(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RunChannel",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _RunChannel_createdAt(ctx context.Context, field graphql.CollectedField, obj *model.RunChannel) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_RunChannel_createdAt(ctx, field)
 	if err != nil {
@@ -5612,6 +5823,14 @@ func (ec *executionContext) fieldContext_Series_channel(_ context.Context, field
 				return ec.fieldContext_RunChannel_tsMin(ctx, field)
 			case "tsMax":
 				return ec.fieldContext_RunChannel_tsMax(ctx, field)
+			case "sampleRateHz":
+				return ec.fieldContext_RunChannel_sampleRateHz(ctx, field)
+			case "deltaMeanNs":
+				return ec.fieldContext_RunChannel_deltaMeanNs(ctx, field)
+			case "deltaStddevNs":
+				return ec.fieldContext_RunChannel_deltaStddevNs(ctx, field)
+			case "quantizationStep":
+				return ec.fieldContext_RunChannel_quantizationStep(ctx, field)
 			case "createdAt":
 				return ec.fieldContext_RunChannel_createdAt(ctx, field)
 			}
@@ -9129,34 +9348,34 @@ func (ec *executionContext) _RunChannel(ctx context.Context, sel ast.SelectionSe
 		case "id":
 			out.Values[i] = ec._RunChannel_id(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "run":
 			out.Values[i] = ec._RunChannel_run(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "name":
 			out.Values[i] = ec._RunChannel_name(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "qualifiedName":
 			out.Values[i] = ec._RunChannel_qualifiedName(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "stream":
 			out.Values[i] = ec._RunChannel_stream(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "unit":
 			out.Values[i] = ec._RunChannel_unit(ctx, field, obj)
 		case "sourceColumn":
 			out.Values[i] = ec._RunChannel_sourceColumn(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "rowCount":
 			out.Values[i] = ec._RunChannel_rowCount(ctx, field, obj)
@@ -9164,10 +9383,142 @@ func (ec *executionContext) _RunChannel(ctx context.Context, sel ast.SelectionSe
 			out.Values[i] = ec._RunChannel_tsMin(ctx, field, obj)
 		case "tsMax":
 			out.Values[i] = ec._RunChannel_tsMax(ctx, field, obj)
+		case "sampleRateHz":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._RunChannel_sampleRateHz(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "deltaMeanNs":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._RunChannel_deltaMeanNs(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "deltaStddevNs":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._RunChannel_deltaStddevNs(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "quantizationStep":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._RunChannel_quantizationStep(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "createdAt":
 			out.Values[i] = ec._RunChannel_createdAt(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))

@@ -389,6 +389,26 @@ SELECT ts, cast(ts AS varchar(30)), to_unixtime(ts) FROM ts_us_spike
 DROP TABLE … (both spike tables dropped)
 ```
 
+### Precision-coercion probes (iceberg layer, 2026-12-09; the D1 legacy-round premise tested)
+
+```text
+CREATE probe_cast_src (ts timestamp(6)) v2; INSERT .123456 / .654999 / 16.000001
+CREATE probe_cast_dst (ts timestamp(3)) v2;
+INSERT INTO dst SELECT ts FROM src                      -- implicit coercion
+SELECT cast(ts AS varchar) FROM dst   -> .123456 / .654999 / .000001  (µs PRESERVED)
+CREATE probe_cast_dst2 (ts timestamp(3)) v2;
+INSERT INTO dst2 SELECT cast(ts AS timestamp(3)) FROM src -- explicit cast
+SELECT cast(ts AS varchar) FROM dst2  -> .123000 / .655000 / .000000  (rounded, nearest)
+-- stats sampling skeleton (UNION ALL of top-N window branches, varchar ts +
+-- double val) parses and runs; varchar renders full µs on both ts(6) and
+-- ts(3)-declared columns (the label does not truncate storage — Iceberg v2
+-- timestamp is µs-native).
+-- µs bucket expression on known timestamps, 250 µs grid:
+--   .123456 -> 1781512215.12325   .654999 -> 1781512215.65475
+--   16.000001 -> 1781512216.0     (floor, all correct)
+-- probe tables dropped
+```
+
 ### Staging-layer probes (hive connector, 2026-12-09; µs file uploaded through the real pipeline, then manual external tables over the staged bytes)
 
 ```text

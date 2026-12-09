@@ -609,11 +609,52 @@ func (r *queryResolver) PlotSnapshot(ctx context.Context, code string) (*model.P
 	return toModelPlotSnapshot(snap), nil
 }
 
+// The RunChannel stats fields (timestamp-precision D9) share one path —
+// channelStats (graph/stats.go) — then pick the field out.
+func (r *runChannelResolver) SampleRateHz(ctx context.Context, obj *model.RunChannel) (*float64, error) {
+	st, err := r.channelStats(ctx, obj)
+	if err != nil {
+		return nil, err
+	}
+	return st.SampleRateHz, nil
+}
+
+// DeltaMeanNs is the resolver for the deltaMeanNs field.
+func (r *runChannelResolver) DeltaMeanNs(ctx context.Context, obj *model.RunChannel) (*float64, error) {
+	st, err := r.channelStats(ctx, obj)
+	if err != nil {
+		return nil, err
+	}
+	return st.DeltaMeanNs, nil
+}
+
+// DeltaStddevNs is the resolver for the deltaStddevNs field.
+func (r *runChannelResolver) DeltaStddevNs(ctx context.Context, obj *model.RunChannel) (*float64, error) {
+	st, err := r.channelStats(ctx, obj)
+	if err != nil {
+		return nil, err
+	}
+	return st.DeltaStddevNs, nil
+}
+
+// QuantizationStep is the resolver for the quantizationStep field.
+func (r *runChannelResolver) QuantizationStep(ctx context.Context, obj *model.RunChannel) (*float64, error) {
+	st, err := r.channelStats(ctx, obj)
+	if err != nil {
+		return nil, err
+	}
+	return st.QuantizationStep, nil
+}
+
 // Mutation returns MutationResolver implementation.
 func (r *Resolver) Mutation() MutationResolver { return &mutationResolver{r} }
 
 // Query returns QueryResolver implementation.
 func (r *Resolver) Query() QueryResolver { return &queryResolver{r} }
 
+// RunChannel returns RunChannelResolver implementation.
+func (r *Resolver) RunChannel() RunChannelResolver { return &runChannelResolver{r} }
+
 type mutationResolver struct{ *Resolver }
 type queryResolver struct{ *Resolver }
+type runChannelResolver struct{ *Resolver }

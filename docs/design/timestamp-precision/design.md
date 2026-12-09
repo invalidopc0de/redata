@@ -1,6 +1,9 @@
 # Timestamp Precision: µs End-to-End, Channel Stats, and the Nanosecond Path (timestamp-precision) — Design Proposal
 
-**Status:** draft for PDR — 2026-12-09
+**Status:** PDR approved (Mark, 2026-12-09, "approved as written") — locks additive-only
+µs wire (`timestampsUs`), legacy runs keep the ms floor, stats field names
+(`sampleRateHz`/`deltaMeanNs`/`deltaStddevNs`/`quantizationStep`), and the Phase 1
+(D1–D9) / Phase 2 (D10) split. Implementation in progress on `feature/timestamp-precision`.
 **Branch:** `feature/timestamp-precision`
 **Evidence base:** `research/Timestamp precision spike.md` (every engine/wire claim below
 was verified there — in-repo citations, Trino 484 docs at tag, GitHub states, and live
@@ -367,3 +370,28 @@ Traceability in `docs/test-plan.md` (rows added — planned):
 | REQ-data.ns-precision | D10 (Phase 2) | Phase 2 slice's own test plan (shape locked; mechanics spike-verified there) |
 | REQ-ts.plot-resolution (interacts) | D4/D5 (floor text footnote) | existing suite + µs extension |
 | REQ-data.ms-precision (amends) | D1 (legacy runs keep the floor) | legacy-run regression e2e |
+
+## Implementation deviations
+
+### D1 — legacy run tables PRESERVE µs on new ingests (verified; better than assumed)
+
+The design assumed the load path would round µs into a legacy `timestamp(3)`
+run table ("old runs keep the ms floor" via the INSERT). Live probes (spike
+§10, precision-coercion probes) show the engine does better:
+
+- Iceberg v2 timestamp storage is µs-native, and Trino reports the run
+  table's `ts` column as `timestamp(6)` regardless of the declaration
+  (`SHOW COLUMNS` and `information_schema` both verified on a
+  `timestamp(3)`-declared table).
+- The implicit `timestamp(6)` → `timestamp(3)` INSERT SELECT coercion
+  **preserves** the value (`.123456` in, `.123456` out); an *explicit*
+  cast is what rounds (to nearest).
+
+Consequences: legacy run tables keep the ms floor only for data already
+ingested (rounded at the old staging read); new µs ingests into them
+preserve µs. The evolve check's required `timestamp(6)` matches what the
+catalog reports for every run table, legacy included — no exemption
+machinery. The load path emits no ts cast: the target column's (reported)
+type governs, and it preserves. Risk note: preservation is Trino 484 +
+Iceberg v2 implicit-coercion behavior; if a future engine rounds instead,
+the degradation is the old ms-floor behavior, not corruption.

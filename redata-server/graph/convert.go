@@ -128,11 +128,11 @@ func toModelRunChannel(ch store.TsChannel) *model.RunChannel {
 		m.RowCount = &rowCount
 	}
 	if ch.TsMin != nil {
-		tsMin := ch.TsMin.Format(time.RFC3339)
+		tsMin := ch.TsMin.Format(store.TsBoundLayout)
 		m.TsMin = &tsMin
 	}
 	if ch.TsMax != nil {
-		tsMax := ch.TsMax.Format(time.RFC3339)
+		tsMax := ch.TsMax.Format(store.TsBoundLayout)
 		m.TsMax = &tsMax
 	}
 	return m
@@ -292,11 +292,11 @@ func toModelPlotSnapshotChannel(ch store.PlotSnapshotChannel) *model.PlotSnapsho
 		m.RowCount = &rowCount
 	}
 	if ch.TsMin != nil {
-		tsMin := ch.TsMin.UTC().Format(time.RFC3339)
+		tsMin := ch.TsMin.UTC().Format(store.TsBoundLayout)
 		m.TsMin = &tsMin
 	}
 	if ch.TsMax != nil {
-		tsMax := ch.TsMax.UTC().Format(time.RFC3339)
+		tsMax := ch.TsMax.UTC().Format(store.TsBoundLayout)
 		m.TsMax = &tsMax
 	}
 	return m

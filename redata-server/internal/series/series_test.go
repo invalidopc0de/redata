@@ -46,6 +46,10 @@ func (f *fakeChannels) GetTsChannelsByIDs(_ context.Context, _ []uuid.UUID) ([]s
 	panic("not used")
 }
 
+func (f *fakeChannels) UpdateTsChannelStats(_ context.Context, _ uuid.UUID, _ store.TsChannelStats) (store.TsChannel, error) {
+	panic("not used")
+}
+
 type fakeReader struct {
 	rows [][]any
 	err  error

@@ -127,6 +127,17 @@ type StreamStore interface {
 	ListStreams(ctx context.Context, runID uuid.UUID) ([]Stream, error)
 }
 
+// TsBoundLayout renders catalog time bounds (tsMin/tsMax — GraphQL fields
+// and the snapshot JSONB payload alike) as fixed-width RFC3339 with six
+// fractional digits: microsecond precision at a uniform string shape
+// (RFC3339Nano's trailing-zero trimming would make the shape variable, and
+// second-precision rendering truncated up to 999999 µs of a bound the
+// plot's sub-second zoom keys off). The parse side stays time.Parse(time.
+// RFC3339), which accepts fractional seconds whether or not the layout has
+// them — payloads written before µs bounds (and any fraction-less strings)
+// keep parsing, so the wire-shape change is additive.
+const TsBoundLayout = "2006-01-02T15:04:05.000000Z07:00"
+
 // TsChannel is telemetry channel metadata for a run. The samples themselves
 // live in Iceberg (Trino-managed); this row is the catalog entry the channel
 // tree and the plot queries resolve channel ids against. A channel belongs to
@@ -147,8 +158,33 @@ type TsChannel struct {
 	RowCount      *int64
 	TsMin         *time.Time
 	TsMax         *time.Time
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// Stats (timestamp-precision design D7-D9): the lazily-computed sampled
+	// estimates and the cache key they were computed under. Null until the
+	// first stats read computes them; the key (StatsRowCount, StatsTsMax)
+	// records the channel's row count and max timestamp at compute time, so
+	// a read whose current values differ knows the estimates are stale.
+	SampleRateHz     *float64
+	DeltaMeanNs      *float64
+	DeltaStddevNs    *float64
+	QuantizationStep *float64
+	StatsRowCount    *int64
+	StatsTsMax       *time.Time
+	StatsComputedAt  *time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+// TsChannelStats is the stats payload UpdateTsChannelStats persists: the
+// four estimates (any nil where unsupported — a single-sample channel has
+// no deltas, a continuous channel no quantization step) plus the cache key
+// — the channel's row count and max timestamp at compute time.
+type TsChannelStats struct {
+	SampleRateHz     *float64
+	DeltaMeanNs      *float64
+	DeltaStddevNs    *float64
+	QuantizationStep *float64
+	RowCount         *int64
+	TsMax            *time.Time
 }
 
 // TsChannelUpsert is the input for UpsertTsChannel: metadata discovered
@@ -256,6 +292,12 @@ type TsChannelStore interface {
 	// name every missing id in one error. Internal to capture: no GraphQL
 	// surface exposes it (design D2).
 	GetTsChannelsByIDs(ctx context.Context, ids []uuid.UUID) (channels []TsChannelWithRun, missing []uuid.UUID, err error)
+	// UpdateTsChannelStats persists a channel's computed stats (design D9)
+	// together with the cache key — the row count and max timestamp at
+	// compute time — and stamps stats_computed_at. A later read compares
+	// the key against the channel's current row_count/ts_max and treats a
+	// mismatch as stale. ErrNotFound if missing.
+	UpdateTsChannelStats(ctx context.Context, id uuid.UUID, st TsChannelStats) (TsChannel, error)
 }
 
 // IngestStore persists ingest jobs.

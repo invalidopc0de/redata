@@ -35,6 +35,7 @@ import (
 
 	"github.com/invalidopc0de/redata-server/internal/ingest"
 	"github.com/invalidopc0de/redata-server/internal/store"
+	"github.com/invalidopc0de/redata-server/internal/trino"
 )
 
 // Clamp rules (design D5): buckets default 1200 and clamp to 1..10000; a
@@ -63,10 +64,6 @@ func ClampBuckets(buckets int) int {
 	}
 	return buckets
 }
-
-// tsLayout is Trino's TIMESTAMP literal format; values come from parsed
-// time.Time, so only digits, dashes, colons, dots and spaces can appear.
-const tsLayout = "2006-01-02 15:04:05.000000"
 
 // Reader is the query-engine slice this package needs: run one query and
 // return its rows (each row's columns as driver-decoded Go values).
@@ -213,8 +210,8 @@ func BucketMicroseconds(from, to time.Time, buckets int) int {
 // the literal-safety rules.
 func BuildSQL(cfg Config, refs []ChannelRef, from, to time.Time, buckets int) string {
 	bucketUs := BucketMicroseconds(from, to, buckets)
-	fromLit := timestampLiteral(from)
-	toLit := timestampLiteral(to)
+	fromLit := trino.TimestampLiteral(from)
+	toLit := trino.TimestampLiteral(to)
 
 	branches := make([]string, 0, len(refs))
 	for _, ref := range refs {
@@ -331,12 +328,6 @@ func Assemble(refs []ChannelRef, rows [][]any, from, to time.Time, buckets int) 
 		res.ValuesMax[grid] = vals[2]
 	}
 	return results, nil
-}
-
-// timestampLiteral renders a parsed time as a Trino TIMESTAMP literal in UTC
-// wall clock — matching how Iceberg stores the pipeline's timestamp column.
-func timestampLiteral(t time.Time) string {
-	return t.UTC().Format(tsLayout)
 }
 
 // uuidLiteral quotes a channel id. The value is a parsed UUID re-rendered

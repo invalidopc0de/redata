@@ -2,6 +2,7 @@ package graph
 
 import (
 	"github.com/invalidopc0de/redata-server/internal/series"
+	"github.com/invalidopc0de/redata-server/internal/stats"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
 
@@ -29,4 +30,9 @@ type Resolver struct {
 	// (Named Plot, not Series, because gqlgen generates a Series() resolver
 	// method on Resolver that would shadow a same-named field.)
 	Plot *series.Service
+
+	// Stats is nil alongside Plot: without a timeseries backend there is
+	// nothing to sample, and the channel stats fields report null rather
+	// than failing every channel listing.
+	Stats *stats.Service
 }

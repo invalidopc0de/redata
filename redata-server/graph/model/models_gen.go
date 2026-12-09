@@ -100,17 +100,21 @@ type Run struct {
 func (Run) IsBlobParent() {}
 
 type RunChannel struct {
-	ID            string  `json:"id"`
-	Run           *Run    `json:"run"`
-	Name          string  `json:"name"`
-	QualifiedName string  `json:"qualifiedName"`
-	Stream        *Stream `json:"stream"`
-	Unit          *string `json:"unit,omitempty"`
-	SourceColumn  string  `json:"sourceColumn"`
-	RowCount      *int    `json:"rowCount,omitempty"`
-	TsMin         *string `json:"tsMin,omitempty"`
-	TsMax         *string `json:"tsMax,omitempty"`
-	CreatedAt     string  `json:"createdAt"`
+	ID               string   `json:"id"`
+	Run              *Run     `json:"run"`
+	Name             string   `json:"name"`
+	QualifiedName    string   `json:"qualifiedName"`
+	Stream           *Stream  `json:"stream"`
+	Unit             *string  `json:"unit,omitempty"`
+	SourceColumn     string   `json:"sourceColumn"`
+	RowCount         *int     `json:"rowCount,omitempty"`
+	TsMin            *string  `json:"tsMin,omitempty"`
+	TsMax            *string  `json:"tsMax,omitempty"`
+	SampleRateHz     *float64 `json:"sampleRateHz,omitempty"`
+	DeltaMeanNs      *float64 `json:"deltaMeanNs,omitempty"`
+	DeltaStddevNs    *float64 `json:"deltaStddevNs,omitempty"`
+	QuantizationStep *float64 `json:"quantizationStep,omitempty"`
+	CreatedAt        string   `json:"createdAt"`
 }
 
 type RunProperty struct {
