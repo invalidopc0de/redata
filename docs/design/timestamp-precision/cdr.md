@@ -119,8 +119,46 @@ slice after this one ships.
 
 ## Review register (Phase 5)
 
-*(to be filled — subagent review findings CR-1-*, dispositions, and the
-gate outcome)*
+Independent review (subagent, whole-feature range `4f217e7`..HEAD at review
+time) returned **no blockers**: one major, five minors, two nits, three gaps.
+Dispositions and fixes, all on `feature/timestamp-precision`:
+
+| ID | Sev | Finding | Disposition | Commit |
+| -- | --- | ------- | ----------- | ------ |
+| CR-1-1 | major | `k8s/trino.yaml` staging ConfigMap never got `hive.timestamp-precision=MICROSECONDS` — skaffold would run the new server against a MILLISECONDS engine and fail every ingest at staging CREATE TABLE (the same lockstep failure observed live on compose) | Fixed: property + why-comment added, mirroring `deploy/trino`; YAML-validated | `f2e49eb` |
+| CR-1-2 | minor | ns Parquet file under the µs config unverified (accepted? rounded? truncated? rejected?) | Probed live 2026-12-09: **accepted**, ns digits dropped by **truncation** (`…123456789 ns` → `…123456 µs`, floor not round); job COMPLETE, catalog + wire agree. Recorded as a Phase 2 obligation (gate ns columns or make the truncation an explicit contract) in design.md risk 5 and the Actions below | this record |
+| CR-1-3 | minor | singleflight captures the first caller's context: a disconnecting reader cancels the shared flight and fails every coalesced waiter | Fixed: flight body runs on `context.WithoutCancel(ctx)` (values kept, cancellation dropped; the Trino client's HTTP timeout bounds the hang); regression test cancels the first reader mid-flight | `e274e57` |
+| CR-1-4 | minor | four per-field stats resolvers fan out per channel read (4 resolver calls where one compute would do) | Accepted for this slice: `Ensure` caches under the (row count, ts max) key, so calls 2-4 of a read hit the cached row and concurrent computes coalesce (singleflight, CR-1-3 fix). A batched/DataLoader pass belongs to the plot-UX consumer slice, which reads stats across a whole tree — recorded as an Action | accepted |
+| CR-1-5 | minor | docs channels example shows a stats state that cannot occur (null rate + null deltas + 0.001 quantization step) | Fixed: example becomes the real burst shape (10⁶ samples on one timestamp: zero deltas, null rate, null step); field notes and schema doc name the zero-mean-interval case | `f391ecd` |
+| CR-1-6 | minor | `docs/requirements.md` rows for REQ-ts.channel-stats / REQ-data.us-precision still "proposed (not started)" while the code ships | Fixed: rows flipped to implemented (CDR pending review); changelog entry added with the deviation pointer | `7be3956` |
+| CR-1-7 | nit | `quoteIdent` triplicated (ingest, series, stats) with identical bodies | Fixed: exported `trino.QuoteIdent` next to `SQLLiteral`; three packages call it; the pinning test moved with it | `e5d167f` |
+| CR-1-8 | nit | docs example writes `timestampsUs` as plain integers; the wire may render exponent notation | Fixed: the field note now names the notation and that a JSON number's format is not its value (client normalizes with an integer conversion) | this record |
+
+Gaps: (1) the ns probe/deferral — resolved by the probe above; (2) stats-in-
+tree/inspector e2e — deferred to the plot-UX consumer slice (Action); (3)
+design.md test-strategy staleness — fixed in this record's commit: the
+legacy-round bullet now states the D1-verified preserve behavior, the planned
+rows read implemented, and the e2e bullet carries the deferral.
+
+**Post-review slice additions** (found in Mark's live testing of `pf07-us`,
+not review findings; both tested, e2e re-run green after):
+
+- `3806262` — the drawPoints gate computed the grid step by subtracting two
+  float64 epoch **seconds** at ~1.8e9 magnitudes: ~0.24 µs of cancellation
+  noise flipped the comparison exactly at bucket width == sample interval,
+  withholding dots at the boundary depth on exact µs data. The gate now
+  reads the exact integer `timestampsUs` axis (the series query selects it;
+  frontend codegen is no longer a no-op), falling back to seconds when the
+  field is absent.
+- `1508714` — the cursor snapped to the nearest **bucket** of the query grid;
+  at dot depth most buckets are empty, so the hairline floated between the
+  drawn dots (measured live: 7 px off at a 10 ms window). The setCursor hook
+  now remaps the snapped bucket to the nearest row holding a value.
+
+Gate outcome on the final HEAD: Go unit + vet + gofmt green; store
+integration green (real Postgres, migration 00007); client pytest 77/77
+(unchanged since); frontend vitest 172/172 and e2e 32/32 (re-run after both
+post-review fixes, stack rebuilt); docs site build clean.
 
 ## Decisions (CDR form)
 
@@ -128,7 +166,13 @@ gate outcome)*
 
 ## Actions
 
-*(pending)*
+1. **Phase 2 (REQ-data.ns-precision)**: decide how ns Parquet columns are
+   handled once native ns storage lands — gate them until then, or make the
+   µs-config truncation (floor) an explicit documented contract. Silent loss
+   is not acceptable (CR-1-2 probe, 2026-12-09).
+2. **Plot-UX consumer slice**: batched stats reads for tree/inspector
+   consumers (DataLoader or one resolver per query — CR-1-4) and the
+   stats-in-tree/inspector e2e deferred from this slice's test strategy.
 
 ## Verification addendum
 

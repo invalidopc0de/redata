@@ -423,7 +423,10 @@ query($input: SeriesInput!) {
   is ~238 ns wide; ±0.119 µs of representation noise lands on every
   delta), so consumers that need exact instants read this field; the two
   never disagree (seconds is the integer divided by 10⁶, exact for
-  integers below 2⁵³ — year 2255). `values`, `valuesMin` and `valuesMax`
+  integers below 2⁵³ — year 2255). On the wire the integer axis may render
+  in exponent notation (Go's JSON float encoder switches large values to
+  e-format, e.g. `1.79642958e+15`): the same JSON number, which a client
+  normalizes with an integer conversion. `values`, `valuesMin` and `valuesMax`
   all have the same length as both axes, with `null` where a bucket holds
   no samples (gaps; the plot renders them as envelope gaps). Every channel
   in the query shares the one grid.

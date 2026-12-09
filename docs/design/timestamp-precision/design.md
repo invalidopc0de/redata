@@ -325,19 +325,23 @@ query:         series SQL (×10⁶ bucket expr) ─> integer µs buckets
 
 ## Test strategy
 
-Traceability in `docs/test-plan.md` (rows added — planned):
+Traceability in `docs/test-plan.md` (rows added — implemented checks; the
+outcome record is the CDR's verification addendum):
 
 - **Client pytest**: exact-µs conversion round-trips (including the `.000001` boundary
   and pre-1970/2038 edges); `timestamp("us")` wire shape; additive query model.
 - **Go ingest tests**: staging DDL declares `timestamp(6)`; evolve check compares the
-  run table's existing ts type; µs stats decode path (MICROS); legacy-round behavior
-  (µs file → ts(3) run table rounds).
+  run table's existing ts type; µs stats decode path (MICROS); legacy-table behavior
+  (µs file → ts(3) run table PRESERVES µs — the D1 deviation, probe-verified; an
+  explicit cast is what rounds).
 - **Series tests**: µs bucket expression against a known table (the D5 live-verify,
   encoded as a test); boundary-straddle assignments; `Assemble` integer-µs anchoring.
 - **Stats tests**: synthetic 1 kHz with dropouts → rate within tolerance; known-step
   synthetic → step detected; noisy continuous → null; cache key invalidation on new data.
-- **e2e**: µs ingest → sub-second zoom → exact cursor values; stats visible in the
-  channel tree/inspector; legacy run (ms) unchanged end-to-end.
+- **e2e**: µs ingest → sub-second zoom → exact cursor values; legacy run (ms)
+  unchanged end-to-end. (Stats visible in the channel tree/inspector deferred to
+  the plot-UX consumer slice — CDR action; the stats wire itself is covered by the
+  store integration and the Go resolver tests.)
 - **Deploy check**: the lockstep pair (D2) — compose/k8s config + DDL in one change;
   a stack with config-but-no-DDL fails loudly at the first ingest (verified behavior).
 - **Release gate**: `stress_test.py` (ms files through the new staging path must PASS —
@@ -359,6 +363,11 @@ Traceability in `docs/test-plan.md` (rows added — planned):
 5. **Phase 2 unknowns (deliberately deferred)**: MERGE dedup with the `ts_ns` reserved
    column in its column lists; NANOSECONDS config behavior (not needed by D10(ii));
    v3 migration mechanics. Each gets its own spike-verification in the Phase 2 slice.
+   One already-probed behavior (CDR, 2026-12-09): a Parquet `timestamp(ns)` column
+   under the MICROSECONDS config is ACCEPTED and its ns digits are dropped by
+   truncation (floor, not rounding — `…123456789 ns` stores as `…123456 µs`). Phase 2
+   must either gate ns columns until native support lands or make that truncation an
+   explicit, documented contract; silent loss is not acceptable there.
 6. **PDR confirmations wanted**: additive-only µs posture (Fork C(i)); old runs keep ms
    (D1); stats surface field names (D9); Phase 1/Phase 2 split (D11).
 
