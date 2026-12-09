@@ -644,6 +644,72 @@ func TestEnsureCoalescesConcurrentReaders(t *testing.T) {
 	}
 }
 
+func TestEnsureCancelledFirstReaderDoesNotPoisonFlight(t *testing.T) {
+	// The shared flight runs on a context detached from any single
+	// caller: a first reader that disconnects mid-computation (cancels
+	// its context) must not fail the flight — the coalesced waiter rides
+	// it to completion, and the computation runs exactly once.
+	ch := channel(100, base, base.Add(time.Second))
+	stamps := make([]int64, 100)
+	for i := range stamps {
+		stamps[i] = base.UnixMicro() + int64(i)*10000
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	reader := &fakeReader{
+		rows: sampleRows(0, stamps, nil),
+		onQuery: func(call int) {
+			if call == 1 {
+				once.Do(func() { close(entered) })
+				<-release
+			}
+		},
+	}
+	channels := &fakeChannels{byID: map[uuid.UUID]store.TsChannel{ch.ID: ch}}
+	svc := newService(channels, reader)
+
+	firstCtx, cancel := context.WithCancel(context.Background())
+	first := make(chan Stats, 1)
+	firstErr := make(chan error, 1)
+	go func() {
+		st, err := svc.Ensure(firstCtx, ch.ID)
+		first <- st
+		firstErr <- err
+	}()
+	<-entered
+
+	// The first reader disconnects while the flight is in progress.
+	cancel()
+
+	// A second reader joins the still-open flight.
+	joined := make(chan Stats, 1)
+	go func() {
+		st, err := svc.Ensure(context.Background(), ch.ID)
+		if err != nil {
+			t.Errorf("coalesced reader: %v", err)
+		}
+		joined <- st
+	}()
+	// The joiner reaches the flight's Do() while it is still open (the
+	// flight cannot finish before release), so it provably rides the
+	// first reader's computation.
+	time.Sleep(20 * time.Millisecond)
+	release <- struct{}{}
+
+	if err := <-firstErr; err != nil {
+		t.Fatalf("first reader: %v, want success (the flight outlives its caller)", err)
+	}
+	st := <-joined
+	if st.SampleRateHz == nil || !f64close(*st.SampleRateHz, 100, 1e-9) {
+		t.Errorf("coalesced reader rate = %v, want 100", st.SampleRateHz)
+	}
+	if reader.count() != 1 {
+		t.Errorf("queries = %d, want 1 (the cancelled reader must not restart the flight)", reader.count())
+	}
+}
+
 func TestEnsureErrors(t *testing.T) {
 	ch := channel(100, base, base.Add(time.Second))
 	stamps := []int64{base.UnixMicro(), base.UnixMicro() + 10000}

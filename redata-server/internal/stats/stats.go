@@ -111,18 +111,25 @@ func (s *Service) Ensure(ctx context.Context, channelID uuid.UUID) (Stats, error
 	}
 
 	v, err, _ := s.flights.Do(channelID.String(), func() (any, error) {
+		// The flight outlives any single caller: the shared computation
+		// must not die when the first reader's request is cancelled
+		// (client disconnect) — that would fail every coalesced waiter
+		// with one disconnecting reader. WithoutCancel keeps the context's
+		// values and drops its cancellation; the Trino client's own HTTP
+		// timeout bounds how long the flight can hang.
+		flightCtx := context.WithoutCancel(ctx)
 		// Re-read inside the flight: a concurrent reader may have
 		// persisted fresh stats between this call's first read and the
 		// flight's start — recomputing would burn a sampled query for
 		// nothing.
-		fresh, err := s.channels.GetTsChannel(ctx, channelID)
+		fresh, err := s.channels.GetTsChannel(flightCtx, channelID)
 		if err != nil {
 			return nil, err
 		}
 		if st, ok := cachedStats(fresh); ok {
 			return st, nil
 		}
-		return s.compute(ctx, fresh)
+		return s.compute(flightCtx, fresh)
 	})
 	if err != nil {
 		return Stats{}, err
