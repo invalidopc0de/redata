@@ -59,6 +59,18 @@ data:
     hive.metastore=file
     hive.metastore.catalog.dir=s3a://redata-timeseries-staging/hivemeta
 
+    # The Hive connector rounds values finer than this configured precision
+    # when reading (the default MILLISECONDS rounds microsecond Parquet
+    # timestamps down to milliseconds, and rejects timestamp(6)
+    # external-table declarations). MICROSECONDS lets the ingest pipeline
+    # declare the time column timestamp(6) and read INT64-MICROS Parquet
+    # intact; millisecond files are unaffected (they widen losslessly).
+    # This property and the pipeline's staging DDL are a lockstep pair -
+    # the connector rejects a declaration that does not match the
+    # configured precision - so they must change together. Keep identical
+    # to deploy/trino/catalog/staging.properties.
+    hive.timestamp-precision=MICROSECONDS
+
     fs.native-s3.enabled=true
     s3.endpoint=http://seaweedfs:8333
     s3.region=us-east-1
