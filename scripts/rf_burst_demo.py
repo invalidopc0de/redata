@@ -2,11 +2,15 @@
 """rf-1gsps — extreme ingest stress: one second of RF burst at 1 Gsps.
 
 The point of this run is the timestamp-precision story taken to its
-extreme: at 1 Gsps the sample interval is 1 ns, but storage is
-timestamp(6) — a 1 µs floor, a 1 MHz grid — and the run stamps each
-million-sample chunk once, so a million samples share each stored
-microsecond. The run proves the stack ingests, catalogs, and plots that
-faithfully:
+extreme: at 1 Gsps the sample interval is 1 ns, so every row carries its
+own true capture stamp; storage is timestamp(6) — a 1 µs floor, a 1 MHz
+grid — which collapses 1000 consecutive samples onto each stored
+microsecond. The files carry the ns column as-is and ingest
+accept-and-rounds it to the staging precision (probe-verified: the hive
+connector coerces INT64-NANOS to the configured MICROSECONDS precision
+by round-to-nearest), so the exact ns survive in the source (keep them
+with --keep-files) for the ns-precision follow-on. The run proves the
+stack ingests, catalogs, and plots that faithfully:
 
   * 10^9 rows, complex baseband I/Q (float32 -> Trino `real`), one
     implicit stream, two channels (if_i, if_q).
@@ -14,8 +18,9 @@ faithfully:
     interferer at 250 MHz, and AWGN — the beat between chirp and
     interferer gives the envelope real structure to show.
   * Each Parquet chunk is exactly one millisecond of capture (10^6
-    rows), so the 1000 chunks carry 1000 distinct timestamps — the
-    whole run lives inside one second of wall time.
+    rows) at 1 ns cadence, so the run carries 10^6 distinct ns stamps —
+    10^6 stored microseconds after the floor — and the whole run lives
+    inside one second of wall time.
 
 Load path: the files carry NO reserved columns — no msg_id, and no
 stream_id either, because the two are all-or-nothing (design D11: a
@@ -33,11 +38,12 @@ twice over:
     O(n^2) in rows scanned (no partition pruning on the join key). The
     plain INSERT streams. At this scale it is the only feasible path.
 
-Expected costs, so nobody is surprised: ~15 GB of Parquet, ~1000
+Expected costs, so nobody is surprised: ~13 GB of Parquet, ~1000
 ingest jobs serialized per run (the queue holds them all — capacity
-1024), and settle measured in tens of minutes to a couple of hours at
-the demo's ~250k rows/s. The full-window verification query scans all
-10^9 rows through Trino; it is part of the test, not an accident.
+1024). Measured on the dev stack: upload 79 s, settle 241 s — 4.1M
+rows/s server-side on the plain INSERT path. Treat that as a floor; a
+cold-cache run can be slower. The full-window verification query scans
+all 10^9 rows through Trino; it is part of the test, not an accident.
 
 Usage:
     clients/python/.venv/bin/python scripts/rf_burst_demo.py
@@ -71,7 +77,7 @@ RATE = 1_000_000_000            # samples/second
 DURATION_S = 1.0
 N_TOTAL = int(RATE * DURATION_S)  # 10^9 rows
 CHUNK_ROWS = 1_000_000          # exactly one millisecond of capture
-N_CHUNKS = N_TOTAL // CHUNK_ROWS  # 1000 chunks, 1000 distinct timestamps
+N_CHUNKS = N_TOTAL // CHUNK_ROWS  # 1000 chunks; 10^6 distinct ns stamps
 
 # Signal: LFM chirp + CW interferer + AWGN, complex baseband.
 F0, F1 = 20e6, 400e6            # chirp sweep, Hz (Nyquist at 1 Gsps: 500 MHz)
@@ -84,8 +90,10 @@ RUN_PROPERTIES = {
     "instrument": "1 Gsps digitizer (ingest stress rig)",
     "sample-rate-hz": str(RATE),
     "signal": "LFM chirp 20->400 MHz + CW 250 MHz + AWGN (complex baseband)",
-    "stress-note": ("10^6 samples share each stored microsecond; no reserved "
-                    "columns — plain-INSERT load path, implicit '' stream"),
+    "stress-note": ("1 ns cadence stamped per row; the 1 us storage floor "
+                    "collapses 1000 samples per stored microsecond; no "
+                    "reserved columns — plain-INSERT load path, implicit '' "
+                    "stream"),
 }
 
 # Raw series query WITH the envelope fields (the client's Series exposes
@@ -94,6 +102,7 @@ ENVELOPE_QUERY = """
 query SeriesEnvelope($input: SeriesInput!) {
   series(input: $input) {
     timestamps
+    timestampsUs
     values
     valuesMin
     valuesMax
@@ -102,15 +111,17 @@ query SeriesEnvelope($input: SeriesInput!) {
 """
 
 
-def gen_chunk(k: int, start_us: int, rng: np.random.Generator,
+def gen_chunk(k: int, start_ns: int, rng: np.random.Generator,
               out_dir: Path) -> Path:
     """Write chunk k: CHUNK_ROWS rows covering millisecond k of the burst.
 
-    Every row in the chunk carries the same stored timestamp (start_us +
-    k * 1_000 — the chunk's true start, at µs precision): the run stamps
-    once per chunk, so 10^6 samples sit on each distinct stored
-    microsecond. No msg_id column, so the server takes the plain-INSERT
-    load path.
+    Every row carries its own true capture stamp at the 1 ns cadence of
+    the stream (start_ns + the row's global index), written as a
+    timestamp("ns") column: a 1 Gsps digitizer emits one sample per ns,
+    and it is the 1 µs storage floor that collapses 1000 consecutive
+    samples onto each stored microsecond downstream. The file keeps the
+    exact ns so the source stays re-ingestable at ns precision. No
+    msg_id column, so the server takes the plain-INSERT load path.
     """
     lo = k * CHUNK_ROWS
     t = np.arange(lo, lo + CHUNK_ROWS, dtype=np.float64) / RATE
@@ -120,10 +131,9 @@ def gen_chunk(k: int, start_us: int, rng: np.random.Generator,
     i += rng.normal(0.0, NOISE_SIGMA, CHUNK_ROWS)
     q += rng.normal(0.0, NOISE_SIGMA, CHUNK_ROWS)
 
-    stamp = start_us + k * 1_000
+    stamps = start_ns + np.arange(lo, lo + CHUNK_ROWS, dtype=np.int64)
     arrays = {
-        "timestamp": pa.array(np.full(CHUNK_ROWS, stamp, dtype=np.int64),
-                              type=pa.timestamp("us")),
+        "timestamp": pa.array(stamps, type=pa.timestamp("ns")),
         "if_i": pa.array(i.astype(np.float32)),
         "if_q": pa.array(q.astype(np.float32)),
     }
@@ -141,7 +151,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--job-timeout", type=float, default=7200.0,
                    help="per-job settle timeout (default 7200 s)")
     p.add_argument("--keep-files", action="store_true",
-                   help="keep the ~15 GB of Parquet after the run")
+                   help="keep the ~13 GB of Parquet after the run")
     return p.parse_args()
 
 
@@ -164,7 +174,8 @@ def main() -> int:
           f"CW at {F_INT / 1e6:.0f} MHz (a={A_INT}); noise sigma "
           f"{NOISE_SIGMA}")
     print(f"  chunks:  {N_CHUNKS} x {CHUNK_ROWS:,} rows — one millisecond "
-          "each, so the run spans 1000 distinct stored timestamps")
+          "each at 1 ns cadence, so the run spans 10^6 distinct stamps "
+          "(10^6 stored microseconds after the floor)")
     print("  load:    no reserved columns -> plain-INSERT path, implicit '' "
           "stream (MERGE dedup is O(n^2) at this scale)")
 
@@ -173,11 +184,12 @@ def main() -> int:
         # -- generate -------------------------------------------------------
         start = datetime.now(timezone.utc).replace(microsecond=0)
         start_us = to_epoch_us(start)
+        start_ns = start_us * 1_000
         rng = np.random.default_rng(1_000_000_007)
         print(f"\n[gen]    {N_CHUNKS} chunks ...", flush=True)
         t_gen = time.monotonic()
         for k in range(N_CHUNKS):
-            gen_chunk(k, start_us, rng, tmp)
+            gen_chunk(k, start_ns, rng, tmp)
             if (k + 1) % 200 == 0:
                 print(f"  {k + 1}/{N_CHUNKS} chunks "
                       f"({time.monotonic() - t_gen:.0f}s)", flush=True)
@@ -305,22 +317,54 @@ def main() -> int:
                   f"burst amplitude present in the envelope (max {gmax:.2f}, "
                   f"min {gmin:.2f})", "")
 
-            # Deep zoom onto one stored timestamp: this run stamps each
-            # chunk once, so the 1-ms window around chunk 500's stamp holds
-            # exactly one stored value — all 10^6 of its samples land in (at
-            # most) one or two buckets and the rest read null, the shared
-            # stamp made visible in the plot API itself.
+            # The µs grid, read back through the plot API: a 100-us window
+            # at 100 buckets is one bucket per stored microsecond. The old
+            # ms-aligned shape (one stamp per chunk, every stamp on an exact
+            # millisecond) could populate at most ONE bucket here; the
+            # per-sample ns stamps populate all 100 — consecutive stamps one
+            # microsecond apart, 99 of the 100 off the millisecond boundary.
+            # The connector coerces the file's ns to the µs floor by
+            # round-to-nearest (probe-verified), which shifts which samples
+            # share a stamp, never the stamp set.
             row, q_s = envelope("if_q",
                                 start + timedelta(milliseconds=500),
-                                start + timedelta(milliseconds=501), 8)
+                                start + timedelta(milliseconds=500,
+                                                    microseconds=100),
+                                100)
             check(not envelope_ok(row),
-                  "1-ms deep zoom: envelope consistent where data exists",
+                  "100-us window: envelope consistent where data exists",
+                  envelope_ok(row) or f"scanned in {q_s:.1f}s")
+            stamps_us = [int(v) for v in row["timestampsUs"]]
+            populated = [i for i, v in enumerate(row["values"])
+                         if v is not None]
+            check(len(stamps_us) == 100 and len(populated) == 100,
+                  "all 100 buckets of the 100-us grid populated — one "
+                  "stored µs per bucket (the ms-aligned shape populated "
+                  "at most 1)",
+                  f"populated {len(populated)}/{len(stamps_us)}")
+            check(all(b - a == 1 for a, b in zip(stamps_us, stamps_us[1:]))
+                  and sum(1 for s in stamps_us if s % 1000) >= 99,
+                  "stored stamps consecutive at 1 µs with the µs digits "
+                  "exercised (≥99 of 100 off the ms boundary)",
+                  f"first stamps {stamps_us[:3]}")
+
+            # The shared stamp at its new scale: a 1-us window holds exactly
+            # one stored timestamp, and the 10^3 samples that share it
+            # collapse to one populated bucket of the grid — the old run's
+            # 10^6-per-ms collapse, now 10^3-per-µs.
+            row, q_s = envelope("if_q",
+                                start + timedelta(milliseconds=500),
+                                start + timedelta(milliseconds=500,
+                                                    microseconds=1),
+                                8)
+            check(not envelope_ok(row),
+                  "1-us deep zoom: envelope consistent where data exists",
                   envelope_ok(row) or f"scanned in {q_s:.1f}s")
             filled = [i for i, v in enumerate(row["values"]) if v is not None]
             check(1 <= len(filled) <= 2,
-                  f"10^6 samples on one stored timestamp collapse to "
-                  f"{len(filled)} populated bucket(s) of 8 — the shared "
-                  "stamp visible in the API",
+                  f"10^3 samples sharing one stored µs collapse to "
+                  f"{len(filled)} populated bucket(s) — the storage floor "
+                  "visible in the API",
                   f"buckets {filled}")
 
             # -- summary ----------------------------------------------------
