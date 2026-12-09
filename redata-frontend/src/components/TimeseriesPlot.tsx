@@ -215,6 +215,13 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
     // evaluates at draw time, so a re-query that crosses the depth
     // boundary flips the dots in place — no recreation, no option surgery.
     const showPointsRef = useRef<boolean[]>([]);
+    // Per-series envelope-collapse flags, parallel to the wire layout
+    // (the avg line of each channel; null for the band edges and the base
+    // column): a bucket whose min and max CONVERGED holds a single
+    // distinct value — the band has no width. points.filter reads these at
+    // draw time, so an in-place swap that changes which buckets converge
+    // re-points the dots without a recreation.
+    const collapsedRef = useRef<(boolean[] | null)[]>([]);
     // The live plot's channel-id list and its attachment teardown
     // (wheel/pointer listeners, settle timer, resize observer). The plot
     // outlives the effect runs, so destruction is manual: recreate, the
@@ -234,6 +241,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       extentRef.current = null;
       plotDataRef.current = null;
       showPointsRef.current = [];
+      collapsedRef.current = [];
     }, []);
 
     // The hover readout: the snapped data point's timestamp (epoch ms) and
@@ -467,6 +475,27 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         clampHi,
       };
       showPointsRef.current = showPoints;
+      // Envelope-collapse flags, parallel to the WIRE layout: the avg line
+      // of channel i rides series 3 + 3i (the band edges stay null — they
+      // never draw dots). A bucket whose min and max CONVERGED holds a
+      // single distinct value: the band has no width — the regime where
+      // individual samples are visible and no bounds frame them. The
+      // average-interval gate cannot see this regime on irregularly
+      // sampled or ms-fused legacy data: the envelope collapses long
+      // before the grid step drops under the catalog's average interval.
+      // The avg line's points filter draws converged buckets even with the
+      // gate off — convergence is provable from the bucket itself, no
+      // catalog row required.
+      const collapsed = columns.map((col) =>
+        col.map((cell) => cell !== null && cell[0] === cell[2]),
+      );
+      const collapsedBySeries: (boolean[] | null)[] = Array(
+        channels.length * 3 + 1,
+      ).fill(null);
+      channels.forEach((_c, i) => {
+        collapsedBySeries[3 + 3 * i] = collapsed[i];
+      });
+      collapsedRef.current = collapsedBySeries;
 
       const existing = uplotRef.current;
       const sameLayout =
@@ -523,23 +552,50 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
             width: 1.5,
             // Dots ONLY where a dot IS a sample (D5 amendment): a bucket's
             // value is the mean of its samples, so at vehicle scale a dot
-            // would be a mean pretending to be a sample. Points draw only
-            // when the grid step is at or under the channel's average
-            // sample interval (catalog rowCount vs ts span) — the regime
-            // where the dot IS the sample; dense views carry the picture
-            // with band + centerline, deep zooms reveal true points.
-            // Caveat (µs era): the gate compares against the catalog's
-            // average interval, which cannot see the storage stamp floor —
-            // pre-µs runs are millisecond-fused (a 5 kHz channel shares one
-            // stamp across five samples), so sub-millisecond buckets on
-            // such legacy data draw fused per-ms averages with honest gaps
-            // between, not isolated samples. µs-stamped data (every run
-            // since the timestamp-precision slice) reaches true one-sample
-            // dots. See showPoints for the gate.
-            // The gate reads showPointsRef AT DRAW TIME (uPlot evaluates a
-            // function `show` per render): an in-place swap that crosses
-            // the depth boundary flips the dots without a recreation.
-            points: { show: () => showPointsRef.current[i], size: 4 },
+            // would be a mean pretending to be a sample. Two independent
+            // paths light a dot, both read AT DRAW TIME (so an in-place
+            // swap re-points them without a recreation):
+            // - the range gate `show` (showPointsRef): the grid step at or
+            //   under the channel's average sample interval (catalog
+            //   rowCount vs ts span) — the regime where the dot IS the
+            //   sample; every visible point draws. Caveat (µs era): the
+            //   average interval cannot see the storage stamp floor —
+            //   pre-µs runs are millisecond-fused (a 5 kHz channel shares
+            //   one stamp across five samples), so sub-millisecond buckets
+            //   on such legacy data draw fused per-ms averages, not
+            //   isolated samples.
+            // - the per-bucket `filter` (collapsedRef): buckets whose min
+            //   and max CONVERGED — one distinct value, the band has no
+            //   width. Convergence is provable from the bucket itself, so
+            //   it catches the regime the average-interval gate misses on
+            //   irregularly sampled or ms-fused data: the envelope
+            //   collapses long before the step drops under the average.
+            //   Gate off: only converged buckets draw, and only the visible
+            //   ones. Dense views carry the picture with band + centerline;
+            //   deep zooms reveal true points.
+            points: {
+              show: () => showPointsRef.current[i],
+              filter: (u: uPlot, si: number, show: boolean) => {
+                // uPlot passes the gate's verdict: on, every visible point
+                // draws (null = no narrowing). Off, narrow to the converged
+                // buckets — intersected with the visible range, the same
+                // idxs uPlot's own density guard reads.
+                if (show) return null;
+                const flags = collapsedRef.current[si];
+                if (flags == null) return null;
+                // Typed optional though the runtime always sets it once a
+                // plot exists — guard and fall back to no dots.
+                const lo = u.series[0].idxs?.[0];
+                const hi = u.series[0].idxs?.[1];
+                if (lo == null || hi == null) return null;
+                const picked: number[] = [];
+                for (let k = lo; k <= hi; k++) {
+                  if (flags[k]) picked.push(k);
+                }
+                return picked.length > 0 ? picked : null;
+              },
+              size: 4,
+            },
           },
         );
         bands.push({

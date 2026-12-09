@@ -29,7 +29,15 @@ interface GraphStub {
       label?: string;
       stroke?: string;
       width?: number;
-      points?: { show?: boolean | (() => boolean); size?: number };
+      points?: {
+        show?: boolean | (() => boolean);
+        filter?: (
+          self: unknown,
+          seriesIdx: number,
+          show: boolean,
+        ) => number[] | null;
+        size?: number;
+      };
     }[];
     bands?: { series: [number, number]; fill?: string; dir?: 1 | -1 }[];
     scales?: {
@@ -198,6 +206,44 @@ const CHANNEL2: PlotChannel = {
   unit: null,
   sourceColumn: 'ego',
 };
+
+// A 10s-bucket grid whose envelope CONVERGES at every bucket (min == max ==
+// avg): the band has no width — individual values, no bounds — while the
+// step (10 s) stays above the channel's ~1010 ms average interval, so the
+// range gate is OFF. Dots here can only come from the collapse filter.
+const COLLAPSED_SERIES = (id = 'ch-1'): SeriesResult[] => [
+  {
+    channel: { id, name: CHANNEL.name, unit: CHANNEL.unit },
+    timestamps: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+    values: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+    valuesMin: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+    valuesMax: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+  },
+];
+
+// The same grid with two SPREAD buckets (indices 2 and 7): the filter must
+// narrow to the converged ones and leave the spread buckets to the band.
+const MIXED_SERIES = (id = 'ch-1'): SeriesResult[] => [
+  {
+    channel: { id, name: CHANNEL.name, unit: CHANNEL.unit },
+    timestamps: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+    values: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+    valuesMin: [0, 10, 15, 30, 40, 50, 60, 67, 80, 90, 100],
+    valuesMax: [0, 10, 25, 30, 40, 50, 60, 73, 80, 90, 100],
+  },
+];
+
+// The component's points.filter contract as the tests drive it: uPlot calls
+// it with the visible-range carrier (u.series[0].idxs — the same idxs
+// uPlot's own density guard reads) and the gate's verdict, and gets back
+// the indices to draw (null = none).
+type DotFilter = (
+  u: { series: { idxs: number[] }[] },
+  seriesIdx: number,
+  show: boolean,
+) => number[] | null;
+
+const range = (idxs: number[]) => ({ series: [{ idxs }] });
 
 const wheel = (
   deltaY: number,
@@ -477,6 +523,88 @@ describe('TimeseriesPlot in-place series swap (setData)', () => {
     );
     expect(mocks.graphs.length).toBe(1);
     expect(show()).toBe(true);
+  });
+});
+
+describe('TimeseriesPlot envelope-collapse dots', () => {
+  // The avg line of the first channel (series 3): the only series that
+  // draws dots, and the only one carrying a filter.
+  const avgPoints = () => {
+    const pts =
+      mocks.graphs[mocks.graphs.length - 1].opts.series![3]!.points!;
+    return {
+      show: pts.show as () => boolean,
+      filter: pts.filter as unknown as DotFilter,
+    };
+  };
+
+  it('converged buckets draw dots even with the range gate off', () => {
+    render(
+      <TimeseriesPlot channels={[CHANNEL]} series={COLLAPSED_SERIES()} />,
+    );
+    const { show, filter } = avgPoints();
+    // 10s buckets against the ~1010ms average interval: the gate is off —
+    // yet every bucket holds a single distinct value (min == max), the
+    // "individual points, no bounds" regime. The filter supplies the dots.
+    expect(show()).toBe(false);
+    expect(filter(range([0, 10]), 3, false)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+    ]);
+  });
+
+  it('the filter narrows to converged buckets — spread buckets stay band-only', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={MIXED_SERIES()} />);
+    const { filter } = avgPoints();
+    expect(filter(range([0, 10]), 3, false)).toEqual([
+      0, 1, 3, 4, 5, 6, 8, 9, 10,
+    ]);
+    // The visible range intersects: a window over the spread buckets alone
+    // has nothing to draw; a window over one converged + one spread takes
+    // the converged.
+    expect(filter(range([2, 2]), 3, false)).toBeNull();
+    expect(filter(range([1, 3]), 3, false)).toEqual([1, 3]);
+  });
+
+  it('gate on: every visible point draws — the filter steps aside', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={DEEP_SERIES()} />);
+    const { show, filter } = avgPoints();
+    // 1s buckets under the ~1010ms interval: the gate is on.
+    expect(show()).toBe(true);
+    // With the gate on, uPlot draws every visible point; the filter's job
+    // is done (null = no narrowing).
+    expect(filter(range([0, 10]), 3, true)).toBeNull();
+  });
+
+  it('an in-place swap re-points the filter at the new grid', () => {
+    const view = render(
+      <TimeseriesPlot channels={[CHANNEL]} series={series()} />,
+    );
+    // The default fixture spreads every bucket: gate off, nothing
+    // converged — no dots beyond the band.
+    const { filter } = avgPoints();
+    expect(filter(range([0, 10]), 3, false)).toBeNull();
+
+    view.rerender(
+      <TimeseriesPlot channels={[CHANNEL]} series={COLLAPSED_SERIES()} />,
+    );
+    // The SAME instance: the converged flags arrive through the ref, so
+    // the filter drawn against the old closure sees the new grid.
+    expect(mocks.graphs.length).toBe(1);
+    expect(filter(range([0, 10]), 3, false)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+    ]);
+  });
+
+  it('band edges never filter dots in', () => {
+    render(
+      <TimeseriesPlot channels={[CHANNEL]} series={COLLAPSED_SERIES()} />,
+    );
+    const g = mocks.graphs[mocks.graphs.length - 1];
+    // The min/max edges keep show: false and no filter: uPlot's default
+    // filter (undefined) yields no indices, so they never draw dots.
+    expect(g.opts.series![1]!.points!.show).toBe(false);
+    expect(g.opts.series![1]!.points!.filter).toBeUndefined();
+    expect(g.opts.series![2]!.points!.filter).toBeUndefined();
   });
 });
 
