@@ -2,9 +2,11 @@
 
 **Status:** research complete — every load-bearing claim verified (in-repo citations at
 `develop` @ `1975386`, Trino 484 docs at tag `484`, GitHub PR/issue states fetched
-2026-12-09, and live probes against the running stack). Design decisions pending:
-the ns interim shape (consumer-path question, §9) and the µs-tier compatibility
-posture (§6, presumed additive).
+2026-12-09, and live probes against the running stack: engine probes §5/§10 and
+staging-layer probes §6 item 4/§10). **Decided (Mark, 2026-12-09, decision form):** ns
+data is consumed via reData's API/clients and ns channels are plotted at ns → C1 dual
+shape + dedicated ns wire fields (§7.3). µs-tier posture: additive-only (§6). Design
+proposal: `../design.md`.
 
 **Date:** 2026-12-09
 **Slice:** `timestamp-precision` — prerequisite for the plot-UX slice (gap rule +
@@ -204,10 +206,25 @@ sub-µs boundary error — §6 item 8).
    `timestamp(3)`** — per-run tables, no migration machinery exists; old runs keep
    the ms floor (open question §9.4; Iceberg type-promotion of old tables is a
    design-time investigation, default: leave them).
-4. **Staging declaration.** The staged external table declares the ts type
-   (`pipeline.go:230-242`); schema discovery must declare the file's unit
-   (`timestamp(6)` for µs files). Verify Trino's cast behavior when *ms* files meet a
-   `timestamp(6)` declaration (cast-up expected exact; rounding direction to confirm).
+4. **Staging declaration — verified lever, lockstep constraint.** The Hive connector's
+   `hive.timestamp-precision` catalog property (default `MILLISECONDS`) both gates the
+   external-table declaration and governs reads: *"values with higher precision than
+   configured are rounded"* (connector docs @484). Live-verified on the stack (§10):
+   - default config + `timestamp(3)` declaration (today's pipeline): a µs file reads
+     **rounded to ms** (`.123456→.123`, `.000001→.000`) — the "accept and truncate"
+     behavior is rounding at the Hive read;
+   - a `timestamp(6)` declaration is **rejected** under the default config (*"Incorrect
+     timestamp precision … the configured precision is MILLISECONDS"*) — the config
+     property and the pipeline DDL (`timestamp(3)` → `timestamp(6)`, three sites) are a
+     **lockstep pair**: the running server's ingests fail at staging creation if the
+     config moves without the DDL (observed live, then reverted);
+   - `hive.timestamp-precision=MICROSECONDS` + a **uniform** `timestamp(6)` declaration:
+     µs files read intact (`.123456/.654321/.000001`) **and** ms files read losslessly
+     widened (`.123000`) — one staging declaration serves every file precision; legacy
+     run tables keep `ts timestamp(3)` and the INSERT rounds µs→ms for them (consistent
+     with "old runs keep the ms floor").
+   The config change was verified then reverted (stack restored; ms ingest sanity-checked
+   COMPLETE); it lands with the DDL change in Phase 1.
 5. **Stats decode.** `parquet.go:393-398,436-440` is already unit-aware — verify the
    MICROS path end-to-end; no structural change expected.
 6. **Catalog bounds render at µs.** `convert.go:130-132`, `:294-296`,
@@ -281,6 +298,29 @@ gives the type and storage, not epoch math. Ticks (or a ticks view over the v3
 column) remain the arithmetic surface either way, which is another argument for C's
 shape surviving the migration.
 
+### 7.3 Decided shape (Mark, 2026-12-09) and the ns ingest path
+
+Decisions (decision form): ns data is consumed **via reData's API/clients**, and ns
+channels are **plotted at ns** (gap rule, downsampling, paired cursors) → **C1 dual**
+plus the dedicated ns wire field (§7.1).
+
+Storage mental model, stated precisely (the question was "ms + ns offset?"): not an
+offset — each ns row carries **two absolute time representations**: `ts timestamp(6)`
+(µs = the *floor* of the exact ns value, so every existing SQL/plot path keeps working
+on it unchanged) and a reserved **`ts_ns` BIGINT** column (exact epoch-ns ticks — the
+integer-arithmetic surface: exact ns bucketing via `floor(ts_ns / w)`, exact deltas,
+exact stats). The API hides the pair from clients (a channel simply has
+nanosecond-precision timestamps; ns-exact reads return split `{seconds, nanos}`
+fields); the lakehouse exposes both columns to direct readers.
+
+Ingest shape that follows — and de-risks Phase 2: the client writes `ts` as
+`timestamp("us")` **plus** `ts_ns` as a reserved BIGINT column (generalizing the
+`msg_id`/`stream_id` reserved-column infrastructure); Hive reads BIGINT natively, so
+**no `timestamp(9)` and no `NANOSECONDS` precision appears anywhere in the pipeline** —
+the verified µs staging config (§6 item 4) is sufficient. Raw third-party ns Parquet
+(no ticks column) degrades to µs under the µs config — the same accept-and-round
+behavior as today's ns→ms — documented as a v1 limitation, not an error.
+
 ## 8. Catalog channel stats (the plot-UX prerequisite)
 
 **Today** (`store.go:148,166,303`; `timeseries.go:15,65,72,78`): per channel —
@@ -308,20 +348,18 @@ bounds on the wire.
   this is the plot-resolution CDR's carried-forward item (*"catalog tsMin/tsMax
   second-truncation → precision slice"*, requirements change log 2026-12-09).
 
-## 9. Open questions (Mark)
+## 9. Open questions (Mark) — resolved 2026-12-09
 
-1. **Consumer path** — does analysis tooling consume ns data **straight off the
-   lakehouse**, or **via reData's API/clients** (or both)? Decides the interim
-   shape: lakehouse-direct → B/C2 (ticks as plain integers are trivial there);
-   API-facing → C1/C2 + the dedicated ns wire field (§7.1). *Carried since
-   2026-12-08; still open.*
-2. **Do ns channels need plot/bucket semantics** (gap rule, downsampling on ns
-   channels), or are they analysis-only? → C vs B; analysis-only leans C2/B.
-3. **µs compatibility posture** — additive-only (old clients, old run tables, and
-   the epoch-seconds field untouched; new tables `timestamp(6)`)? Presumed yes on
-   the plot-resolution precedent; confirm.
-4. **Existing v2 runs** — migrate to µs or leave at the ms floor? Default: leave
-   (per-run tables; no backfill machinery exists; type promotion unverified).
+1. **Consumer path** — **answered: via reData's API/clients** (decision form,
+   2026-12-09) → C1 dual + the dedicated ns wire field (§7.3).
+2. **Do ns channels need plot/bucket semantics** — **answered: plotted at ns** → gap
+   rule, downsampling, and paired cursors operate on ns ticks (§7.3).
+3. **µs compatibility posture** — additive-only stands (old clients, old run tables,
+   and the epoch-seconds field untouched). Mark's note asked whether the design
+   "stores timestamps as ms + ns offset and hides the implementation detail behind the
+   API" — answered in §7.3: µs `ts` + **absolute** ns ticks (not ms + offset); clients
+   see one time axis, the lakehouse sees the pair. No objection to additive-only raised.
+4. **Existing v2 runs** — left at the ms floor (default stands; no objection raised).
 
 ## 10. Evidence appendix
 
@@ -349,6 +387,32 @@ INSERT … VALUES (TIMESTAMP '2026-06-15 08:30:15.123456')       -> [[1]]
 SELECT ts, cast(ts AS varchar(30)), to_unixtime(ts) FROM ts_us_spike
   -> [['2026-06-15 08:30:15.123', '2026-06-15 08:30:15.123456', 1781512215.123456]]
 DROP TABLE … (both spike tables dropped)
+```
+
+### Staging-layer probes (hive connector, 2026-12-09; µs file uploaded through the real pipeline, then manual external tables over the staged bytes)
+
+```text
+source epoch-us: 1781512215123456 / 1781512216654321 / 1781512217000001
+  (.123456 / .654321 / .000001)
+upload µs parquet via client -> job COMPLETE   (accept-and-round works today)
+CREATE … ("timestamp" timestamp(3), …)         -> ok
+SELECT cast("timestamp" AS varchar(30))        -> .123 / .654 / .000   (rounded to ms)
+CREATE … ("timestamp" timestamp(6), …)         -> ERROR: Incorrect timestamp precision
+   for timestamp(6); the configured precision is MILLISECONDS
+SET SESSION hive.timestamp_precision = …       -> ERROR: Catalog 'hive' not found
+   (the catalog is named "staging"; SET SESSION staging.timestamp_precision accepted
+   but does NOT persist across separate REST queries — the catalog property is the lever)
+-- deploy/trino/catalog/staging.properties + hive.timestamp-precision=MICROSECONDS,
+-- trino restarted:
+CREATE … ("timestamp" timestamp(6), …)         -> ok
+SELECT cast("timestamp" AS varchar(30))        -> .123456 / .654321 / .000001  (µs intact)
+CREATE … ("timestamp" timestamp(3), …)         -> ERROR: … the configured precision is
+   MICROSECONDS   (declaration must MATCH configured precision — the lockstep constraint)
+-- ms file (INT64-MILLIS, hand-PUT to s3a://…/probe/) under the same config:
+CREATE … ("timestamp" timestamp(6), …)         -> ok
+SELECT cast("timestamp" AS varchar(30))        -> .123000 / .654000  (ms widened losslessly)
+-- after probes: config reverted, trino restarted, ms ingest sanity job COMPLETE,
+-- probe S3 object deleted (204)
 ```
 
 ### Sources
