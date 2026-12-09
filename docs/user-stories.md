@@ -456,8 +456,10 @@ I'm looking at, so that deep zoom into a huge run stays usable.
     a different bucket width (never finer than the sample interval can fill —
     a saturated plot burns no query) or the window escapes the queried range
     (zoom-out past the displayed data always escapes, so a deep zoom-in can
-    never trap) — the previous chart stays visible until the new one lands;
-    "Reset zoom" returns to the full-run overview (the union of the plotted
+    never trap) — the previous chart stays visible until the new one
+    lands and then replaces it IN PLACE (the canvas survives the commit —
+    detail fills in rather than the chart redrawing); "Reset zoom"
+    returns to the full-run overview (the union of the plotted
     channels' time bounds).
   - Given "Reload at this range", then the `series` query re-runs with
     from/to = the currently visible x-range and the chart redraws at the new
@@ -470,7 +472,7 @@ I'm looking at, so that deep zoom into a huge run stays usable.
   chart kept).
 - **Entry/exit:** Explore; exits via tree changes or navbar.
 - **Derived requirements:** REQ-ts.plot-query, REQ-scale.100m, REQ-ts.explore-page
-- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`); zoom contract amended by map-zoom A1 (2026-12-09) + field-report round (2026-12-09: zoom-out escape, density floor)
+- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`); zoom contract amended by map-zoom A1 (2026-12-09) + field-report round (2026-12-09: zoom-out escape, density floor) + in-place series swap (2026-12-09)
 
 ### US-ts.upload: Upload a telemetry file to a run
 

@@ -575,3 +575,30 @@ deltas; no behavioral deviation from the approved design:
       zoom on a shared grid. The trade-off is inherent — a slower channel
       on the same fine grid still fragments; a coarsest floor would kill
       the deeper re-query on mixed plots instead.
+ 7. **In-place series swap (field-report follow-up, 2026-12-09).** Mark,
+    after the bug-fix round: can the plot "fill in" data while zooming
+    the way map tiles do, instead of redrawing? The redraw feel was the
+    commit landing: the creation effect carried `series` in its deps, so
+    every re-query DESTROYED and rebuilt the uPlot — the stretched lens
+    snapped to the new grid in one frame, rebuild gap included. A
+    same-layout commit now swaps the data in place (`u.setData()` — the
+    update API the maintainer prescribes for exactly this case): the
+    canvas, cursor, listeners, and axes persist, `setData`'s default
+    scale reset re-ranges x over the new grid (the view a recreation
+    would have opened at), and the pinned y frame is re-seeded to the new
+    extent. Recreation remains for what genuinely changes the layout
+    (chip add/remove — columns, colors, bands) and for seeded zoom-window
+    commits (the window rides creation). Three wrinkles the swap had to
+    solve: the setCursor hook and the wheel handler outlive a single
+    effect run, so the live grid (x column, envelope columns, snap rows,
+    lens ceiling) is published through a ref both paths write — never a
+    creation-time capture; the dots gate (`points.show`) is a series
+    option that can flip when a commit crosses the depth boundary, and
+    uPlot's `setSeries` only handles show/focus — so the gate became a
+    function reading a ref at draw time (uPlot evaluates a function
+    `show` on every render); and the plot lifecycle turned manual —
+    destruction is owned by the recreate, empty-channels, and unmount
+    paths instead of a per-run effect cleanup. True tile-style
+    progressive detail (multi-level fetches streaming in) would need a
+    server-side downsample cache — every query is a fresh Iceberg/Trino
+    scan today — and stays a Phase-2+ candidate.

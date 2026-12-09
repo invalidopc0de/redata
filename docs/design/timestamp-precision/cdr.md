@@ -263,6 +263,25 @@ Gates re-run on the final HEAD: frontend vitest 187/187; frontend e2e
 32/32 (stack rebuilt); `bun run build` + eslint clean; docs site build
 clean. Go and client gates unchanged — no server code touched.
 
+Follow-up polish (2026-12-09, after the fix round): Mark asked whether
+the plot could "fill in" data while zooming the way map tiles do,
+instead of redrawing. The redraw feel was the commit landing — the
+creation effect carried `series` in its deps, so every re-query destroyed
+and rebuilt the uPlot. A same-layout commit now swaps the data IN PLACE
+(`u.setData()`, the update API the maintainer prescribes): canvas,
+cursor, listeners, and axes survive; x re-ranges over the new grid and
+the pinned y frame is re-seeded. The setCursor hook and the wheel
+handler read the live grid through a published ref (closures captured at
+creation would go stale under a swap), and the dots gate became a
+function reading a ref at draw time (uPlot's `setSeries` only handles
+show/focus). Layout changes (chip add/remove) and seeded zoom-window
+commits still recreate — the window rides creation. Unit pins: the
+in-place swap (same instance, no destroy, data + extent swap), recreate
+on layout change, recreate on seeded window, dots-gate flip on the same
+instance; e2e pins the canvas surviving a commit via a marker attribute.
+Gates: frontend vitest 191/191; frontend e2e 32/32 (stack rebuilt);
+`bun run build` + eslint clean; docs site build clean.
+
 ## Decisions (CDR form)
 
 *(pending — Mark Saunders)*
