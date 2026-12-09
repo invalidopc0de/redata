@@ -4,11 +4,11 @@ Status: approved — PDR passed 2026-12-08 (see `pdr.md`); implementing on `feat
 Author: OpenCode agent (with Mark Saunders)
 Date: 2026-12-08
 
-Design research input: `reports/Pixel density time series downsampling.md`
-(+ `research_notes/Pixel density time series downsampling/` — algorithm
-survey, industry-practice survey, integration map, verified factsheet),
-commissioned 2026-12-08 after the PF07 demo made the failure concrete: the
-5000 Hz `eng.vib` stream plots as a flat line near zero.
+Design research input: `research/Pixel density time series downsampling.md`
+(+ the notes alongside it — algorithm survey, industry-practice survey,
+integration map, verified factsheet), commissioned 2026-12-08 after the PF07
+demo made the failure concrete: the 5000 Hz `eng.vib` stream plots as a flat
+line near zero.
 
 ## Problem
 
@@ -68,7 +68,7 @@ assertions keep working unchanged.
 ## Existing context
 
 The whole plot-query path is small and self-contained (integration map:
-`research_notes/.../redata_integration.md`, file:line cited throughout):
+`research/redata_integration.md`, file:line cited throughout):
 
 - **Server** — `internal/series/series.go` (296 lines): `BucketSeconds`
   (:168-176, the 1 s floor at :172-174); `BuildSQL` (:186-203,
@@ -107,7 +107,7 @@ The whole plot-query path is small and self-contained (integration map:
 
 ## Prior art
 
-The research report (`reports/Pixel density time series downsampling.md`)
+The research report (`research/Pixel density time series downsampling.md`)
 surveys six domains; the load-bearing findings:
 
 - **Pixel-derived sizing is the universal default**: Grafana's maxDataPoints

@@ -99,8 +99,9 @@ nor activates them; re-verified against the pre-diff code where noted):
    class (`avg` could already produce it); whether ingest admits NaN is
    unverified.
 3. **Untracked design inputs** — `reports/` and `research_notes/` are cited
-   by the design doc as evidence but are untracked (hygiene question for
-   Mark: commit, gitignore, or leave local).
+   by the design doc as evidence but were untracked. Resolved 2026-12-08
+   (Mark): moved under `docs/design/plot-resolution/research/` and
+   committed; the design doc's citations now point there.
 
 ## Later-half checklist (round 1b sequencing notes — all discharged)
 
