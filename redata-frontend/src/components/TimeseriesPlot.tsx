@@ -60,6 +60,40 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 /**
+ * The gaps refiner (uPlot's per-series `gaps` hook) that keeps the gap clip
+ * from eating single populated buckets. uPlot's default gap alignment
+ * (alignGaps: 0) stretches every null-run gap out to the pixels of the
+ * populated buckets flanking it; when ONE populated bucket separates two
+ * null runs — a deep zoom into bursty data, stamps ~1 ms apart landing in
+ * sub-millisecond buckets — consecutive gaps then share an endpoint
+ * exactly, and the clip's visible strips (the complements between gaps)
+ * collapse to zero width: band and line clip away blank. Nudging each
+ * touching junction apart by a pixel restores a one-pixel visible column at
+ * every populated bucket; gaps that merely sit close pass through
+ * untouched.
+ */
+function untileGaps(
+  self: uPlot,
+  _seriesIdx: number,
+  _idx0: number,
+  _idx1: number,
+  nullGaps: uPlot.Series.Gaps,
+): uPlot.Series.Gaps {
+  for (let i = 1; i < nullGaps.length; i++) {
+    if (nullGaps[i][0] <= nullGaps[i - 1][1]) {
+      nullGaps[i][0] = nullGaps[i - 1][1] + 1;
+    }
+  }
+  // A gap that starts at the plot's left edge eats the leftmost populated
+  // bucket's column exactly like a touching junction eats an interior one;
+  // pulling it off the edge keeps that bucket's column visible too.
+  if (nullGaps.length > 0 && nullGaps[0][0] <= self.bbox.left + 1) {
+    nullGaps[0][0] = self.bbox.left + 1;
+  }
+  return nullGaps;
+}
+
+/**
  * A theme token for a canvas-side chart option: uPlot draws axis text on
  * the canvas, where CSS variables don't resolve — read the computed value
  * (once per creation) with a dark-scheme fallback. The app is dark-only,
@@ -526,7 +560,8 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // edge towards the upper one, clipped between the two paths — the
       // high/low-bands demo's pairing for a low→high band). Nulls in all
       // three columns break band and line together (the server's
-      // all-or-nothing gap contract).
+      // all-or-nothing gap contract); the gaps refiner keeps that contract
+      // from collapsing the clip on single-populated-bucket separators.
       const seriesDefs: uPlot.Series[] = [{}];
       const bands: uPlot.Band[] = [];
       channels.forEach((_c, i) => {
@@ -538,18 +573,21 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
             label: `${labels[i]} (min)`,
             stroke: 'transparent',
             width: 1,
+            gaps: untileGaps,
             points: { show: false },
           },
           {
             label: `${labels[i]} (max)`,
             stroke: 'transparent',
             width: 1,
+            gaps: untileGaps,
             points: { show: false },
           },
           {
             label: labels[i],
             stroke: color,
             width: 1.5,
+            gaps: untileGaps,
             // Dots ONLY where a dot IS a sample (D5 amendment): a bucket's
             // value is the mean of its samples, so at vehicle scale a dot
             // would be a mean pretending to be a sample. Two independent

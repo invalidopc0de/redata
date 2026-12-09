@@ -29,6 +29,13 @@ interface GraphStub {
       label?: string;
       stroke?: string;
       width?: number;
+      gaps?: (
+        self: { bbox: { left: number } },
+        seriesIdx: number,
+        idx0: number,
+        idx1: number,
+        nullGaps: [number, number][],
+      ) => [number, number][];
       points?: {
         show?: boolean | (() => boolean);
         filter?: (
@@ -728,6 +735,81 @@ describe('TimeseriesPlot envelope + width reporting (plot-resolution D1/D5)', ()
     expect(g.opts.series?.[1]?.stroke).toBe('transparent');
     expect(g.opts.series?.[2]?.stroke).toBe('transparent');
     expect(g.opts.series?.[3]?.stroke).toBe('#38bdf8');
+  });
+
+  it('untiles touching null-run gaps so single populated buckets keep a visible column', () => {
+    // The 1 Gsps burst zoomed past its stamp interval: every null run sits
+    // between two runs separated by ONE populated bucket, so uPlot's
+    // alignGaps: 0 stretch (each gap reaching the flanking populated
+    // pixels) tiles the gaps end to end and the clip complement — the
+    // visible strips between gaps — collapses to zero width: band and line
+    // clip away blank. The refiner on every column nudges each touching
+    // junction (and a gap parked on the plot's left edge) apart by a pixel.
+    const SPARSE: SeriesResult[] = [
+      {
+        channel: { id: 'ch-1', name: CHANNEL.name, unit: CHANNEL.unit },
+        timestamps: [0, 10, 20, 30, 40, 50, 60, 70, 80],
+        values: [1, null, null, 2, null, null, 3, null, null],
+        valuesMin: [0.5, null, null, 1.5, null, null, 2.5, null, null],
+        valuesMax: [1.5, null, null, 2.5, null, null, 3.5, null, null],
+      },
+    ];
+    render(<TimeseriesPlot channels={[CHANNEL]} series={SPARSE} />);
+    const g = mocks.graphs[mocks.graphs.length - 1];
+    const refiners = [1, 2, 3].map((i) => g.opts.series?.[i]?.gaps);
+    for (const r of refiners) expect(r).toBeTypeOf('function');
+    const refiner = refiners[2] as NonNullable<(typeof refiners)[2]>;
+    const fake = { bbox: { left: 50 } };
+
+    // clipGaps' rectangle walk: the visible strips are the complements of
+    // the gaps, so a populated bucket's pixel must land inside one.
+    const clipRects = (
+      gaps: [number, number][],
+      left: number,
+      right: number,
+    ): [number, number][] => {
+      const rects: [number, number][] = [];
+      let prev = left;
+      for (const [a, b] of gaps) {
+        if (b > a) {
+          if (a > prev) rects.push([prev, a]);
+          prev = b;
+        }
+      }
+      if (right > prev) rects.push([prev, right]);
+      return rects;
+    };
+    const covers = (rects: [number, number][], px: number) =>
+      rects.some(([a, b]) => px >= a && px < b);
+
+    // The degenerate shape read off the live instance: gaps [50,53],
+    // [53,56], [56,59] tile exactly, populated buckets at 50/53/56/59.
+    const tiled: [number, number][] = [
+      [50, 53],
+      [53, 56],
+      [56, 59],
+    ];
+    // Unrefined, every interior bucket's column is clipped away — the
+    // blank plot. (The leftmost sits at the plot edge; the rightmost would
+    // keep a trailing strip, so the failure is the interior ones.)
+    const before = clipRects(tiled, 50, 773);
+    expect(covers(before, 53)).toBe(false);
+    expect(covers(before, 56)).toBe(false);
+
+    const out = refiner(fake, 3, 0, 8, tiled);
+    expect(out).toEqual([
+      [51, 53],
+      [54, 56],
+      [57, 59],
+    ]);
+    const after = clipRects(out, 50, 773);
+    for (const px of [50, 53, 56, 59]) expect(covers(after, px)).toBe(true);
+
+    // Gaps that merely sit close are untouched — the full-range shape.
+    expect(refiner(fake, 3, 0, 8, [[52, 54], [56, 57]])).toEqual([
+      [52, 54],
+      [56, 57],
+    ]);
   });
 
   it('pins the y scale to the full data extent, opted out of auto-ranging', () => {
