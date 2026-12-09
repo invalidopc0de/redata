@@ -233,9 +233,15 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 	//    — the prefix of every qualified name — lives in the staged rows, not
 	//    the footer (design D2/D3). Column names are the exact parquet names,
 	//    quoted (they may contain case, spaces, or brackets); the time column
-	//    is declared timestamp(3) per the spike's precision rule
-	//    (REQ-data.ms-precision). Dropped on every exit path after successful
-	//    creation — the staged S3 bytes are kept for diagnosis.
+	//    is declared timestamp(6), uniform for every file precision:
+	//    microsecond files read intact and millisecond files widen losslessly
+	//    (timestamp-precision design D2; both verified on the hive
+	//    connector). The declaration must MATCH the staging catalog's
+	//    hive.timestamp-precision (deploy/trino/catalog/staging.properties)
+	//    — the connector rejects a declaration coarser or finer than the
+	//    configured precision — so the config property and this DDL are a
+	//    lockstep pair and ship together. Dropped on every exit path after
+	//    successful creation — the staged S3 bytes are kept for diagnosis.
 	if err := s.sql.Exec(ctx, fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s.ingest", s.cfg.StagingCatalog)); err != nil {
 		return fmt.Errorf("creating staging namespace: %w", err)
 	}
@@ -390,7 +396,11 @@ func derefString(s *string) string {
 func evolveRunTable(ctx context.Context, sql SQLBackend, cfg TrinoConfig, table string, existing map[string]string, schema FileSchema) error {
 	type column struct{ name, sqlType string }
 	required := make([]column, 0, len(schema.Channels)+3)
-	required = append(required, column{"ts", "timestamp(3)"})
+	// The time column's type is fixed at creation. Iceberg's timestamp
+	// storage is microsecond-native and the catalog reports timestamp(6)
+	// even for tables declared timestamp(3), so the single required type
+	// matches every run table, legacy included.
+	required = append(required, column{"ts", "timestamp(6)"})
 	if schema.HasMsgID {
 		required = append(required, column{ReservedMsgIDColumn, ReservedColumnSQLType})
 	}
@@ -564,11 +574,14 @@ func (s *Service) precheckCatalogCollisions(ctx context.Context, runID uuid.UUID
 }
 
 // createRunTableSQL builds the Iceberg DDL for a run's table: a fixed
-// "ts" time column, the reserved dedup columns when the file carries them,
-// then one column per channel.
+// "ts" time column (timestamp(6) — Iceberg's timestamp storage is
+// microsecond-native and the catalog reports that precision regardless of
+// the declaration, so new tables declare what they actually hold), the
+// reserved dedup columns when the file carries them, then one column per
+// channel.
 func createRunTableSQL(cfg TrinoConfig, table string, schema FileSchema) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "CREATE TABLE %s.%s.%s (ts timestamp(3)", cfg.Catalog, cfg.Namespace, table)
+	fmt.Fprintf(&b, "CREATE TABLE %s.%s.%s (ts timestamp(6)", cfg.Catalog, cfg.Namespace, table)
 	if schema.HasMsgID {
 		fmt.Fprintf(&b, ", %s %s", ReservedMsgIDColumn, ReservedColumnSQLType)
 	}
@@ -583,10 +596,13 @@ func createRunTableSQL(cfg TrinoConfig, table string, schema FileSchema) string 
 }
 
 // createStagingTableSQL builds the hive external-table DDL over a job's
-// staged directory.
+// staged directory. The time column's timestamp(6) declaration must match
+// the staging catalog's hive.timestamp-precision (the connector rejects a
+// mismatch in either direction); see the runJob staging step for the
+// lockstep rationale.
 func createStagingTableSQL(cfg TrinoConfig, stagingTable, bucket string, jobID uuid.UUID, schema FileSchema) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "CREATE TABLE %s.ingest.%s (%s timestamp(3)",
+	fmt.Fprintf(&b, "CREATE TABLE %s.ingest.%s (%s timestamp(6)",
 		cfg.StagingCatalog, stagingTable, quoteIdent(schema.TimeColumn))
 	if schema.HasMsgID {
 		fmt.Fprintf(&b, ", %s %s", quoteIdent(ReservedMsgIDColumn), ReservedColumnSQLType)

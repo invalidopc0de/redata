@@ -334,8 +334,8 @@ func TestRunJobHappyPath(t *testing.T) {
 	wantSQL := []string{
 		"CREATE SCHEMA IF NOT EXISTS iceberg.telemetry",
 		"CREATE SCHEMA IF NOT EXISTS staging.ingest",
-		"CREATE TABLE " + runTable + " (ts timestamp(3), thrust double, ego double, pressure bigint)",
-		`CREATE TABLE ` + stagingTable + ` ("timestamp" timestamp(3), "thrust [lbf]" double, "ego" double, "pressure" bigint) WITH (external_location = 's3a://test-staging/uploads/` + jobID.String() + `/')`,
+		"CREATE TABLE " + runTable + " (ts timestamp(6), thrust double, ego double, pressure bigint)",
+		`CREATE TABLE ` + stagingTable + ` ("timestamp" timestamp(6), "thrust [lbf]" double, "ego" double, "pressure" bigint) WITH (external_location = 's3a://test-staging/uploads/` + jobID.String() + `/')`,
 		`INSERT INTO ` + runTable + ` (ts, thrust, ego, pressure) SELECT "timestamp", "thrust [lbf]", "ego", "pressure" FROM ` + stagingTable,
 		"DROP TABLE IF EXISTS " + stagingTable,
 	}
@@ -416,8 +416,8 @@ func TestRunJobWithReservedColumns(t *testing.T) {
 	runTable := "iceberg.telemetry.run_" + hex(runID)
 	stagingTable := "staging.ingest.job_" + hex(jobID)
 	wantSQL := []string{
-		"CREATE TABLE " + runTable + " (ts timestamp(3), msg_id varchar, stream_id varchar, thrust double, ego double, pressure bigint)",
-		`CREATE TABLE ` + stagingTable + ` ("timestamp" timestamp(3), "msg_id" varchar, "stream_id" varchar, "thrust [lbf]" double, "ego" double, "pressure" bigint) WITH (external_location = 's3a://test-staging/uploads/` + jobID.String() + `/')`,
+		"CREATE TABLE " + runTable + " (ts timestamp(6), msg_id varchar, stream_id varchar, thrust double, ego double, pressure bigint)",
+		`CREATE TABLE ` + stagingTable + ` ("timestamp" timestamp(6), "msg_id" varchar, "stream_id" varchar, "thrust [lbf]" double, "ego" double, "pressure" bigint) WITH (external_location = 's3a://test-staging/uploads/` + jobID.String() + `/')`,
 		// The load is the MERGE dedup path (design D12); the exact
 		// statement shape is asserted in TestRunJobMergeDedupPath.
 		`MERGE INTO ` + runTable + ` t USING ` + stagingTable + ` s ON t.msg_id = s."msg_id" AND t.stream_id = s."stream_id"`,
