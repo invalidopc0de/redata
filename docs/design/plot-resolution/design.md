@@ -530,7 +530,7 @@ deltas; no behavioral deviation from the approved design:
    re-queries at the resolution the pixels deserve, and Reset zoom returns
    to the full-run overview. Fork D's deferred half and D7's "wheel zoom
    stays local" are superseded. The plot reports the settled visible
-   window — a full second of quiet after wheel notches / pointerup /
+   window — half a second of quiet after wheel notches / pointerup /
    pointercancel (Mark's tuning on the A1 re-presentation: a continuous
    zoom sequence, natural notch pauses included, settles into one report
    and the re-query lands after the gesture — never under an in-flight
@@ -546,3 +546,32 @@ deltas; no behavioral deviation from the approved design:
    window rides alongside only when the visible window sits strictly
    inside it — the sub-deadband wheel zoom is the live path that produces
    one now.
+ 6. **Density floor + full-run lens ceiling (field-report round,
+    2026-12-09).** Mark's field review of A1 reported two bugs: zooming
+    out got trapped after a zoom-in, and at deep zoom the traces broke
+    into disconnected dots. Root causes, both born of the auto re-query
+    committing narrow windows:
+    - **The trap:** the wheel handler clamped the lens to the committed
+      series' extent. Once a settle re-query committed a narrow window as
+      the queried range, the committed extent WAS the window — zoom-out
+      could never escape it, and no re-query would ever see a wider
+      window to rescue with. The lens ceiling is now the FULL-RUN bounds
+      (`fullRunBounds`, the same union Reset zoom targets), unioned with
+      the data extent defensively: zoom-out past the committed data
+      escapes the queried range, the settle re-query widens it, and
+      zooming all the way out lands on the Reset-zoom overview.
+    - **The fragmentation:** the server assembles a dense bucket grid
+      with nulls for empty buckets (no span gaps), so a window narrower
+      than pixel-width × sample interval asks for buckets finer than the
+      samples can fill — empty buckets between real ones, lines cut into
+      dots. The bucket count is now capped at `floor(span / finest sample
+      interval)` (min 1), the sample interval estimated from the catalog
+      rows the same way the dots gate does (shared
+      `sampleIntervalMs`); the deadband went floor-aware in the same
+      stroke — the required width never counts finer than the sample
+      interval, so a saturated plot stops burning queries on zoom-ins
+      that cannot add resolution. The floor uses the FINEST interval
+      among the plotted channels: the fastest channel keeps pixel-density
+      zoom on a shared grid. The trade-off is inherent — a slower channel
+      on the same fine grid still fragments; a coarsest floor would kill
+      the deeper re-query on mixed plots instead.

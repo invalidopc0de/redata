@@ -58,12 +58,17 @@ Each scoped run expands into its **qualified-path hierarchy**:
   break where a bucket holds no samples.
 - **Scroll to zoom** or **drag-select a range**: a settled gesture
   re-queries the visible window at the plot's pixel resolution — bucket
-  width drops to microseconds, so zooming below a second keeps resolving;
-  the previous series stays on screen until the new one lands. Sub-
-  threshold notches don't burn a query. **Reload at this range** re-queries
-  the visible window on demand (the explicit override); **Reset zoom**
-  returns to the full-run overview — the union of the plotted channels'
-  time bounds.
+  width drops to microseconds, so zooming below a second keeps resolving
+  — but never finer than the channel's sample interval: a 1 Hz channel
+  stays at one-second resolution at any zoom depth, because finer
+  buckets would come back empty. The previous series stays on screen
+  until the new one lands. Sub-threshold notches and zoom-ins the data
+  cannot resolve don't burn a query. Zooming out past the displayed data
+  widens the query automatically, so a deep zoom-in never traps you;
+  zooming all the way out returns to the full run. **Reload at this
+  range** re-queries the visible window on demand (the explicit
+  override); **Reset zoom** returns to the full-run overview — the union
+  of the plotted channels' time bounds.
 - Hovering shows the **snapped crosshair** with full UTC timestamps; the
   readout's value is the bucket average — the band's centerline.
 - The **inspector** (right pane) shows the selection's facts — a run's

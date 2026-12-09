@@ -453,10 +453,12 @@ I'm looking at, so that deep zoom into a huge run stays usable.
     "Add to plot".
   - Given a drag-select or wheel zoom, then the chart zooms client-side and
     the settled gesture re-queries the visible range when the pixels deserve
-    a different bucket width (or the window escapes the queried range) — the
-    previous chart stays visible until the new one lands; "Reset zoom"
-    returns to the full-run overview (the union of the plotted channels'
-    time bounds).
+    a different bucket width (never finer than the sample interval can fill —
+    a saturated plot burns no query) or the window escapes the queried range
+    (zoom-out past the displayed data always escapes, so a deep zoom-in can
+    never trap) — the previous chart stays visible until the new one lands;
+    "Reset zoom" returns to the full-run overview (the union of the plotted
+    channels' time bounds).
   - Given "Reload at this range", then the `series` query re-runs with
     from/to = the currently visible x-range and the chart redraws at the new
     resolution (server-side re-downsample — this is what makes 100M-sample
@@ -468,7 +470,7 @@ I'm looking at, so that deep zoom into a huge run stays usable.
   chart kept).
 - **Entry/exit:** Explore; exits via tree changes or navbar.
 - **Derived requirements:** REQ-ts.plot-query, REQ-scale.100m, REQ-ts.explore-page
-- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`); zoom contract amended by map-zoom A1 (2026-12-09)
+- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`); zoom contract amended by map-zoom A1 (2026-12-09) + field-report round (2026-12-09: zoom-out escape, density floor)
 
 ### US-ts.upload: Upload a telemetry file to a run
 
@@ -974,7 +976,9 @@ the browser contract:
     cross-run add asserted via two runs' channels.
   - **US-ts.series**: chip remove; the zoom re-query asserted via request
     capture of the re-queried from/to (the spec parses the GraphQL POST
-    bodies of every `series` query) — the settle auto re-query, the explicit
+    bodies of every `series` query) — the settle auto re-query (the deeper
+    path on a fast channel), the saturation suppression on a 1 Hz fixture,
+    the zoom-out escape path, the explicit
     "Reload at this range" override, and the full-run "Reset zoom" each
     pinned.
   - **US-ts.upload / US-ts.jobs / US-ts.channels** (RunInfo): open the
@@ -1065,6 +1069,13 @@ zoom level or window size.
     from the plot's rendered pixel width (one bucket per pixel column — two
     drawn points per column, the min/max envelope), not a fixed constant, and
     bucket width never goes below the stored time precision (1 ms).
+  - Given plotted channels with a known sample interval, when a live query
+    runs, then the bucket count is additionally capped at the sample density
+    — floor(span ÷ finest sample interval, min 1) — so no bucket is ever
+    requested finer than the samples can fill: traces never fragment into
+    disconnected dots at deep zoom, and a saturated plot burns no queries on
+    zoom-ins that cannot add resolution (the settle deadband compares the
+    floored width).
   - Given a sub-second window re-queried at its pixel resolution — the
     settled zoom's automatic re-query, or "Reload at this range" — then the
     plot resolves data below the old 1-second floor, down to the 1 ms storage
@@ -1081,4 +1092,4 @@ zoom level or window size.
 - **States:** unchanged from US-ts.series (idle / re-querying / error).
 - **Entry/exit:** Explore; exits via tree changes or navbar.
 - **Derived requirements:** REQ-ts.plot-resolution
-- **Status:** implemented (CDR passed 2026-12-09; verified on `feature/plot-resolution`, merged to `develop`; map-zoom amendment A1, 2026-12-09 — settled zooms auto re-query)
+- **Status:** implemented (CDR passed 2026-12-09; verified on `feature/plot-resolution`, merged to `develop`; map-zoom amendment A1, 2026-12-09 — settled zooms auto re-query; field-report round, 2026-12-09 — density floor + full-run lens ceiling)

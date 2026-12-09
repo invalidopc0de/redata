@@ -169,7 +169,7 @@ to the full-run overview, and "Reload at this range" stays as the explicit
 override.
 
 Frontend-only implementation on `feature/timestamp-precision`:
-`TimeseriesPlot` reports the settled visible window (1 s debounce after
+`TimeseriesPlot` reports the settled visible window (500 ms debounce after
 wheel notches / pointerup / pointercancel, one report per gesture);
 `Explore`'s settle handler re-queries when the window escapes the queried
 range or needs a bucket width more than 2% finer than the committed one
@@ -195,21 +195,73 @@ server code.
 Re-presentation round (2026-12-09): Mark held again — the feature was
 "looking much better", with two tuning asks: wait about a second after a
 zoom gesture before querying, and fetch/reload in the background without
-interrupting the zoom. The first is applied — `ZOOM_SETTLE_MS` 250 →
-1000: a continuous zoom sequence, natural notch pauses included, settles
-into one report, and the re-query lands after the gesture instead of
-replacing the lens mid-zoom (the 250 ms period fired between notches, so
-the landing rebuilt the plot under an active gesture). The second was
+interrupting the zoom. The first is applied — `ZOOM_SETTLE_MS` raised
+from 250 ms: a continuous zoom sequence, natural notch pauses included,
+settles into one report, and the re-query lands after the gesture instead
+of replacing the lens mid-zoom (the 250 ms period fired between notches,
+so the landing rebuilt the plot under an active gesture). Mark then
+tuned the quiet period down to 500 ms — the shipped value. The second was
 already the design and needs no service worker: the fetch is an async
 urql call — nothing runs on the main thread while the network is in
 flight — the old series stays on screen until the new one lands, and the
 wheel/drag gestures stay live during the load; a service worker would add
 cache staleness for live telemetry with no gain. The one remaining
-interruption is deliberate-pause territory: a full-second pause followed
-by further zooming can still land mid-gesture (the rebuild snaps the lens
-to the queried range); the next settle re-reports the window, so it
-converges. Gates re-run after the tuning: frontend vitest 178/178;
-frontend e2e 32/32 (51.6 s, stack rebuilt); docs site build clean.
+interruption is deliberate-pause territory: a pause longer than the
+debounce followed by further zooming can still land mid-gesture (the
+rebuild snaps the lens to the queried range); the next settle re-reports
+the window, so it converges. Gates re-run after the tuning: frontend
+vitest 178/178; frontend e2e 32/32 (stack rebuilt); docs site build
+clean.
+
+Field-report round (2026-12-09): Mark reported two bugs from live use —
+"zooming out seems to be broken - also once you zoom in far enough, the
+data points aren't connect anymore". Both are consequences of A1's
+re-query committing narrow windows, and both are fixed frontend-only:
+
+1. **Zoom-out trap.** The wheel handler clamped the lens to the
+   committed series' extent. Once a settle re-query committed a narrow
+   window as the queried range, the committed extent WAS the window:
+   zoom-out could never escape it, and no re-query would ever see a
+   wider window to rescue with. The lens ceiling is now the full-run
+   bounds (`fullRunBounds`, the same union Reset zoom targets), unioned
+   with the data extent defensively. Zoom-out past the committed data
+   escapes the queried range → the settle re-query widens it → repeated
+   notches widen iteratively; zooming all the way out lands on exactly
+   the Reset-zoom overview.
+
+2. **Trace fragmentation at depth.** Buckets are sized to the plot's
+   pixel width; once the visible window is narrower than pixel-width ×
+   sample interval, the grid is finer than the samples and the empty
+   buckets between real ones (the server's dense grid carries nulls;
+   the plot draws no span gaps) cut lines into disconnected dots. Fix:
+   a **density floor** — every live query's bucket count is capped at
+   floor(span ÷ finest sample interval, min 1), the interval estimated
+   from the catalog rows the same way the dots gate derives it (the gate
+   now shares the helper). The deadband went floor-aware in the same
+   stroke: the required width never counts finer than the sample
+   interval, so a saturated plot stops burning queries on zoom-ins that
+   cannot add resolution. The floor uses the FINEST interval among the
+   plotted channels — the fastest channel keeps pixel-density zoom on a
+   shared grid. Trade-off, stated plainly: a slower channel on the same
+   fine grid still fragments; a coarsest floor would kill the deeper
+   re-query on mixed plots instead.
+
+Tests: six new unit pins for the floor helpers (`sampleIntervalMs`,
+`finestSampleIntervalMs`, `densityCappedBuckets`), the trap pin (one
+zoom-out notch past a narrow committed series escapes; more notches land
+on the full-run bounds exactly), and two Explore pins — a saturated
+1 Hz plot burns no query on five zoom-in notches, and a committed deep
+window escapes on zoom-out and re-queries wider. The fixture thrust
+channel now carries 6000 samples (~100 ms) so the deeper-re-query path
+stays exercised; the density-floor pins use the 1 Hz shape. E2e pins
+moved to the paths the floor shapes: the drag-zoom settle now pins
+suppression on the 1 Hz fixture (saturation), the escape path is pinned
+via "Reload at this range" → wheel-out past the committed edges →
+auto re-query, and the bucket pins moved to the capped counts.
+
+Gates re-run on the final HEAD: frontend vitest 187/187; frontend e2e
+32/32 (stack rebuilt); `bun run build` + eslint clean; docs site build
+clean. Go and client gates unchanged — no server code touched.
 
 ## Decisions (CDR form)
 
