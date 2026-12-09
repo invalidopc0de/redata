@@ -280,8 +280,12 @@ func Assemble(refs []ChannelRef, rows [][]any, from, to time.Time, buckets int) 
 			return nil, fmt.Errorf("series row bucket is %T, want a number", row[1])
 		}
 		// Trino computes the three aggregates over the same non-NULL sample
-		// set, so a row is all-present or all-null together; the
-		// min <= avg <= max invariant is pinned by tests.
+		// set, so a row is all-present or all-null together — enforced
+		// below, not just trusted: a mixed row would emit a wire response
+		// violating the documented "null in all arrays" semantics. The
+		// min <= avg <= max invariant is a property of the aggregates over
+		// live data (pinned live by the smoke envelope case, not by
+		// synthetic rows).
 		vals := make([]*float64, 3)
 		for k, col := range []any{row[2], row[3], row[4]} {
 			switch v := col.(type) {
@@ -292,6 +296,12 @@ func Assemble(refs []ChannelRef, rows [][]any, from, to time.Time, buckets int) 
 			default:
 				return nil, fmt.Errorf("series row value is %T, want float or null", col)
 			}
+		}
+		allNil := vals[0] == nil && vals[1] == nil && vals[2] == nil
+		allSet := vals[0] != nil && vals[1] != nil && vals[2] != nil
+		if !allNil && !allSet {
+			return nil, fmt.Errorf(
+				"series row has mixed null/float aggregates: min/avg/max must be all-null or all-present")
 		}
 		grid := int(math.Round((bucket*1000 - float64(anchorMs)) / float64(bucketMs)))
 		if grid < 0 || grid >= count {

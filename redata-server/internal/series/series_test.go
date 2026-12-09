@@ -294,10 +294,13 @@ func TestAssembleDenseGrid(t *testing.T) {
 	}
 }
 
-// TestAssembleEnvelopeInvariant pins the min <= avg <= max invariant and
-// the column placement: every filled bucket carries its triple in the right
-// array (distinguishable values catch a min/max swap), every empty bucket is
-// null in all three arrays.
+// TestAssembleEnvelopeInvariant pins the column placement: every filled
+// bucket carries its triple in the right array (distinguishable values catch
+// a min/max swap), every empty bucket is null in all three arrays. The
+// min <= avg <= max ordering is a property of SQL's aggregates over live
+// data — the synthetic triples are ordered by construction, so the ordering
+// check below is belt-and-braces documentation, and the live pin is the
+// smoke envelope case.
 func TestAssembleEnvelopeInvariant(t *testing.T) {
 	runID := uuid.New()
 	ch := channel(runID, "vib", "vib")
@@ -332,9 +335,44 @@ func TestAssembleEnvelopeInvariant(t *testing.T) {
 			t.Errorf("bucket %d = (%v, %v, %v), want (%v, %v, %v) — columns misplaced",
 				i, min, avg, max, tr[0], tr[1], tr[2])
 		}
+		// Belt-and-braces: ordered by construction, so this can only trip
+		// if the equality check above is removed — it documents the
+		// contract, not the pin.
 		if !(min <= avg && avg <= max) {
 			t.Errorf("bucket %d violates min <= avg <= max: %v <= %v <= %v", i, min, avg, max)
 		}
+	}
+}
+
+// TestAssembleRejectsMixedNullRow pins the all-or-nothing null contract
+// (CR-1-1): a row with some aggregates present and others null would emit a
+// wire response violating the documented "null in all arrays" semantics.
+// Unreachable from the current SQL shape (Trino aggregates over one non-NULL
+// set) — this is drift protection in the package's fail-loud style, the same
+// treatment a query/grid disagreement gets.
+func TestAssembleRejectsMixedNullRow(t *testing.T) {
+	runID := uuid.New()
+	ch := channel(runID, "vib", "vib")
+	refs := []ChannelRef{{Channel: ch}}
+	from, to := base, base.Add(30*time.Second)
+	anchor := float64(from.Unix())
+
+	rows := [][]any{
+		{ch.ID.String(), anchor, 1.0, nil, 3.0}, // min present, avg null
+	}
+	if _, err := Assemble(refs, rows, from, to, 10); err == nil {
+		t.Fatal("Assemble accepted a mixed null/float row, want an error")
+	}
+
+	// The all-null row remains valid (the empty-bucket shape).
+	rows = [][]any{{ch.ID.String(), anchor, nil, nil, nil}}
+	results, err := Assemble(refs, rows, from, to, 10)
+	if err != nil {
+		t.Fatalf("Assemble rejected an all-null row: %v", err)
+	}
+	if results[0].ValuesMin[0] != nil || results[0].Values[0] != nil ||
+		results[0].ValuesMax[0] != nil {
+		t.Error("all-null row should leave the bucket null in all arrays")
 	}
 }
 
