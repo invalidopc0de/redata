@@ -215,6 +215,27 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
           channels.map((c) => c.unit).filter((u): u is string => u !== null),
         ),
       ];
+      // Per-series drawPoints gate (D5 amendment — see the options comment
+      // below). The grid's own step IS the server's bucket width (the axis
+      // is uniform); the channel's average sample interval comes from its
+      // catalog row. A single-bucket grid keeps its dot (it IS the
+      // sample); a channel whose catalog bounds are missing cannot verify
+      // sample-hood and draws none — honest defaults both ways.
+      const pointSeries: Record<string, { drawPoints: boolean }> = {};
+      channels.forEach((c, i) => {
+        const ts = byId.get(c.id)?.timestamps;
+        const bucketMs = ts && ts.length > 1 ? (ts[1] - ts[0]) * 1000 : null;
+        const intervalMs =
+          c.rowCount !== null && c.rowCount > 1 && c.tsMin && c.tsMax
+            ? (Date.parse(c.tsMax) - Date.parse(c.tsMin)) / (c.rowCount - 1)
+            : null;
+        pointSeries[labels[i]] = {
+          drawPoints:
+            bucketMs === null
+              ? true
+              : intervalMs !== null && bucketMs <= intervalMs,
+        };
+      });
       // Snap crosshair + readout plugin (Mark, 2026-12-07): dygraphs fires
       // select/deselect as the pointer moves, carrying the snapped bucket —
       // selectedX (its data x) and selectedRow (its index in the local rows).
@@ -279,19 +300,19 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         // so the band always fits. fillGraph stays UNUSED: dygraphs warns
         // it is incompatible with customBars.
         customBars: true,
-        // Individual samples as dots on the line (Mark, 2026-12-07): the
-        // server buckets every query (≤ a few hundred points per series),
-        // so dots stay readable at vehicle scale. Radius 2 makes them
-        // distinct points rather than a beaded ribbon; isolated points
-        // already drew dots — this makes every point do the same.
-        // FLAGGED for the live visual pass (design D5, risk 1): with
-        // customBars the dots ride the AVG centerline inside the band —
-        // source-compatible (no option conflict; the band draws under the
-        // line), but legibility and density at pixel-derived bucket counts
-        // are canvas questions jsdom cannot answer. Fallback if the pass
-        // dislikes them: drop drawPoints and let band + centerline carry
-        // the picture.
-        drawPoints: true,
+        // Dots ONLY where a dot IS a sample (D5 amendment, 2026-12-08
+        // live review — Mark: "should data points show if the plot is
+        // being min/maxed? … is there a point where if I zoom in enough,
+        // the data point become available?"). A bucket's value is the mean
+        // of its samples, so at vehicle scale a dot would be a mean
+        // pretending to be a sample — and a 5 kHz channel can never get
+        // below 5 samples per bucket (the 1 ms storage floor). Per series,
+        // points draw only when the grid step is at or under the
+        // channel's average sample interval (catalog rowCount vs ts span)
+        // — the regime where the dot IS the sample; dense views carry the
+        // picture with band + centerline, deep zooms reveal true points.
+        // Radius 2 (Mark, 2026-12-07); see pointSeries for the gate.
+        series: pointSeries,
         pointSize: 2,
         // Respect reduced motion (the e2e suite runs reducedMotion: 'reduce').
         animatedZooms: false,

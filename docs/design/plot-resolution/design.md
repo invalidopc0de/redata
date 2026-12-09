@@ -510,3 +510,15 @@ deltas; no behavioral deviation from the approved design:
    handle getter over a callback prop so the measured width stays out
    of the graph-creation effect's dependencies — a resize redraws,
    never recreates.
+4. **Dots gated to real samples (post-CDR amendment, 2026-12-08).**
+   Mark's live review of the visual pass: dots riding the bucket mean
+   read as samples they aren't ("should data points show if the plot is
+   being min/maxed?"), and a 5 kHz bucket never holds fewer than 5
+   samples (the 1 ms floor), so zoom could never make them true there.
+   Per series, `drawPoints` now turns on only when the grid step is at
+   or under the channel's average sample interval (catalog rowCount vs
+   ts span) — the regime where the dot IS the sample; dense views carry
+   band + centerline. Honest degradation: a single-bucket grid keeps its
+   dot; a channel whose catalog bounds are missing draws none. Chosen
+   over "dots off under the envelope" (loses true points at deep zoom)
+   and "dots on bucket means" (the misread it fixes).

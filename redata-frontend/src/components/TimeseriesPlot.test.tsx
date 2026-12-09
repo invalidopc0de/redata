@@ -38,6 +38,8 @@ interface GraphStub {
     plugins?: PluginStub[];
     dateWindow?: [number, number];
     customBars?: boolean;
+    /** Per-series overrides (the drawPoints gate, D5 amendment). */
+    series?: Record<string, { drawPoints?: boolean }>;
   };
 }
 interface PluginStub {
@@ -71,6 +73,7 @@ vi.mock('dygraphs', () => ({
       plugins?: PluginStub[];
       dateWindow?: [number, number];
       customBars?: boolean;
+      series?: Record<string, { drawPoints?: boolean }>;
     };
 
     constructor(
@@ -80,6 +83,7 @@ vi.mock('dygraphs', () => ({
         plugins?: PluginStub[];
         dateWindow?: [number, number];
         customBars?: boolean;
+        series?: Record<string, { drawPoints?: boolean }>;
       },
     ) {
       this.options = options;
@@ -318,6 +322,56 @@ describe('TimeseriesPlot envelope + width reporting (plot-resolution D1/D5)', ()
       null,
       [14, 15, 16],
     ]);
+  });
+
+  it('draws points only where a bucket holds ≈ one sample (D5 amendment)', () => {
+    const drewPoints = () =>
+      mocks.graphs[mocks.graphs.length - 1].options.series?.[
+        'thrust (lbf)'
+      ]?.drawPoints;
+
+    // DENSE: the default fixture's grid step is 10 s while its catalog row
+    // averages ~1.01 s/sample (100 rows over 100 s) — a dot there is a
+    // mean pretending to be a sample, so no points.
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    expect(drewPoints()).toBe(false);
+
+    // SPARSE: 11 rows over the same 100 s → ~10 s/sample, matching the
+    // grid step: each bucket holds ≈ one sample, so the dot IS the sample.
+    render(
+      <TimeseriesPlot
+        channels={[{ ...CHANNEL, rowCount: 11 }]}
+        series={series()}
+      />,
+    );
+    expect(drewPoints()).toBe(true);
+
+    // DEGENERATE: a single-bucket grid — its one dot is the sample.
+    render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={[
+          {
+            ...series()[0],
+            timestamps: [0],
+            values: [5],
+            valuesMin: [4],
+            valuesMax: [6],
+          },
+        ]}
+      />,
+    );
+    expect(drewPoints()).toBe(true);
+
+    // UNVERIFIABLE: a catalog row without a usable bound can't prove
+    // sample-hood, so no points.
+    render(
+      <TimeseriesPlot
+        channels={[{ ...CHANNEL, rowCount: null }]}
+        series={series()}
+      />,
+    );
+    expect(drewPoints()).toBe(false);
   });
 
   it('reports the measured width upward, and a resize redraws without recreating the graph', () => {
