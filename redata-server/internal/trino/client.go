@@ -31,11 +31,11 @@ const startupBudget = 90 * time.Second
 // queryTimeout bounds every statement against Trino. The driver honours
 // context cancellation end-to-end (HTTP requests carry the ctx, the poll
 // loop checks ctx.Done), so a dead or hung coordinator fails the statement
-// instead of freezing the caller — observed 2026-12-09: an ingest worker
-// hung indefinitely on an established socket to a stopped Trino, and its
-// run's queued jobs could not drain until a server restart. The bound is
-// generous on purpose: legitimate dense work (a 10^9-row plot window, a
-// multi-GB load) must finish, a zombie must not last forever.
+// instead of freezing the caller — an ingest worker can otherwise hang
+// indefinitely on an established socket to a stopped Trino, and its run's
+// queued jobs cannot drain until a server restart. The bound is generous
+// on purpose: legitimate dense work (a 10^9-row plot window, a multi-GB
+// load) must finish; a zombie must not last forever.
 const queryTimeout = 15 * time.Minute
 
 // Client executes statements against a Trino coordinator.

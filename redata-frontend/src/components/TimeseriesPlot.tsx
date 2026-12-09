@@ -300,10 +300,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         // so the band always fits. fillGraph stays UNUSED: dygraphs warns
         // it is incompatible with customBars.
         customBars: true,
-        // Dots ONLY where a dot IS a sample (D5 amendment, 2026-12-08
-        // live review — Mark: "should data points show if the plot is
-        // being min/maxed? … is there a point where if I zoom in enough,
-        // the data point become available?"). A bucket's value is the mean
+        // Dots ONLY where a dot IS a sample. A bucket's value is the mean
         // of its samples, so at vehicle scale a dot would be a mean
         // pretending to be a sample — and a 5 kHz channel can never get
         // below 5 samples per bucket (the 1 ms storage floor). Per series,
@@ -311,7 +308,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         // channel's average sample interval (catalog rowCount vs ts span)
         // — the regime where the dot IS the sample; dense views carry the
         // picture with band + centerline, deep zooms reveal true points.
-        // Radius 2 (Mark, 2026-12-07); see pointSeries for the gate.
+        // See pointSeries for the gate.
         series: pointSeries,
         pointSize: 2,
         // Respect reduced motion (the e2e suite runs reducedMotion: 'reduce').

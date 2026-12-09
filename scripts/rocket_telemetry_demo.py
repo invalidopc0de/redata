@@ -268,11 +268,9 @@ def gen_gps(f: Flight, t: np.ndarray, rng: np.random.Generator) -> dict:
     v_h *= np.where(t > f.t_apo, np.exp(-(t - f.t_apo) / 300.0), 1.0)
     # Satellite count: a real receiver holds a level and gains/loses
     # satellites over tens of seconds. A fresh uniform draw per sample
-    # (the previous behavior) made the trace read as white noise — levels
-    # jumping 9->12->9 every second (Mark, 2026-12-09, pf07-buffered-v2
-    # review). Piecewise-constant walk instead: hold each level for
-    # 10-60 samples (the GPS grid is 1 Hz), then step -1/0/+1, clamped
-    # to 6..12.
+    # makes the trace read as white noise — levels jumping every second.
+    # Piecewise-constant walk instead: hold each level for 10-60 samples
+    # (the GPS grid is 1 Hz), then step -1/0/+1, clamped to 6..12.
     sats = np.empty(t.size, dtype=np.int64)
     level, hold = 8, 0
     for i in range(t.size):
