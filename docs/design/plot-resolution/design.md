@@ -523,7 +523,9 @@ deltas; no behavioral deviation from the approved design:
    band + centerline. Honest degradation: a single-bucket grid keeps its
    dot; a channel whose catalog bounds are missing draws none. Chosen
    over "dots off under the envelope" (loses true points at deep zoom)
-   and "dots on bucket means" (the misread it fixes).
+   and "dots on bucket means" (the misread it fixes). Amended 2026-12-09
+   (item 8): a per-bucket filter also lights CONVERGED buckets — the
+   provable single-value regime the average-interval gate misses.
 5. **Map-zoom auto re-query (post-CDR amendment A1, 2026-12-09).** Mark's
    CDR hold on the timestamp-precision slice directed the map-like zoom
    contract onto that branch before its merge: a settled zoom gesture
@@ -602,3 +604,26 @@ deltas; no behavioral deviation from the approved design:
     progressive detail (multi-level fetches streaming in) would need a
     server-side downsample cache — every query is a fresh Iceberg/Trino
     scan today — and stays a Phase-2+ candidate.
+ 8. **Envelope-converged dots (field-report follow-up, 2026-12-09).** Mark,
+    after the in-place swap: once zoomed far enough that individual points
+    are visible — no min/max bounds framing them — make sure the data
+    points are ENABLED. The D5-amendment gate (item 4) compares the grid
+    step against the catalog's AVERAGE sample interval, and that misses
+    real data: irregularly sampled channels and the millisecond-fused
+    legacy runs collapse the envelope (min == max, the band has no width)
+    long before the step drops under the average — the gate stays off and
+    the dots stay dark exactly in the regime being pointed at. The fix adds
+    a second, per-bucket path: uPlot 1.6.32's `points.filter` (verified in
+    the bundled source — the draw loop calls filter with the gate's verdict,
+    and its default path builder honors the returned indices, skipping
+    nulls: uPlot.esm.js :4237-4243, :2104). A bucket whose min and max
+    CONVERGED holds a single distinct value — provable from the bucket
+    itself, no catalog row required — and draws a dot even when the range
+    gate is off, intersected with the visible range. Gate on: every visible
+    point draws, as before; gate off: converged buckets only. Corner
+    recorded honestly: a CONSTANT channel converges at every depth, so its
+    dots ride the flat line even at vehicle scale — the stored data claims
+    one distinct value and the band carries no width anyway. The flags
+    publish through a ref (like the rest of the live grid), so an in-place
+    swap re-points them; the band edges keep `show: false` and no filter,
+    so they never draw dots.

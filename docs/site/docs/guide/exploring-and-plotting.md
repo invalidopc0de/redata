@@ -53,8 +53,9 @@ Each scoped run expands into its **qualified-path hierarchy**:
   design — it preserves every bucket's extremes (peak-detect behavior),
   which is the correct picture, not a rendering defect. A dot marks a
   bucket whose samples are few enough that the bucket IS a single
-  sample — deep zooms show true data points; dense buckets show band
-  and centerline only. Missing data reads as a gap: band and line
+  sample — or whose min–max spread has converged to one value, so no
+  band frames it — deep zooms show true data points; dense buckets show
+  band and centerline only. Missing data reads as a gap: band and line
   break where a bucket holds no samples.
 - **Scroll to zoom** or **drag-select a range**: a settled gesture
   re-queries the visible window at the plot's pixel resolution — bucket

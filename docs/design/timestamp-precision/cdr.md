@@ -282,6 +282,25 @@ instance; e2e pins the canvas surviving a commit via a marker attribute.
 Gates: frontend vitest 191/191; frontend e2e 32/32 (stack rebuilt);
 `bun run build` + eslint clean; docs site build clean.
 
+Second follow-up the same day: Mark, zoomed deep with the envelope gone
+("no min/max bounds"), asked that the data points be ENABLED there. The
+D5-amendment gate compares the grid step against the catalog's AVERAGE
+sample interval — it misses irregularly sampled and ms-fused data, whose
+envelope converges (min == max, the band has no width) long before the
+step drops under the average: the dots stayed dark exactly in the regime
+being pointed at. The avg line now carries uPlot 1.6.32's `points.filter`
+(verified in the bundled source: the draw loop passes the gate's verdict,
+and the default path builder honors the returned indices, skipping
+nulls): converged buckets draw dots even with the gate off, intersected
+with the visible range; gate on, every visible point draws as before.
+The flags ride a published ref, so in-place swaps re-point them; the band
+edges keep `show: false` and no filter. Unit pins: a converged grid draws
+with the gate off, a mixed grid narrows to converged buckets only
+(visible-range intersection included), gate on steps the filter aside, an
+in-place swap re-points the filter, band edges never filter dots in.
+Gates: frontend vitest 196/196; frontend e2e 32/32 (stack rebuilt);
+`bun run build` + eslint clean; docs site build clean.
+
 ## Decisions (CDR form)
 
 *(pending — Mark Saunders)*

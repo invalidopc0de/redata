@@ -472,7 +472,7 @@ I'm looking at, so that deep zoom into a huge run stays usable.
   chart kept).
 - **Entry/exit:** Explore; exits via tree changes or navbar.
 - **Derived requirements:** REQ-ts.plot-query, REQ-scale.100m, REQ-ts.explore-page
-- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`); zoom contract amended by map-zoom A1 (2026-12-09) + field-report round (2026-12-09: zoom-out escape, density floor) + in-place series swap (2026-12-09)
+- **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`); zoom contract amended by map-zoom A1 (2026-12-09) + field-report round (2026-12-09: zoom-out escape, density floor) + in-place series swap (2026-12-09) + envelope-converged dots (2026-12-09)
 
 ### US-ts.upload: Upload a telemetry file to a run
 
@@ -1067,6 +1067,12 @@ zoom level or window size.
     carries the min, avg, and max of the samples it covers, and the plot draws
     the min–max span as an envelope — a fast oscillating channel shows its true
     amplitude band, never a flat line.
+  - Given a bucket whose min and max CONVERGED — a single distinct value, no
+    spread to envelope — then it draws a data point even when the grid step is
+    coarser than the channel's average sample interval: the regime where
+    individual points are visible and no bounds frame them must never lose
+    its dots (irregularly sampled and ms-fused data converges long before the
+    average-interval gate fires).
   - Given any live plot query, when it runs, then the bucket count is derived
     from the plot's rendered pixel width (one bucket per pixel column — two
     drawn points per column, the min/max envelope), not a fixed constant, and
