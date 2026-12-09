@@ -19,7 +19,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from redata import Client, IngestJobStatus, JobFailedError, Run
-from redata.parquet import build_chunk, to_epoch_ms
+from redata.parquet import build_chunk, to_epoch_us
 
 BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
 WAIT_TIMEOUT = 90.0
@@ -52,7 +52,7 @@ def raw_parquet(msg_ids: list[str | None], stream_ids: list[str | None],
     shapes the client's DataFrame writer would never emit, so the server
     pre-checks can be exercised directly."""
     table = pa.table({
-        "timestamp": pa.array([to_epoch_ms(ts(i)) for i in range(n)], type=pa.timestamp("ms")),
+        "timestamp": pa.array([to_epoch_us(ts(i)) for i in range(n)], type=pa.timestamp("us")),
         "thrust": pa.array([float(i) for i in range(n)], type=pa.float64()),
         "msg_id": pa.array(msg_ids, type=pa.string()),
         "stream_id": pa.array(stream_ids, type=pa.string()),

@@ -3,8 +3,10 @@
 
 The point of this run is the timestamp-precision story taken to its
 extreme: at 1 Gsps the sample interval is 1 ns, but storage is
-timestamp(3) — a million samples share each stored millisecond. The run
-proves the stack ingests, catalogs, and plots that faithfully:
+timestamp(6) — a 1 µs floor, a 1 MHz grid — and the run stamps each
+million-sample chunk once, so a million samples share each stored
+microsecond. The run proves the stack ingests, catalogs, and plots that
+faithfully:
 
   * 10^9 rows, complex baseband I/Q (float32 -> Trino `real`), one
     implicit stream, two channels (if_i, if_q).
@@ -60,6 +62,7 @@ _REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_REPO / "clients" / "python" / "src"))
 
 from redata import Client, IngestJobStatus  # noqa: E402
+from redata.parquet import to_epoch_us  # noqa: E402
 
 # --------------------------------------------------------------------------
 # The burst — one second at 1 Gsps
@@ -81,7 +84,7 @@ RUN_PROPERTIES = {
     "instrument": "1 Gsps digitizer (ingest stress rig)",
     "sample-rate-hz": str(RATE),
     "signal": "LFM chirp 20->400 MHz + CW 250 MHz + AWGN (complex baseband)",
-    "stress-note": ("10^6 samples share each stored millisecond; no reserved "
+    "stress-note": ("10^6 samples share each stored microsecond; no reserved "
                     "columns — plain-INSERT load path, implicit '' stream"),
 }
 
@@ -99,14 +102,15 @@ query SeriesEnvelope($input: SeriesInput!) {
 """
 
 
-def gen_chunk(k: int, start_ms: int, rng: np.random.Generator,
+def gen_chunk(k: int, start_us: int, rng: np.random.Generator,
               out_dir: Path) -> Path:
     """Write chunk k: CHUNK_ROWS rows covering millisecond k of the burst.
 
-    Every row in the chunk carries the same stored timestamp (start_ms +
-    k) — that is the precision floor made concrete: 10^6 samples per
-    distinct millisecond. No msg_id column, so the server takes the
-    plain-INSERT load path.
+    Every row in the chunk carries the same stored timestamp (start_us +
+    k * 1_000 — the chunk's true start, at µs precision): the run stamps
+    once per chunk, so 10^6 samples sit on each distinct stored
+    microsecond. No msg_id column, so the server takes the plain-INSERT
+    load path.
     """
     lo = k * CHUNK_ROWS
     t = np.arange(lo, lo + CHUNK_ROWS, dtype=np.float64) / RATE
@@ -116,9 +120,10 @@ def gen_chunk(k: int, start_ms: int, rng: np.random.Generator,
     i += rng.normal(0.0, NOISE_SIGMA, CHUNK_ROWS)
     q += rng.normal(0.0, NOISE_SIGMA, CHUNK_ROWS)
 
+    stamp = start_us + k * 1_000
     arrays = {
-        "timestamp": pa.array(np.full(CHUNK_ROWS, start_ms + k, dtype=np.int64),
-                              type=pa.timestamp("ms")),
+        "timestamp": pa.array(np.full(CHUNK_ROWS, stamp, dtype=np.int64),
+                              type=pa.timestamp("us")),
         "if_i": pa.array(i.astype(np.float32)),
         "if_q": pa.array(q.astype(np.float32)),
     }
@@ -167,12 +172,12 @@ def main() -> int:
     try:
         # -- generate -------------------------------------------------------
         start = datetime.now(timezone.utc).replace(microsecond=0)
-        start_ms = int(start.timestamp() * 1000)
+        start_us = to_epoch_us(start)
         rng = np.random.default_rng(1_000_000_007)
         print(f"\n[gen]    {N_CHUNKS} chunks ...", flush=True)
         t_gen = time.monotonic()
         for k in range(N_CHUNKS):
-            gen_chunk(k, start_ms, rng, tmp)
+            gen_chunk(k, start_us, rng, tmp)
             if (k + 1) % 200 == 0:
                 print(f"  {k + 1}/{N_CHUNKS} chunks "
                       f"({time.monotonic() - t_gen:.0f}s)", flush=True)
@@ -300,10 +305,11 @@ def main() -> int:
                   f"burst amplitude present in the envelope (max {gmax:.2f}, "
                   f"min {gmin:.2f})", "")
 
-            # Deep zoom below the storage floor: a 1-ms window is exactly one
-            # stored timestamp, so all 10^6 of its samples land in (at most)
-            # one or two buckets and the rest read null — the ms floor made
-            # visible in the plot API itself.
+            # Deep zoom onto one stored timestamp: this run stamps each
+            # chunk once, so the 1-ms window around chunk 500's stamp holds
+            # exactly one stored value — all 10^6 of its samples land in (at
+            # most) one or two buckets and the rest read null, the shared
+            # stamp made visible in the plot API itself.
             row, q_s = envelope("if_q",
                                 start + timedelta(milliseconds=500),
                                 start + timedelta(milliseconds=501), 8)
@@ -313,8 +319,8 @@ def main() -> int:
             filled = [i for i, v in enumerate(row["values"]) if v is not None]
             check(1 <= len(filled) <= 2,
                   f"10^6 samples on one stored timestamp collapse to "
-                  f"{len(filled)} populated bucket(s) of 8 — the ms floor "
-                  "visible in the API",
+                  f"{len(filled)} populated bucket(s) of 8 — the shared "
+                  "stamp visible in the API",
                   f"buckets {filled}")
 
             # -- summary ----------------------------------------------------

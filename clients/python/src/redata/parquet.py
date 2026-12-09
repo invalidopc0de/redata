@@ -1,7 +1,7 @@
 """Parquet chunk writing (design D2/D7; REQ-data.parquet wide format).
 
-The server's wide format: one timestamp column — named "timestamp", ms
-precision, UTC values (the spike's precision rule, REQ-data.ms-precision) —
+The server's wide format: one timestamp column — named "timestamp", µs
+precision, UTC values (the spike's precision rule, REQ-data.us-precision) —
 plus numeric value channels, and the reserved `msg_id`/`stream_id` string
 columns when samples carry message ids (design D11-server: both-or-neither;
 the pair is the dedup key).
@@ -26,17 +26,24 @@ STREAM_ID_COLUMN = "stream_id"
 # the first timestamp column, so no override is needed.
 TIME_COLUMN = "timestamp"
 
+# The epoch the conversion measures from (UTC, exact — see to_epoch_us).
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
-def to_epoch_ms(t: datetime) -> int:
-    """datetime → UTC epoch milliseconds. Naive datetimes are UTC — the
-    stack's documented v1 assumption (the server decodes timestamp
-    statistics the same way). Sub-millisecond precision is truncated to the
-    ms contract (REQ-data.ms-precision)."""
+
+def to_epoch_us(t: datetime) -> int:
+    """datetime → UTC epoch microseconds, exact integers. Naive datetimes
+    are UTC — the stack's documented v1 assumption (the server decodes
+    timestamp statistics the same way). The conversion is timedelta
+    integer arithmetic, so every µs of the datetime survives exactly
+    (REQ-data.us-precision): a float epoch-seconds path would put the
+    value on a ~238 ns grid — not µs — and carry representation noise
+    into every value derived from it."""
     if not isinstance(t, datetime):
         raise ValueError(f"timestamp must be a datetime, got {type(t).__name__}")
     if t.tzinfo is None:
         t = t.replace(tzinfo=timezone.utc)
-    return int(round(t.timestamp() * 1000))
+    delta = t - EPOCH
+    return (delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds
 
 
 def stringify_msg_id(value: Any) -> str | None:
@@ -112,8 +119,8 @@ def build_chunk(
     if msg_ids is not None and len(msg_ids) != n:
         raise ValueError(f"msg_ids has {len(msg_ids)} entries, want {n}")
 
-    ms = [to_epoch_ms(t) for t in timestamps]
-    arrays: dict[str, pa.Array] = {TIME_COLUMN: pa.array(ms, type=pa.timestamp("ms"))}
+    us = [to_epoch_us(t) for t in timestamps]
+    arrays: dict[str, pa.Array] = {TIME_COLUMN: pa.array(us, type=pa.timestamp("us"))}
     for name in channels:
         arrays[name] = _numeric_array(columns[name], name)
     if msg_ids is not None:

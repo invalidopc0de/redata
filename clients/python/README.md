@@ -147,9 +147,11 @@ still complete server-side).
   path, `0` if it ran and discarded nothing), `chunk_id`, `session_id`,
   `created_at`, `updated_at`, `settled`.
 - **`Series`** — the wide query result: `channels`, shared `timestamps`
-  (epoch seconds), `values` (per channel name; `None` = a gap), and
-  `to_pandas()` → a DataFrame with a UTC `ts` column plus one column per
-  channel (gaps as NaN).
+  (epoch seconds), `timestamps_us` (the same axis as exact integer epoch
+  microseconds; `None` when the server predates the field), `values` (per
+  channel name; `None` = a gap), and `to_pandas()` → a DataFrame with a
+  UTC `ts` column (built from the µs axis when the server provides it)
+  plus one column per channel (gaps as NaN).
 
 ### Errors
 

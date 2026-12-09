@@ -113,12 +113,15 @@ class Series:
     shared bucketed time grid (the server buckets all channels of a query
     over the same range, so the timestamps align).
 
-    `timestamps` are epoch seconds (the server's grid); `values` maps
-    channel name to per-bucket values (None = a gap in the data)."""
+    `timestamps` are epoch seconds (the server's grid); `timestamps_us`
+    is the same axis as exact integer epoch microseconds (None when the
+    server predates the field); `values` maps channel name to per-bucket
+    values (None = a gap in the data)."""
 
     channels: list[RunChannel]
     timestamps: list[float]
     values: dict[str, list[float | None]]
+    timestamps_us: list[int] | None = None
 
     def to_pandas(self) -> pd.DataFrame:
         """Wide DataFrame: a UTC `ts` column plus one column per channel
@@ -127,9 +130,13 @@ class Series:
         time, so the columns are unambiguous."""
         import pandas as pd
 
-        data: dict[str, object] = {
-            "ts": pd.to_datetime(self.timestamps, unit="s", utc=True)
-        }
+        if self.timestamps_us is not None:
+            # The exact-integer axis when the server provides it: the
+            # float-seconds path would carry sub-µs representation noise.
+            ts = pd.to_datetime(self.timestamps_us, unit="us", utc=True)
+        else:
+            ts = pd.to_datetime(self.timestamps, unit="s", utc=True)
+        data: dict[str, object] = {"ts": ts}
         for ch in self.channels:
             data[ch.name] = pd.array(self.values[ch.name], dtype="float64")
         return pd.DataFrame(data)

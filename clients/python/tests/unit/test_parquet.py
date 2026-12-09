@@ -1,6 +1,6 @@
 """Unit tests for the Parquet chunk writer (design D2/D7/D11-server):
-wide-format shape, type inference, msg_id stringification, and the
-DataFrame conversion rules."""
+wide-format shape, the exact-µs time contract, type inference, msg_id
+stringification, and the DataFrame conversion rules."""
 from __future__ import annotations
 
 import io
@@ -17,7 +17,7 @@ from redata.parquet import (
     build_chunk,
     dataframe_to_chunk,
     stringify_msg_id,
-    to_epoch_ms,
+    to_epoch_us,
 )
 
 T0 = datetime(2026, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
@@ -27,27 +27,62 @@ def read(data: bytes) -> pa.Table:
     return pq.read_table(io.BytesIO(data))
 
 
-# -- to_epoch_ms ---------------------------------------------------------------
+# -- to_epoch_us ---------------------------------------------------------------
 
 
-def test_epoch_ms_naive_is_utc_and_aware_converts() -> None:
+def test_epoch_us_naive_is_utc_and_aware_converts() -> None:
     from datetime import timedelta
 
     naive = datetime(2026, 12, 1, 0, 0, 0)  # naive = UTC (documented assumption)
-    assert to_epoch_ms(naive) == to_epoch_ms(
+    assert to_epoch_us(naive) == to_epoch_us(
         datetime(2026, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
     )
     # An aware timestamp in another zone converts to the same instant.
     plus_one = timezone(timedelta(hours=1))
-    assert to_epoch_ms(datetime(2026, 12, 1, 1, 0, 0, tzinfo=plus_one)) == to_epoch_ms(naive)
+    assert to_epoch_us(datetime(2026, 12, 1, 1, 0, 0, tzinfo=plus_one)) == to_epoch_us(naive)
     with pytest.raises(ValueError, match="datetime"):
-        to_epoch_ms("2026-12-01")  # type: ignore[arg-type]
+        to_epoch_us("2026-12-01")  # type: ignore[arg-type]
 
 
-def test_epoch_ms_sub_millisecond_truncates_to_contract() -> None:
+def test_epoch_us_known_values() -> None:
+    # Hand-computed epoch-µs constants — the conversion is integer
+    # arithmetic, so these are ground truth, not a float round-trip.
+    assert to_epoch_us(datetime(1970, 1, 1, tzinfo=timezone.utc)) == 0
+    assert to_epoch_us(T0) == 1_796_083_200_000_000
+
+
+def test_epoch_us_preserves_every_microsecond() -> None:
+    # The .000001 boundary: the finest datetime resolution survives whole
+    # (REQ-data.us-precision — nothing is truncated).
+    t = datetime(2026, 12, 1, 0, 0, 0, 1, tzinfo=timezone.utc)
+    assert to_epoch_us(t) == 1_796_083_200_000_001
+    assert to_epoch_us(t) % 1_000_000 == 1
     t = datetime(2026, 12, 1, 0, 0, 0, 123456, tzinfo=timezone.utc)  # .123456s
-    ms = to_epoch_ms(t)
-    assert ms % 1000 == 123  # ms precision (REQ-data.ms-precision)
+    assert to_epoch_us(t) % 1_000_000 == 123456
+
+
+def test_epoch_us_pre_1970_is_negative() -> None:
+    # timedelta normalizes negative deltas (days/seconds floor, microseconds
+    # stay non-negative) — the integer result is still the exact epoch-µs.
+    assert to_epoch_us(
+        datetime(1969, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc)
+    ) == -1
+    assert to_epoch_us(
+        datetime(1969, 7, 20, 20, 17, 40, 123456, tzinfo=timezone.utc)
+    ) == -14_182_939_876_544
+
+
+def test_epoch_us_past_2038_stays_exact() -> None:
+    # Across the 2038-01-19 2^31-second cliff the float64 epoch-seconds ulp
+    # doubles to 476.8 ns — past it, whole µs like the second value below
+    # are not even float64 grid points. The integer conversion is exact by
+    # construction on both sides (and until 2^53 µs — year 2255).
+    assert to_epoch_us(
+        datetime(2038, 1, 19, 3, 14, 7, tzinfo=timezone.utc)
+    ) == 2_147_483_647_000_000
+    assert to_epoch_us(
+        datetime(2038, 1, 19, 3, 14, 8, 131, tzinfo=timezone.utc)
+    ) == 2_147_483_648_000_131
 
 
 # -- stringify_msg_id ------------------------------------------------------------
@@ -93,7 +128,7 @@ def test_build_chunk_shape_and_values() -> None:
     )
     table = read(data)
     assert table.column_names == [TIME_COLUMN, "thrust", "ego", MSG_ID_COLUMN, STREAM_ID_COLUMN]
-    assert table.schema.field(TIME_COLUMN).type == pa.timestamp("ms")
+    assert table.schema.field(TIME_COLUMN).type == pa.timestamp("us")
     assert table.schema.field("thrust").type == pa.int64()
     assert table.schema.field(MSG_ID_COLUMN).type == pa.string()
     assert table.schema.field(STREAM_ID_COLUMN).type == pa.string()
@@ -103,6 +138,26 @@ def test_build_chunk_shape_and_values() -> None:
     # Compression per design D2.
     metadata = pq.ParquetFile(io.BytesIO(data)).metadata
     assert metadata.row_group(0).column(0).compression == "SNAPPY"
+
+
+def test_build_chunk_round_trips_microseconds() -> None:
+    # Exact µs in → exact µs out (REQ-data.us-precision), including the
+    # .000001 boundary sample and a sub-ms fraction — every µs of the
+    # datetime survives the wire; the reserved-column paths ride along.
+    ts = [
+        T0,
+        datetime(2026, 12, 1, 0, 0, 0, 1, tzinfo=timezone.utc),
+        datetime(2026, 12, 1, 0, 0, 1, 999999, tzinfo=timezone.utc),
+    ]
+    data = build_chunk(ts, ["thrust"], {"thrust": [1, 2, 3]},
+                       msg_ids=["1", "2", "3"], stream_id="fc1.imu_data")
+    table = read(data)
+    assert table.schema.field(TIME_COLUMN).type == pa.timestamp("us")
+    # A timestamp("us") column reads back naive; the stored integers are
+    # the UTC instants' epoch-µs, so the wall clocks match exactly.
+    assert table.column(TIME_COLUMN).to_pylist() == [t.replace(tzinfo=None) for t in ts]
+    assert table.column(MSG_ID_COLUMN).to_pylist() == ["1", "2", "3"]
+    assert table.column(STREAM_ID_COLUMN).to_pylist() == ["fc1.imu_data"] * 3
 
 
 def test_build_chunk_without_ids_has_no_reserved_columns() -> None:
@@ -175,6 +230,23 @@ def test_dataframe_basic_and_stream_param() -> None:
     assert table.column("thrust").to_pylist() == [1000.0, 1050.0]
     assert table.column("ego").to_pylist() == [250, 260]
     assert STREAM_ID_COLUMN not in table.column_names  # no msg_id -> no reserved columns
+
+
+def test_dataframe_preserves_microseconds() -> None:
+    # Sub-ms fractions survive the DataFrame path too — every µs reaches
+    # the written chunk.
+    import pandas as pd
+
+    df = pd.DataFrame({
+        "timestamp": pd.to_datetime([
+            "2026-12-01T00:00:00.000001Z",
+            "2026-12-01T00:00:01.123456Z",
+        ]),
+        "v": [1.0, 2.0],
+    })
+    table = read(dataframe_to_chunk(df))
+    assert table.schema.field(TIME_COLUMN).type == pa.timestamp("us")
+    assert [t.microsecond for t in table.column(TIME_COLUMN).to_pylist()] == [1, 123456]
 
 
 def test_dataframe_reserved_columns_pass_through() -> None:

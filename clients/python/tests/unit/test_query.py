@@ -214,6 +214,9 @@ def test_series_multi_channel_shared_grid() -> None:
     assert series.timestamps == [1.0, 2.0]
     assert series.values["thrust"] == [10.0, 11.0]
     assert series.values["ego"] == [None, 21.0]
+    # No timestampsUs on the wire (server predates the additive field):
+    # the client degrades — the µs axis stays None, nothing else changes.
+    assert series.timestamps_us is None
 
 
 def test_series_ignores_extra_server_fields() -> None:
@@ -255,6 +258,39 @@ def test_series_rejects_duplicate_names_and_misaligned_grids() -> None:
     with pytest.raises(ValueError, match="misaligned grids"):
         c2.series([channel("thrust"), channel("ego")])
 
+    router3 = GqlRouter()
+    router3.route("series(input", default=lambda body: {"series": [
+        {"channel": channel_payload("thrust"), "timestamps": [1.0],
+         "timestampsUs": [1], "values": [1.0]},
+        {"channel": channel_payload("ego"), "timestamps": [1.0],
+         "timestampsUs": [2], "values": [2.0]},
+    ]})
+    c3 = make_client(router3)
+    with pytest.raises(ValueError, match="misaligned grids"):
+        c3.series([channel("thrust"), channel("ego")])
+
+
+def test_series_parses_timestamps_us() -> None:
+    # The additive µs axis: exact integers on the wire, the same bucket
+    # grid as `timestamps` (the seconds field is the µs integer / 10^6,
+    # so the two never disagree).
+    router = GqlRouter()
+    router.route("series(input", default=lambda body: {"series": [
+        {"channel": channel_payload("thrust"),
+         "timestamps": [1764547200.0, 1764547200.000001],
+         "timestampsUs": [1764547200000000, 1764547200000001],
+         "values": [10.0, 11.0]},
+    ]})
+    c = make_client(router)
+
+    series = c.series([channel("thrust")])
+
+    # The selection set asks for the additive field.
+    assert "timestampsUs" in router.bodies[0]["query"]
+    assert series.timestamps_us == [1764547200000000, 1764547200000001]
+    assert all(isinstance(t, int) for t in series.timestamps_us)
+    assert series.timestamps == [t / 1_000_000 for t in series.timestamps_us]
+
 
 # -- Series.to_pandas -----------------------------------------------------------
 
@@ -274,6 +310,27 @@ def test_series_to_pandas() -> None:
     assert df["thrust"].isna().tolist() == [False, True]  # gap -> NaN
     assert df["ego"].tolist() == [20.0, 21.0]
     assert len(df) == 2
+
+
+def test_series_to_pandas_prefers_the_us_axis() -> None:
+    # With the exact-µs axis on the wire, the ts column is built from it
+    # (unit="us"): the .000001 sample lands on the exact microsecond,
+    # free of the float-seconds path's representation noise.
+    router = GqlRouter()
+    us0 = 1764547200000000  # 2025-12-01T00:00:00Z
+    router.route("series(input", default=lambda body: {"series": [
+        {"channel": channel_payload("thrust"),
+         "timestamps": [us0 / 1e6, (us0 + 1) / 1e6],
+         "timestampsUs": [us0, us0 + 1],
+         "values": [10.0, None]},
+    ]})
+    c = make_client(router)
+    series = c.series([channel("thrust")])
+
+    df = series.to_pandas()
+    assert str(df["ts"].dt.tz) == "UTC"
+    assert df["ts"].iloc[1].microsecond == 1
+    assert df["thrust"].isna().tolist() == [False, True]  # gap -> NaN
 
 
 # -- ingest_job ------------------------------------------------------------------

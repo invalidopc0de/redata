@@ -27,7 +27,7 @@ would.
 Data path: the recorded-file path a ground recorder hands over — per
 stream, Parquet chunks of <= 300k rows (what Trino's 1 GiB heap takes
 comfortably), each carrying the reserved `stream_id`/`msg_id` string
-columns (the dedup pair) and a millisecond-precision UTC `timestamp`
+columns (the dedup pair) and a microsecond-precision UTC `timestamp`
 column, uploaded through the `redata` client's `upload_file`. The run's
 Iceberg table widens additively as each stream's chunks arrive, and
 every row carries its stream's own monotonically increasing message
@@ -68,7 +68,7 @@ envelope and the null contract are for:
                becomes one tall thin envelope bucket while the bucket
                average barely moves — what min/max carries that avg
                hides.
-    buffered   arrival-time timestamp jitter (±max(1 ms, 0.4 sample
+    buffered   arrival-time timestamp jitter (±max(1 µs, 0.4 sample
                intervals)) plus the eng.vib chunks uploaded in reverse
                segment order — a recorder buffer flushed out of order.
                Samples sit off the nominal grid; ingest and the
@@ -439,27 +439,30 @@ STREAMS = [
 # --------------------------------------------------------------------------
 def write_chunks(stream_label: str, rate: int, msg_offset: int,
                  channels: dict, n: int, start_epoch: float,
-                 out_dir: Path, ts_ms: np.ndarray | None = None,
+                 out_dir: Path, ts_us: np.ndarray | None = None,
                  msg_idx: np.ndarray | None = None) -> list[Path]:
     """Slice one stream's channels into <= SEGMENT_ROWS-row Parquet chunks
     with the reserved stream_id/msg_id columns, client-convention types.
 
-    ts_ms is the device-timed wall grid the caller derives (offset+skew
-    per DEVICE_TIMING, then any variant fault on top); msg_idx overrides
-    the message counters — dropout keeps the ORIGINAL ones (the
-    transmitter kept counting through the blackout). The defaults (the
-    uniform arange(n)/rate grid) remain for standalone use.
+    ts_us is the device-timed wall grid in epoch microseconds the caller
+    derives (offset+skew per DEVICE_TIMING, then any variant fault on
+    top); msg_idx overrides the message counters — dropout keeps the
+    ORIGINAL ones (the transmitter kept counting through the blackout).
+    The defaults (the uniform arange(n)/rate grid) remain for standalone
+    use.
     """
     slug = stream_label.replace(".", "_")
     paths: list[Path] = []
-    if ts_ms is None:
-        ts_ms = np.round((start_epoch + np.arange(n) / rate) * 1000.0).astype(np.int64)
+    if ts_us is None:
+        ts_us = np.round(
+            (start_epoch + np.arange(n) / rate) * 1_000_000.0
+        ).astype(np.int64)
     if msg_idx is None:
         msg_idx = np.arange(n)
     names = list(channels)
     for seg, lo in enumerate(range(0, n, SEGMENT_ROWS)):
         hi = min(lo + SEGMENT_ROWS, n)
-        arrays = {"timestamp": pa.array(ts_ms[lo:hi], type=pa.timestamp("ms"))}
+        arrays = {"timestamp": pa.array(ts_us[lo:hi], type=pa.timestamp("us"))}
         for name in names:
             arr = channels[name][lo:hi]
             arrays[name] = (pa.array(arr.astype(np.int64))
@@ -544,14 +547,14 @@ def main() -> int:
             rel = off_s + t * (1.0 + skew_ppm * 1e-6)  # wall seconds, rel. start
             wall = start_epoch + rel
             # -- variant fault injection (the module docstring tells the story)
-            ts_ms = msg_idx = None
+            ts_us = msg_idx = None
             if variant == "dropout":
                 # The blackout is a ground-station event: it hits every
                 # device over the same WALL-clock window; each device's
                 # recorded gap shifts by its own offset/skew.
                 keep = (rel < T_BLACKOUT[0]) | (rel > T_BLACKOUT[1])
                 channels = {k: v[keep] for k, v in channels.items()}
-                ts_ms = np.round(wall[keep] * 1000.0).astype(np.int64)
+                ts_us = np.round(wall[keep] * 1_000_000.0).astype(np.int64)
                 # Original counters: the transmitter kept counting through
                 # the blackout, so msg_ids gap exactly where data is missing.
                 msg_idx = np.nonzero(keep)[0]
@@ -560,19 +563,19 @@ def main() -> int:
                     channels[spec][int(round(t_spike * rate))] = value
             elif variant == "buffered":
                 # Arrival-time stamps on top of the device clock:
-                # ±max(1 ms, 0.4 intervals). The 1 ms floor keeps the jitter
-                # visible in the ms-precision column; at >=1 kHz it
+                # ±max(1 µs, 0.4 intervals). The 1 µs floor keeps the jitter
+                # visible in the µs-precision column; at >=1 kHz it
                 # legitimately reorders samples, as real arrival-time stamps
                 # do.
-                span = max(1.0, 400.0 / rate)
-                ts_ms = np.round(wall * 1000.0
+                span = max(1.0, 400_000.0 / rate)
+                ts_us = np.round(wall * 1_000_000.0
                                  + rng.uniform(-span, span, t.size)).astype(np.int64)
-            if ts_ms is None:
-                ts_ms = np.round(wall * 1000.0).astype(np.int64)
+            if ts_us is None:
+                ts_us = np.round(wall * 1_000_000.0).astype(np.int64)
             n_out = len(next(iter(channels.values())))
             expected_rows[label] = n_out
             paths = write_chunks(label, rate, msg_offset, channels, n_out,
-                                 start_epoch, tmp, ts_ms=ts_ms, msg_idx=msg_idx)
+                                 start_epoch, tmp, ts_us=ts_us, msg_idx=msg_idx)
             elapsed = time.monotonic() - tg
             gen_total += elapsed
             total_rows += n_out

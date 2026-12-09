@@ -134,6 +134,7 @@ query Series($input: SeriesInput!) {
       createdAt
     }
     timestamps
+    timestampsUs
     values
   }
 }
@@ -195,10 +196,14 @@ def parse_series(payload: list[dict]) -> Series:
     """The server's per-channel series rows → one wide `Series` on the
     shared grid. All channels of a query share the same bucketed
     timestamps; duplicate channel names are rejected (the wide frame's
-    columns must be unambiguous)."""
+    columns must be unambiguous). `timestampsUs` — the same axis as exact
+    integer epoch-µs — is additive on the wire; the bundled query selects
+    it (clients and the server ship together), and parsing tolerates a
+    payload without the field, leaving it None."""
     if not payload:
         raise ValueError("the server returned no series rows")
     timestamps: list[float] | None = None
+    timestamps_us: list[int] | None = None
     channels: list[RunChannel] = []
     values: dict[str, list[float | None]] = {}
     for row in payload:
@@ -217,8 +222,25 @@ def parse_series(payload: list[dict]) -> Series:
                 "the server returned misaligned grids across channels — this "
                 "is a server fault; report it"
             )
+        row_us = row.get("timestampsUs")
+        if row_us is not None:
+            # Exact integers on the wire (JSON numbers below 2^53 parse
+            # exactly); int() also normalizes an exponent-notation float.
+            row_us = [int(t) for t in row_us]
+            if timestamps_us is None:
+                timestamps_us = row_us
+            elif row_us != timestamps_us:
+                raise ValueError(
+                    "the server returned misaligned grids across channels — "
+                    "this is a server fault; report it"
+                )
         channels.append(channel)
         values[channel.name] = [
             None if v is None else float(v) for v in row["values"]
         ]
-    return Series(channels=channels, timestamps=timestamps or [], values=values)
+    return Series(
+        channels=channels,
+        timestamps=timestamps or [],
+        values=values,
+        timestamps_us=timestamps_us,
+    )
