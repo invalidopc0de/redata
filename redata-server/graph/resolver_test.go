@@ -1166,7 +1166,7 @@ func TestOrphanedChildRunFailsLoud(t *testing.T) {
 			IcebergColumn: "thrust", CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
 		}
 		channels.byRun = map[uuid.UUID][]store.TsChannel{orphan: {ch}}
-		reader.rows = [][]any{{ch.ID.String(), float64(time.Unix(0, 0).Unix()), 1.0}}
+		reader.rows = [][]any{{ch.ID.String(), float64(time.Unix(0, 0).Unix()), 0.5, 1.0, 1.5}}
 		from := time.Unix(0, 0).UTC()
 		_, err := r.Query().Series(context.Background(), model.SeriesInput{
 			ChannelIds: []string{ch.ID.String()},
@@ -1224,7 +1224,7 @@ func TestSeriesResolverHappyPath(t *testing.T) {
 	runID, ch := tsChannelFixture(r)
 
 	// The channel's bucket-0 sample lands at the epoch anchor.
-	reader.rows = [][]any{{ch.ID.String(), float64(time.Unix(0, 0).Unix()), 42.0}}
+	reader.rows = [][]any{{ch.ID.String(), float64(time.Unix(0, 0).Unix()), 40.0, 42.0, 44.0}}
 
 	from := time.Unix(0, 0).UTC()
 	to := from.Add(10 * time.Second)
@@ -1255,15 +1255,25 @@ func TestSeriesResolverHappyPath(t *testing.T) {
 	if got[0].Channel.QualifiedName != "thrust" {
 		t.Errorf("series channel.qualifiedName = %q, want the bare name", got[0].Channel.QualifiedName)
 	}
-	// 10s span, default buckets -> width 1; the grid is 10 dense points.
-	if len(got[0].Timestamps) != 10 || len(got[0].Values) != 10 {
-		t.Fatalf("grid = %d/%d, want 10/10", len(got[0].Timestamps), len(got[0].Values))
+	// 10s span, default buckets (1200) -> 9 ms width; the grid is 1112
+	// dense points (ceil(10000/9)).
+	if len(got[0].Timestamps) != 1112 || len(got[0].Values) != 1112 ||
+		len(got[0].ValuesMin) != 1112 || len(got[0].ValuesMax) != 1112 {
+		t.Fatalf("grid = %d/%d/%d/%d, want 1112/1112/1112/1112",
+			len(got[0].Timestamps), len(got[0].Values), len(got[0].ValuesMin), len(got[0].ValuesMax))
 	}
 	if got[0].Values[0] == nil || *got[0].Values[0] != 42.0 {
 		t.Errorf("value[0] = %v, want 42", got[0].Values[0])
 	}
-	if got[0].Values[1] != nil {
-		t.Errorf("value[1] = %v, want nil gap", got[0].Values[1])
+	if got[0].ValuesMin[0] == nil || *got[0].ValuesMin[0] != 40.0 {
+		t.Errorf("valueMin[0] = %v, want 40", got[0].ValuesMin[0])
+	}
+	if got[0].ValuesMax[0] == nil || *got[0].ValuesMax[0] != 44.0 {
+		t.Errorf("valueMax[0] = %v, want 44", got[0].ValuesMax[0])
+	}
+	if got[0].Values[1] != nil || got[0].ValuesMin[1] != nil || got[0].ValuesMax[1] != nil {
+		t.Errorf("bucket 1 = %v/%v/%v, want nil gaps in all arrays",
+			got[0].Values[1], got[0].ValuesMin[1], got[0].ValuesMax[1])
 	}
 }
 
@@ -1298,9 +1308,9 @@ func TestSeriesStampsRunOncePerDistinctRun(t *testing.T) {
 	channels.runNames = map[uuid.UUID]string{runA: "run-a", runB: "run-b"}
 	epoch := float64(time.Unix(0, 0).Unix())
 	reader.rows = [][]any{
-		{chA.ID.String(), epoch, 1.0},
-		{chA2.ID.String(), epoch, 2.0},
-		{chB.ID.String(), epoch, 3.0},
+		{chA.ID.String(), epoch, 0.5, 1.0, 1.5},
+		{chA2.ID.String(), epoch, 1.5, 2.0, 2.5},
+		{chB.ID.String(), epoch, 2.5, 3.0, 3.5},
 	}
 	from := time.Unix(0, 0).UTC()
 	got, err := r.Query().Series(context.Background(), model.SeriesInput{
@@ -1346,7 +1356,7 @@ func TestSeriesMissingStreamFailsLoud(t *testing.T) {
 	r.StreamStore.(*fakeStreamStore).byRun = nil
 
 	epoch := float64(time.Unix(0, 0).Unix())
-	reader.rows = [][]any{{ch.ID.String(), epoch, 1.0}}
+	reader.rows = [][]any{{ch.ID.String(), epoch, 0.5, 1.0, 1.5}}
 	from := time.Unix(0, 0).UTC()
 	_, err := r.Query().Series(context.Background(), model.SeriesInput{
 		ChannelIds: []string{ch.ID.String()},
@@ -1380,6 +1390,46 @@ func TestSeriesResolverPassesThroughInvalid(t *testing.T) {
 	if _, err := r.Query().Series(context.Background(), badRange); err == nil ||
 		!strings.Contains(err.Error(), "RFC3339") {
 		t.Errorf("err = %v, want RFC3339 validation", err)
+	}
+}
+
+func TestSeriesResolverClampsBuckets(t *testing.T) {
+	channels := &fakeChannelStore{}
+	reader := &fakeSeriesReader{}
+	r := newTsTestResolver(channels, &fakeIngestStore{}, reader)
+	_, ch := tsChannelFixture(r)
+	from := time.Unix(0, 0).UTC()
+	to := from.Add(time.Hour)
+
+	// Out-of-range bucket counts clamp to the documented 1..10000 bound
+	// (clamp-not-reset) — the generated SQL carries the clamped width. The
+	// 1h span is 3600000 ms: 1 bucket -> 3600000 ms wide; MaxBuckets
+	// (10000) -> 360 ms wide.
+	tests := []struct {
+		name    string
+		buckets int32
+		want    string
+	}{
+		{"below range clamps to 1", -5, "* 1000 / 3600000) * 3600000 / 1000.0"},
+		{"above range clamps to MaxBuckets", 50000, "* 1000 / 360) * 360 / 1000.0"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			buckets := tt.buckets
+			_, err := r.Query().Series(context.Background(), model.SeriesInput{
+				ChannelIds: []string{ch.ID.String()},
+				From:       from.Format(time.RFC3339),
+				To:         to.Format(time.RFC3339),
+				Buckets:    &buckets,
+			})
+			if err != nil {
+				t.Fatalf("Series: %v", err)
+			}
+			if !strings.Contains(reader.sql, tt.want) {
+				t.Errorf("buckets=%d: SQL does not carry the clamped width %q:\n%s",
+					tt.buckets, tt.want, reader.sql)
+			}
+		})
 	}
 }
 

@@ -1,8 +1,11 @@
-// Package series implements the plot-query path (design D5): given channel
-// ids and a time range, it builds one bucketed AVG query per plot over the
-// runs' Iceberg tables, runs it through Trino, and assembles a dense grid —
-// the full bucket axis per channel with nulls where a bucket holds no
-// samples — that clients (dygraphs) render gaps natively.
+// Package series implements the plot-query path (design D5; plot-resolution
+// D2/D3): given channel ids and a time range, it builds one bucketed query
+// per plot over the runs' Iceberg tables, runs it through Trino, and
+// assembles a dense grid — the full bucket axis per channel with nulls where
+// a bucket holds no samples — that clients (dygraphs) render gaps natively.
+// Buckets are millisecond-wide (the storage-precision floor replaces the old
+// whole-second floor) and carry a min/avg/max envelope: avg is the centerline
+// the wire's `values` has always carried, min/max bound it.
 //
 // Literal safety: every value interpolated into SQL is a validated UUID, a
 // run-table name derived from one, a sanitized Iceberg identifier, or a
@@ -88,12 +91,16 @@ func invalidf(format string, args ...any) error {
 }
 
 // Result is one channel's downsampled series: Timestamps is the complete
-// bucket axis (Unix epoch seconds, ascending); Values has the same length
-// with nil where the bucket holds no samples.
+// bucket axis (Unix epoch seconds, ms-anchored, ascending); Values,
+// ValuesMin, and ValuesMax carry the same length — the per-bucket avg, min,
+// and max — with nil where the bucket holds no samples. Empty buckets are
+// null in all three arrays; non-empty buckets satisfy min <= avg <= max.
 type Result struct {
 	Channel    store.TsChannel
 	Timestamps []float64
 	Values     []*float64
+	ValuesMin  []*float64
+	ValuesMax  []*float64
 }
 
 // Service runs plot queries. It depends on the channel store (to resolve
@@ -165,10 +172,14 @@ type ChannelRef struct {
 	Channel store.TsChannel
 }
 
-// BucketSeconds is one downsample bucket's width in whole seconds:
-// ceil(span/buckets), floored at 1.
-func BucketSeconds(from, to time.Time, buckets int) int {
-	n := int(math.Ceil(to.Sub(from).Seconds() / float64(buckets)))
+// BucketMilliseconds is one downsample bucket's width in whole
+// milliseconds: ceil(span_ms / buckets), floored at 1 — the storage-
+// precision floor (REQ-data.ms-precision), replacing the old whole-second
+// floor so a zoomed window resolves below 1 s. The MaxBuckets clamp bounds
+// the finest bucket at span/10000.
+func BucketMilliseconds(from, to time.Time, buckets int) int {
+	spanMs := float64(to.Sub(from)) / float64(time.Millisecond)
+	n := int(math.Ceil(spanMs / float64(buckets)))
 	if n < 1 {
 		n = 1
 	}
@@ -176,15 +187,19 @@ func BucketSeconds(from, to time.Time, buckets int) int {
 }
 
 // BuildSQL assembles the single query for a plot: one UNION ALL branch per
-// channel over its run's Iceberg table, bucketed epoch-seconds AVG per
-// channel. Value columns are cast to double: trino-go-client decodes Trino
-// "decimal" as a string (and integer columns as int64), while Assemble only
-// accepts float64/null — without the cast, plotting a decimal channel fails
-// with an internal error. The cast also unifies the UNION ALL branch types
-// when one query mixes decimal, integer, and double channels. See package
-// docs for the literal-safety rules.
+// channel over its run's Iceberg table, bucketed at millisecond granularity
+// with a min/avg/max envelope per channel. The bucket term is the
+// spike-verified ms expression (design plot-resolution D2; live-verified on
+// Trino 484): scale the epoch seconds by 1000, floor by the integer ms
+// bucket width, rescale back — an ms-anchored epoch-seconds float, the wire
+// unit unchanged. Value columns are cast to double: trino-go-client decodes
+// Trino "decimal" as a string (and integer columns as int64), while Assemble
+// only accepts float64/null — without the cast, plotting a decimal channel
+// fails with an internal error. The cast also unifies the UNION ALL branch
+// types when one query mixes decimal, integer, and double channels. See
+// package docs for the literal-safety rules.
 func BuildSQL(cfg Config, refs []ChannelRef, from, to time.Time, buckets int) string {
-	bucketSec := BucketSeconds(from, to, buckets)
+	bucketMs := BucketMilliseconds(from, to, buckets)
 	fromLit := timestampLiteral(from)
 	toLit := timestampLiteral(to)
 
@@ -192,33 +207,35 @@ func BuildSQL(cfg Config, refs []ChannelRef, from, to time.Time, buckets int) st
 	for _, ref := range refs {
 		table := fmt.Sprintf("%s.%s.%s", cfg.Catalog, cfg.Namespace, ingest.RunTableName(ref.Channel.RunID))
 		branches = append(branches, fmt.Sprintf(
-			"SELECT %s AS channel_id, floor(to_unixtime(with_timezone(ts, 'UTC')) / %d) * %d AS bucket, cast(%s AS double) AS val "+
+			"SELECT %s AS channel_id, floor(to_unixtime(with_timezone(ts, 'UTC')) * 1000 / %d) * %d / 1000.0 AS bucket, "+
+				"cast(%s AS double) AS val "+
 				"FROM %s WHERE ts >= TIMESTAMP '%s' AND ts < TIMESTAMP '%s'",
-			uuidLiteral(ref.Channel.ID), bucketSec, bucketSec,
+			uuidLiteral(ref.Channel.ID), bucketMs, bucketMs,
 			quoteIdent(ref.Channel.IcebergColumn), table, fromLit, toLit))
 	}
-	return "SELECT channel_id, bucket, avg(val) AS val FROM (" +
+	return "SELECT channel_id, bucket, min(val) AS val_min, avg(val) AS val_avg, max(val) AS val_max FROM (" +
 		strings.Join(branches, " UNION ALL ") +
 		") GROUP BY channel_id, bucket ORDER BY channel_id, bucket"
 }
 
 // Assemble densifies query rows into one Result per ref: the bucket axis is
 // anchored to the first bucket boundary at or before `from`, and every row's
-// bucket is placed by its offset from that anchor. Buckets outside the axis
-// mean the query and the grid disagree — a bug, surfaced as an error rather
-// than silently dropped.
+// bucket is placed by its offset from that anchor. Each row carries
+// (channel, bucket, min, avg, max). Buckets outside the axis mean the query
+// and the grid disagree — a bug, surfaced as an error rather than silently
+// dropped.
 func Assemble(refs []ChannelRef, rows [][]any, from, to time.Time, buckets int) ([]Result, error) {
-	bucketSec := BucketSeconds(from, to, buckets)
-	// Full-precision epoch seconds (ms — the data's precision ceiling and
-	// the literals' rendering): truncating `to` to whole seconds here while
-	// the SQL predicate uses the full-precision literal lets a row just
-	// below `to` land in a bucket the grid says cannot exist, surfacing as
-	// a spurious "bucket falls outside the requested grid" error.
-	fromSec := float64(from.UnixMilli()) / 1000
-	toSec := float64(to.UnixMilli()) / 1000
-	anchor := math.Floor(fromSec/float64(bucketSec)) * float64(bucketSec)
+	bucketMs := BucketMilliseconds(from, to, buckets)
+	// Full-precision epoch milliseconds — the data's precision ceiling and
+	// the literals' rendering — and integer-ms bucket arithmetic throughout:
+	// truncating `to` to whole seconds while the SQL predicate uses the
+	// full-precision literal lets a row just below `to` land in a bucket the
+	// grid says cannot exist, surfacing as a spurious "bucket falls outside
+	// the requested grid" error. The wire timestamps are these milliseconds
+	// rendered as epoch-seconds floats (the wire unit is unchanged).
+	anchorMs := int64(math.Floor(float64(from.UnixMilli())/float64(bucketMs))) * int64(bucketMs)
 	// Buckets starting before `to`; the +1 guard covers an empty result.
-	count := int(math.Ceil((toSec - anchor) / float64(bucketSec)))
+	count := int(math.Ceil(float64(to.UnixMilli()-anchorMs) / float64(bucketMs)))
 	if count < 1 {
 		count = 1
 	}
@@ -231,16 +248,20 @@ func Assemble(refs []ChannelRef, rows [][]any, from, to time.Time, buckets int) 
 			Channel:    ref.Channel,
 			Timestamps: make([]float64, count),
 			Values:     make([]*float64, count),
+			ValuesMin:  make([]*float64, count),
+			ValuesMax:  make([]*float64, count),
 		}
 		for j := range res.Timestamps {
-			res.Timestamps[j] = anchor + float64(j)*float64(bucketSec)
+			// One float64 division of an exact integer-ms sum: a single
+			// rounding, and the grid stays ms-anchored.
+			res.Timestamps[j] = float64(anchorMs+int64(j)*int64(bucketMs)) / 1000
 		}
 		results[i] = res
 	}
 
 	for _, row := range rows {
-		if len(row) != 3 {
-			return nil, fmt.Errorf("series row has %d columns, want 3", len(row))
+		if len(row) != 5 {
+			return nil, fmt.Errorf("series row has %d columns, want 5", len(row))
 		}
 		id, ok := row[0].(string)
 		if !ok {
@@ -258,20 +279,28 @@ func Assemble(refs []ChannelRef, rows [][]any, from, to time.Time, buckets int) 
 		if !ok {
 			return nil, fmt.Errorf("series row bucket is %T, want a number", row[1])
 		}
-		var val *float64
-		switch v := row[2].(type) {
-		case float64:
-			val = &v
-		case nil:
-			// all-NULL bucket: avg() over no samples
-		default:
-			return nil, fmt.Errorf("series row value is %T, want float or null", row[2])
+		// Trino computes the three aggregates over the same non-NULL sample
+		// set, so a row is all-present or all-null together; the
+		// min <= avg <= max invariant is pinned by tests.
+		vals := make([]*float64, 3)
+		for k, col := range []any{row[2], row[3], row[4]} {
+			switch v := col.(type) {
+			case float64:
+				vals[k] = &v
+			case nil:
+				// all-NULL bucket: the aggregate over no samples
+			default:
+				return nil, fmt.Errorf("series row value is %T, want float or null", col)
+			}
 		}
-		grid := int(math.Round((bucket - anchor) / float64(bucketSec)))
+		grid := int(math.Round((bucket*1000 - float64(anchorMs)) / float64(bucketMs)))
 		if grid < 0 || grid >= count {
 			return nil, fmt.Errorf("series bucket %v falls outside the requested grid", bucket)
 		}
-		results[pos].Values[grid] = val
+		res := &results[pos]
+		res.ValuesMin[grid] = vals[0]
+		res.Values[grid] = vals[1]
+		res.ValuesMax[grid] = vals[2]
 	}
 	return results, nil
 }

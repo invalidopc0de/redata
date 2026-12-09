@@ -248,14 +248,17 @@ func TestTimeseriesQueriesOverGraphQL(t *testing.T) {
 	}
 
 	// series returns the dense grid; gaps serialize as null values. The
-	// channel carries its D6 identity over the wire too.
-	reader.rows = [][]any{{ch.ID.String(), 0.0, 7.5}}
+	// channel carries its D6 identity over the wire too, and the additive
+	// envelope fields (plot-resolution D4) come back beside the avg.
+	reader.rows = [][]any{{ch.ID.String(), 0.0, 5.0, 7.5, 9.0}}
 	from := time.Unix(0, 0).UTC().Format(time.RFC3339)
 	to := time.Unix(10, 0).UTC().Format(time.RFC3339)
 	data = execGraphQL(t, r, `{ series(input: {channelIds: ["`+ch.ID.String()+`"], from: "`+from+`", to: "`+to+`"}) {
 		channel { id name qualifiedName stream { label } }
 		timestamps
 		values
+		valuesMin
+		valuesMax
 	} }`)
 	series := data["series"].([]any)
 	if len(series) != 1 {
@@ -271,14 +274,21 @@ func TestTimeseriesQueriesOverGraphQL(t *testing.T) {
 	}
 	stamps := s["timestamps"].([]any)
 	vals := s["values"].([]any)
-	if len(stamps) != 10 || len(vals) != 10 {
-		t.Fatalf("grid = %d/%d, want 10/10", len(stamps), len(vals))
+	mins := s["valuesMin"].([]any)
+	maxs := s["valuesMax"].([]any)
+	// 10s span, default buckets (1200) -> 9 ms width -> 1112 grid points.
+	if len(stamps) != 1112 || len(vals) != 1112 || len(mins) != 1112 || len(maxs) != 1112 {
+		t.Fatalf("grid = %d/%d/%d/%d, want 1112/1112/1112/1112",
+			len(stamps), len(vals), len(mins), len(maxs))
 	}
 	if vals[0].(float64) != 7.5 {
 		t.Errorf("values[0] = %v, want 7.5", vals[0])
 	}
-	if vals[1] != nil {
-		t.Errorf("values[1] = %v, want null gap", vals[1])
+	if mins[0].(float64) != 5.0 || maxs[0].(float64) != 9.0 {
+		t.Errorf("envelope[0] = %v/%v, want 5/9", mins[0], maxs[0])
+	}
+	if vals[1] != nil || mins[1] != nil || maxs[1] != nil {
+		t.Errorf("bucket 1 = %v/%v/%v, want null gaps in all arrays", vals[1], mins[1], maxs[1])
 	}
 
 	// The enum vocabulary and error paths survive the wire.

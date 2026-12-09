@@ -586,6 +586,8 @@ func (r *queryResolver) Series(ctx context.Context, input model.SeriesInput) ([]
 			Channel:    channel,
 			Timestamps: result.Timestamps,
 			Values:     result.Values,
+			ValuesMin:  result.ValuesMin,
+			ValuesMax:  result.ValuesMax,
 		})
 	}
 	return models, nil

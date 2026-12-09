@@ -72,26 +72,28 @@ func channel(runID uuid.UUID, name, column string) store.TsChannel {
 	}
 }
 
-// ---- BucketSeconds ----
+// ---- BucketMilliseconds ----
 
-func TestBucketSeconds(t *testing.T) {
+func TestBucketMilliseconds(t *testing.T) {
 	tests := []struct {
 		name    string
 		span    time.Duration
 		buckets int
 		want    int
 	}{
-		{"even split", 100 * time.Second, 10, 10},
-		{"rounds up", 101 * time.Second, 10, 11},
-		{"floors at 1s", 5 * time.Second, 1200, 1},
-		{"sub-second span floors at 1s", 500 * time.Millisecond, 1200, 1},
-		{"single second many buckets", 1 * time.Second, 10000, 1},
+		{"even split", 100 * time.Second, 10, 10000},
+		{"rounds up", 101 * time.Second, 10, 10100},
+		{"floors at 1ms", 500 * time.Millisecond, 1200, 1},
+		{"sub-ms fraction rounds up", 1500 * time.Microsecond, 1, 2},
+		{"single ms many buckets", 1 * time.Millisecond, 10000, 1},
+		{"max buckets bounds finest", 10 * time.Second, MaxBuckets, 1},
+		{"just over bucket count", 10001 * time.Millisecond, MaxBuckets, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := BucketSeconds(base, base.Add(tt.span), tt.buckets)
+			got := BucketMilliseconds(base, base.Add(tt.span), tt.buckets)
 			if got != tt.want {
-				t.Errorf("BucketSeconds(span=%v, buckets=%d) = %d, want %d", tt.span, tt.buckets, got, tt.want)
+				t.Errorf("BucketMilliseconds(span=%v, buckets=%d) = %d, want %d", tt.span, tt.buckets, got, tt.want)
 			}
 		})
 	}
@@ -126,9 +128,24 @@ func TestBuildSQLStructure(t *testing.T) {
 	if !strings.Contains(sql, `"thrust"`) || !strings.Contains(sql, `"ego"`) {
 		t.Errorf("missing quoted iceberg columns:\n%s", sql)
 	}
-	// Bucket width: 3600s / 60 = 60.
-	if !strings.Contains(sql, "/ 60) * 60") {
-		t.Errorf("missing bucket width 60:\n%s", sql)
+	// Bucket term: the spike-verified ms expression (design plot-resolution
+	// D2). Bucket width: ceil(3600s / 60) = 60000 ms.
+	if !strings.Contains(sql, "floor(to_unixtime(with_timezone(ts, 'UTC')) * 1000 / 60000) * 60000 / 1000.0 AS bucket") {
+		t.Errorf("missing ms bucket term (width 60000):\n%s", sql)
+	}
+	// The UTC pinning is load-bearing (a session-zone skew once skewed
+	// buckets +8h) and survives the ms expression.
+	if !strings.Contains(sql, "with_timezone(ts, 'UTC')") {
+		t.Errorf("missing UTC pinning:\n%s", sql)
+	}
+	// Per-bucket envelope alongside the avg centerline.
+	if !strings.Contains(sql, "min(val) AS val_min, avg(val) AS val_avg, max(val) AS val_max") {
+		t.Errorf("missing min/avg/max envelope:\n%s", sql)
+	}
+	// The trino-go-client decode contract: value columns cast to double.
+	if !strings.Contains(sql, `cast("thrust" AS double) AS val`) ||
+		!strings.Contains(sql, `cast("ego" AS double) AS val`) {
+		t.Errorf("missing double cast:\n%s", sql)
 	}
 	// Time bounds are TIMESTAMP literals derived from the parsed times.
 	if !strings.Contains(sql, "TIMESTAMP '2026-01-01 00:00:00.000000'") {
@@ -177,17 +194,17 @@ func TestAssembleSubSecondRange(t *testing.T) {
 	ch := channel(runID, "thrust", "thrust")
 	refs := []ChannelRef{{Channel: ch}}
 
-	// Sub-second from/to: a 10.5s span with 1 bucket (width 10). A row at
-	// +10.2s is inside the SQL predicate (ts < +10.5) and lands in bucket
-	// +10; truncating `to` to whole seconds for the grid count (old
+	// Sub-second from/to: a 10.5s span with 1 bucket (width 10s = 10000 ms).
+	// A row at +10.2s is inside the SQL predicate (ts < +10.5) and lands in
+	// bucket +10; truncating `to` to whole seconds for the grid count (old
 	// behavior) made the grid one bucket wide and the row's bucket fell
 	// outside it — a spurious "series bucket falls outside the requested
-	// grid" error.
+	// grid" error. The grid anchor stays UnixMilli-precision.
 	from := base.Add(500 * time.Millisecond)
 	to := base.Add(10500 * time.Millisecond)
 	anchor := float64(base.Unix()) // base is epoch-aligned
 	rows := [][]any{
-		{ch.ID.String(), anchor + 10, 5.5},
+		{ch.ID.String(), anchor + 10, 5.0, 5.5, 6.0},
 	}
 
 	results, err := Assemble(refs, rows, from, to, 1)
@@ -201,6 +218,10 @@ func TestAssembleSubSecondRange(t *testing.T) {
 	if res.Values[1] == nil || *res.Values[1] != 5.5 {
 		t.Errorf("bucket 1 = %v, want 5.5", res.Values[1])
 	}
+	// The grid is ms-anchored: timestamps land on bucket boundaries.
+	if res.Timestamps[0] != anchor || res.Timestamps[1] != anchor+10 {
+		t.Errorf("timestamps = %v, want [%v, %v]", res.Timestamps, anchor, anchor+10)
+	}
 }
 
 func TestAssembleDenseGrid(t *testing.T) {
@@ -208,16 +229,18 @@ func TestAssembleDenseGrid(t *testing.T) {
 	ch := channel(runID, "thrust", "thrust")
 	refs := []ChannelRef{{Channel: ch}}
 
-	// 100s span, bucket width 10 -> 10 buckets anchored at base (epoch-aligned).
+	// 100s span, bucket width 10s (10000 ms) -> 10 buckets anchored at
+	// base (epoch-aligned).
 	from, to := base, base.Add(100*time.Second)
-	bucketSec := BucketSeconds(from, to, 10) // 10
+	bucketMs := BucketMilliseconds(from, to, 10) // 10000
 
 	// Provide samples for buckets 0, 2, and 9; leave the rest as gaps.
+	// Rows carry (channel, bucket, min, avg, max).
 	anchor := float64(from.Unix())
 	rows := [][]any{
-		{ch.ID.String(), anchor + 0, 1.5},
-		{ch.ID.String(), anchor + 20, 2.5},
-		{ch.ID.String(), anchor + 90, nil}, // all-NULL bucket -> gap
+		{ch.ID.String(), anchor + 0, 1.0, 1.5, 2.0},
+		{ch.ID.String(), anchor + 20, 2.0, 2.5, 3.0},
+		{ch.ID.String(), anchor + 90, nil, nil, nil}, // all-NULL bucket -> gap
 	}
 
 	results, err := Assemble(refs, rows, from, to, 10)
@@ -228,29 +251,90 @@ func TestAssembleDenseGrid(t *testing.T) {
 		t.Fatalf("results = %d, want 1", len(results))
 	}
 	res := results[0]
-	if len(res.Timestamps) != 10 || len(res.Values) != 10 {
-		t.Fatalf("grid size = %d/%d, want 10/10", len(res.Timestamps), len(res.Values))
+	if len(res.Timestamps) != 10 || len(res.Values) != 10 ||
+		len(res.ValuesMin) != 10 || len(res.ValuesMax) != 10 {
+		t.Fatalf("grid size = %d/%d/%d/%d, want 10/10/10/10",
+			len(res.Timestamps), len(res.Values), len(res.ValuesMin), len(res.ValuesMax))
 	}
-	// Timestamps ascend by bucketSec from the anchor.
+	// Timestamps ascend by the bucket width from the ms-anchored anchor.
 	for i := 1; i < 10; i++ {
-		if got, want := res.Timestamps[i]-res.Timestamps[i-1], float64(bucketSec); math.Abs(got-want) > 1e-9 {
+		if got, want := res.Timestamps[i]-res.Timestamps[i-1], float64(bucketMs)/1000; math.Abs(got-want) > 1e-9 {
 			t.Fatalf("timestamp[%d]-timestamp[%d] = %v, want %v", i, i-1, got, want)
 		}
 	}
-	// Filled buckets carry their value; empty buckets are nil.
-	if res.Values[0] == nil || *res.Values[0] != 1.5 {
-		t.Errorf("bucket 0 = %v, want 1.5", res.Values[0])
+	// Filled buckets carry min/avg/max; empty buckets are nil in ALL three
+	// arrays (gap semantics unchanged).
+	filled := []struct {
+		i             int
+		min, avg, max float64
+	}{
+		{0, 1.0, 1.5, 2.0},
+		{2, 2.0, 2.5, 3.0},
 	}
-	if res.Values[2] == nil || *res.Values[2] != 2.5 {
-		t.Errorf("bucket 2 = %v, want 2.5", res.Values[2])
-	}
-	for _, i := range []int{1, 3, 4, 5, 6, 7, 8} {
-		if res.Values[i] != nil {
-			t.Errorf("bucket %d = %v, want nil gap", i, res.Values[i])
+	for _, f := range filled {
+		if res.ValuesMin[f.i] == nil || *res.ValuesMin[f.i] != f.min {
+			t.Errorf("bucket %d min = %v, want %v", f.i, res.ValuesMin[f.i], f.min)
+		}
+		if res.Values[f.i] == nil || *res.Values[f.i] != f.avg {
+			t.Errorf("bucket %d avg = %v, want %v", f.i, res.Values[f.i], f.avg)
+		}
+		if res.ValuesMax[f.i] == nil || *res.ValuesMax[f.i] != f.max {
+			t.Errorf("bucket %d max = %v, want %v", f.i, res.ValuesMax[f.i], f.max)
 		}
 	}
-	if res.Values[9] != nil {
-		t.Errorf("bucket 9 (all-NULL avg) = %v, want nil", res.Values[9])
+	for _, i := range []int{1, 3, 4, 5, 6, 7, 8} {
+		if res.Values[i] != nil || res.ValuesMin[i] != nil || res.ValuesMax[i] != nil {
+			t.Errorf("bucket %d = %v/%v/%v, want nil gaps in all arrays",
+				i, res.Values[i], res.ValuesMin[i], res.ValuesMax[i])
+		}
+	}
+	if res.Values[9] != nil || res.ValuesMin[9] != nil || res.ValuesMax[9] != nil {
+		t.Errorf("bucket 9 (all-NULL aggregates) = %v/%v/%v, want nil in all arrays",
+			res.Values[9], res.ValuesMin[9], res.ValuesMax[9])
+	}
+}
+
+// TestAssembleEnvelopeInvariant pins the min <= avg <= max invariant and
+// the column placement: every filled bucket carries its triple in the right
+// array (distinguishable values catch a min/max swap), every empty bucket is
+// null in all three arrays.
+func TestAssembleEnvelopeInvariant(t *testing.T) {
+	runID := uuid.New()
+	ch := channel(runID, "vib", "vib")
+	refs := []ChannelRef{{Channel: ch}}
+
+	// 30s span, 10 buckets -> 3s width; every bucket filled with a
+	// distinguishable triple, including a zero-width one.
+	from, to := base, base.Add(30*time.Second)
+	triples := [][3]float64{
+		{0, 0, 0}, {-1, 0, 1}, {2, 5, 8}, {-0.5, -0.25, 0},
+		{100, 100, 100}, {-3, -2.5, -2}, {0.1, 0.2, 0.3}, {7, 7.5, 8},
+		{-1000, 0, 1000}, {1, 1.000001, 1.000002},
+	}
+	anchor := float64(from.Unix())
+	rows := make([][]any, 0, len(triples))
+	for i, tr := range triples {
+		rows = append(rows, []any{ch.ID.String(), anchor + float64(i)*3, tr[0], tr[1], tr[2]})
+	}
+
+	results, err := Assemble(refs, rows, from, to, 10)
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	res := results[0]
+	for i, tr := range triples {
+		if res.ValuesMin[i] == nil || res.Values[i] == nil || res.ValuesMax[i] == nil {
+			t.Fatalf("bucket %d = %v/%v/%v, want the filled triple",
+				i, res.ValuesMin[i], res.Values[i], res.ValuesMax[i])
+		}
+		min, avg, max := *res.ValuesMin[i], *res.Values[i], *res.ValuesMax[i]
+		if min != tr[0] || avg != tr[1] || max != tr[2] {
+			t.Errorf("bucket %d = (%v, %v, %v), want (%v, %v, %v) — columns misplaced",
+				i, min, avg, max, tr[0], tr[1], tr[2])
+		}
+		if !(min <= avg && avg <= max) {
+			t.Errorf("bucket %d violates min <= avg <= max: %v <= %v <= %v", i, min, avg, max)
+		}
 	}
 }
 
@@ -260,12 +344,12 @@ func TestAssembleMultipleChannelsInterleaved(t *testing.T) {
 	chB := channel(runID, "b", "b")
 	refs := []ChannelRef{{Channel: chA}, {Channel: chB}}
 
-	from, to := base, base.Add(30*time.Second) // bucket width 3 -> 10 buckets
+	from, to := base, base.Add(30*time.Second) // bucket width 3s -> 10 buckets
 	anchor := float64(from.Unix())
 	rows := [][]any{
-		{chA.ID.String(), anchor + 0, 1.0},
-		{chB.ID.String(), anchor + 3, 2.0},
-		{chA.ID.String(), anchor + 27, 3.0},
+		{chA.ID.String(), anchor + 0, 0.5, 1.0, 1.5},
+		{chB.ID.String(), anchor + 3, 1.5, 2.0, 2.5},
+		{chA.ID.String(), anchor + 27, 2.5, 3.0, 3.5},
 	}
 
 	results, err := Assemble(refs, rows, from, to, 10)
@@ -280,6 +364,10 @@ func TestAssembleMultipleChannelsInterleaved(t *testing.T) {
 	if a.Values[0] == nil || *a.Values[0] != 1.0 {
 		t.Errorf("a[0] = %v, want 1.0", a.Values[0])
 	}
+	if a.ValuesMin[0] == nil || *a.ValuesMin[0] != 0.5 ||
+		a.ValuesMax[0] == nil || *a.ValuesMax[0] != 1.5 {
+		t.Errorf("a[0] envelope = %v/%v, want 0.5/1.5", a.ValuesMin[0], a.ValuesMax[0])
+	}
 	if a.Values[9] == nil || *a.Values[9] != 3.0 {
 		t.Errorf("a[9] = %v, want 3.0", a.Values[9])
 	}
@@ -287,8 +375,8 @@ func TestAssembleMultipleChannelsInterleaved(t *testing.T) {
 	if b.Values[1] == nil || *b.Values[1] != 2.0 {
 		t.Errorf("b[1] = %v, want 2.0", b.Values[1])
 	}
-	if b.Values[0] != nil {
-		t.Errorf("b[0] = %v, want nil", b.Values[0])
+	if b.Values[0] != nil || b.ValuesMin[0] != nil || b.ValuesMax[0] != nil {
+		t.Errorf("b[0] = %v/%v/%v, want nil in all arrays", b.Values[0], b.ValuesMin[0], b.ValuesMax[0])
 	}
 }
 
@@ -300,18 +388,18 @@ func TestAssembleRejectsBadRows(t *testing.T) {
 
 	t.Run("wrong column count", func(t *testing.T) {
 		_, err := Assemble(refs, [][]any{{ch.ID.String(), 1.0}}, from, to, 10)
-		if err == nil || !strings.Contains(err.Error(), "3") {
+		if err == nil || !strings.Contains(err.Error(), "5") {
 			t.Errorf("err = %v, want column-count error", err)
 		}
 	})
 	t.Run("unknown channel", func(t *testing.T) {
-		_, err := Assemble(refs, [][]any{{uuid.New().String(), 1.0, 1.0}}, from, to, 10)
+		_, err := Assemble(refs, [][]any{{uuid.New().String(), 1.0, 1.0, 1.0, 1.0}}, from, to, 10)
 		if err == nil || !strings.Contains(err.Error(), "unexpected channel") {
 			t.Errorf("err = %v, want unexpected-channel error", err)
 		}
 	})
 	t.Run("non-float value", func(t *testing.T) {
-		_, err := Assemble(refs, [][]any{{ch.ID.String(), 1.0, "x"}}, from, to, 10)
+		_, err := Assemble(refs, [][]any{{ch.ID.String(), 1.0, "x", 1.0, 1.0}}, from, to, 10)
 		if err == nil || !strings.Contains(err.Error(), "want float or null") {
 			t.Errorf("err = %v, want value-type error", err)
 		}
@@ -319,7 +407,7 @@ func TestAssembleRejectsBadRows(t *testing.T) {
 	t.Run("bucket outside grid", func(t *testing.T) {
 		// A bucket far beyond the range must be rejected, not silently dropped.
 		far := float64(from.Unix()) + 100000
-		_, err := Assemble(refs, [][]any{{ch.ID.String(), far, 1.0}}, from, to, 10)
+		_, err := Assemble(refs, [][]any{{ch.ID.String(), far, 1.0, 1.0, 1.0}}, from, to, 10)
 		if err == nil || !strings.Contains(err.Error(), "outside") {
 			t.Errorf("err = %v, want outside-grid error", err)
 		}
@@ -417,18 +505,20 @@ func TestServiceQueryClampsBuckets(t *testing.T) {
 		reader, Config{Catalog: "iceberg", Namespace: "telemetry"})
 
 	// Out-of-range buckets clamp to the documented 1..10000 bound (design
-	// D5 / schema comment) rather than resetting to the default.
+	// D5 / schema comment) rather than resetting to the default. The 1h
+	// span is 3600000 ms: clamped to 1 bucket -> width 3600000 ms; clamped
+	// to MaxBuckets (10000) -> width 360 ms.
 	if _, err := svc.Query(context.Background(), []uuid.UUID{ch.ID}, base, base.Add(time.Hour), 0); err != nil {
 		t.Fatalf("Query(0): %v", err)
 	}
-	if !strings.Contains(reader.sql, "/ 3600) * 3600") {
-		t.Errorf("buckets=0 did not clamp to 1 (bucket width 3600):\n%s", reader.sql)
+	if !strings.Contains(reader.sql, "* 1000 / 3600000) * 3600000 / 1000.0") {
+		t.Errorf("buckets=0 did not clamp to 1 (bucket width 3600000 ms):\n%s", reader.sql)
 	}
 	if _, err := svc.Query(context.Background(), []uuid.UUID{ch.ID}, base, base.Add(time.Hour), 999999); err != nil {
 		t.Fatalf("Query(huge): %v", err)
 	}
-	if !strings.Contains(reader.sql, "/ 1) * 1") {
-		t.Errorf("huge buckets did not clamp to MaxBuckets (bucket width 1):\n%s", reader.sql)
+	if !strings.Contains(reader.sql, "* 1000 / 360) * 360 / 1000.0") {
+		t.Errorf("huge buckets did not clamp to MaxBuckets (bucket width 360 ms):\n%s", reader.sql)
 	}
 }
 
