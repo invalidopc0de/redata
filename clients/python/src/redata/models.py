@@ -60,6 +60,26 @@ class Run:
         `run.streams()`; schema `runStreams(runId:)`)."""
         return self.client.run_streams(self)
 
+    def properties(self) -> list[RunProperty]:
+        """The run's metadata properties, ordered by name (design D8:
+        `run.properties()`; schema `runProperties(runId:)`)."""
+        return self.client.run_properties(self)
+
+
+@dataclass
+class RunProperty:
+    """One run-level metadata property (schema `RunProperty`, stored in
+    `redata_run_properties`): a flat string→string key-value namespace per
+    run, upserted on `(run_id, name)` — setting the same key twice updates
+    the value in place. `id` is the row key the server's update/delete
+    mutations take; the caller always already holds the `Run`, so `run_id`
+    is not carried. Properties are mutable after the fact — a consumer that
+    needs a stable view snapshots them."""
+
+    id: str
+    name: str
+    value: str
+
 
 @dataclass
 class Stream:

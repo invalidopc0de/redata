@@ -4,6 +4,7 @@ no server needed."""
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -248,6 +249,51 @@ def test_run_streams_parses() -> None:
     assert result[1].channel_count == 2
     assert result[1].created_at.year == 2026
     assert router.bodies[-1]["variables"] == {"runId": RUN_A["id"]}
+
+
+def test_run_properties_parses() -> None:
+    properties = [
+        {
+            "id": "77777777-7777-7777-7777-777777777777",
+            "name": "config.repo.hash",
+            "value": "abc123def456",
+        },
+        {
+            "id": "88888888-8888-8888-8888-888888888888",
+            "name": "mission",
+            "value": "static-fire",
+        },
+    ]
+    router = Router({
+        "run(id": lambda body: {"run": RUN_A},
+        "runProperties": lambda body: {"runProperties": properties},
+    })
+    c = make_client(router)
+    run = c.run(RUN_A["id"])
+
+    result = run.properties()  # the design's run.properties() sugar
+    # Server order (by name) is preserved — the client does not re-sort.
+    assert [(p.name, p.value) for p in result] == [
+        ("config.repo.hash", "abc123def456"),
+        ("mission", "static-fire"),
+    ]
+    assert result[0].id == "77777777-7777-7777-7777-777777777777"
+    assert router.bodies[-1]["variables"] == {"runId": RUN_A["id"]}
+
+
+def test_run_properties_unknown_run_is_empty_not_error() -> None:
+    # The server yields an empty list for an unknown run (not an error);
+    # run resolution normally fails earlier — this pins the pass-through.
+    router = Router({"runProperties": lambda body: {"runProperties": []}})
+    c = make_client(router)
+    run = Run(
+        client=c,
+        id="99999999-9999-9999-9999-999999999999",
+        name="ghost",
+        created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        updated_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+    assert c.run_properties(run) == []
 
 
 # -- the auth seam (D9) -------------------------------------------------------

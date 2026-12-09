@@ -14,6 +14,7 @@ from .models import (
     IngestJobStatus,
     Run,
     RunChannel,
+    RunProperty,
     Series,
     Stream,
     parse_time,
@@ -22,8 +23,9 @@ from .models import (
 if TYPE_CHECKING:  # pragma: no cover
     from .client import Client
 
-# The run's identifying fields — everything the models carry. `system` and
-# `properties` exist on the schema but are not part of the v1 client surface.
+# The run's identifying fields — everything RUNS_QUERY itself carries.
+# `properties` join the client surface via `run_properties()` (schema
+# `runProperties(runId:)`); `system` remains outside the v1 surface.
 RUNS_QUERY = """
 query Runs($limit: Int, $offset: Int) {
   runs(limit: $limit, offset: $offset) {
@@ -77,6 +79,20 @@ query RunChannels($runId: ID!) {
     tsMin
     tsMax
     createdAt
+  }
+}
+"""
+
+# The run's metadata properties: the server orders them by name; an unknown
+# run yields an empty list, not an error (run resolution normally fails
+# earlier, so this rarely fires). The nested `run` is not selected — the
+# caller always already holds the Run (the S-1 convention).
+RUN_PROPERTIES_QUERY = """
+query RunProperties($runId: ID!) {
+  runProperties(runId: $runId) {
+    id
+    name
+    value
   }
 }
 """
@@ -192,6 +208,14 @@ def parse_metadata(raw: object) -> dict | None:
     except ValueError:
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+def parse_run_property(payload: dict) -> RunProperty:
+    return RunProperty(
+        id=payload["id"],
+        name=payload["name"],
+        value=payload["value"],
+    )
 
 
 def parse_stream(payload: dict) -> Stream:

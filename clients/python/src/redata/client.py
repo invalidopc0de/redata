@@ -23,7 +23,7 @@ from .errors import (
     RedataError,
     RedataHTTPError,
 )
-from .models import IngestJob, Run, RunChannel, Series, Stream, parse_time
+from .models import IngestJob, Run, RunChannel, RunProperty, Series, Stream, parse_time
 from .session import Session
 from .upload import JobHandle, upload_parquet
 
@@ -182,6 +182,14 @@ class Client:
         `id` as its entry here."""
         data = self._gql(query.RUN_STREAMS_QUERY, {"runId": run.id})
         return [query.parse_stream(item) for item in data["runStreams"]]
+
+    def run_properties(self, run: Run) -> list[RunProperty]:
+        """The run's metadata properties, ordered by name (the server's
+        order; schema `runProperties(runId:)`). An unknown run yields the
+        server's empty list; run resolution normally fails earlier
+        (`run()` raises `NotFoundError`)."""
+        data = self._gql(query.RUN_PROPERTIES_QUERY, {"runId": run.id})
+        return [query.parse_run_property(item) for item in data["runProperties"]]
 
     def ingest_job(self, job_id: str) -> IngestJob:
         """Fetch one ingest job by id. An unknown id raises `NotFoundError`
