@@ -37,9 +37,14 @@ expose a reData instance to untrusted networks without adding auth.
 
 `createdAt` / `updatedAt` are **RFC 3339 strings** (e.g.
 `2026-12-05T00:08:34Z`). `updatedAt` is bumped by the server on rename.
-Plot-snapshot replay boundaries (`from`/`to`, `zoomFrom`/`zoomTo`) are the
-exception: they echo at **millisecond precision** (UTC), because they are
-re-query parameters, not labels.
+Catalog time bounds (`tsMin` / `tsMax` on channels and snapshot channels)
+render at **stored precision**: fixed six fractional digits, e.g.
+`2026-12-05T00:08:34.123456Z` (whole seconds carry `.000000`). Plot-snapshot
+replay boundaries (`from`/`to`, `zoomFrom`/`zoomTo`) are the exception: they
+echo at **millisecond precision** (UTC), because they are re-query
+parameters, not labels. The series query's bucket axis comes in two
+agreeing shapes — `timestamps` (epoch seconds) and `timestampsUs` (exact
+integer epoch microseconds) — see the series query.
 
 ## Numbers
 

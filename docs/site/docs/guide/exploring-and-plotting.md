@@ -57,7 +57,7 @@ Each scoped run expands into its **qualified-path hierarchy**:
   and centerline only. Missing data reads as a gap: band and line
   break where a bucket holds no samples.
 - **Scroll to zoom**; **Reload at this range** re-queries the visible window
-  at the plot's pixel resolution — bucket width drops to milliseconds, so
+  at the plot's pixel resolution — bucket width drops to microseconds, so
   zooming below a second keeps resolving; **Reset zoom** returns to the
   full queried range.
 - Hovering shows the **snapped crosshair** with full UTC timestamps; the

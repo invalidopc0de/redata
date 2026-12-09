@@ -3,7 +3,8 @@
 **Status:** PDR approved (Mark, 2026-12-09, "approved as written") — locks additive-only
 µs wire (`timestampsUs`), legacy runs keep the ms floor, stats field names
 (`sampleRateHz`/`deltaMeanNs`/`deltaStddevNs`/`quantizationStep`), and the Phase 1
-(D1–D9) / Phase 2 (D10) split. Implementation in progress on `feature/timestamp-precision`.
+(D1–D9) / Phase 2 (D10) split. Implementation complete on `feature/timestamp-precision`
+(commits `87e7d2d`…`7ccb511`); verification record: `cdr.md`.
 **Branch:** `feature/timestamp-precision`
 **Evidence base:** `research/Timestamp precision spike.md` (every engine/wire claim below
 was verified there — in-repo citations, Trino 484 docs at tag, GitHub states, and live

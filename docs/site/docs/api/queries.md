@@ -188,6 +188,10 @@ query($runId: ID!, $streamId: ID) {
     rowCount
     tsMin
     tsMax
+    sampleRateHz
+    deltaMeanNs
+    deltaStddevNs
+    quantizationStep
   }
 }
 ```
@@ -204,8 +208,12 @@ query($runId: ID!, $streamId: ID) {
         "unit": "lbf",
         "sourceColumn": "thrust",
         "rowCount": 4800,
-        "tsMin": "2026-12-05T00:13:00Z",
-        "tsMax": "2026-12-05T00:13:08Z"
+        "tsMin": "2026-12-05T00:13:00.000000Z",
+        "tsMax": "2026-12-05T00:13:08.000000Z",
+        "sampleRateHz": 600.0,
+        "deltaMeanNs": 1666666.7,
+        "deltaStddevNs": 21081.9,
+        "quantizationStep": null
       },
       {
         "id": "c62d...",
@@ -215,8 +223,12 @@ query($runId: ID!, $streamId: ID) {
         "unit": null,
         "sourceColumn": "vibration",
         "rowCount": 4800,
-        "tsMin": "2026-12-05T00:13:00Z",
-        "tsMax": "2026-12-05T00:13:08Z"
+        "tsMin": "2026-12-05T00:13:00.000000Z",
+        "tsMax": "2026-12-05T00:13:08.000000Z",
+        "sampleRateHz": null,
+        "deltaMeanNs": null,
+        "deltaStddevNs": null,
+        "quantizationStep": 0.001
       }
     ]
   }
@@ -237,6 +249,27 @@ query($runId: ID!, $streamId: ID) {
   schema, both populated).
 - `unit` is null unless the source column header carried one (the
   `name [unit]` / `name (unit)` convention).
+- **Sampled statistics** (`sampleRateHz`, `deltaMeanNs`, `deltaStddevNs`,
+  `quantizationStep`) describe the channel's sampled inter-sample
+  distribution and value grid — the inputs a plot's gap rule and
+  step-rendering mode consume. They are computed **lazily on the first
+  read after a data change** from a bounded sample of the channel's rows
+  (k evenly-spaced windows across the span), then cached: a repeat read
+  is free, and any re-ingest that moves the row count or max timestamp
+  invalidates the cache. All four are nullable — `null` means *not
+  computed or unsupported*, never a guess:
+  - `sampleRateHz` — the inverse of the mean sampled inter-sample
+    interval (null for a channel with no time range or a single sample);
+  - `deltaMeanNs` / `deltaStddevNs` — the mean and standard deviation
+    (ddof=1) of the sampled intervals, in nanoseconds; intervals are
+    computed between consecutive samples **within one window**, so a
+    window seam never injects a spurious gap — a dropout in the data
+    shows up as a single inflated interval among the rest;
+  - `quantizationStep` — the uniform grid spacing of a quantized
+    channel's values (e.g. `0.001` for a 12-bit converter's LSB); null
+    for continuous or noisy values with no detectable comb.
+  A server without a timeseries backend computes nothing and reports
+  nulls rather than failing the listing.
 
 ## `ingestJobs(runId)`
 
@@ -355,6 +388,7 @@ query($input: SeriesInput!) {
   series(input: $input) {
     channel { id name unit }
     timestamps
+    timestampsUs
     values
     valuesMin
     valuesMax
@@ -370,6 +404,7 @@ query($input: SeriesInput!) {
       {
         "channel": {"id": "a3f8...", "name": "thrust", "unit": "lbf"},
         "timestamps": [1796429580, 1796429582, 1796429584, 1796429586],
+        "timestampsUs": [1796429580000000, 1796429582000000, 1796429584000000, 1796429586000000],
         "values": [12.4, null, 12.9, null],
         "valuesMin": [11.8, null, 12.1, null],
         "valuesMax": [13.2, null, 13.7, null]
@@ -380,18 +415,25 @@ query($input: SeriesInput!) {
 ```
 
 - `timestamps` is the complete bucket axis — Unix epoch seconds, ascending,
-  anchored at the first bucket boundary at or before `from`. `values`,
-  `valuesMin` and `valuesMax` all have the same length, with `null` where a
-  bucket holds no samples (gaps; the plot renders them as envelope gaps).
-  Every channel in the query shares the one grid.
-- A bucket is `ceil((to − from) / buckets)` **milliseconds** wide, floored
-  at **1 ms** — the storage-precision floor, so a zoomed window resolves
-  below 1 s. `values` holds the bucket's average; `valuesMin`/`valuesMax`
-  hold its min/max, with `min <= avg <= max` wherever any of the three is
-  non-null. `buckets` defaults to `1200` and **clamps** to `1..10000` —
-  clamped, never rejected. The Explore frontend derives the count from the
-  plot's measured pixel width (one bucket per pixel column); a snapshot
-  freezes the count in use and replays it verbatim.
+  anchored at the first bucket boundary at or before `from`. `timestampsUs`
+  is the **same axis as exact integer epoch microseconds** — float64 epoch
+  seconds cannot carry a microsecond exactly at these magnitudes (the grid
+  is ~238 ns wide; ±0.119 µs of representation noise lands on every
+  delta), so consumers that need exact instants read this field; the two
+  never disagree (seconds is the integer divided by 10⁶, exact for
+  integers below 2⁵³ — year 2255). `values`, `valuesMin` and `valuesMax`
+  all have the same length as both axes, with `null` where a bucket holds
+  no samples (gaps; the plot renders them as envelope gaps). Every channel
+  in the query shares the one grid.
+- A bucket is `ceil((to − from) / buckets)` **microseconds** wide, floored
+  at **1 µs** — the storage-precision floor, so a zoomed window resolves
+  below 1 s and down to the microsecond. `values` holds the bucket's
+  average; `valuesMin`/`valuesMax` hold its min/max, with
+  `min <= avg <= max` wherever any of the three is non-null. `buckets`
+  defaults to `1200` and **clamps** to `1..10000` — clamped, never
+  rejected. The Explore frontend derives the count from the plot's
+  measured pixel width (one bucket per pixel column); a snapshot freezes
+  the count in use and replays it verbatim.
 - `channelIds`: duplicates are dropped (first occurrence wins) and results
   follow the input order. At most **20** channels — over the cap is an
   error, not a silent truncation: `too many channels: at most 20 per series
@@ -457,8 +499,8 @@ query($code: String!) {
           "unit": "lbf",
           "sourceColumn": "thrust",
           "rowCount": 4800,
-          "tsMin": "2026-12-05T00:13:00Z",
-          "tsMax": "2026-12-05T00:13:08Z",
+          "tsMin": "2026-12-05T00:13:00.000000Z",
+          "tsMax": "2026-12-05T00:13:08.000000Z",
           "runId": "cf90b01b-65cd-4fb3-ad0e-a3ac76f7f4f4",
           "runName": "hot fire #7"
         }
@@ -477,7 +519,9 @@ query($code: String!) {
   window when the capture was zoomed; both null when unzoomed) echo the
   captured boundaries at **millisecond precision**, normalized to UTC —
   they are re-query parameters, so the round trip is lossless. `createdAt`
-  stays at the second-precision display convention.
+  stays at the second-precision display convention. The frozen channels'
+  `tsMin`/`tsMax` are catalog bounds and render at stored precision
+  (six fractional digits, like the live `runChannels`).
 - `channels` are frozen catalog rows — labels, units, and run identity as
   captured; renames after capture don't leak in. A snapshot has no `name`:
   naming was removed, and snapshots are fully immutable (no mutation touches

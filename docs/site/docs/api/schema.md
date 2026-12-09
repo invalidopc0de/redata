@@ -59,6 +59,20 @@ type RunChannel {
   rowCount: Int64
   tsMin: String
   tsMax: String
+  # Sampled channel statistics (timestamp-precision D7-D9): computed lazily
+  # on the first read after a data change and cached until the channel's
+  # row count or max timestamp moves. Null means "not computed or
+  # unsupported" — a single-sample channel has no deltas, a continuous or
+  # noisy channel has no quantization step, and a server without a
+  # timeseries backend computes nothing. sampleRateHz is the inverse of
+  # the mean sampled inter-sample interval; deltaMeanNs/deltaStddevNs are
+  # the interval distribution (standard deviation with ddof=1) the gap
+  # rule consumes; quantizationStep is the uniform grid spacing of a
+  # quantized channel's values.
+  sampleRateHz: Float
+  deltaMeanNs: Float
+  deltaStddevNs: Float
+  quantizationStep: Float
   createdAt: String!
 }
 
@@ -89,10 +103,12 @@ type IngestJob {
 }
 
 # Plot query input: time bounds are RFC3339 (the schema's timestamp
-# convention); buckets clamps server-side to 1..10000 (default 1200) and
-# sizes millisecond-wide buckets (ceil(span/buckets), floored at 1 ms —
-# plot-resolution D2). The frontend's live default is derived from the
-# plot's rendered pixel width (one bucket per pixel column).
+# convention; fractional seconds are accepted — microsecond precision,
+# timestamp-precision D5); buckets clamps server-side to 1..10000
+# (default 1200) and sizes microsecond-wide buckets (ceil(span/buckets),
+# floored at 1 us — plot-resolution D2, extended by timestamp-precision
+# D5). The frontend's live default is derived from the plot's rendered
+# pixel width (one bucket per pixel column).
 input SeriesInput {
   channelIds: [ID!]!
   from: String!
@@ -113,8 +129,12 @@ input PlotSnapshotInput {
 }
 
 # One channel's server-side-downsampled series. Buckets are
-# millisecond-wide (ceil(span/buckets), floored at 1 ms); Timestamps is
-# the complete bucket axis (Unix epoch seconds, ms-anchored). Values is
+# microsecond-wide (ceil(span/buckets), floored at 1 us); Timestamps is
+# the complete bucket axis (Unix epoch seconds, microsecond-anchored) and
+# TimestampsUs the same axis as exact integer epoch-microseconds — the
+# render unit stays epoch seconds, exact-value consumers (cursors,
+# calibration, sub-ms reads) use the integer field; the two never
+# disagree (timestamp-precision D4). Values is
 # the per-bucket AVG; ValuesMin/ValuesMax are the per-bucket min and max —
 # the envelope a plot draws as a band around the avg centerline. All three
 # are the same length with null where a bucket holds no samples (dygraphs
@@ -122,6 +142,7 @@ input PlotSnapshotInput {
 type Series {
   channel: RunChannel!
   timestamps: [Float!]!
+  timestampsUs: [Float!]! # same axis, exact integer epoch-microseconds (Float carries integers < 2^53 exactly)
   values: [Float]!
   valuesMin: [Float]!
   valuesMax: [Float]!

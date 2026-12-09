@@ -92,7 +92,13 @@ single-sample channel needs explicit bounds (the auto range would be empty).
 Queries return typed models — no GraphQL anywhere in the call path. The
 server also computes a per-bucket min/max envelope for the plot; `Series`
 exposes only the per-bucket average (`values`) and ignores the envelope
-fields, by design.
+fields, by design. `Series.timestamps` is the bucket axis in epoch seconds;
+`Series.timestamps_us` carries the same axis as exact integer epoch
+microseconds (float64 seconds carry ~238 ns of representation noise at
+these magnitudes), and `to_pandas()` builds its UTC `ts` column from the
+exact axis when the server provides it. Uploads write microsecond
+timestamps (`timestamp("us")` Parquet); a datetime with any microsecond
+component lands in the lakehouse unchanged.
 
 ## Errors
 
