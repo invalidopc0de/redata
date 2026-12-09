@@ -8,11 +8,12 @@
 > traceability matrix: [`docs/test-plan.md`](../../test-plan.md) (REQ-ts.channel-stats,
 > REQ-data.us-precision rows).
 
-Date: *(pending — to be filled at review)*
+Date: 2026-12-09 (held twice — the map-zoom contract, then the settle
+tuning; **passed** same day)
 Participants: Mark Saunders (approver), OpenCode agent
 Design reviewed: design.md @ `f03b6b4` (PDR approved as written, Mark,
-2026-12-09) as realized on `feature/timestamp-precision` (9 commits, base
-`4f217e7` on develop)
+2026-12-09) as realized on `feature/timestamp-precision` (29 commits at
+pass, base `4f217e7` on develop)
 
 ## Requirements since the PDR baseline
 
@@ -27,7 +28,7 @@ slice after this one ships.
 
 ## Presented
 
-*(draft — to be walked with Mark at the CDR)*
+*(walked with Mark across the 2026-12-09 rounds recorded below)*
 
 1. **What was built and how it maps to the requirements.**
 
@@ -303,7 +304,21 @@ Gates: frontend vitest 196/196; frontend e2e 32/32 (stack rebuilt);
 
 ## Decisions (CDR form)
 
-*(pending — Mark Saunders)*
+**Verdict:** **Approved** (2026-12-09, Mark Saunders — sign-off in chat:
+"I'll pass the CDR now on these features"). The slice meets its design and
+requirements; review and verification are complete (register above; frozen
+evidence: addendum below). Three rounds on 2026-12-09: held for the map-zoom
+contract (A1 — settled before the merge), held for the settle tuning (the
+500 ms value), passed after the field-report round and the two rendering
+follow-ups (the in-place series swap, the envelope-converged dots —
+`design/plot-resolution/design.md` items 7-8; neither changes requirement
+semantics). Statuses flipped at sign-off: design INDEX row,
+REQ-ts.channel-stats, REQ-data.us-precision → implemented. Phase 2
+(REQ-data.ns-precision) is untouched by this verdict: shape locked (C1
+dual), its own slice, not started. Carried forward as Actions, not
+conditions: the ns-handling decision (Action 1) and the plot-UX consumer
+slice (Action 2). Merge: fast-forward `feature/timestamp-precision` →
+`develop` on this record; `master` waits for the release.
 
 ## Actions
 
