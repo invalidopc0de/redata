@@ -57,6 +57,65 @@ export function fullRunBounds(
   return lo <= hi ? [lo, hi] : null;
 }
 
+/**
+ * The channel's average sample interval in milliseconds, derived from its
+ * catalog row: the bounds span over the gaps between samples. Null when the
+ * row cannot vouch for an interval (missing rowCount or bounds, a
+ * non-positive span, a single sample) — callers treat "unknown" as "no
+ * opinion", never as zero. The drawPoints gate ("dot depth") keys on the
+ * same estimate, so the gate and the density floor below agree on one
+ * number per channel.
+ */
+export function sampleIntervalMs(c: PlotChannel): number | null {
+  if (c.rowCount === null || c.rowCount <= 1 || !c.tsMin || !c.tsMax) {
+    return null;
+  }
+  const spanMs = Date.parse(c.tsMax) - Date.parse(c.tsMin);
+  return spanMs > 0 ? spanMs / (c.rowCount - 1) : null;
+}
+
+/**
+ * The finest (smallest) sample interval among the plotted channels — the
+ * density floor of the shared bucket grid. The server buckets every channel
+ * of a query identically, so the grid can never usefully be finer than the
+ * fastest channel's own samples: below that width buckets start coming back
+ * EMPTY, and an empty bucket is a null that breaks the line and the band —
+ * a connected trace fragments into disconnected dots. Channels whose rows
+ * cannot vouch for an interval are skipped; null when none carries bounds.
+ */
+export function finestSampleIntervalMs(channels: PlotChannel[]): number | null {
+  let finest: number | null = null;
+  for (const c of channels) {
+    const interval = sampleIntervalMs(c);
+    if (interval !== null && (finest === null || interval < finest)) {
+      finest = interval;
+    }
+  }
+  return finest;
+}
+
+/**
+ * Applies the density floor to a requested bucket count: never more buckets
+ * than the span can fill at the finest plotted sample interval
+ * (floor(span / interval), minimum 1). A query asking for finer buckets than
+ * the data can fill gets the finest resolution the data actually renders —
+ * the extra columns would be empty (null gaps), not detail. The cap is
+ * deterministic from the channels' frozen rows and the range, so a snapshot
+ * replay of the stored count re-derives the same grid. Passes the request
+ * through unchanged when no channel vouches for an interval.
+ */
+export function densityCappedBuckets(
+  channels: PlotChannel[],
+  range: Range,
+  requested: number,
+): number {
+  const interval = finestSampleIntervalMs(channels);
+  if (interval === null) return requested;
+  const spanMs = Date.parse(range.to) - Date.parse(range.from);
+  if (!(spanMs > 0)) return requested;
+  return Math.max(1, Math.min(requested, Math.floor(spanMs / interval)));
+}
+
 /** A frozen plot definition (the GraphQL `PlotSnapshot`, non-null). */
 export type Snapshot = NonNullable<PlotSnapshotQuery['plotSnapshot']>;
 

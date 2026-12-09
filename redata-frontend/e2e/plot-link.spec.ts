@@ -214,19 +214,21 @@ test.describe('plot snapshots', () => {
     // The truth of what capture freezes: the last series query before the
     // click (the add path commits range/buckets only on success).
     // plot-resolution: the FIRST add ran before the plot mounted — the
-    // pre-measurement fallback (D1) — and the second add derives the
-    // count from the mounted plot's measured pixel width; the frozen
-    // count is the last committed one.
+    // pre-measurement fallback (D1), trimmed by the density floor to the
+    // 599 one-second buckets the fixture's 600 samples can fill — and the
+    // second add derives the count from the mounted plot's measured pixel
+    // width, capped the same way; the frozen count is the last committed one.
+    const DENSITY_CAP = 599; // 600 fixture samples over 599 s → 1 Hz
     const first = seriesInputs[0];
     const captured = seriesInputs[seriesInputs.length - 1];
-    expect(first.buckets).toBe(1200);
+    expect(first.buckets).toBe(DENSITY_CAP);
     const plotWidth = await page.evaluate(() => {
       const canvas = document.querySelector('canvas');
       return canvas?.parentElement?.clientWidth ?? 0;
     });
     expect(plotWidth).toBeGreaterThan(0);
     expect(captured.channelIds).toEqual([ids.thrust, ids.ego]);
-    expect(captured.buckets).toBe(plotWidth);
+    expect(captured.buckets).toBe(Math.min(plotWidth, DENSITY_CAP));
     expect(Date.parse(captured.from)).toBeLessThan(Date.parse(captured.to));
 
     // One click: the link lands in the clipboard (the click gesture
@@ -418,7 +420,7 @@ test.describe('plot snapshots', () => {
     await verifyContext.close();
   });
 
-  test('zoomed capture: settled zoom auto re-queries; queried range + zoom window on the wire; recipient opens zoomed; Reset zoom returns to the full run', async ({
+  test('zoomed capture: queried range + zoom window on the wire; recipient opens zoomed; Reset zoom returns to the full run', async ({
     browser,
   }) => {
     // Mark, 2026-12-06 (zoom-viewport redesign): "the query range should
@@ -428,16 +430,13 @@ test.describe('plot snapshots', () => {
     // shares the snapshot." — from/to are the QUERIED range; the visible
     // window rides alongside as zoomFrom/zoomTo.
     //
-    // Amendment A1 (map-zoom) reshapes the flow this test drives: the
-    // drag-zoom no longer needs "Reload at this range" to commit — the
-    // gesture's settle re-queries at the visible window, so the captured
-    // queried range IS the zoomed range after the auto re-query. The zoom
-    // window still riding alongside comes from the one gesture that does
-    // NOT re-query: a sub-deadband wheel zoom (the 2% bucket-width
-    // deadband keeps accidental notches from burning queries) — strictly
-    // inside the extent, so capture freezes it. And "Reset zoom" now
-    // returns to the FULL-RUN overview (the union of the channels'
-    // bounds), not the queried range.
+    // Amendment A1 (map-zoom) and the density floor shape the flow this
+    // test drives: the fixture data is 1 Hz, so a drag-zoom's settle finds
+    // the window's pixel density unsupportable — the floor-aware deadband
+    // holds the committed query (no re-query burns), and the drag window
+    // stays strictly inside the queried range: exactly the state capture
+    // freezes as zoomFrom/zoomTo. And "Reset zoom" returns to the FULL-RUN
+    // overview (the union of the channels' bounds), not the queried range.
     const context = await browser.newContext();
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
       origin: baseURL,
@@ -503,38 +502,17 @@ test.describe('plot snapshots', () => {
       },
     );
     await page.mouse.up();
-    // …committed WITHOUT a manual reload (amendment A1): the pointerup
-    // settles the gesture and the re-query lands at the visible window —
-    // the queried range is now W1, strictly inside the first one.
-    await expect
-      .poll(() => seriesInputs.length, { timeout: 15_000 })
-      .toBeGreaterThanOrEqual(2);
-    const w1 = seriesInputs[seriesInputs.length - 1];
-    expect(Date.parse(w1.from)).toBeGreaterThan(Date.parse(queried.from));
-    expect(Date.parse(w1.to)).toBeLessThan(Date.parse(queried.to));
-    await expect(reloadButton).toBeEnabled(); // the re-query committed
-    // The plot REBUILDS after the commit (the graph-creation effect's deps
-    // include the series — destroy + fresh uPlot): give it a beat, or the
-    // wheel could land in the gap and be dropped.
-    await page.waitForTimeout(250);
-
-    // A sub-deadband wheel zoom: the window narrows ~1.5% around the
-    // cursor, but the required bucket width stays within the 2% deadband
-    // of the committed one — no re-query burns. The visible window is now
-    // strictly inside the queried range: the state capture freezes as
+    // …and the settle after it burns NO query on this fixture: the data is
+    // 1 Hz (600 samples over 599 s), so the window's pixel density wants
+    // buckets finer than the samples can fill — the floor-aware deadband
+    // compares the EFFECTIVE required width (never finer than the sample
+    // interval, the width the density-capped query would run at anyway)
+    // and holds the committed query. A re-query here would return empty
+    // buckets — gaps, not detail. The window rides strictly inside the
+    // queried range as a pure lens: the state capture freezes as
     // zoomFrom/zoomTo.
-    const box2 = await canvas.boundingBox();
-    await page.mouse.move(
-      box2!.x + box2!.width * 0.5,
-      box2!.y + box2!.height * 0.5,
-    );
-    await page.mouse.wheel(0, -10);
-    // The settle fires a second after the gesture and decides: the
-    // deadband holds, so no third query may land.
-    const queriesBeforeWheel = seriesInputs.length;
-    expect(queriesBeforeWheel).toBe(2); // W0 + the auto re-query
-    await page.waitForTimeout(1300);
-    expect(seriesInputs.length).toBe(queriesBeforeWheel);
+    await page.waitForTimeout(800);
+    expect(seriesInputs.length).toBe(1); // W0 only — no re-query landed
 
     const seriesBeforeCapture = seriesInputs.length;
     await snapshotToolButton(page).click();
@@ -548,23 +526,24 @@ test.describe('plot snapshots', () => {
     expect(snapshotMutations).toHaveLength(1);
     const frozen = snapshotMutations[0];
     expect(frozen.channelIds).toEqual(queried.channelIds);
-    // plot-resolution: the frozen count is the one the last committed
-    // query used — the auto re-query's width-derived count — not the
-    // first add's pre-measurement fallback (`queried.buckets`).
-    expect(frozen.buckets).toBe(w1.buckets);
-    // from/to are the QUERIED range (W1 — which after A1's auto re-query
-    // IS the settled zoom window)…
-    expect(Date.parse(frozen.from)).toBe(Date.parse(w1.from));
-    expect(Date.parse(frozen.to)).toBe(Date.parse(w1.to));
-    // …and the sub-deadband wheel window rides alongside, strictly inside
-    // W1: its edges sit a fraction of a percent inside the data extent —
-    // many bucket-widths at this resolution — and the extent's
-    // bucket-grid edges lag the queried range by at most one bucket, so
-    // the strict inequalities hold with margin.
+    // The frozen count is the committed one — the first add's pre-
+    // measurement fallback, trimmed by the density floor to the 599
+    // one-second buckets the fixture's 600 samples can fill.
+    expect(frozen.buckets).toBe(queried.buckets);
+    // from/to are the QUERIED range (W0 — the saturated zoom-in never
+    // re-queried, so the queried range is still the first one)…
+    expect(Date.parse(frozen.from)).toBe(Date.parse(queried.from));
+    expect(Date.parse(frozen.to)).toBe(Date.parse(queried.to));
+    // …and the drag window rides alongside, strictly inside W0: its edges
+    // sit ~30% of the span inside the queried range — hundreds of
+    // bucket-widths at this resolution — so the strict inequalities hold
+    // with room to spare.
     expect(frozen.zoomFrom).toBeTruthy();
     expect(frozen.zoomTo).toBeTruthy();
-    expect(Date.parse(frozen.zoomFrom!)).toBeGreaterThan(Date.parse(w1.from));
-    expect(Date.parse(frozen.zoomTo!)).toBeLessThan(Date.parse(w1.to));
+    expect(Date.parse(frozen.zoomFrom!)).toBeGreaterThan(
+      Date.parse(queried.from),
+    );
+    expect(Date.parse(frozen.zoomTo!)).toBeLessThan(Date.parse(queried.to));
     expect(Date.parse(frozen.zoomFrom!)).toBeLessThan(
       Date.parse(frozen.zoomTo!),
     );
@@ -591,8 +570,8 @@ test.describe('plot snapshots', () => {
     ).toBeVisible({ timeout: 60_000 });
     const seeded = seededInputs[seededInputs.length - 1];
     expect(seeded.channelIds).toEqual(frozen.channelIds);
-    expect(second(seeded.from)).toBe(second(w1.from));
-    expect(second(seeded.to)).toBe(second(w1.to));
+    expect(second(seeded.from)).toBe(second(queried.from));
+    expect(second(seeded.to)).toBe(second(queried.to));
     expect(seeded.buckets).toBe(frozen.buckets);
 
     // …and opens ZOOMED to the frozen window: "Reload at this range"
@@ -609,31 +588,26 @@ test.describe('plot snapshots', () => {
     expect(second(viewport.from)).toBe(second(frozen.zoomFrom!));
     expect(second(viewport.to)).toBe(second(frozen.zoomTo!));
 
-    // Reset-zoom parity — a FRESH context (the recipient page above
-    // committed the zoom window as its queried range): "Reset zoom"
-    // returns to the FULL-RUN overview (amendment A1) — the query
-    // re-fetches at the union of the channels' bounds. For this
+    // Reset-zoom parity — on the recipient page itself: the viewport echo
+    // above committed the zoom window as its queried range, so "Reset
+    // zoom" is a real range change (amendment A1) — it re-queries at the
+    // FULL-RUN overview, the union of the channels' bounds. For this
     // single-channel fixture that is exactly the range the first live add
     // queried (`queried` — the catalog bounds). The wait for the reload
-    // button matters: a reset during the seed's load is skipped by the
-    // one-operation-at-a-time rule.
-    const parityContext = await browser.newContext();
-    const parity = await parityContext.newPage();
-    const parityInputs = captureSeriesInputs(parity);
-    await parity.goto(snapshotUrl);
+    // button matters: a reset during the echo's load is skipped by the
+    // one-operation-at-a-time rule. (A FRESH snapshot context would not
+    // work here: its queried range is the full run already, so the reset
+    // there is a lens-only no-op — the guard skips the re-query.)
     await expect(
-      parity.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeVisible({ timeout: 60_000 });
-    await expect(
-      parity
+      recipient
         .getByRole('region', { name: 'Plot' })
         .getByRole('button', { name: 'Reload at this range' }),
     ).toBeEnabled();
-    await parity.getByRole('button', { name: 'Reset zoom' }).click();
+    await recipient.getByRole('button', { name: 'Reset zoom' }).click();
     await expect
-      .poll(() => parityInputs.length, { timeout: 15_000 })
-      .toBeGreaterThanOrEqual(2);
-    const reset = parityInputs[parityInputs.length - 1];
+      .poll(() => seededInputs.length, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(3);
+    const reset = seededInputs[seededInputs.length - 1];
     // The reset range derives from the same catalog bounds as the first
     // live query — the edges agree to the instant; the bucket tolerance
     // is kept for float noise in the RFC3339 round trips.
@@ -653,7 +627,6 @@ test.describe('plot snapshots', () => {
     ).toEqual([]);
     await context.close();
     await recipientContext.close();
-    await parityContext.close();
   });
 
   test('unknown code: not-found callout over a normal, usable Explore', async ({

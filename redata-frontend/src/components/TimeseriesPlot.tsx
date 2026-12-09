@@ -9,6 +9,8 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import {
   formatUtcDateTime,
+  fullRunBounds,
+  sampleIntervalMs,
   seriesLabels,
   type PlotChannel,
   type SeriesResult,
@@ -16,13 +18,13 @@ import {
 
 /**
  * How long a zoom gesture must stay quiet before the visible window is
- * reported upward (map-zoom amendment A1): a full second, so a continuous
+ * reported upward (map-zoom amendment A1): half a second, so a continuous
  * zoom sequence — the natural pauses between wheel notches included —
  * settles into ONE report and the re-query lands after the gesture ends.
  * Landing mid-zoom would rebuild the plot at the queried range under an
  * in-flight lens, which reads as the plot stopping to query.
  */
-const ZOOM_SETTLE_MS = 1000;
+const ZOOM_SETTLE_MS = 500;
 
 /**
  * Series colors: a fixed 400-weight palette, cycled per series. Chosen to
@@ -327,6 +329,18 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       const dataLo = xColumn[0];
       const dataHi = xColumn[xColumn.length - 1];
       extentRef.current = { lo: dataLo, hi: dataHi };
+      // The lens ceiling is the FULL-RUN bounds, not the committed data's
+      // extent: a settle re-query (amendment A1) commits the visible window
+      // as the queried range, so the data extent IS the zoomed window —
+      // clamping zoom-out to it would trap the user (the window could never
+      // escape, so no re-query would ever see a wider window). Clamped to
+      // the full run, a zoom-out past the committed data escapes, re-queries,
+      // and widens; zooming all the way out lands on the same overview
+      // "Reset zoom" targets. The data extent stays in the union defensively
+      // (data beyond its channel bounds would otherwise be cut off).
+      const full = fullRunBounds(channels);
+      const clampLo = full ? Math.min(dataLo, full[0]) : dataLo;
+      const clampHi = full ? Math.max(dataHi, full[1]) : dataHi;
 
       // The y frame: the FULL queried range's extent (every bucket of every
       // channel), pinned with uPlot's usual 10% padding (its rangePad) and
@@ -385,10 +399,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
             : s && s.timestamps.length > 1
               ? (s.timestamps[1] - s.timestamps[0]) * 1000
               : null;
-        const intervalMs =
-          c.rowCount !== null && c.rowCount > 1 && c.tsMin && c.tsMax
-            ? (Date.parse(c.tsMax) - Date.parse(c.tsMin)) / (c.rowCount - 1)
-            : null;
+        const intervalMs = sampleIntervalMs(c);
         return bucketMs === null
           ? true
           : intervalMs !== null && bucketMs <= intervalMs;
@@ -619,9 +630,10 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // NATIVE non-passive listener: React's onWheel cannot preventDefault
       // (React attaches wheel passively at the root), so the page would
       // scroll while the plot zoomed. Zooming all the way out returns to
-      // the full extent (the scale is set back to the data extent — the
-      // capture "zoomed" derivation falls back to the queried range again);
-      // zooming in clamps at a 10ms span so the window can never degenerate.
+      // the full-run overview (the scale is set to the channels' catalog
+      // bounds — capture's "zoomed" derivation falls back to the queried
+      // range again); zooming in clamps at a 10ms span so the window can
+      // never degenerate.
       const MIN_HALF_MS = 5;
       // Map-zoom settle report (amendment A1): a zoom gesture — wheel or
       // the native drag — ends when the pointer goes quiet; after a short
@@ -661,8 +673,8 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         const anchorAt = u.posToVal(cursorPx, 'x');
         const anchor = Number.isFinite(anchorAt) ? anchorAt : (lo + hi) / 2;
         const span = Math.max((hi - lo) * factor, MIN_HALF_MS * 2);
-        if (span >= dataHi - dataLo) {
-          u.setScale('x', { min: dataLo, max: dataHi });
+        if (span >= clampHi - clampLo) {
+          u.setScale('x', { min: clampLo, max: clampHi });
           scheduleSettle();
           return;
         }
@@ -679,14 +691,14 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
             : 0.5;
         let from = anchor - pct * span;
         let to = from + span;
-        // Clamp to the data extent, keeping the span.
-        if (from < dataLo) {
-          from = dataLo;
-          to = dataLo + span;
+        // Clamp to the lens ceiling, keeping the span.
+        if (from < clampLo) {
+          from = clampLo;
+          to = clampLo + span;
         }
-        if (to > dataHi) {
-          to = dataHi;
-          from = dataHi - span;
+        if (to > clampHi) {
+          to = clampHi;
+          from = clampHi - span;
         }
         u.setScale('x', { min: from, max: to });
         scheduleSettle();

@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  densityCappedBuckets,
+  finestSampleIntervalMs,
   formatBytes,
   formatUtcDateTime,
   formatUtcRange,
   formatUtcTime,
   fullRunBounds,
   plotRange,
+  sampleIntervalMs,
   seriesLabels,
   toPlotChannels,
   toRFC3339,
@@ -248,5 +251,96 @@ describe('fullRunBounds', () => {
   it('returns null when no channel carries usable bounds', () => {
     expect(fullRunBounds([])).toBeNull();
     expect(fullRunBounds([ch('a'), ch('b', { tsMin: 'nope' })])).toBeNull();
+  });
+});
+
+describe('density floor', () => {
+  const SPAN_599S = {
+    from: '2026-12-01T00:00:00Z',
+    to: '2026-12-01T00:09:59Z',
+  };
+  // 600 samples over 599s: the fixture run's shape, a 1 Hz channel.
+  const slow = ch('slow', {
+    rowCount: 600,
+    tsMin: SPAN_599S.from,
+    tsMax: SPAN_599S.to,
+  });
+
+  it('derives the sample interval from the catalog row', () => {
+    expect(sampleIntervalMs(slow)).toBe(1000);
+  });
+
+  it('returns null when the row cannot vouch for an interval', () => {
+    const bounds = { tsMin: SPAN_599S.from, tsMax: SPAN_599S.to };
+    expect(sampleIntervalMs(ch('a', { ...bounds, rowCount: null }))).toBeNull();
+    expect(sampleIntervalMs(ch('a', { ...bounds, rowCount: 1 }))).toBeNull();
+    // No bounds at all.
+    expect(sampleIntervalMs(ch('a'))).toBeNull();
+    // A zero span vouches for nothing.
+    expect(
+      sampleIntervalMs(
+        ch('a', {
+          rowCount: 10,
+          tsMin: SPAN_599S.from,
+          tsMax: SPAN_599S.from,
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('takes the finest interval across the plotted channels', () => {
+    // 600000 samples over 599s: ~1ms — the fast end of a mixed plot.
+    const fast = ch('fast', {
+      rowCount: 600000,
+      tsMin: SPAN_599S.from,
+      tsMax: SPAN_599S.to,
+    });
+    expect(finestSampleIntervalMs([slow, ch('n'), fast])).toBeCloseTo(
+      599000 / 599999,
+      9,
+    );
+    // Channels without bounds are skipped; none vouching → null.
+    expect(finestSampleIntervalMs([ch('n')])).toBeNull();
+    expect(finestSampleIntervalMs([])).toBeNull();
+  });
+
+  it('caps the bucket count at what the span can fill', () => {
+    // Pixel-derived 1200 over a 599s span at 1 Hz: 599 one-second buckets
+    // are all the data can fill — the rest would be empty (null gaps).
+    expect(densityCappedBuckets([slow], SPAN_599S, 1200)).toBe(599);
+    // A narrower span caps harder: 180s → 180 buckets.
+    expect(
+      densityCappedBuckets(
+        [slow],
+        { from: SPAN_599S.from, to: '2026-12-01T00:03:00Z' },
+        900,
+      ),
+    ).toBe(180);
+    // A request already at or below the cap passes through.
+    expect(densityCappedBuckets([slow], SPAN_599S, 300)).toBe(300);
+    // A span below one interval never degenerates past a single bucket.
+    expect(
+      densityCappedBuckets(
+        [slow],
+        { from: SPAN_599S.from, to: '2026-12-01T00:00:00.5Z' },
+        900,
+      ),
+    ).toBe(1);
+  });
+
+  it('lets the fastest channel keep the pixel density of a shared grid', () => {
+    // The floor is the FINEST interval: a 6000-sample channel (~99.8ms)
+    // plotted with the 1 Hz one still gets its full 900 pixel buckets —
+    // the shared grid never goes finer than the fast channel's samples.
+    const fast = ch('fast', {
+      rowCount: 6000,
+      tsMin: SPAN_599S.from,
+      tsMax: SPAN_599S.to,
+    });
+    expect(densityCappedBuckets([slow, fast], SPAN_599S, 900)).toBe(900);
+  });
+
+  it('passes the request through when no channel vouches for an interval', () => {
+    expect(densityCappedBuckets([ch('a')], SPAN_599S, 1200)).toBe(1200);
   });
 });

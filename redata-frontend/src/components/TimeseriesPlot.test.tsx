@@ -293,6 +293,38 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
     expect(mocks.graphs[0].scales.x.min).toBe(0);
     expect(mocks.graphs[0].scales.x.max).toBe(100000);
   });
+
+  it('zooms out past the committed data toward the full-run bounds', () => {
+    // The state a settle re-query leaves behind: the committed series IS
+    // the queried window, narrower than the channels' catalog bounds. The
+    // lens ceiling is the FULL-RUN bounds, not the data extent — clamping
+    // to the committed data would trap zoom-out (the window could never
+    // escape, so no re-query would ever see a wider window). Here CHANNEL
+    // spans [0, 100000] ms while the series only [20000, 80000].
+    const narrow: SeriesResult[] = [
+      {
+        channel: { id: CHANNEL.id, name: CHANNEL.name, unit: CHANNEL.unit },
+        timestamps: [20, 30, 40, 50, 60, 70, 80],
+        values: [1, 2, 3, 4, 5, 6, 7],
+        valuesMin: [0, 1, 2, 3, 4, 5, 6],
+        valuesMax: [2, 3, 4, 5, 6, 7, 8],
+      },
+    ];
+    render(<TimeseriesPlot channels={[CHANNEL]} series={narrow} />);
+
+    // One zoom-out notch: span 60000 → 60000·exp(0.3) ≈ 80993 ms, still
+    // inside the full run — the window grows past BOTH committed edges.
+    wheel(200);
+    const { min, max } = mocks.graphs[0].scales.x;
+    expect(min).toBeLessThan(20000);
+    expect(max).toBeGreaterThan(80000);
+
+    // Keep zooming out: the snap branch lands on the FULL-RUN bounds
+    // exactly — the same overview "Reset zoom" targets.
+    for (let i = 0; i < 10; i++) wheel(200);
+    expect(mocks.graphs[0].scales.x.min).toBe(0);
+    expect(mocks.graphs[0].scales.x.max).toBe(100000);
+  });
 });
 
 describe('TimeseriesPlot recreation reset (CR-4-4)', () => {
@@ -375,7 +407,7 @@ describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
       wheel(-200);
       wheel(-100);
       expect(reports).toHaveLength(0);
-      vi.advanceTimersByTime(999);
+      vi.advanceTimersByTime(499);
       expect(reports).toHaveLength(0);
       vi.advanceTimersByTime(1);
       expect(reports).toHaveLength(1);
@@ -385,7 +417,7 @@ describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
       // The drag-zoom is uPlot's own: its end is a pointerup on the
       // container, which settles the same way.
       container.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(500);
       expect(reports).toHaveLength(2);
     } finally {
       vi.useRealTimers();
@@ -397,7 +429,7 @@ describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
     try {
       render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
       wheel(-200);
-      vi.advanceTimersByTime(1100);
+      vi.advanceTimersByTime(600);
       // Nothing to assert but the absence of a crash: the settle timer
       // never arms without onZoomSettle.
       expect(mocks.graphs[0].scales.x.min).toBeGreaterThan(0);

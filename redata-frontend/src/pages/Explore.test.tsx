@@ -186,6 +186,11 @@ const IMPLICIT_A = { id: 'stream-a', label: '' };
 
 // The channel rows carry the D6 catalog shape the tree reads: qualifiedName
 // (== name for implicit-stream rows) and the owning stream.
+// Thrust is a FAST channel (~100 ms sample interval): the map-zoom re-query
+// tests need data that can carry pixel-density zoom — the density floor caps
+// every query at the sample interval, so a 1 Hz channel saturates at the
+// full run's resolution and never re-queries deeper. EGO_ROW keeps the 1 Hz
+// shape for the density-floor tests.
 const THRUST_ROW = {
   id: 'ch-thrust',
   name: 'thrust',
@@ -193,7 +198,7 @@ const THRUST_ROW = {
   stream: IMPLICIT_A,
   unit: 'lbf',
   sourceColumn: 'thrust [lbf]',
-  rowCount: 600,
+  rowCount: 6000,
   tsMin: '2026-12-01T00:00:00Z',
   tsMax: '2026-12-01T00:09:59Z',
 };
@@ -838,7 +843,7 @@ const FROZEN: Snapshot = {
       name: 'thrust',
       unit: 'lbf',
       sourceColumn: 'thrust [lbf]',
-      rowCount: 600,
+      rowCount: 6000,
       tsMin: '2026-12-01T00:00:00Z',
       tsMax: '2026-12-01T00:09:59Z',
       runId: RUN_A.id,
@@ -1284,8 +1289,8 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
         }),
       );
     }
-    // The settle debounce is a full second: the waitFor window must
-    // outlast it (the re-query fires ~1 s after the last notch).
+    // The settle debounce is half a second: the waitFor window must
+    // outlast it (the re-query fires ~500 ms after the last notch).
     await waitFor(
       () => expect(mocks.fetchSeries).toHaveBeenCalledTimes(2),
       { timeout: 3000 },
@@ -1312,7 +1317,7 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     // A two-pixel notch resolves to a 0.3% bucket-width change: inside the
     // 2% deadband, so the settle report must NOT burn a query (an
     // accidental notch or a sub-pixel resize stays a pure lens). The wait
-    // outlasts the one-second settle so the decision has actually been
+    // outlasts the half-second settle so the decision has actually been
     // made when the count is checked.
     const container = mocks.containers[mocks.containers.length - 1];
     container.dispatchEvent(
@@ -1325,8 +1330,118 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
         bubbles: true,
       }),
     );
-    await new Promise((resolve) => setTimeout(resolve, 1300));
+    await new Promise((resolve) => setTimeout(resolve, 800));
     expect(mocks.fetchSeries).toHaveBeenCalledTimes(1);
+  });
+
+  it('caps the bucket count at the sample density; a saturated zoom-in burns no query', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    // ego is the 1 Hz channel (600 samples over 599 s) — the density
+    // floor's textbook case.
+    await user.click(
+      await screen.findByRole('button', { name: 'Add ego to plot' }),
+    );
+    await screen.findByRole('button', { name: 'Remove ego from plot' });
+
+    // The first query ran pre-measurement (the 1200 fallback): the cap
+    // trims it to the 599 one-second buckets the span can actually fill —
+    // finer buckets would come back EMPTY (null gaps, not detail).
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(1));
+    expect(mocks.fetchSeries.mock.calls[0][2]).toBe(599);
+
+    resizeTo(900);
+    // Five notches: the window shrinks to ~47% and the pixels want ~314 ms
+    // buckets — but the data is 1 Hz, so the floor-aware deadband compares
+    // the EFFECTIVE required width (never finer than the sample interval,
+    // the width the capped query would run at anyway) and holds. A
+    // re-query here would buy empty buckets — the fragmentation the floor
+    // removes.
+    const container = mocks.containers[mocks.containers.length - 1];
+    for (let i = 0; i < 5; i++) {
+      container.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: -100,
+          deltaMode: 0,
+          clientX: 450,
+          clientY: 100,
+          cancelable: true,
+          bubbles: true,
+        }),
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-queries when a settled zoom-out escapes the committed range', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(1));
+
+    // Zoom in past the deadband: the fast channel carries pixel density,
+    // so the settle re-query commits the narrow window as the queried
+    // range — the state that used to trap zoom-out (the committed data
+    // extent WAS the window, and the wheel clamped to it).
+    const container = mocks.containers[mocks.containers.length - 1];
+    for (let i = 0; i < 5; i++) {
+      container.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: -100,
+          deltaMode: 0,
+          clientX: 450,
+          clientY: 100,
+          cancelable: true,
+          bubbles: true,
+        }),
+      );
+    }
+    await waitFor(
+      () => expect(mocks.fetchSeries).toHaveBeenCalledTimes(2),
+      { timeout: 3000 },
+    );
+    const committed = mocks.fetchSeries.mock.calls[1] as unknown as [
+      unknown,
+      { from: string; to: string },
+      number,
+    ];
+
+    // The commit REBUILDS the plot (fresh uPlot); beat, then zoom back out.
+    // The lens ceiling is the FULL-RUN bounds, so the window escapes the
+    // committed range — and the settle re-query widens it back.
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const latest = mocks.containers[mocks.containers.length - 1];
+    for (let i = 0; i < 2; i++) {
+      latest.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: 200,
+          deltaMode: 0,
+          clientX: 450,
+          clientY: 100,
+          cancelable: true,
+          bubbles: true,
+        }),
+      );
+    }
+    await waitFor(
+      () => expect(mocks.fetchSeries).toHaveBeenCalledTimes(3),
+      { timeout: 3000 },
+    );
+    const widened = mocks.fetchSeries.mock.calls[2] as unknown as [
+      unknown,
+      { from: string; to: string },
+      number,
+    ];
+    expect(Date.parse(widened[1].from)).toBeLessThan(
+      Date.parse(committed[1].from),
+    );
+    expect(Date.parse(widened[1].to)).toBeGreaterThan(
+      Date.parse(committed[1].to),
+    );
   });
 });
 

@@ -19,7 +19,9 @@ import {
 import { client } from '@/api/client';
 import {
   DEFAULT_BUCKETS,
+  densityCappedBuckets,
   fetchSeries,
+  finestSampleIntervalMs,
   fullRunBounds,
   plotRange,
   seriesLabels,
@@ -386,15 +388,21 @@ function Explore() {
       // range") derives one bucket per pixel column from the plot's
       // measured width — falling back to DEFAULT_BUCKETS only before the
       // first measurement (no plot mounted yet, or jsdom's zero-width
-      // container). The committed triple below records whichever count was
-      // used, so a live capture stores the pixel-derived number; for widths
-      // above the server's MaxBuckets clamp it records the requested
-      // (pre-clamp) count — ClampBuckets is deterministic and shared with
-      // capture, so replay re-clamps identically and stays faithful.
-      const buckets =
+      // container). The density floor then caps the count at what the span
+      // can fill at the finest plotted sample interval: buckets below that
+      // width come back EMPTY — nulls that break the line and the band, the
+      // fragmentation deep zoom used to show — and the cap is deterministic
+      // from the channels' rows and the range, so replay re-derives the same
+      // grid. The committed triple below records whichever count was used,
+      // so a live capture stores the effective number; for widths above the
+      // server's MaxBuckets clamp it records the requested (pre-clamp)
+      // count — ClampBuckets is deterministic and shared with capture, so
+      // replay re-clamps identically and stays faithful.
+      const derived =
         opts?.buckets ??
         plotRef.current?.getPlotWidth() ??
         DEFAULT_BUCKETS;
+      const buckets = densityCappedBuckets(channels, range, derived);
       if (opts?.gen !== undefined) lastLoadGenRef.current = opts.gen;
       setSeriesStatus('loading');
       setSeriesError(null);
@@ -1005,7 +1013,16 @@ function Explore() {
         Date.parse(queriedRange.to) - Date.parse(queriedRange.from);
       if (visibleSpan <= 0 || queriedSpan <= 0) return;
       const currentWidth = queriedSpan / queriedBuckets;
-      const requiredWidth = visibleSpan / width;
+      // The required width is floor-aware: a query at this window runs at
+      // min(pixel width, span/finestInterval) buckets — the density floor
+      // loadSeries applies — so its effective width never beats the sample
+      // interval. Comparing the raw pixel width would re-query a saturated
+      // plot on every gesture for resolution the data cannot carry (empty
+      // buckets, not detail).
+      const finest = finestSampleIntervalMs(plotChannels);
+      const pixelWidth = visibleSpan / width;
+      const requiredWidth =
+        finest !== null ? Math.max(pixelWidth, finest) : pixelWidth;
       // Two triggers: the visible window resolves to a finer bucket width
       // than the committed query (deeper shows resolution the pixels could
       // always carry), OR it escapes the queried range entirely (wider

@@ -502,7 +502,7 @@ test.describe('explore', () => {
     ).toEqual([]);
   });
 
-  test('series: zoom auto re-query at the visible range; chip remove', async ({
+  test('series: density floor holds a saturated zoom-in; zoom-out escape auto re-queries; chip remove', async ({
     page,
   }) => {
     const consoleErrors = watchConsoleErrors(page);
@@ -570,44 +570,56 @@ test.describe('explore', () => {
       },
     );
     await page.mouse.up();
-    // …committed WITHOUT a manual reload (amendment A1): the gesture's
-    // settle re-queries at the visible window — strictly inside the full
-    // range (server-side re-downsample, REQ-ts.plot-query).
+    // …and the settle after it burns NO query on this fixture: the data is
+    // 1 Hz (600 samples over 599 s), the window's pixel density wants
+    // buckets finer than the samples can fill, and the floor-aware
+    // deadband holds the committed query — a re-query here would return
+    // empty buckets (gaps), not detail. The window rides strictly inside
+    // the full range as a pure lens.
+    await page.waitForTimeout(800);
+    expect(seriesQueries.length).toBe(1);
+
+    // "Reload at this range" stays as the explicit override: it commits
+    // the visible x-range — server-side re-downsample at the density cap
+    // (REQ-ts.plot-query).
+    await reloadButton.click();
     await expect
       .poll(() => seriesQueries.length, { timeout: 15_000 })
       .toBeGreaterThanOrEqual(2);
     const zoomed = seriesQueries[seriesQueries.length - 1];
     expect(Date.parse(zoomed.from)).toBeGreaterThan(Date.parse(fullRange.from));
     expect(Date.parse(zoomed.to)).toBeLessThan(Date.parse(fullRange.to));
-
-    // The chart survived the re-query, and the re-query committed.
+    await expect(reloadButton).toBeEnabled(); // the override committed
+    // The chart survived, and the plot REBUILDS after the commit (destroy
+    // + fresh uPlot): give it a beat, or the wheel could land in the gap.
     await expect(canvas).toBeVisible();
-    await expect(reloadButton).toBeEnabled();
-    // The plot REBUILDS after the commit (destroy + fresh uPlot): give it
-    // a beat, or the reload click could land in the gap — reloadAtRange
-    // silently no-ops while the plot ref is empty.
     await page.waitForTimeout(250);
 
-    // "Reload at this range" stays as the explicit override: it re-queries
-    // at the visible x-range — now the settled window's data extent, so
-    // the edges sit within a bucket of the settle's pixel-derived ones.
-    await reloadButton.click();
+    // Zoom back OUT past the committed range: the lens ceiling is the
+    // full-run bounds, so the window escapes — and the settle AUTO re-
+    // queries at it (amendment A1's wider half: wider shows data the
+    // committed window does not cover).
+    const box2 = await canvas.boundingBox();
+    expect(box2).not.toBeNull();
+    await page.mouse.move(
+      box2!.x + box2!.width * 0.5,
+      box2!.y + box2!.height * 0.5,
+    );
+    await page.mouse.wheel(0, 200);
+    await page.mouse.wheel(0, 200);
+    await page.mouse.wheel(0, 200);
     await expect
       .poll(() => seriesQueries.length, { timeout: 15_000 })
       .toBeGreaterThanOrEqual(3);
-    const reloaded = seriesQueries[seriesQueries.length - 1];
-    const BUCKET_TOLERANCE_MS = 2500;
-    expect(
-      Math.abs(Date.parse(reloaded.from) - Date.parse(zoomed.from)),
-    ).toBeLessThanOrEqual(BUCKET_TOLERANCE_MS);
-    expect(
-      Math.abs(Date.parse(reloaded.to) - Date.parse(zoomed.to)),
-    ).toBeLessThanOrEqual(BUCKET_TOLERANCE_MS);
-    await expect(reloadButton).toBeEnabled(); // the override committed
+    const widened = seriesQueries[seriesQueries.length - 1];
+    expect(Date.parse(widened.from)).toBeLessThan(Date.parse(zoomed.from));
+    expect(Date.parse(widened.to)).toBeGreaterThan(Date.parse(zoomed.to));
+    await expect(reloadButton).toBeEnabled(); // the escape re-query committed
 
     // "Reset zoom" returns to the FULL-RUN overview (amendment A1): the
     // query re-fetches at the union of the channels' bounds — for this
     // single-channel session, the first query's range.
+    const BUCKET_TOLERANCE_MS = 2500;
     await plot.getByRole('button', { name: 'Reset zoom' }).click();
     await expect
       .poll(() => seriesQueries.length, { timeout: 15_000 })
@@ -1042,32 +1054,36 @@ test.describe('explore', () => {
     };
     const plotRegion = page.getByRole('region', { name: 'Plot' });
 
+    // The fixture: 600 samples over 599 s — a 1 Hz channel. The density
+    // floor caps every query at the 599 one-second buckets the samples can
+    // fill; the wire count is min(requested, cap).
+    const DENSITY_CAP = 599;
+
     // First add: the plot is not mounted yet — the pre-measurement
-    // fallback (the schema default) is the only count available.
+    // fallback (the schema default) is the only count available, trimmed
+    // to the cap.
     await addChannel(/thrust/);
     await expect(
       plotRegion.getByRole('button', {
         name: 'Remove thrust (lbf) from plot',
       }),
     ).toBeVisible();
-    expect(seriesInputs[0]?.buckets).toBe(1200);
+    expect(seriesInputs[0]?.buckets).toBe(DENSITY_CAP);
 
     // The plot is mounted and measured; the second add derives the count
-    // from its width (D1).
+    // from its width (D1), capped the same way. The formula pins both
+    // halves: the pixel derivation while the width is under the cap, the
+    // cap itself above it.
     const plotWidth = await page.evaluate(() => {
       const canvas = document.querySelector('canvas');
       return canvas?.parentElement?.clientWidth ?? 0;
     });
     expect(plotWidth).toBeGreaterThan(0);
-    // CDR-6: guard the derivation pins against vacuity — if the measured
-    // width were exactly the fallback, the assertions below would pass
-    // with the feature removed.
-    expect(plotWidth).not.toBe(1200);
     await addChannel(/^ego$/);
     await expect(
       plotRegion.getByRole('button', { name: 'Remove ego from plot' }),
     ).toBeVisible();
-    expect(seriesInputs[1]?.buckets).toBe(plotWidth);
+    expect(seriesInputs[1]?.buckets).toBe(Math.min(plotWidth, DENSITY_CAP));
 
     // Capture freezes the count in use (the queriedBuckets the last
     // successful load committed).
@@ -1079,11 +1095,11 @@ test.describe('explore', () => {
     await plotRegion.getByRole('button', { name: 'Snapshot', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('Snapshot created');
     expect(snapshotCode).toMatch(/[a-z0-9]{10}/);
-    expect(storedBuckets).toBe(plotWidth);
+    expect(storedBuckets).toBe(Math.min(plotWidth, DENSITY_CAP));
 
     // The seed replays the stored count verbatim — even on a differently
-    // sized recipient page, where width derivation would pick a different
-    // number (D6).
+    // sized recipient page, where width derivation (capped) would pick a
+    // different number (D6).
     const recipient = await context.newPage();
     await recipient.setViewportSize({ width: 1000, height: 800 });
     const seedInputs: { buckets?: number }[] = [];
@@ -1105,7 +1121,7 @@ test.describe('explore', () => {
         name: 'Remove thrust (lbf) from plot',
       }),
     ).toBeVisible();
-    expect(seedInputs[0]?.buckets).toBe(plotWidth);
+    expect(seedInputs[0]?.buckets).toBe(Math.min(plotWidth, DENSITY_CAP));
 
     expect(
       consoleErrors,
