@@ -1284,7 +1284,12 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
         }),
       );
     }
-    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(2));
+    // The settle debounce is a full second: the waitFor window must
+    // outlast it (the re-query fires ~1 s after the last notch).
+    await waitFor(
+      () => expect(mocks.fetchSeries).toHaveBeenCalledTimes(2),
+      { timeout: 3000 },
+    );
     const second = mocks.fetchSeries.mock.calls[1] as unknown as [
       unknown,
       { from: string; to: string },
@@ -1306,7 +1311,9 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
 
     // A two-pixel notch resolves to a 0.3% bucket-width change: inside the
     // 2% deadband, so the settle report must NOT burn a query (an
-    // accidental notch or a sub-pixel resize stays a pure lens).
+    // accidental notch or a sub-pixel resize stays a pure lens). The wait
+    // outlasts the one-second settle so the decision has actually been
+    // made when the count is checked.
     const container = mocks.containers[mocks.containers.length - 1];
     container.dispatchEvent(
       new WheelEvent('wheel', {
@@ -1318,7 +1325,7 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
         bubbles: true,
       }),
     );
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await new Promise((resolve) => setTimeout(resolve, 1300));
     expect(mocks.fetchSeries).toHaveBeenCalledTimes(1);
   });
 });

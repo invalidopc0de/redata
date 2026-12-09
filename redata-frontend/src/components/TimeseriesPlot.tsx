@@ -16,11 +16,13 @@ import {
 
 /**
  * How long a zoom gesture must stay quiet before the visible window is
- * reported upward (map-zoom amendment A1): long enough that a wheel flick
- * or a drag settles into one report, short enough that the re-query feels
- * like part of the gesture.
+ * reported upward (map-zoom amendment A1): a full second, so a continuous
+ * zoom sequence — the natural pauses between wheel notches included —
+ * settles into ONE report and the re-query lands after the gesture ends.
+ * Landing mid-zoom would rebuild the plot at the queried range under an
+ * in-flight lens, which reads as the plot stopping to query.
  */
-const ZOOM_SETTLE_MS = 250;
+const ZOOM_SETTLE_MS = 1000;
 
 /**
  * Series colors: a fixed 400-weight palette, cycled per series. Chosen to

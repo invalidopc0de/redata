@@ -529,11 +529,11 @@ test.describe('plot snapshots', () => {
       box2!.y + box2!.height * 0.5,
     );
     await page.mouse.wheel(0, -10);
-    // The settle fires 250 ms after the gesture and decides: the deadband
-    // holds, so no third query may land.
+    // The settle fires a second after the gesture and decides: the
+    // deadband holds, so no third query may land.
     const queriesBeforeWheel = seriesInputs.length;
     expect(queriesBeforeWheel).toBe(2); // W0 + the auto re-query
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(1300);
     expect(seriesInputs.length).toBe(queriesBeforeWheel);
 
     const seriesBeforeCapture = seriesInputs.length;

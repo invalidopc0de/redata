@@ -375,7 +375,7 @@ describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
       wheel(-200);
       wheel(-100);
       expect(reports).toHaveLength(0);
-      vi.advanceTimersByTime(249);
+      vi.advanceTimersByTime(999);
       expect(reports).toHaveLength(0);
       vi.advanceTimersByTime(1);
       expect(reports).toHaveLength(1);
@@ -385,7 +385,7 @@ describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
       // The drag-zoom is uPlot's own: its end is a pointerup on the
       // container, which settles the same way.
       container.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
-      vi.advanceTimersByTime(250);
+      vi.advanceTimersByTime(1000);
       expect(reports).toHaveLength(2);
     } finally {
       vi.useRealTimers();
@@ -397,7 +397,7 @@ describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
     try {
       render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
       wheel(-200);
-      vi.advanceTimersByTime(500);
+      vi.advanceTimersByTime(1100);
       // Nothing to assert but the absence of a crash: the settle timer
       // never arms without onZoomSettle.
       expect(mocks.graphs[0].scales.x.min).toBeGreaterThan(0);
