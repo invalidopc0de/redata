@@ -502,7 +502,7 @@ test.describe('explore', () => {
     ).toEqual([]);
   });
 
-  test('series: zoom re-query at the visible range; chip remove', async ({
+  test('series: zoom auto re-query at the visible range; chip remove', async ({
     page,
   }) => {
     const consoleErrors = watchConsoleErrors(page);
@@ -547,7 +547,14 @@ test.describe('explore', () => {
     const fullRange = seriesQueries[0];
     expect(Date.parse(fullRange.from)).toBeLessThan(Date.parse(fullRange.to));
 
-    // dygraphs drag-select zoom (pointer path over the canvas).
+    // The first query has landed — the plot is interactive (the reload
+    // button enables only on a settled status).
+    const reloadButton = plot.getByRole('button', {
+      name: 'Reload at this range',
+    });
+    await expect(reloadButton).toBeEnabled();
+
+    // drag-select zoom over the canvas (the plot's native cursor drag)…
     const box = await canvas.boundingBox();
     expect(box).not.toBeNull();
     await page.mouse.move(
@@ -563,11 +570,9 @@ test.describe('explore', () => {
       },
     );
     await page.mouse.up();
-    await page.waitForTimeout(300); // let the client-side zoom settle
-
-    // "Reload at this range" re-queries at the visible x-range — strictly
-    // inside the full range (server-side re-downsample, REQ-ts.plot-query).
-    await plot.getByRole('button', { name: 'Reload at this range' }).click();
+    // …committed WITHOUT a manual reload (amendment A1): the gesture's
+    // settle re-queries at the visible window — strictly inside the full
+    // range (server-side re-downsample, REQ-ts.plot-query).
     await expect
       .poll(() => seriesQueries.length, { timeout: 15_000 })
       .toBeGreaterThanOrEqual(2);
@@ -575,11 +580,46 @@ test.describe('explore', () => {
     expect(Date.parse(zoomed.from)).toBeGreaterThan(Date.parse(fullRange.from));
     expect(Date.parse(zoomed.to)).toBeLessThan(Date.parse(fullRange.to));
 
-    // The chart survived the re-query.
+    // The chart survived the re-query, and the re-query committed.
     await expect(canvas).toBeVisible();
+    await expect(reloadButton).toBeEnabled();
+    // The plot REBUILDS after the commit (destroy + fresh uPlot): give it
+    // a beat, or the reload click could land in the gap — reloadAtRange
+    // silently no-ops while the plot ref is empty.
+    await page.waitForTimeout(250);
 
-    // Reset zoom returns to the queried range (client-side only).
+    // "Reload at this range" stays as the explicit override: it re-queries
+    // at the visible x-range — now the settled window's data extent, so
+    // the edges sit within a bucket of the settle's pixel-derived ones.
+    await reloadButton.click();
+    await expect
+      .poll(() => seriesQueries.length, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(3);
+    const reloaded = seriesQueries[seriesQueries.length - 1];
+    const BUCKET_TOLERANCE_MS = 2500;
+    expect(
+      Math.abs(Date.parse(reloaded.from) - Date.parse(zoomed.from)),
+    ).toBeLessThanOrEqual(BUCKET_TOLERANCE_MS);
+    expect(
+      Math.abs(Date.parse(reloaded.to) - Date.parse(zoomed.to)),
+    ).toBeLessThanOrEqual(BUCKET_TOLERANCE_MS);
+    await expect(reloadButton).toBeEnabled(); // the override committed
+
+    // "Reset zoom" returns to the FULL-RUN overview (amendment A1): the
+    // query re-fetches at the union of the channels' bounds — for this
+    // single-channel session, the first query's range.
     await plot.getByRole('button', { name: 'Reset zoom' }).click();
+    await expect
+      .poll(() => seriesQueries.length, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(4);
+    const overview = seriesQueries[seriesQueries.length - 1];
+    expect(
+      Math.abs(Date.parse(overview.from) - Date.parse(fullRange.from)),
+    ).toBeLessThanOrEqual(BUCKET_TOLERANCE_MS);
+    expect(
+      Math.abs(Date.parse(overview.to) - Date.parse(fullRange.to)),
+    ).toBeLessThanOrEqual(BUCKET_TOLERANCE_MS);
+    await expect(reloadButton).toBeEnabled(); // the overview query committed
 
     // Chip remove flips the plot back to its empty state.
     await plot

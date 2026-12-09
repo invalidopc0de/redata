@@ -138,8 +138,12 @@ const CHANNEL: PlotChannel = {
   unit: 'lbf',
   sourceColumn: 'thrust [lbf]',
   rowCount: 100,
-  tsMin: '2026-12-01T00:00:00Z',
-  tsMax: '2026-12-01T00:01:40Z',
+  // The catalog bounds must match the series' own span: the plot anchors
+  // its x-scale extent (reset target, zoom-out clamp, "zoomed" derivation)
+  // on the union of channel bounds, so a decorative bound that disagrees
+  // with the data would anchor the lens off the data.
+  tsMin: '1970-01-01T00:00:00Z',
+  tsMax: '1970-01-01T00:01:40Z',
   runId: 'run-1',
   runName: 'Static Fire #7',
 };
@@ -350,6 +354,56 @@ describe('TimeseriesPlot cursor snap (nearest drawn point)', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
     hover(5);
     await screen.findByText('1970-01-01 00:00:50 UTC');
+  });
+});
+
+describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
+  it('reports the settled window once per quiet gesture — wheel and pointerup', () => {
+    vi.useFakeTimers();
+    try {
+      const reports: [number, number][] = [];
+      render(
+        <TimeseriesPlot
+          channels={[CHANNEL]}
+          series={series()}
+          onZoomSettle={(r) => reports.push(r)}
+        />,
+      );
+      const container = mocks.containers[mocks.containers.length - 1];
+
+      // A flick of notches inside the debounce settles into ONE report.
+      wheel(-200);
+      wheel(-100);
+      expect(reports).toHaveLength(0);
+      vi.advanceTimersByTime(249);
+      expect(reports).toHaveLength(0);
+      vi.advanceTimersByTime(1);
+      expect(reports).toHaveLength(1);
+      const { min, max } = mocks.graphs[0].scales.x;
+      expect(reports[0]).toEqual([min, max]);
+
+      // The drag-zoom is uPlot's own: its end is a pointerup on the
+      // container, which settles the same way.
+      container.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+      vi.advanceTimersByTime(250);
+      expect(reports).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stays silent without the callback', () => {
+    vi.useFakeTimers();
+    try {
+      render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+      wheel(-200);
+      vi.advanceTimersByTime(500);
+      // Nothing to assert but the absence of a crash: the settle timer
+      // never arms without onZoomSettle.
+      expect(mocks.graphs[0].scales.x.min).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

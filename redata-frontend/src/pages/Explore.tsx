@@ -20,6 +20,7 @@ import { client } from '@/api/client';
 import {
   DEFAULT_BUCKETS,
   fetchSeries,
+  fullRunBounds,
   plotRange,
   seriesLabels,
   toPlotChannels,
@@ -981,6 +982,108 @@ function Explore() {
     announce,
   ]);
 
+  // Map-zoom (plot-resolution amendment A1): the plot reports the settled
+  // visible window after a zoom gesture goes quiet; when that window
+  // resolves to a materially different bucket width than the committed
+  // query, re-query at it — deeper shows the resolution the pixels could
+  // always carry, wider shows the data the window now covers. The old
+  // series stays on screen until the new one lands (loadSeries commits only
+  // on success), so a zoom never blanks the plot. A 2% deadband keeps
+  // accidental notches and sub-pixel resizes from burning queries.
+  const handleZoomSettle = useCallback(
+    (range: [number, number]) => {
+      if (plotChannels.length === 0 || !queriedRange) return;
+      // One plot operation at a time (the reloadAtRange rule): a settle
+      // during an in-flight load, capture or seed is skipped, not queued —
+      // the next gesture reports again.
+      if (seriesStatus === 'loading' || capturing || seeding) return;
+      const width = plotRef.current?.getPlotWidth();
+      if (!width) return;
+      const [fromMs, toMs] = range;
+      const visibleSpan = toMs - fromMs;
+      const queriedSpan =
+        Date.parse(queriedRange.to) - Date.parse(queriedRange.from);
+      if (visibleSpan <= 0 || queriedSpan <= 0) return;
+      const currentWidth = queriedSpan / queriedBuckets;
+      const requiredWidth = visibleSpan / width;
+      // Two triggers: the visible window resolves to a finer bucket width
+      // than the committed query (deeper shows resolution the pixels could
+      // always carry), OR it escapes the queried range entirely (wider
+      // shows data the committed window does not cover). A pure zoom-out
+      // INSIDE the queried range keeps its coarse buckets — the data's
+      // envelope is already on screen; refetching at finer buckets would
+      // buy nothing. The deadband keeps accidental notches and sub-pixel
+      // resizes from burning queries.
+      const escapes = fromMs < Date.parse(queriedRange.from) || toMs > Date.parse(queriedRange.to);
+      const deeper = 1 - requiredWidth / currentWidth > 0.02;
+      if (!escapes && !deeper) return;
+      const next: Range = {
+        from: toRFC3339(fromMs / 1000),
+        to: toRFC3339(toMs / 1000),
+      };
+      const gen = snapshotGenRef.current;
+      void loadSeries(plotChannels, next, {
+        gen,
+        isStale: () => snapshotGenRef.current !== gen,
+        onCommit: () => {
+          setQueriedRange(next);
+          setSeededZoom(null);
+        },
+      });
+    },
+    [
+      plotChannels,
+      queriedRange,
+      queriedBuckets,
+      seriesStatus,
+      capturing,
+      seeding,
+      loadSeries,
+    ],
+  );
+
+  // "Reset zoom" returns to the FULL-RUN overview (amendment A1): the lens
+  // snaps to the union of the channels' bounds and the query refetches at
+  // that range, so lens and data agree once the background load lands. A
+  // session already querying the full run gets the lens reset only.
+  const resetToOverview = useCallback(() => {
+    plotRef.current?.resetZoom();
+    if (plotChannels.length === 0) return;
+    const full = fullRunBounds(plotChannels);
+    if (!full) return;
+    if (
+      queriedRange &&
+      Math.abs(Date.parse(queriedRange.from) - full[0]) <= 1 &&
+      Math.abs(Date.parse(queriedRange.to) - full[1]) <= 1
+    ) {
+      return;
+    }
+    // One plot operation at a time, as everywhere else: during a load,
+    // capture or seed the lens resets and the refetch waits for the next
+    // click.
+    if (seriesStatus === 'loading' || capturing || seeding) return;
+    const next: Range = {
+      from: toRFC3339(full[0] / 1000),
+      to: toRFC3339(full[1] / 1000),
+    };
+    const gen = snapshotGenRef.current;
+    void loadSeries(plotChannels, next, {
+      gen,
+      isStale: () => snapshotGenRef.current !== gen,
+      onCommit: () => {
+        setQueriedRange(next);
+        setSeededZoom(null);
+      },
+    });
+  }, [
+    plotChannels,
+    queriedRange,
+    seriesStatus,
+    capturing,
+    seeding,
+    loadSeries,
+  ]);
+
   // --- Snapshot capture (plot-link, D7 one-click) ------------------------------
   // Enabled only on a settled, non-empty plot — the one-plot-operation-at-a-
   // time rule (busy = disabled) extends to capture. One click freezes the
@@ -1287,7 +1390,7 @@ function Explore() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => plotRef.current?.resetZoom()}
+              onClick={resetToOverview}
               disabled={plotChannels.length === 0}
             >
               <MagnifyingGlassMinusIcon
@@ -1445,6 +1548,7 @@ function Explore() {
                     channels={plotChannels}
                     series={series}
                     initialDateWindow={seededZoom}
+                    onZoomSettle={handleZoomSettle}
                   />
                 </>
               )}

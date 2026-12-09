@@ -4,6 +4,7 @@ import {
   formatUtcDateTime,
   formatUtcRange,
   formatUtcTime,
+  fullRunBounds,
   plotRange,
   seriesLabels,
   toPlotChannels,
@@ -209,5 +210,43 @@ describe('formatUtcDateTime', () => {
     expect(formatUtcDateTime(null)).toBe('—');
     expect(formatUtcDateTime(undefined)).toBe('—');
     expect(formatUtcDateTime('not a date')).toBe('—');
+  });
+});
+
+describe('fullRunBounds', () => {
+  const ch = (id: string, over: Partial<PlotChannel> = {}): PlotChannel => ({
+    id,
+    name: 'ch',
+    unit: null,
+    sourceColumn: 'ch',
+    rowCount: 10,
+    tsMin: null,
+    tsMax: null,
+    runId: 'r1',
+    runName: 'Run One',
+    ...over,
+  });
+
+  it('unions the channels catalog bounds in epoch ms', () => {
+    const a = ch('a', {
+      tsMin: '2026-12-01T00:00:00Z',
+      tsMax: '2026-12-01T00:10:00Z',
+    });
+    const b = ch('b', {
+      tsMin: '2025-12-31T23:59:00Z',
+      tsMax: '2026-12-02T00:00:00Z',
+    });
+    // A channel without bounds contributes nothing; the union still holds.
+    expect(
+      fullRunBounds([a, ch('c'), b]),
+    ).toEqual([
+      Date.parse('2025-12-31T23:59:00Z'),
+      Date.parse('2026-12-02T00:00:00Z'),
+    ]);
+  });
+
+  it('returns null when no channel carries usable bounds', () => {
+    expect(fullRunBounds([])).toBeNull();
+    expect(fullRunBounds([ch('a'), ch('b', { tsMin: 'nope' })])).toBeNull();
   });
 });

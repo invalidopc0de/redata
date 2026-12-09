@@ -15,6 +15,14 @@ import {
 } from '@/api/timeseries';
 
 /**
+ * How long a zoom gesture must stay quiet before the visible window is
+ * reported upward (map-zoom amendment A1): long enough that a wheel flick
+ * or a drag settles into one report, short enough that the re-query feels
+ * like part of the gesture.
+ */
+const ZOOM_SETTLE_MS = 250;
+
+/**
  * Series colors: a fixed 400-weight palette, cycled per series. Chosen to
  * stay legible on the dark background (the app is dark-only). The axis
  * text is canvas-drawn, so its color and font ride the chart options
@@ -136,6 +144,16 @@ interface TimeseriesPlotProps {
    * it once the seed commits).
    */
   initialDateWindow?: [number, number] | null;
+  /**
+   * Map-zoom contract (plot-resolution amendment A1): the settled visible
+   * window (epoch ms), reported after a zoom gesture goes quiet. The parent
+   * re-queries when the window resolves to a materially different bucket
+   * width than the committed query — deeper shows more resolution, wider
+   * shows more data — and swaps the new series in over the old one once it
+   * lands. Optional: without it the plot stays a pure lens and the manual
+   * reload is the only re-query path.
+   */
+  onZoomSettle?: (range: [number, number]) => void;
 }
 
 /**
@@ -154,7 +172,10 @@ interface TimeseriesPlotProps {
  * `getPlotWidth`).
  */
 const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
-  function TimeseriesPlot({ channels, series, initialDateWindow }, ref) {
+  function TimeseriesPlot(
+    { channels, series, initialDateWindow, onZoomSettle },
+    ref,
+  ) {
     const containerRef = useRef<HTMLDivElement>(null);
     const uplotRef = useRef<uPlot | null>(null);
     const cursorRef = useRef<HTMLDivElement>(null);
@@ -162,6 +183,12 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
     // handle (D1). A ref, NOT state: a resize redraws but must never
     // re-render this component nor re-enter the creation effect's deps.
     const widthRef = useRef<number | null>(null);
+    // The latest onZoomSettle callback, read by the settle timer: the
+    // creation effect must not depend on the callback's identity (the
+    // parent's handler changes with its own state), so the effect closes
+    // over this ref instead.
+    const onZoomSettleRef = useRef(onZoomSettle);
+    onZoomSettleRef.current = onZoomSettle;
     // The data extent in epoch ms, refreshed on every (re)creation: the
     // reset-zoom target and the "is the user zoomed" derivation (a visible
     // window equal to the extent is not a zoom).
@@ -290,6 +317,11 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // default unit is seconds; the demo-verified ms: 1 pairing keeps the
       // 1 ms storage precision without a conversion at every boundary.)
       const xColumn = axis.map((t) => t * 1000);
+      // The x-scale's extent is the QUERIED DATA's extent: a re-query that
+      // lands recreates the graph, and the fresh extent (the new window's
+      // own span) is what keeps the user's lens on the data they just
+      // asked for. The full-run overview is the RESET target, not the
+      // lens anchor (amendment A1, resetToOverview in Explore).
       const dataLo = xColumn[0];
       const dataHi = xColumn[xColumn.length - 1];
       extentRef.current = { lo: dataLo, hi: dataHi };
@@ -579,15 +611,31 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
 
       // Wheel zoom: scroll zooms around the cursor, the same lens semantics
       // as drag-zoom (uPlot's native cursor drag) — the window rides the x
-      // scale, capture freezes it (D7), and "Reload at this range" re-
-      // queries at the new resolution. A NATIVE non-passive listener:
-      // React's onWheel cannot preventDefault (React attaches wheel
-      // passively at the root), so the page would scroll while the plot
-      // zoomed. Zooming all the way out returns to the full extent (the
-      // scale is set back to the data extent — the capture "zoomed"
-      // derivation falls back to the queried range again); zooming in
-      // clamps at a 10ms span so the window can never degenerate.
+      // scale, capture freezes it (D7), and the settled window is reported
+      // upward for a re-query at the resolution it deserves (amendment A1);
+      // the manual "Reload at this range" stays as an explicit override. A
+      // NATIVE non-passive listener: React's onWheel cannot preventDefault
+      // (React attaches wheel passively at the root), so the page would
+      // scroll while the plot zoomed. Zooming all the way out returns to
+      // the full extent (the scale is set back to the data extent — the
+      // capture "zoomed" derivation falls back to the queried range again);
+      // zooming in clamps at a 10ms span so the window can never degenerate.
       const MIN_HALF_MS = 5;
+      // Map-zoom settle report (amendment A1): a zoom gesture — wheel or
+      // the native drag — ends when the pointer goes quiet; after a short
+      // debounce the settled visible window is reported upward so the
+      // parent can re-query at the resolution the window deserves. One
+      // report per gesture: every notch or drag move reschedules the timer.
+      let settleTimer: number | undefined;
+      const scheduleSettle = () => {
+        if (!onZoomSettleRef.current) return;
+        window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(() => {
+          const settled = xWindow(uplotRef.current);
+          if (settled) onZoomSettleRef.current?.(settled);
+        }, ZOOM_SETTLE_MS);
+      };
+      const onPointerUp = () => scheduleSettle();
       const onWheel = (event: WheelEvent) => {
         const u = uplotRef.current;
         if (!u || u !== graph) return;
@@ -613,6 +661,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         const span = Math.max((hi - lo) * factor, MIN_HALF_MS * 2);
         if (span >= dataHi - dataLo) {
           u.setScale('x', { min: dataLo, max: dataHi });
+          scheduleSettle();
           return;
         }
         // Keep the anchor at the cursor's FRACTIONAL position in the plot
@@ -638,11 +687,20 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
           from = dataHi - span;
         }
         u.setScale('x', { min: from, max: to });
+        scheduleSettle();
       };
       container.addEventListener('wheel', onWheel, { passive: false });
+      // The drag-zoom is uPlot's own native cursor drag, which the component
+      // does not otherwise observe: its end is a pointerup on the container,
+      // and that is the settle signal for drag gestures.
+      container.addEventListener('pointerup', onPointerUp);
+      container.addEventListener('pointercancel', onPointerUp);
 
       return () => {
         container.removeEventListener('wheel', onWheel);
+        container.removeEventListener('pointerup', onPointerUp);
+        container.removeEventListener('pointercancel', onPointerUp);
+        window.clearTimeout(settleTimer);
         observer.disconnect();
         graph.destroy();
         uplotRef.current = null;

@@ -103,12 +103,14 @@ vi.mock('uplot', () => ({
     scales: { x: { min: number; max: number } };
     setScaleCalls = 0;
     destroyed = false;
+    container?: HTMLElement;
 
     constructor(
       opts: { scales?: { x?: { min?: number; max?: number } } },
       data: (number | null)[][],
       container: HTMLElement,
     ) {
+      this.container = container;
       // The window the plot was CREATED with: the seeded window when the
       // creation carried one (initialDateWindow rides scales.x), else the
       // data extent derived from the x column — the same lifecycle the
@@ -132,6 +134,25 @@ vi.mock('uplot', () => ({
     setScale(_key: 'x', limits: { min: number; max: number }): void {
       this.scales.x = { min: limits.min, max: limits.max };
       this.setScaleCalls += 1;
+    }
+
+    // The scale math the component's wheel-zoom handler reads (the plot's
+    // own stub carries the same contract): jsdom reports no layout, so the
+    // plot area's width falls back to the resize-driven 900 the tests use.
+    rect = { left: 0, top: 0 };
+
+    private plotWidth(): number {
+      return this.container?.clientWidth || 900;
+    }
+
+    valToPos(val: number, _key: 'x'): number {
+      const { min, max } = this.scales.x;
+      return ((val - min) / (max - min)) * this.plotWidth();
+    }
+
+    posToVal(pos: number, _key: 'x'): number {
+      const { min, max } = this.scales.x;
+      return min + (pos / this.plotWidth()) * (max - min);
     }
 
     setSize(): void {}
@@ -217,13 +238,20 @@ const THRUST: PlotChannel = {
 };
 
 const seriesFor = (channels: PlotChannel[]): SeriesResult[] =>
-  channels.map((c) => ({
-    channel: { id: c.id, name: c.name, unit: c.unit },
-    timestamps: [Date.parse('2026-12-01T00:00:00Z') / 1000],
-    values: [1],
-    valuesMin: [0],
-    valuesMax: [2],
-  }));
+  channels.map((c) => {
+    const lo = Date.parse(c.tsMin ?? '2026-12-01T00:00:00Z') / 1000;
+    const hi = Date.parse(c.tsMax ?? '2026-12-01T00:09:59Z') / 1000;
+    return {
+      channel: { id: c.id, name: c.name, unit: c.unit },
+      // The series covers the channel's catalog span: the plot anchors its
+      // lens extent on the union of the channels' bounds (map-zoom
+      // amendment A1), so a mock spanning less would read as a zoomed lens.
+      timestamps: [lo, hi],
+      values: [1, 2],
+      valuesMin: [0, 1],
+      valuesMax: [2, 3],
+    };
+  });
 
 function LocationProbe() {
   const location = useLocation();
@@ -1223,6 +1251,75 @@ describe('Explore pixel-derived bucket count (D1/D6)', () => {
         buckets: 900,
       },
     });
+  });
+});
+
+describe('Explore map-zoom re-query (amendment A1)', () => {
+  it('re-queries automatically when a settled zoom resolves to a different bucket width', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(1));
+    const first = mocks.fetchSeries.mock.calls[0] as unknown as [
+      unknown,
+      { from: string; to: string },
+      number,
+    ];
+
+    // Five wheel notches at the plot center: the window shrinks to ~47% of
+    // the span, well outside the deadband. The settle debounce then reports
+    // the window upward and the re-query fires WITHOUT any click.
+    const container = mocks.containers[mocks.containers.length - 1];
+    for (let i = 0; i < 5; i++) {
+      container.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: -100,
+          deltaMode: 0,
+          clientX: 450,
+          clientY: 100,
+          cancelable: true,
+          bubbles: true,
+        }),
+      );
+    }
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(2));
+    const second = mocks.fetchSeries.mock.calls[1] as unknown as [
+      unknown,
+      { from: string; to: string },
+      number,
+    ];
+    expect(Date.parse(second[1].from)).toBeGreaterThan(Date.parse(first[1].from));
+    expect(Date.parse(second[1].to)).toBeLessThan(Date.parse(first[1].to));
+    // The re-query carries the pixel-derived count of the measured width.
+    expect(second[2]).toBe(900);
+  });
+
+  it('leaves the committed query alone for a sub-deadband notch', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(1));
+
+    // A two-pixel notch resolves to a 0.3% bucket-width change: inside the
+    // 2% deadband, so the settle report must NOT burn a query (an
+    // accidental notch or a sub-pixel resize stays a pure lens).
+    const container = mocks.containers[mocks.containers.length - 1];
+    container.dispatchEvent(
+      new WheelEvent('wheel', {
+        deltaY: -2,
+        deltaMode: 0,
+        clientX: 450,
+        clientY: 100,
+        cancelable: true,
+        bubbles: true,
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(1);
   });
 });
 
