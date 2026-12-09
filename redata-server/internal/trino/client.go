@@ -15,8 +15,28 @@ import (
 	_ "github.com/trinodb/trino-go-client/trino" // registers the "trino" driver
 )
 
-// connectTimeout bounds the startup reachability check.
-const connectTimeout = 10 * time.Second
+// connectTimeout bounds a single startup reachability check.
+const connectTimeout = 5 * time.Second
+
+// retryInterval is the pause between startup reachability attempts.
+const retryInterval = 3 * time.Second
+
+// startupBudget bounds the startup retries: the server tolerates Trino
+// arriving seconds late — a simultaneous stack restart was observed to
+// exit(1) on "trino: server is still starting" — but still refuses to run
+// against a genuinely dead engine (REQ-startup.fail-fast, now bounded
+// rather than instant).
+const startupBudget = 90 * time.Second
+
+// queryTimeout bounds every statement against Trino. The driver honours
+// context cancellation end-to-end (HTTP requests carry the ctx, the poll
+// loop checks ctx.Done), so a dead or hung coordinator fails the statement
+// instead of freezing the caller — observed 2026-12-09: an ingest worker
+// hung indefinitely on an established socket to a stopped Trino, and its
+// run's queued jobs could not drain until a server restart. The bound is
+// generous on purpose: legitimate dense work (a 10^9-row plot window, a
+// multi-GB load) must finish, a zombie must not last forever.
+const queryTimeout = 15 * time.Minute
 
 // Client executes statements against a Trino coordinator.
 type Client struct {
@@ -24,8 +44,10 @@ type Client struct {
 }
 
 // New connects to url (e.g. http://trino:8080) as user and verifies
-// reachability with a bounded ping: the server fails fast at startup rather
-// than discovering a dead engine mid-ingest (REQ-startup.fail-fast).
+// reachability with bounded retries: up to startupBudget of pinging a
+// still-starting engine, then failing fast — the server should not
+// discover a dead engine mid-ingest (REQ-startup.fail-fast), and should
+// not die merely because the engine starts a few seconds later.
 //
 // user becomes X-Trino-User via the DSN's userinfo — Trino deployments
 // without anonymous statement submission reject requests that lack it (the
@@ -36,13 +58,24 @@ func New(url, user string) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening trino connection: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
-	defer cancel()
-	if err := db.PingContext(ctx); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("connecting to trino at %s: %w", url, err)
+	deadline := time.Now().Add(startupBudget)
+	var lastErr error
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+		lastErr = db.PingContext(ctx)
+		cancel()
+		if lastErr == nil {
+			return &Client{db: db}, nil
+		}
+		next := time.Now().Add(retryInterval)
+		if next.After(deadline) {
+			break
+		}
+		time.Sleep(time.Until(next))
 	}
-	return &Client{db: db}, nil
+	db.Close()
+	return nil, fmt.Errorf("connecting to trino at %s after %s of retries: %w",
+		url, startupBudget, lastErr)
 }
 
 // buildDSN injects user into the URL's userinfo when absent (a DSN that
@@ -66,8 +99,12 @@ func buildDSN(url, user string) string {
 func (c *Client) Close() { c.db.Close() }
 
 // Exec runs a statement (DDL, INSERT) and waits for completion. Long loads
-// are fine: the driver polls the query until it finishes.
+// are fine: the driver polls the query until it finishes. Every statement
+// carries queryTimeout so a hung coordinator fails the job instead of
+// freezing the worker.
 func (c *Client) Exec(ctx context.Context, query string) error {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
 	_, err := c.db.ExecContext(ctx, query)
 	return err
 }
@@ -78,6 +115,8 @@ func (c *Client) Exec(ctx context.Context, query string) error {
 // driverRows.rowsAffected = queryResponse.UpdateCount), which is how the
 // MERGE dedup load counts inserted rows (design D15).
 func (c *Client) ExecCount(ctx context.Context, query string) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
 	res, err := c.db.ExecContext(ctx, query)
 	if err != nil {
 		return 0, err
@@ -94,6 +133,8 @@ func (c *Client) ExecCount(ctx context.Context, query string) (int64, error) {
 // through the catalog's information_schema rather than sniffing error
 // strings for TABLE_NOT_FOUND.
 func (c *Client) TableColumns(ctx context.Context, catalog, schema, table string) (columns map[string]string, present bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
 	var count int
 	existsSQL := fmt.Sprintf(
 		"SELECT count(*) FROM %s.information_schema.tables WHERE table_schema = %s AND table_name = %s",
@@ -132,6 +173,8 @@ func (c *Client) TableColumns(ctx context.Context, catalog, schema, table string
 // The plot path scans into any-shaped rows because the column types are
 // known by construction, not by the client.
 func (c *Client) QueryRows(ctx context.Context, query string) ([][]any, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
 	rows, err := c.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("querying: %w", err)
