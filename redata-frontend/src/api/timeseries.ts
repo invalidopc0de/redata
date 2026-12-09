@@ -44,6 +44,14 @@ export interface SeriesResult {
   channel: { id: string; name: string; unit: string | null };
   /** Complete bucket axis, Unix epoch seconds. */
   timestamps: number[];
+  /**
+   * The same axis as exact integer epoch microseconds (timestamp-precision
+   * slice). Float64 epoch seconds cannot carry a microsecond exactly at
+   * these magnitudes (the grid is ~238 ns wide), so consumers that need
+   * exact widths — the plot's drawPoints gate — use this axis; the seconds
+   * axis stays for display. Absent when the server predates the field.
+   */
+  timestampsUs?: number[] | null;
   /** Same length as timestamps; null where a bucket holds no samples. */
   values: (number | null)[];
   /**
@@ -99,6 +107,7 @@ export async function fetchSeries(
   return (result.data?.series ?? []).map((s) => ({
     channel: s.channel,
     timestamps: s.timestamps,
+    timestampsUs: s.timestampsUs,
     values: s.values,
     valuesMin: s.valuesMin,
     valuesMax: s.valuesMax,

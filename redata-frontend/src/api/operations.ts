@@ -231,6 +231,7 @@ export const seriesQuery: TypedDocumentNode<SeriesQuery, SeriesQueryVariables> =
           unit
         }
         timestamps
+        timestampsUs
         values
         valuesMin
         valuesMax

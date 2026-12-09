@@ -134,7 +134,7 @@ export type SeriesQueryVariables = Exact<{
 }>;
 
 
-export type SeriesQuery = { series: Array<{ timestamps: Array<number>, values: Array<number | null>, valuesMin: Array<number | null>, valuesMax: Array<number | null>, channel: { id: string, name: string, unit: string | null } }> };
+export type SeriesQuery = { series: Array<{ timestamps: Array<number>, timestampsUs: Array<number>, values: Array<number | null>, valuesMin: Array<number | null>, valuesMax: Array<number | null>, channel: { id: string, name: string, unit: string | null } }> };
 
 export type PlotSnapshotQueryVariables = Exact<{
   code: string;

@@ -405,6 +405,47 @@ describe('TimeseriesPlot envelope + width reporting (plot-resolution D1/D5)', ()
     );
     expect(drewPoints()).toBe(true);
 
+    // EXACT-WIDTH BOUNDARY: a 5 kHz channel (3,000,001 rows over 600 s →
+    // 0.2 ms interval) queried at 200 µs buckets — the depth where the
+    // bucket width equals the sample interval and "the dot IS the sample"
+    // begins. The seconds axis at epoch magnitudes carries cancellation
+    // noise: these two wire values (real, from the pf07-us run) differ by
+    // 0.2000332 ms in float64 — over the interval, so the seconds path
+    // would withhold the dots at exactly the boundary depth. The exact
+    // integer-µs axis resolves to 0.2 ms and passes, deterministically;
+    // without the field (server predates it) the gate falls back to the
+    // seconds path.
+    const BOUNDARY_CHANNEL = {
+      ...CHANNEL,
+      rowCount: 3000001,
+      tsMin: '2026-12-09T12:18:40.770000Z',
+      tsMax: '2026-12-09T12:28:40.770000Z',
+    };
+    const boundarySeries = (withUs: boolean): SeriesResult[] => [
+      {
+        channel: { id: CHANNEL.id, name: CHANNEL.name, unit: CHANNEL.unit },
+        timestamps: [1796818800.908, 1796818800.9082],
+        ...(withUs ? { timestampsUs: [1796818800908000, 1796818800908200] } : {}),
+        values: [1.5, 2.5],
+        valuesMin: [1.5, 2.5],
+        valuesMax: [1.5, 2.5],
+      },
+    ];
+    render(
+      <TimeseriesPlot
+        channels={[BOUNDARY_CHANNEL]}
+        series={boundarySeries(true)}
+      />,
+    );
+    expect(drewPoints()).toBe(true);
+    render(
+      <TimeseriesPlot
+        channels={[BOUNDARY_CHANNEL]}
+        series={boundarySeries(false)}
+      />,
+    );
+    expect(drewPoints()).toBe(false);
+
     // UNVERIFIABLE: a catalog row without a usable bound can't prove
     // sample-hood, so no points.
     render(

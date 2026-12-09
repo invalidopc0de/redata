@@ -309,8 +309,21 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // sample); a channel whose catalog bounds are missing cannot verify
       // sample-hood and draws none — honest defaults both ways.
       const showPoints = channels.map((c) => {
-        const ts = byId.get(c.id)?.timestamps;
-        const bucketMs = ts && ts.length > 1 ? (ts[1] - ts[0]) * 1000 : null;
+        const s = byId.get(c.id);
+        // The grid step from the exact integer-microsecond axis when the
+        // server provides it: subtracting two float64 epoch SECONDS at
+        // ~1.8e9 magnitudes carries ~0.24 µs of cancellation noise, which
+        // flips this comparison exactly at the depth that matters — bucket
+        // width == sample interval, where "the dot IS the sample" begins.
+        // The µs difference is an exact integer and /1000 a single
+        // rounding. Falls back to the seconds axis when the field is
+        // absent (server predates it).
+        const bucketMs =
+          s?.timestampsUs && s.timestampsUs.length > 1
+            ? (s.timestampsUs[1] - s.timestampsUs[0]) / 1000
+            : s && s.timestamps.length > 1
+              ? (s.timestamps[1] - s.timestamps[0]) * 1000
+              : null;
         const intervalMs =
           c.rowCount !== null && c.rowCount > 1 && c.tsMin && c.tsMax
             ? (Date.parse(c.tsMax) - Date.parse(c.tsMin)) / (c.rowCount - 1)
