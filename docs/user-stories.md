@@ -1033,3 +1033,44 @@ legacy no-msg_id path unchanged); none can run until the slice is implemented.
   (Vitest unit layer + Playwright e2e, dev and production paths); the CDR
   passed 2026-12-06 (approved; verification addendum frozen in the slice
   record).
+
+## Stories — plot resolution (slice: plot-resolution — proposed)
+
+### US-ts.plot-resolution: See high-rate telemetry faithfully at any zoom and window size
+
+As a test engineer reviewing high-rate telemetry (vibration, acoustic, strain),
+I want the plot to downsample to the resolution its pixels can actually show —
+and to show the true amplitude envelope of fast signals instead of an averaged
+flat line — so that what I see never misrepresents the stored data, at any
+zoom level or window size.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the `series` GraphQL query (bucket semantics + additive
+  envelope fields); the Explore plot (dygraphs); snapshot capture/replay
+  (stored bucket count unchanged).
+- **Acceptance criteria:**
+  - Given a plotted high-rate channel (e.g. 5000 Hz vibration) over a window
+    whose buckets span many samples, when the query returns, then every bucket
+    carries the min, avg, and max of the samples it covers, and the plot draws
+    the min–max span as an envelope — a fast oscillating channel shows its true
+    amplitude band, never a flat line.
+  - Given any live plot query, when it runs, then the bucket count is derived
+    from the plot's rendered pixel width (one bucket per pixel column — two
+    drawn points per column, the min/max envelope), not a fixed constant, and
+    bucket width never goes below the stored time precision (1 ms).
+  - Given a sub-second window re-queried via "Reload at this range", then the
+    plot resolves data below the old 1-second floor, down to the 1 ms storage
+    precision.
+  - Given a snapshot capture, then it stores the bucket count in effect at
+    capture unchanged (immutability preserved); opening a snapshot replays that
+    stored count, while live (non-seed) queries on the recipient's window
+    derive their own pixel-based counts.
+  - Given a client that does not know the envelope fields (the Python client's
+    `series`), then it keeps working unchanged — `values` remains the per-
+    bucket average; the envelope is additive wire data.
+  - Given an empty bucket (no samples in the range), then min/avg/max are all
+    null for that bucket (existing gap semantics unchanged).
+- **States:** unchanged from US-ts.series (idle / re-querying / error).
+- **Entry/exit:** Explore; exits via tree changes or navbar.
+- **Derived requirements:** REQ-ts.plot-resolution
+- **Status:** proposed (design: `docs/design/plot-resolution/`; PDR pending)
