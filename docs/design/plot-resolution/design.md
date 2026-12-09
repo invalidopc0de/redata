@@ -487,3 +487,26 @@ bucket-math unit tests + sub-second reload demonstration; hybrid snapshots →
 seed-path Vitest + the five existing e2e pins (regression) + replay tests;
 additive-wire compatibility → Python-client integration (unchanged behavior)
 + smoke exact-avg assertions; gap nulls → `Assemble` unit tests).
+
+## Implementation deviations
+
+Recorded at close (CDR-2, 2026-12-08) — all three are record-keeping
+deltas; no behavioral deviation from the approved design:
+
+1. **D5's `hasData` update proved unnecessary.** The design listed the
+   hover readout and Explore's `hasData` check as updating for tuple
+   cells; the all-or-nothing null contract (D3) keeps `values` scalar
+   AVG with consistent nulls, so the gap check is provably unchanged.
+   Kept values-based with a comment naming that dependency.
+2. **D6's e2e pins: two count-source assertions adapted.** The five
+   seed-replay pins pass untouched, but two plot-link assertions that
+   compared the frozen bucket count against the FIRST query's count had
+   to move to the LAST committed count: before plot-resolution every
+   query carried one constant count; now the first add carries the
+   pre-measurement fallback and the frozen count is the width-derived
+   one (a consequence of D1, not a semantic change).
+3. **D1's width channel is a ref-getter.** Design risk 2 delegated the
+   mechanism; the frontend half chose a ref-backed `getPlotWidth()`
+   handle getter over a callback prop so the measured width stays out
+   of the graph-creation effect's dependencies — a resize redraws,
+   never recreates.

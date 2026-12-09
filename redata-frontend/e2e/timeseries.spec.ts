@@ -1019,6 +1019,10 @@ test.describe('explore', () => {
       return canvas?.parentElement?.clientWidth ?? 0;
     });
     expect(plotWidth).toBeGreaterThan(0);
+    // CDR-6: guard the derivation pins against vacuity — if the measured
+    // width were exactly the fallback, the assertions below would pass
+    // with the feature removed.
+    expect(plotWidth).not.toBe(1200);
     await addChannel(/^ego$/);
     await expect(
       plotRegion.getByRole('button', { name: 'Remove ego from plot' }),

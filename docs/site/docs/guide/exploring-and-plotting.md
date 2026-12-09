@@ -49,7 +49,9 @@ Each scoped run expands into its **qualified-path hierarchy**:
 - Each series draws as a **min/avg/max band**: the shaded envelope is the
   bucket min–max spread and the line rides the bucket average, so a
   high-rate channel shows its true vibration amplitude at every zoom
-  instead of flattening to a line.
+  instead of flattening to a line. Zooming out widens the band by
+  design — it preserves every bucket's extremes (peak-detect behavior),
+  which is the correct picture, not a rendering defect.
 - **Scroll to zoom**; **Reload at this range** re-queries the visible window
   at the plot's pixel resolution — bucket width drops to milliseconds, so
   zooming below a second keeps resolving; **Reset zoom** returns to the

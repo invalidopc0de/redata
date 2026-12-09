@@ -14,6 +14,7 @@ Reviewed against: design.md @ `cff414d` (PDR passed 2026-12-08),
 | 1a — security (SR) | 2026-12-08 | `cff414d..c897366` | 0/0/0/0 (0 critical/high/medium/low/info) | — |
 | 1b — code (CR) | 2026-12-08 | `cff414d..c897366` | 0/0/0/2 | 0 — both nits fixed in `5bfbc58` |
 | 2 — code (CR) | 2026-12-08 | `bb074b3..616b397` | 0/0/1/2 | 0 — all three fixed in `8b78d33` |
+| 3 — CDR (cumulative) | 2026-12-08 | `1b87f85..446e591` | 0/0/5/1 | 0 — CDR-1…CDR-6 closed; see `cdr.md` |
 
 ## Findings
 
@@ -153,4 +154,8 @@ Against the live stack (:8080) with the pf07-flight demo run's 5 kHz
 **Gate passed:** 2026-12-08 (rounds 1a+1b; commit `c897366` + fixes
 `5bfbc58`) — the server half is clear. Round 2 gate passed 2026-12-08
 (commit `616b397` + fixes `8b78d33`) — the frontend half is clear.
-Further rounds expected for the docs/smoke/e2e half as it commits.
+
+**Round 3 gate passed:** 2026-12-08 — the CDR's cumulative pass over the
+docs/smoke/e2e half (`1b87f85..446e591`): 0 blockers, 0 majors, 5 minors +
+1 nit (CDR-1…CDR-6, recorded and dispositioned in `cdr.md`); all actions
+closed before sign-off. The register is frozen at this gate.
