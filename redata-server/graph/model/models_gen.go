@@ -127,11 +127,12 @@ type RunTag struct {
 }
 
 type Series struct {
-	Channel    *RunChannel `json:"channel"`
-	Timestamps []float64   `json:"timestamps"`
-	Values     []*float64  `json:"values"`
-	ValuesMin  []*float64  `json:"valuesMin"`
-	ValuesMax  []*float64  `json:"valuesMax"`
+	Channel      *RunChannel `json:"channel"`
+	Timestamps   []float64   `json:"timestamps"`
+	TimestampsUs []float64   `json:"timestampsUs"`
+	Values       []*float64  `json:"values"`
+	ValuesMin    []*float64  `json:"valuesMin"`
+	ValuesMax    []*float64  `json:"valuesMax"`
 }
 
 type SeriesInput struct {

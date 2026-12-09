@@ -72,28 +72,28 @@ func channel(runID uuid.UUID, name, column string) store.TsChannel {
 	}
 }
 
-// ---- BucketMilliseconds ----
+// ---- BucketMicroseconds ----
 
-func TestBucketMilliseconds(t *testing.T) {
+func TestBucketMicroseconds(t *testing.T) {
 	tests := []struct {
 		name    string
 		span    time.Duration
 		buckets int
 		want    int
 	}{
-		{"even split", 100 * time.Second, 10, 10000},
-		{"rounds up", 101 * time.Second, 10, 10100},
-		{"floors at 1ms", 500 * time.Millisecond, 1200, 1},
-		{"sub-ms fraction rounds up", 1500 * time.Microsecond, 1, 2},
-		{"single ms many buckets", 1 * time.Millisecond, 10000, 1},
-		{"max buckets bounds finest", 10 * time.Second, MaxBuckets, 1},
-		{"just over bucket count", 10001 * time.Millisecond, MaxBuckets, 2},
+		{"even split", 100 * time.Second, 10, 10_000_000},
+		{"uneven split rounds up", 100*time.Second + time.Microsecond, 10, 10_000_001},
+		{"floors at 1us", 500 * time.Microsecond, 1200, 1},
+		{"sub-us span floors at 1", 500 * time.Nanosecond, 10, 1},
+		{"single us many buckets", 1 * time.Microsecond, 10000, 1},
+		{"max buckets bounds finest", 10 * time.Second, MaxBuckets, 1000},
+		{"just over bucket count", 10001 * time.Microsecond, MaxBuckets, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := BucketMilliseconds(base, base.Add(tt.span), tt.buckets)
+			got := BucketMicroseconds(base, base.Add(tt.span), tt.buckets)
 			if got != tt.want {
-				t.Errorf("BucketMilliseconds(span=%v, buckets=%d) = %d, want %d", tt.span, tt.buckets, got, tt.want)
+				t.Errorf("BucketMicroseconds(span=%v, buckets=%d) = %d, want %d", tt.span, tt.buckets, got, tt.want)
 			}
 		})
 	}
@@ -128,13 +128,14 @@ func TestBuildSQLStructure(t *testing.T) {
 	if !strings.Contains(sql, `"thrust"`) || !strings.Contains(sql, `"ego"`) {
 		t.Errorf("missing quoted iceberg columns:\n%s", sql)
 	}
-	// Bucket term: the spike-verified ms expression (design plot-resolution
-	// D2). Bucket width: ceil(3600s / 60) = 60000 ms.
-	if !strings.Contains(sql, "floor(to_unixtime(with_timezone(ts, 'UTC')) * 1000 / 60000) * 60000 / 1000.0 AS bucket") {
-		t.Errorf("missing ms bucket term (width 60000):\n%s", sql)
+	// Bucket term: the spike-verified ms expression extended by the same
+	// scale (timestamp-precision D5). Bucket width: ceil(3600s / 60) =
+	// 60s = 60000000 us.
+	if !strings.Contains(sql, "floor(to_unixtime(with_timezone(ts, 'UTC')) * 1000000 / 60000000) * 60000000 / 1000000.0 AS bucket") {
+		t.Errorf("missing microsecond bucket term (width 60000000):\n%s", sql)
 	}
 	// The UTC pinning is load-bearing (a session-zone skew once skewed
-	// buckets +8h) and survives the ms expression.
+	// buckets +8h) and survives the expression change.
 	if !strings.Contains(sql, "with_timezone(ts, 'UTC')") {
 		t.Errorf("missing UTC pinning:\n%s", sql)
 	}
@@ -194,12 +195,12 @@ func TestAssembleSubSecondRange(t *testing.T) {
 	ch := channel(runID, "thrust", "thrust")
 	refs := []ChannelRef{{Channel: ch}}
 
-	// Sub-second from/to: a 10.5s span with 1 bucket (width 10s = 10000 ms).
-	// A row at +10.2s is inside the SQL predicate (ts < +10.5) and lands in
-	// bucket +10; truncating `to` to whole seconds for the grid count (old
-	// behavior) made the grid one bucket wide and the row's bucket fell
-	// outside it — a spurious "series bucket falls outside the requested
-	// grid" error. The grid anchor stays UnixMilli-precision.
+	// Sub-second from/to: a 10.5s span with 1 bucket (width 10s =
+	// 10000000 us). A row at +10.2s is inside the SQL predicate (ts <
+	// +10.5) and lands in bucket +10; truncating `to` to whole seconds for
+	// the grid count (old behavior) made the grid one bucket wide and the
+	// row's bucket fell outside it — a spurious "series bucket falls outside
+	// the requested grid" error. The grid anchor stays UnixMicro-precision.
 	from := base.Add(500 * time.Millisecond)
 	to := base.Add(10500 * time.Millisecond)
 	anchor := float64(base.Unix()) // base is epoch-aligned
@@ -218,9 +219,76 @@ func TestAssembleSubSecondRange(t *testing.T) {
 	if res.Values[1] == nil || *res.Values[1] != 5.5 {
 		t.Errorf("bucket 1 = %v, want 5.5", res.Values[1])
 	}
-	// The grid is ms-anchored: timestamps land on bucket boundaries.
+	// The grid is microsecond-anchored: timestamps land on bucket boundaries.
 	if res.Timestamps[0] != anchor || res.Timestamps[1] != anchor+10 {
 		t.Errorf("timestamps = %v, want [%v, %v]", res.Timestamps, anchor, anchor+10)
+	}
+	// TimestampsUs carries the same axis as exact integers; the seconds
+	// field is the integer divided by 10^6 (the two never disagree).
+	if res.TimestampsUs[1] != float64(base.UnixMicro()+10_000_000) {
+		t.Errorf("timestampsUs[1] = %v, want %v", res.TimestampsUs[1], float64(base.UnixMicro()+10_000_000))
+	}
+	for j := range res.Timestamps {
+		// The seconds field is the integer divided by 10^6 — one rounding
+		// each way, so the round trip lands within a fraction of a µs of
+		// the integer (exact for second-aligned anchors, as here).
+		if d := math.Abs(res.Timestamps[j]*1e6 - res.TimestampsUs[j]); d > 1 {
+			t.Errorf("timestamps[%d]*1e6 = %v disagrees with timestampsUs[%d] = %v",
+				j, res.Timestamps[j]*1e6, j, res.TimestampsUs[j])
+		}
+	}
+}
+
+// TestAssembleMicrosecondGrid pins the µs grid at unit granularity
+// (timestamp-precision D5): the anchor sits on an absolute microsecond
+// boundary even when `from` carries a sub-width offset, rows land by the
+// floor assignment SQL's bucket expression produces, and TimestampsUs
+// carries the exact integer axis.
+func TestAssembleMicrosecondGrid(t *testing.T) {
+	runID := uuid.New()
+	ch := channel(runID, "thrust", "thrust")
+	refs := []ChannelRef{{Channel: ch}}
+
+	// from/to carry a 250µs/3250µs offset from the epoch-aligned base;
+	// 3 buckets over the 3000µs span -> width 1000µs. The anchor floors to
+	// the width boundary at or before `from` — base is epoch-aligned, so
+	// the anchor is base_us even though `from` sits 250µs into the first
+	// bucket.
+	from := base.Add(250 * time.Microsecond)
+	to := base.Add(3250 * time.Microsecond)
+	anchorUs := base.UnixMicro()
+
+	// Samples at +1250µs and +2250µs: SQL's floor expression assigns them
+	// to the +1000µs and +2000µs buckets, rendered here as epoch-seconds
+	// floats — what the query returns for those rows.
+	render := func(bucketUs int64) float64 { return float64(anchorUs+bucketUs) / 1e6 }
+	rows := [][]any{
+		{ch.ID.String(), render(1000), 1.0, 1.5, 2.0},
+		{ch.ID.String(), render(2000), 3.0, 3.5, 4.0},
+	}
+
+	results, err := Assemble(refs, rows, from, to, 3)
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	res := results[0]
+	// Buckets +0/+1000/+2000/+3000µs start before `to` (+3250µs): four.
+	if len(res.Values) != 4 {
+		t.Fatalf("grid size = %d, want 4", len(res.Values))
+	}
+	if res.Values[0] != nil || res.Values[3] != nil {
+		t.Errorf("buckets 0/3 = %v/%v, want nil gaps", res.Values[0], res.Values[3])
+	}
+	if res.Values[1] == nil || *res.Values[1] != 1.5 {
+		t.Errorf("bucket 1 = %v, want 1.5", res.Values[1])
+	}
+	if res.Values[2] == nil || *res.Values[2] != 3.5 {
+		t.Errorf("bucket 2 = %v, want 3.5", res.Values[2])
+	}
+	for j, want := range []int64{0, 1000, 2000, 3000} {
+		if res.TimestampsUs[j] != float64(anchorUs+want) {
+			t.Errorf("timestampsUs[%d] = %v, want %v", j, res.TimestampsUs[j], float64(anchorUs+want))
+		}
 	}
 }
 
@@ -229,10 +297,10 @@ func TestAssembleDenseGrid(t *testing.T) {
 	ch := channel(runID, "thrust", "thrust")
 	refs := []ChannelRef{{Channel: ch}}
 
-	// 100s span, bucket width 10s (10000 ms) -> 10 buckets anchored at
+	// 100s span, bucket width 10s (10000000 us) -> 10 buckets anchored at
 	// base (epoch-aligned).
 	from, to := base, base.Add(100*time.Second)
-	bucketMs := BucketMilliseconds(from, to, 10) // 10000
+	bucketUs := BucketMicroseconds(from, to, 10) // 10000000
 
 	// Provide samples for buckets 0, 2, and 9; leave the rest as gaps.
 	// Rows carry (channel, bucket, min, avg, max).
@@ -256,10 +324,15 @@ func TestAssembleDenseGrid(t *testing.T) {
 		t.Fatalf("grid size = %d/%d/%d/%d, want 10/10/10/10",
 			len(res.Timestamps), len(res.Values), len(res.ValuesMin), len(res.ValuesMax))
 	}
-	// Timestamps ascend by the bucket width from the ms-anchored anchor.
+	// Timestamps ascend by the bucket width from the microsecond-anchored
+	// anchor; TimestampsUs carries the same axis as exact integers.
+	anchorUs := from.UnixMicro()
 	for i := 1; i < 10; i++ {
-		if got, want := res.Timestamps[i]-res.Timestamps[i-1], float64(bucketMs)/1000; math.Abs(got-want) > 1e-9 {
+		if got, want := res.Timestamps[i]-res.Timestamps[i-1], float64(bucketUs)/1e6; math.Abs(got-want) > 1e-9 {
 			t.Fatalf("timestamp[%d]-timestamp[%d] = %v, want %v", i, i-1, got, want)
+		}
+		if want := float64(anchorUs + int64(i)*int64(bucketUs)); res.TimestampsUs[i] != want {
+			t.Fatalf("timestampsUs[%d] = %v, want %v", i, res.TimestampsUs[i], want)
 		}
 	}
 	// Filled buckets carry min/avg/max; empty buckets are nil in ALL three
@@ -544,19 +617,19 @@ func TestServiceQueryClampsBuckets(t *testing.T) {
 
 	// Out-of-range buckets clamp to the documented 1..10000 bound (design
 	// D5 / schema comment) rather than resetting to the default. The 1h
-	// span is 3600000 ms: clamped to 1 bucket -> width 3600000 ms; clamped
-	// to MaxBuckets (10000) -> width 360 ms.
+	// span is 3600000000 us: clamped to 1 bucket -> width 3600000000 us;
+	// clamped to MaxBuckets (10000) -> width 360000 us (360 ms).
 	if _, err := svc.Query(context.Background(), []uuid.UUID{ch.ID}, base, base.Add(time.Hour), 0); err != nil {
 		t.Fatalf("Query(0): %v", err)
 	}
-	if !strings.Contains(reader.sql, "* 1000 / 3600000) * 3600000 / 1000.0") {
-		t.Errorf("buckets=0 did not clamp to 1 (bucket width 3600000 ms):\n%s", reader.sql)
+	if !strings.Contains(reader.sql, "* 1000000 / 3600000000) * 3600000000 / 1000000.0") {
+		t.Errorf("buckets=0 did not clamp to 1 (bucket width 3600000000 us):\n%s", reader.sql)
 	}
 	if _, err := svc.Query(context.Background(), []uuid.UUID{ch.ID}, base, base.Add(time.Hour), 999999); err != nil {
 		t.Fatalf("Query(huge): %v", err)
 	}
-	if !strings.Contains(reader.sql, "* 1000 / 360) * 360 / 1000.0") {
-		t.Errorf("huge buckets did not clamp to MaxBuckets (bucket width 360 ms):\n%s", reader.sql)
+	if !strings.Contains(reader.sql, "* 1000000 / 360000) * 360000 / 1000000.0") {
+		t.Errorf("huge buckets did not clamp to MaxBuckets (bucket width 360000 us):\n%s", reader.sql)
 	}
 }
 

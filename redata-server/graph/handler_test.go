@@ -248,14 +248,17 @@ func TestTimeseriesQueriesOverGraphQL(t *testing.T) {
 	}
 
 	// series returns the dense grid; gaps serialize as null values. The
-	// channel carries its D6 identity over the wire too, and the additive
-	// envelope fields (plot-resolution D4) come back beside the avg.
+	// channel carries its D6 identity over the wire too, the additive
+	// envelope fields (plot-resolution D4) come back beside the avg, and
+	// the exact-integer axis (timestamp-precision D4) rides beside the
+	// epoch-seconds one.
 	reader.rows = [][]any{{ch.ID.String(), 0.0, 5.0, 7.5, 9.0}}
 	from := time.Unix(0, 0).UTC().Format(time.RFC3339)
 	to := time.Unix(10, 0).UTC().Format(time.RFC3339)
 	data = execGraphQL(t, r, `{ series(input: {channelIds: ["`+ch.ID.String()+`"], from: "`+from+`", to: "`+to+`"}) {
 		channel { id name qualifiedName stream { label } }
 		timestamps
+		timestampsUs
 		values
 		valuesMin
 		valuesMax
@@ -273,13 +276,29 @@ func TestTimeseriesQueriesOverGraphQL(t *testing.T) {
 		t.Errorf("series channel identity = %v, want the implicit stream's bare name", sc)
 	}
 	stamps := s["timestamps"].([]any)
+	stampsUs := s["timestampsUs"].([]any)
 	vals := s["values"].([]any)
 	mins := s["valuesMin"].([]any)
 	maxs := s["valuesMax"].([]any)
-	// 10s span, default buckets (1200) -> 9 ms width -> 1112 grid points.
-	if len(stamps) != 1112 || len(vals) != 1112 || len(mins) != 1112 || len(maxs) != 1112 {
-		t.Fatalf("grid = %d/%d/%d/%d, want 1112/1112/1112/1112",
+	// 10s span, default buckets (1200) -> 8334 us width -> 1200 grid points.
+	if len(stamps) != 1200 || len(vals) != 1200 || len(mins) != 1200 || len(maxs) != 1200 {
+		t.Fatalf("grid = %d/%d/%d/%d, want 1200/1200/1200/1200",
 			len(stamps), len(vals), len(mins), len(maxs))
+	}
+	if len(stampsUs) != 1200 {
+		t.Fatalf("timestampsUs = %d, want 1200", len(stampsUs))
+	}
+	// The epoch anchor renders exactly on both axes; the seconds axis is
+	// the integer axis divided by 10^6.
+	if stampsUs[0].(float64) != 0 {
+		t.Errorf("timestampsUs[0] = %v, want 0", stampsUs[0])
+	}
+	if stampsUs[1].(float64) != 8334 {
+		t.Errorf("timestampsUs[1] = %v, want 8334", stampsUs[1])
+	}
+	if d := stamps[1].(float64)*1e6 - stampsUs[1].(float64); d < -1 || d > 1 {
+		t.Errorf("timestamps[1]*1e6 = %v disagrees with timestampsUs[1] = %v",
+			stamps[1].(float64)*1e6, stampsUs[1].(float64))
 	}
 	if vals[0].(float64) != 7.5 {
 		t.Errorf("values[0] = %v, want 7.5", vals[0])

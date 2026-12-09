@@ -583,11 +583,12 @@ func (r *queryResolver) Series(ctx context.Context, input model.SeriesInput) ([]
 		}
 		channel.Stream = stream
 		models = append(models, &model.Series{
-			Channel:    channel,
-			Timestamps: result.Timestamps,
-			Values:     result.Values,
-			ValuesMin:  result.ValuesMin,
-			ValuesMax:  result.ValuesMax,
+			Channel:      channel,
+			Timestamps:   result.Timestamps,
+			TimestampsUs: result.TimestampsUs,
+			Values:       result.Values,
+			ValuesMin:    result.ValuesMin,
+			ValuesMax:    result.ValuesMax,
 		})
 	}
 	return models, nil

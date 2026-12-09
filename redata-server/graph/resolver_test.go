@@ -1255,11 +1255,11 @@ func TestSeriesResolverHappyPath(t *testing.T) {
 	if got[0].Channel.QualifiedName != "thrust" {
 		t.Errorf("series channel.qualifiedName = %q, want the bare name", got[0].Channel.QualifiedName)
 	}
-	// 10s span, default buckets (1200) -> 9 ms width; the grid is 1112
-	// dense points (ceil(10000/9)).
-	if len(got[0].Timestamps) != 1112 || len(got[0].Values) != 1112 ||
-		len(got[0].ValuesMin) != 1112 || len(got[0].ValuesMax) != 1112 {
-		t.Fatalf("grid = %d/%d/%d/%d, want 1112/1112/1112/1112",
+	// 10s span, default buckets (1200) -> 8334 us width; the grid is 1200
+	// dense points (ceil(10000000/8334)).
+	if len(got[0].Timestamps) != 1200 || len(got[0].Values) != 1200 ||
+		len(got[0].ValuesMin) != 1200 || len(got[0].ValuesMax) != 1200 {
+		t.Fatalf("grid = %d/%d/%d/%d, want 1200/1200/1200/1200",
 			len(got[0].Timestamps), len(got[0].Values), len(got[0].ValuesMin), len(got[0].ValuesMax))
 	}
 	if got[0].Values[0] == nil || *got[0].Values[0] != 42.0 {
@@ -1403,15 +1403,15 @@ func TestSeriesResolverClampsBuckets(t *testing.T) {
 
 	// Out-of-range bucket counts clamp to the documented 1..10000 bound
 	// (clamp-not-reset) — the generated SQL carries the clamped width. The
-	// 1h span is 3600000 ms: 1 bucket -> 3600000 ms wide; MaxBuckets
-	// (10000) -> 360 ms wide.
+	// 1h span is 3600000000 us: 1 bucket -> 3600000000 us wide; MaxBuckets
+	// (10000) -> 360000 us (360 ms) wide.
 	tests := []struct {
 		name    string
 		buckets int32
 		want    string
 	}{
-		{"below range clamps to 1", -5, "* 1000 / 3600000) * 3600000 / 1000.0"},
-		{"above range clamps to MaxBuckets", 50000, "* 1000 / 360) * 360 / 1000.0"},
+		{"below range clamps to 1", -5, "* 1000000 / 3600000000) * 3600000000 / 1000000.0"},
+		{"above range clamps to MaxBuckets", 50000, "* 1000000 / 360000) * 360000 / 1000000.0"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
