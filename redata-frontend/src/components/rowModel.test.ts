@@ -2,14 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { SeriesResult } from '@/api/timeseries';
 import {
   ROW_CHANNEL_CAP,
+  ROW_MIN_HEIGHT,
   flattenRows,
   mergeIntoRow,
   moveChannelToRow,
   newRow,
   removeChannelFromRows,
+  reorderRows,
   rowOfChannel,
   valuesAtCursorTime,
-} from './rowStack';
+} from './rowModel';
 
 /** A series fixture on a 1-second grid starting at epoch s0. */
 function seriesFixture(
@@ -140,5 +142,49 @@ describe('valuesAtCursorTime', () => {
     // no bucket there and reads null — the union axis's alignment.
     const at = valuesAtCursorTime([a, late], (1_796_429_582 + 0.9) * 1000);
     expect(at.values).toEqual([null, 9]);
+  });
+});
+
+describe('reorderRows', () => {
+  const rows = () => [newRow(['a'], 'r1'), newRow(['b'], 'r2'), newRow(['c'], 'r3')];
+
+  it('moves the dragged row below the target on a lower-half drop', () => {
+    expect(reorderRows(rows(), 'r1', 'r3', true).map((r) => r.id)).toEqual([
+      'r2',
+      'r3',
+      'r1',
+    ]);
+  });
+
+  it('moves the dragged row above the target on an upper-half drop', () => {
+    expect(reorderRows(rows(), 'r3', 'r1', false).map((r) => r.id)).toEqual([
+      'r3',
+      'r1',
+      'r2',
+    ]);
+    // A middle row dropping above its neighbour swaps just the pair.
+    expect(reorderRows(rows(), 'r2', 'r3', false).map((r) => r.id)).toEqual([
+      'r1',
+      'r2',
+      'r3',
+    ]);
+    expect(
+      reorderRows(rows(), 'r3', 'r2', false).map((r) => r.id),
+    ).toEqual(['r1', 'r3', 'r2']);
+  });
+
+  it('leaves the stack untouched for a self-drop or an unknown id', () => {
+    const stack = rows();
+    expect(reorderRows(stack, 'r2', 'r2', true)).toBe(stack);
+    expect(reorderRows(stack, 'r9', 'r1', true)).toBe(stack);
+    expect(reorderRows(stack, 'r1', 'r9', true)).toBe(stack);
+  });
+});
+
+describe('ROW_MIN_HEIGHT', () => {
+  it('declares a minimum for every row kind', () => {
+    // The map is keyed by the kind discriminator: a new row kind must
+    // declare its minimum (TypeScript enforces the Record coverage).
+    expect(ROW_MIN_HEIGHT.numeric).toBeGreaterThan(0);
   });
 });

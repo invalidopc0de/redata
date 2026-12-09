@@ -17,6 +17,12 @@ import {
   type SeriesResult,
 } from '@/api/timeseries';
 import { timeAxisSplits, timeAxisValues } from './timeAxis';
+import {
+  BAND_ALPHA,
+  PALETTE,
+  formatValue,
+  hexToRgba,
+} from './seriesStyle';
 
 /**
  * How long a zoom gesture must stay quiet before the visible window is
@@ -35,31 +41,6 @@ const ZOOM_SETTLE_MS = 500;
  * (read from the theme's CSS variables — canvas can't resolve var()
  * itself); the readout panel styling lives in index.css.
  */
-const PALETTE = [
-  '#38bdf8', // sky-400
-  '#fbbf24', // amber-400
-  '#34d399', // emerald-400
-  '#fb7185', // rose-400
-  '#a78bfa', // violet-400
-  '#22d3ee', // cyan-400
-  '#fb923c', // orange-400
-  '#e879f9', // fuchsia-400
-];
-
-/**
- * The envelope band's fill: the series color at low alpha — dygraphs'
- * customBars painted its low↔high band the series color at its fillAlpha
- * default (0.15, "same color as the lines but only 15% opaque"), so the
- * band reads as a tinted region with the avg line through the middle.
- */
-const BAND_ALPHA = 0.15;
-
-/** #rrggbb → rgba() with the given alpha (canvas-side color math). */
-function hexToRgba(hex: string, alpha: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
-}
-
 /**
  * The gaps refiner (uPlot's per-series `gaps` hook) that keeps the gap clip
  * from eating single populated buckets. uPlot's default gap alignment
@@ -106,15 +87,6 @@ function cssVar(name: string, fallback: string): string {
     .getPropertyValue(name)
     .trim();
   return value === '' ? fallback : value;
-}
-
-/** Readout value formatting: grouped with up to 3 decimals, exponential for
- * extreme magnitudes, em dash for gaps (null buckets). */
-function formatValue(v: number | null): string {
-  if (v === null || !Number.isFinite(v)) return '—';
-  const abs = Math.abs(v);
-  if (abs !== 0 && (abs < 0.001 || abs >= 1e6)) return v.toExponential(2);
-  return v.toLocaleString(undefined, { maximumFractionDigits: 3 });
 }
 
 /**
