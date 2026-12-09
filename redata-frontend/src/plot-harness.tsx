@@ -1,7 +1,7 @@
-// SPIKE-ONLY dev harness (branch spike/uplot): mounts TimeseriesPlot with
-// synthetic telemetry so the uPlot port can be checked in a real browser
-// without the ingest stack. Not part of the app; the production build
-// ignores harness.html. Delete when the spike lands or is abandoned.
+// Dev visual harness: mounts TimeseriesPlot with synthetic telemetry so the
+// plot can be checked in a real browser (bands, gaps, zoom, crosshair,
+// readout) without the ingest stack the e2e specs need. The dev server
+// serves it at /harness.html; the production build ignores it.
 /* eslint-disable react-refresh/only-export-components -- a dev entry point:
    the component and the createRoot call share this file on purpose. */
 import { StrictMode, useRef, useState } from 'react';
@@ -110,7 +110,7 @@ function Harness() {
   return (
     <div className="min-h-screen bg-background p-6 text-foreground">
       <h1 className="mb-1 text-sm font-semibold">
-        TimeseriesPlot — uPlot spike harness
+        TimeseriesPlot — dev harness
       </h1>
       <p className="mb-3 text-xs text-muted-foreground">
         hover for the readout · wheel = zoom · drag = zoom rect · buttons
