@@ -1073,4 +1073,4 @@ zoom level or window size.
 - **States:** unchanged from US-ts.series (idle / re-querying / error).
 - **Entry/exit:** Explore; exits via tree changes or navbar.
 - **Derived requirements:** REQ-ts.plot-resolution
-- **Status:** proposed (design: `docs/design/plot-resolution/`; PDR pending)
+- **Status:** approved (PDR 2026-12-08; implementation starting on `feature/plot-resolution`)

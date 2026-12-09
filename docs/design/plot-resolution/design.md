@@ -1,6 +1,6 @@
 # Plot Resolution: Pixel-Density Downsampling with a Min/Max Envelope (plot-resolution) — Design Proposal
 
-Status: proposed (PDR pending)
+Status: approved — PDR passed 2026-12-08 (see `pdr.md`); implementing on `feature/plot-resolution`
 Author: OpenCode agent (with Mark Saunders)
 Date: 2026-12-08
 
@@ -203,7 +203,13 @@ emit. Risk retired before design froze.
   `to_pandas`, frontend types, smoke, e2e.
 
 **→ (a).** The envelope is always meaningful (min ≤ avg ≤ max); a caller-chosen
-aggregation is a later slice's question, not this one's.
+aggregation is a later slice's question, not this one's. *PDR note (2026-12-08):*
+Mark lifted the wire-compatibility constraint ("It's okay to change wire types
+right now - we haven't released yet") — a breaking reshape is now *permitted*,
+but (a) stands on design merit: the avg centerline keeps slow channels honest,
+the Python `values` surface and the smoke's exact-avg assertions stay
+meaningful, and min ≤ avg ≤ max is a testable invariant. The latitude is
+recorded for future slices.
 
 ### Fork B — Timestamp unit on the wire
 
@@ -465,10 +471,11 @@ additive contract.
 5. **MaxBuckets clamp on extreme windows** — a >10000 CSS-px plot clamps
    (documented clamp-not-reset, `series.go:45-50`); DPR-2 multi-monitor
    setups could clamp silently — accepted, documented.
-6. **PDR flags for Mark** — (i) the additive-fields reading of
-   REQ-api.graphql-snapshots' "no new series wire types"; (ii) hybrid
-   snapshot semantics (D6) vs bit-exact replay; (iii) the ≤1 kHz observation
-   (risk 3) — whether to schedule storage-precision work later.
+6. **PDR flags for Mark** — resolved at the PDR (2026-12-08, `pdr.md`):
+   (i) additive-fields reading of REQ-api.graphql-snapshots — mooted: wire
+   changes are permitted pre-release (Mark's verdict note); additive stands
+   on design merit; (ii) hybrid snapshot semantics (D6) — accepted;
+   (iii) the ≤1 kHz observation (risk 3) — recorded, not scheduled.
 
 ## Requirements traceability (see `docs/test-plan.md`)
 
