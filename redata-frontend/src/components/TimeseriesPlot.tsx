@@ -353,13 +353,19 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
             width: 1.5,
             // Dots ONLY where a dot IS a sample (D5 amendment): a bucket's
             // value is the mean of its samples, so at vehicle scale a dot
-            // would be a mean pretending to be a sample — and a 5 kHz
-            // channel can never get below 5 samples per bucket (the 1 ms
-            // storage floor). Points draw only when the grid step is at or
-            // under the channel's average sample interval (catalog rowCount
-            // vs ts span) — the regime where the dot IS the sample; dense
-            // views carry the picture with band + centerline, deep zooms
-            // reveal true points. See showPoints for the gate.
+            // would be a mean pretending to be a sample. Points draw only
+            // when the grid step is at or under the channel's average
+            // sample interval (catalog rowCount vs ts span) — the regime
+            // where the dot IS the sample; dense views carry the picture
+            // with band + centerline, deep zooms reveal true points.
+            // Caveat (µs era): the gate compares against the catalog's
+            // average interval, which cannot see the storage stamp floor —
+            // pre-µs runs are millisecond-fused (a 5 kHz channel shares one
+            // stamp across five samples), so sub-millisecond buckets on
+            // such legacy data draw fused per-ms averages with honest gaps
+            // between, not isolated samples. µs-stamped data (every run
+            // since the timestamp-precision slice) reaches true one-sample
+            // dots. See showPoints for the gate.
             points: { show: showPoints[i], size: 4 },
           },
         );
