@@ -219,9 +219,46 @@ range. Live visual pass on the kept burst runs (`rf-1msps-burst`,
 4. **Focus-mode accessibility** — announced expanded state, keyboard-reachable
    controls, axe scans in both modes.
 
-Defaults stated for the PDR (correct in review): row height ~180 px fixed;
-legend column ~200 px; the stack scrolls vertically; drag auto-scrolls when
-dropping near a stack edge.
+Defaults stated for the PDR (correct in review): row height ~180 px fixed
+(amended by A1 below — a per-kind *minimum*, rows sharing the available
+height); legend column ~200 px; the stack scrolls vertically; drag
+auto-scrolls when dropping near a stack edge.
+
+## Amendments (implementation phase)
+
+Both directed by Mark in chat, 2026-12-09, while implementation was under
+way; recorded here and in the requirements changelog.
+
+### A1 — Row arrangement: minimum heights, scroll list, drag reorder
+
+REQ-ts.row-arrange. The stack's layout gains two behaviors:
+
+- **Minimum height by kind.** `ROW_MIN_HEIGHT` maps each row kind to its
+  minimum rendered height (numeric: 180 px). In stack mode the rows share
+  the available height (flex-grow) but never shrink below their kind's
+  minimum, so a stack taller than the plot area scrolls as a list instead
+  of crushing the charts. A future log or bus kind declares its own
+  minimum — the map is keyed by the kind discriminator, so TypeScript
+  forces the declaration when a kind is added.
+- **Drag reorder.** A row's legend column is the reorder drag surface (the
+  tree's idiom: press anywhere, 4 px threshold, buttons opt out via
+  `closest('button')`). Dragging shows an insertion line at the target
+  row's top or bottom edge — the drop half decides — and releases call
+  `onReorder(dragId, targetId, after)`, which the parent applies through
+  the pure `reorderRows` model helper. The chart area stays the zoom/pan
+  surface; reordering is disabled in focus mode (the expanded row fills
+  the area; the strips are labels).
+
+### A2 — Channel tree: the trailing ✓/＋ widget goes
+
+Mark: "remove the little check boxes next to the channel names." With the
+row stack, plotted-state visibility moves to the row legends, and the
+tree's per-channel trailing widget (✓ when plotted, ＋ when not) is
+removed entirely. The add paths become the tree drag, Enter on a focused
+channel, and the inspector's Add button; the story texts and empty-state
+hint that referenced "press +" are amended. The `plottedChannelIds`
+prop and the widget's tests ride the Explore-rewiring commit (the tree's
+drag/keyboard paths stay; only the widget leaves).
 
 ## Requirements traceability
 
@@ -231,5 +268,6 @@ dropping near a stack edge.
 | REQ-ts.row-merge | US-ts.row-merge | Vitest merge + cap; Playwright merge journey |
 | REQ-ts.row-cursor | US-ts.row-cursor | Vitest sync; Playwright hover/zoom + request-capture; live visual |
 | REQ-ts.row-expand | US-ts.row-expand | Vitest focus state; Playwright expand/restore + axe |
+| REQ-ts.row-arrange | US-ts.row-arrange | Vitest `reorderRows` + stack gesture (min-height, insertion line, threshold, button opt-out, focus-mode disable); Playwright reorder journey |
 | REQ-ts.row-query | US-ts.row-create, US-ts.row-cursor | Vitest bucket derivation; request-capture (no new operations) |
 | REQ-ts.row-types | US-ts.row-types | Inspection at review; Vitest dispatch table |
