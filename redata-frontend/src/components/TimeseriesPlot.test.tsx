@@ -1056,3 +1056,69 @@ describe('TimeseriesPlot x-axis tick hooks (sub-ms timeAxis)', () => {
     expect(labels[1]).toMatch(/^:\d{2}$/);
   });
 });
+
+describe('TimeseriesPlot row mode (row-plot D4)', () => {
+  it('reports the snapped cursor time upward and null on leave', () => {
+    const seen: (number | null)[] = [];
+    render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        onCursor={(t) => seen.push(t)}
+      />,
+    );
+    hover(5);
+    hover(5); // same bucket — the dedup guard keeps one report per point
+    hover(null);
+    expect(seen).toEqual([50_000, null]);
+  });
+
+  it('places a non-source row’s hairline at the broadcast time', () => {
+    const { rerender } = render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        externalCursorTime={30_000}
+        isCursorSource={false}
+      />,
+    );
+    const line = hairline();
+    expect(line?.className.includes('hidden')).toBe(false);
+    // The x column spans 0..100000 ms with 10000 ms buckets: 30000 snaps to
+    // bucket idx 3, whose position is the plot-area fraction of the window.
+    expect(line?.style.left).toBe(`${(30_000 / 100_000) * WIDTH}px`);
+    // A cleared broadcast hides the hairline again.
+    rerender(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        externalCursorTime={null}
+        isCursorSource={false}
+      />,
+    );
+    expect(hairline()?.className.includes('hidden')).toBe(true);
+  });
+
+  it('a source row keeps its own hairline — the external time is ignored', () => {
+    render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        externalCursorTime={90_000}
+        isCursorSource
+      />,
+    );
+    expect(hairline()?.className.includes('hidden')).toBe(true);
+  });
+
+  it('hides the floating readout table when the row legend carries values', () => {
+    const { container } = render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        showReadoutTable={false}
+      />,
+    );
+    expect(container.textContent).not.toContain('Hover the chart for values');
+  });
+});

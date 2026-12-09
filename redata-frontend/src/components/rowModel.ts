@@ -21,7 +21,26 @@ export interface Row {
  */
 export const ROW_CHANNEL_CAP = 20;
 
+/**
+ * The minimum rendered height of a row, by kind (px) — REQ-ts.row-arrange:
+ * rows never shrink below their kind's minimum, and a stack taller than the
+ * plot area scrolls as a list instead. Each future row kind declares its own
+ * (a log lane wants more lines, a bus lane fewer).
+ */
+export const ROW_MIN_HEIGHT: Record<Row['kind'], number> = {
+  numeric: 180,
+};
+
 let rowCounter = 0;
+
+/** A row's query state: the series the stack holds for it, its lifecycle,
+ * and the effective bucket count the deadband compares against. */
+export interface RowData {
+  series: SeriesResult[] | null;
+  status: 'idle' | 'loading' | 'ok' | 'error';
+  error: string | null;
+  buckets: number;
+}
 
 /** A fresh row id; tests may pass one explicitly for determinism. */
 export function newRowId(): string {
@@ -133,6 +152,30 @@ export function moveChannelToRow(
     ),
     error: null,
   };
+}
+
+/**
+ * Reorder the stack by dragging a row onto another (REQ-ts.row-arrange):
+ * the dragged row takes the target's slot — `after` picks the drop on the
+ * target's lower half (below it), otherwise above. Dropping a row on
+ * itself, or an unknown id, leaves the stack untouched (same reference).
+ */
+export function reorderRows(
+  rows: Row[],
+  dragId: string,
+  targetId: string,
+  after: boolean,
+): Row[] {
+  if (dragId === targetId) return rows;
+  const from = rows.findIndex((r) => r.id === dragId);
+  const to = rows.findIndex((r) => r.id === targetId);
+  if (from < 0 || to < 0) return rows;
+  const next = rows.filter((r) => r.id !== dragId);
+  // The target's index shifts by one when the dragged row sat before it.
+  const targetIdx = next.findIndex((r) => r.id === targetId);
+  const insertAt = after ? targetIdx + 1 : targetIdx;
+  next.splice(insertAt, 0, rows[from]);
+  return next;
 }
 
 /**
