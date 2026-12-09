@@ -1,0 +1,108 @@
+# Plot Resolution — Code Review Register
+
+Feature branch: `feature/plot-resolution` (base `cff414d`) — reviewed
+commit-by-commit; see Rounds
+Reviewer: `aptnet-ai/qwen4-35b-a3b` subagents (fresh context; ai-srv)
+Reviewed against: design.md @ `cff414d` (PDR passed 2026-12-08),
+`docs/requirements.md` (REQ-ts.plot-resolution), `docs/test-plan.md`
+(TEST-ts.plot-resolution)
+
+## Rounds
+
+| Round | Date | Diff | New findings (B/M/m/N) | Open at round end |
+| ----- | ---- | ---- | ---------------------- | ----------------- |
+| 1a — security (SR) | 2026-12-08 | `cff414d..c897366` | 0/0/0/0 (0 critical/high/medium/low/info) | — |
+| 1b — code (CR) | 2026-12-08 | `cff414d..c897366` | 0/0/0/2 | 0 — both nits fixed in `5bfbc58` |
+
+## Findings
+
+| ID | Round | Severity | Location | Finding | Refs | Disposition | Status |
+| -- | ----- | -------- | -------- | ------- | ---- | ----------- | ------ |
+| — | 1a | — | — | No findings — the security pass returned zero findings at every severity (see the Security pass record below for the traced dataflow and the verified controls). | REQ-ts.plot-resolution; design.md D2–D4 | n/a | n/a |
+| CR-1-1 | 1b | nit | `internal/series/series.go:282-295` | The all-present-or-all-null trust was asserted in a comment but not enforced: a mixed row (min present, avg null) would emit a wire response violating the documented "null in all arrays" contract. Unreachable from the current SQL shape — drift-protection gap, in a package whose style surfaces query/grid disagreements loudly. | design.md D3 null semantics | fixed in `5bfbc58` — enforced in `Assemble` (mixed row errors), pinned by `TestAssembleRejectsMixedNullRow` | closed |
+| CR-1-2 | 1b | nit | `internal/series/series_test.go:297-338` | `TestAssembleEnvelopeInvariant`'s `min <= avg <= max` check can never fail independently (the synthetic triples are ordered by construction) — the test name overclaimed the pin; the equality check is the real one (column placement), and the ordering invariant is a property of SQL's aggregates over live data. | TEST-ts.plot-resolution | fixed in `5bfbc58` — doc comment + check re-commented as belt-and-braces; the live pin (smoke envelope case) is on the later-half checklist below | closed |
+
+## Security pass record (round 1a, 2026-12-08, commit `c897366`)
+
+WSTG-grounded `security-review` pass (detection-only, static, white-box);
+review unit = the commit PLUS the full series-query path it modifies.
+**Zero findings.**
+
+- **Dataflow traced end to end:** GraphQL series args (channelIds UUID
+  strings, from/to RFC3339 strings, buckets int) → `parseID`/`parseTime`
+  (typed parses, `graph/convert.go:39,50`) → `series.Service.Query`
+  validation + clamps BEFORE any SQL (`internal/series/series.go:122-134`)
+  → `BuildSQL` interpolation sites, every one a re-rendered typed value:
+  `uuidLiteral` (canonical hex+dashes), `%d` server-computed `bucketMs`,
+  `quoteIdent` (catalog-derived column — ingest-time `[a-z0-9_]`
+  allowlist + quote-doubling), config catalog/namespace, fixed-layout
+  timestamp literals. **No request-derived raw text reaches the SQL.**
+- **Controls verified (Pass):** WSTG-v42-INJT-02 (SQL injection),
+  INJT-11 (second-order/incubated), ERRH-01 (client-visible errors are
+  constants + canonical UUIDs; Trino/store/Assemble errors — which can echo
+  query text — are logged server-side and replaced with generic messages),
+  BUSL-01 (clamps fail-closed before SQL), APIT-03 (valuesMin/valuesMax are
+  statistics over the exact samples `values` already exposes).
+- **N/A by recorded posture:** ATHN/ATHZ/SESS/IDNT, APIT-02/04/05 — the
+  server is unauthenticated in v1 (REQ-security.no-auth,
+  `docs/requirements.md:126`; production deployment barred until the auth
+  slice, :219). CONF/CRYP/CLNT/WASM/INFO-leak — no deploy/config/crypto/
+  frontend/wasm changes in the diff.
+- **Candidates examined and rejected** (severity honesty, both directions):
+  grid densification (1112 points at the default 10 s span vs 10 before —
+  bounded by the unchanged clamps; the feature's stated purpose);
+  sub-µs literal truncation gap (the Iceberg time column is `timestamp(3)`
+  and the anchor ≤ the truncated literal — no stored row can land outside
+  the grid under the storage contract; a future test if precision ever
+  changes); `BucketMilliseconds` divide-by-zero (`buckets ≤ 0` unreachable
+  — clamped, no other callers); the `channel not found` existence oracle
+  (pre-existing message; meaningless without auth).
+- **Pre-existing items recorded (out of the unit, not gated — auth-slice
+  bucket unless noted):** no GraphQL depth/complexity/rate limits on the
+  unauthenticated endpoint (the diff modestly amplifies this existing
+  bounded cost); unbounded Trino client connection pool; GraphQL GET
+  transport logs queries (incl. channel UUIDs); the 503-style message
+  discloses config key names; the channel-not-found oracle (becomes an
+  ATHZ-04 item with auth); ingest-path DDL construction (outside the unit —
+  the series path consumes its output safely per INJT-11 above).
+
+## Pre-existing
+
+Recorded under the Security pass record above — outside the gate.
+
+From the code round (1b), also outside the gate (the diff neither touches
+nor activates them; re-verified against the pre-diff code where noted):
+
+1. **Unbounded query span** — `Service.Query` validates no maximum span;
+   beyond `time.Duration`'s ~292-year range `time.Time.Sub` clamps, so the
+   grid can return ~34× the requested bucket count (bounded, worst legal
+   input). The old second-based code behaves identically under the same
+   scenario — neither worsened nor activated by this diff.
+2. **NaN pass-through** — a NaN in a double channel's data reaches the wire
+   via min/avg/max, where JSON float marshaling rejects it. Pre-existing
+   class (`avg` could already produce it); whether ingest admits NaN is
+   unverified.
+3. **Untracked design inputs** — `reports/` and `research_notes/` are cited
+   by the design doc as evidence but are untracked (hygiene question for
+   Mark: commit, gitignore, or leave local).
+
+## Later-half checklist (sequencing notes from round 1b)
+
+- The smoke envelope case must carry the **live-data** min ≤ avg ≤ max
+  invariant (the unit test pins column placement only — CR-1-2).
+- The Python client's "ignores extra server fields" acceptance criterion
+  needs its check in the client/docs half.
+- The `SeriesInput` schema comment describes the pixel-derived frontend
+  default in the present tense — consistent once the frontend half lands;
+  the docs-sync pass (policy rule 4) must not "fix" it before then.
+
+## Gate
+
+- [x] All blockers fixed (or user-approved deferrals recorded) — none found
+- [x] All majors fixed, or deferred with rationale presented at CDR — none found
+- [x] All minors/nits dispositioned — CR-1-1, CR-1-2 fixed in `5bfbc58`
+- Escalated to user: none
+
+**Gate passed:** 2026-12-08 (rounds 1a+1b; commit `c897366` + fixes
+`5bfbc58`) — the server half is clear; further rounds expected for the
+frontend and docs/smoke halves as they commit.
