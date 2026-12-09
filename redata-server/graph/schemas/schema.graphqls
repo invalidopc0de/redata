@@ -55,13 +55,14 @@ type RunChannel {
   # Sampled channel statistics (timestamp-precision D7-D9): computed lazily
   # on the first read after a data change and cached until the channel's
   # row count or max timestamp moves. Null means "not computed or
-  # unsupported" — a single-sample channel has no deltas, a continuous or
-  # noisy channel has no quantization step, and a server without a
-  # timeseries backend computes nothing. sampleRateHz is the inverse of
-  # the mean sampled inter-sample interval; deltaMeanNs/deltaStddevNs are
-  # the interval distribution (standard deviation with ddof=1) the gap
-  # rule consumes; quantizationStep is the uniform grid spacing of a
-  # quantized channel's values.
+  # unsupported" — a channel with no inter-sample intervals (a single
+  # sample, or all samples sharing one timestamp) has no rate, a
+  # continuous or noisy channel has no quantization step, and a server
+  # without a timeseries backend computes nothing. sampleRateHz is the
+  # inverse of the mean sampled inter-sample interval; deltaMeanNs/
+  # deltaStddevNs are the interval distribution (standard deviation with
+  # ddof=1) the gap rule consumes; quantizationStep is the uniform grid
+  # spacing of a quantized channel's values.
   sampleRateHz: Float
   deltaMeanNs: Float
   deltaStddevNs: Float

@@ -222,13 +222,13 @@ query($runId: ID!, $streamId: ID) {
         "stream": {"id": "b93a...", "label": "fc1"},
         "unit": null,
         "sourceColumn": "vibration",
-        "rowCount": 4800,
+        "rowCount": 1000000,
         "tsMin": "2026-12-05T00:13:00.000000Z",
-        "tsMax": "2026-12-05T00:13:08.000000Z",
+        "tsMax": "2026-12-05T00:13:00.000000Z",
         "sampleRateHz": null,
-        "deltaMeanNs": null,
-        "deltaStddevNs": null,
-        "quantizationStep": 0.001
+        "deltaMeanNs": 0.0,
+        "deltaStddevNs": 0.0,
+        "quantizationStep": null
       }
     ]
   }
@@ -259,7 +259,9 @@ query($runId: ID!, $streamId: ID) {
   invalidates the cache. All four are nullable — `null` means *not
   computed or unsupported*, never a guess:
   - `sampleRateHz` — the inverse of the mean sampled inter-sample
-    interval (null for a channel with no time range or a single sample);
+    interval (null for a channel with no time range, a single sample, or a
+    zero mean interval — e.g. a burst run stamping a million samples onto
+    one timestamp);
   - `deltaMeanNs` / `deltaStddevNs` — the mean and standard deviation
     (ddof=1) of the sampled intervals, in nanoseconds; intervals are
     computed between consecutive samples **within one window**, so a
