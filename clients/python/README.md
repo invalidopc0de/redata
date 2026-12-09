@@ -190,3 +190,21 @@ completely:
 ```sh
 .venv/bin/python benchmarks/stress_test.py --url http://localhost:18090
 ```
+
+The **ingest speed benchmark** (`benchmarks/ingest_speed.py`) is the
+measurement companion: it pushes a live-shaped load (N sessions, chunks
+flowing during the run) and reports the throughput numbers — payload MB/s
+(source data), wire MB/s (snappy Parquet staged server-side), end-to-end
+MB/s, per-job server latency, time-to-queryable, and buffer-cap
+backpressure events. `--mode paced` reproduces a real-time stream (the
+numbers say whether the pipeline keeps up and how far behind real time
+stored data falls); `--mode burst` removes the pacing and measures the
+sustained ceiling:
+
+```sh
+.venv/bin/python benchmarks/ingest_speed.py --url http://localhost:18090            # live, real time
+.venv/bin/python benchmarks/ingest_speed.py --url http://localhost:18090 --mode burst  # ceiling
+```
+
+It is a measuring stick, not a release gate — stress_test.py owns
+correctness; ingest_speed.py owns the numbers.
