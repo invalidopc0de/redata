@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createRef } from 'react';
+import { act, createRef } from 'react';
 import { render, screen } from '@testing-library/react';
 import type { PlotChannel, SeriesResult } from '@/api/timeseries';
 import TimeseriesPlot, {
@@ -8,50 +8,115 @@ import TimeseriesPlot, {
 import { installDrivableResizeObserver } from '@/test-utils/resizeObserver';
 
 // The wheel-zoom handler (design D12) is a plain DOM listener over the
-// graph's PUBLIC methods — so a fake dygraphs pins its contract without a
+// plot's PUBLIC methods — so a fake uPlot pins its contract without a
 // browser: cursor-centred exponential zoom, deltaMode normalization, the
 // degenerate-span clamp, the extent clamp, and zoom-out-past-the-extent
-// falling back to resetZoom. The same fake drives the CR-4-4 recreation
-// reset (destroy() never fires deselect, so the crosshair/readout must be
-// reset by the effect, not by dygraphs).
+// falling back to the data extent. The same fake drives the CR-4-4
+// recreation reset (destroy() never fires a null-idx setCursor, so the
+// crosshair/readout must be reset by the effect, not by uPlot).
 const WIDTH = 1000; // the stub's px↔data-x mapping width
 
 const mocks = vi.hoisted(() => ({
   graphs: [] as GraphStub[],
   containers: [] as HTMLElement[],
-  // The unzoomed visible range the graph reports (epoch ms).
-  dataRange: [0, 100000] as [number, number],
-  // dateWindow_ stand-in: set by updateOptions, cleared by resetZoom —
-  // exactly the lifecycle the handler relies on (isZoomed ⇔ dateWindow_).
-  zoomRange: null as [number, number] | null,
 }));
 
 interface GraphStub {
-  dateWindow: [number, number] | null;
-  resetZooms: number;
-  lastDateWindow: [number, number] | null;
-  /** The data rows the graph was created with (envelope-cell assertions). */
-  rows: unknown[][];
-  /** resize() call count — a container resize must REDRAW, not recreate. */
-  resizes: number;
-  options: {
-    plugins?: PluginStub[];
-    dateWindow?: [number, number];
-    customBars?: boolean;
-    /** Per-series overrides (the drawPoints gate, D5 amendment). */
-    series?: Record<string, { drawPoints?: boolean }>;
+  /** The data extent the fake's x scale opens at (epoch ms). */
+  opts: {
+    ms?: number;
+    series?: {
+      label?: string;
+      stroke?: string;
+      width?: number;
+      points?: { show?: boolean; size?: number };
+    }[];
+    bands?: { series: [number, number]; fill?: string; dir?: 1 | -1 }[];
+    scales?: { x?: { min?: number; max?: number } };
+    hooks?: { setCursor?: ((u: GraphStub) => void)[] };
   };
+  /** The columns handed to the constructor: [x, min…, max…, avg…]. */
+  data: (number | null)[][];
+  /** The live x-scale window — the handle's zoom derivation reads it. */
+  scales: { x: { min: number; max: number } };
+  /** Driven by the tests: the cursor plugin's snapped bucket (null = away). */
+  cursor: { idx: number | null };
+  /** jsdom's getBoundingClientRect is all zeros, so left: 0 IS the gutter. */
+  rect: { left: number; top: number; width: number; height: number };
+  /** setSize() call count — a container resize must REDRAW, not recreate. */
+  setSizeCalls: number;
+  destroyed: boolean;
 }
-interface PluginStub {
-  activate: () => {
-    select: (e: {
-      dygraph: GraphStub;
-      selectedX?: number;
-      selectedRow?: number;
-    }) => void;
-    deselect: () => void;
-  };
-}
+
+vi.mock('uplot', () => ({
+  default: class FakeUPlot {
+    // The component's tzDate option references the static; jsdom never
+    // formats a tick, so identity is all the contract needs.
+    static tzDate(d: Date): Date {
+      return d;
+    }
+
+    opts: GraphStub['opts'];
+    data: (number | null)[][];
+    scales: { x: { min: number; max: number } };
+    cursor = { idx: null as number | null };
+    rect = { left: 0, top: 0, width: WIDTH, height: 100 };
+    setSizeCalls = 0;
+    destroyed = false;
+
+    constructor(
+      opts: GraphStub['opts'],
+      data: (number | null)[][],
+      container: HTMLElement,
+    ) {
+      this.opts = opts;
+      this.data = data;
+      // The x scale opens at the data extent — or at the seeded window when
+      // creation carried one (scales.x.min/max): exactly the lifecycle the
+      // handle's "zoomed ⇔ window ≠ extent" derivation relies on. A NEW
+      // plot starts from its own creation opts, so a recreation never
+      // leaks the previous plot's window.
+      const xs = data[0] as number[];
+      const seed = opts?.scales?.x;
+      this.scales = {
+        x: {
+          min: seed?.min ?? xs[0],
+          max: seed?.max ?? xs[xs.length - 1],
+        },
+      };
+      mocks.containers.push(container);
+      mocks.graphs.push(this as unknown as GraphStub);
+    }
+
+    setScale(key: 'x', limits: { min: number; max: number }): void {
+      this.scales[key] = { min: limits.min, max: limits.max };
+    }
+
+    // px within the plot area → data x (epoch ms).
+    posToVal(px: number): number {
+      const xs = this.data[0] as number[];
+      const lo = xs[0];
+      const hi = xs[xs.length - 1];
+      return lo + (px / WIDTH) * (hi - lo);
+    }
+
+    // data x (epoch ms) → px within the plot area.
+    valToPos(val: number): number {
+      const xs = this.data[0] as number[];
+      const lo = xs[0];
+      const hi = xs[xs.length - 1];
+      return ((val - lo) / (hi - lo)) * WIDTH;
+    }
+
+    setSize(): void {
+      this.setSizeCalls += 1;
+    }
+
+    destroy(): void {
+      this.destroyed = true;
+    }
+  },
+}));
 
 // --- Drivable ResizeObserver (plot-resolution D1) -----------------------------
 // The shared idiom lives in src/test-utils/resizeObserver.ts (review CR-2-3):
@@ -61,71 +126,6 @@ interface PluginStub {
 const { resizeTo, observers } = installDrivableResizeObserver(
   () => mocks.containers[mocks.containers.length - 1],
 );
-
-vi.mock('dygraphs', () => ({
-  default: class FakeDygraph {
-    dateWindow: [number, number] | null = null;
-    resetZooms = 0;
-    lastDateWindow: [number, number] | null = null;
-    rows: unknown[][];
-    resizes = 0;
-    options: {
-      plugins?: PluginStub[];
-      dateWindow?: [number, number];
-      customBars?: boolean;
-      series?: Record<string, { drawPoints?: boolean }>;
-    };
-
-    constructor(
-      _container: HTMLElement,
-      data: unknown,
-      options: {
-        plugins?: PluginStub[];
-        dateWindow?: [number, number];
-        customBars?: boolean;
-        series?: Record<string, { drawPoints?: boolean }>;
-      },
-    ) {
-      this.options = options;
-      this.rows = data as unknown[][];
-      this.dateWindow = options?.dateWindow ?? null;
-      // A NEW graph starts unzoomed (dygraphs clears dateWindow_ on
-      // recreation) — the stub must not leak the previous graph's window.
-      mocks.zoomRange = null;
-      mocks.containers.push(_container);
-      mocks.graphs.push(this);
-    }
-
-    xAxisRange(): [number, number] {
-      return mocks.zoomRange ?? mocks.dataRange;
-    }
-    isZoomed(): boolean {
-      return mocks.zoomRange !== null;
-    }
-    // px within the container → data x (epoch ms). jsdom's
-    // getBoundingClientRect is all zeros, so clientX IS the px offset.
-    toDataXCoord(px: number): number {
-      return mocks.dataRange[0] + (px / WIDTH) * (mocks.dataRange[1] - mocks.dataRange[0]);
-    }
-    toDomXCoord(ms: number): number {
-      return ((ms - mocks.dataRange[0]) / (mocks.dataRange[1] - mocks.dataRange[0])) * WIDTH;
-    }
-    resetZoom(): void {
-      this.resetZooms += 1;
-      mocks.zoomRange = null;
-    }
-    updateOptions(o: { dateWindow?: [number, number] }): void {
-      if (o.dateWindow) {
-        this.lastDateWindow = o.dateWindow;
-        mocks.zoomRange = o.dateWindow;
-      }
-    }
-    destroy(): void {}
-    resize(): void {
-      this.resizes += 1;
-    }
-  },
-}));
 
 // --- Fixtures ------------------------------------------------------------------
 
@@ -141,7 +141,7 @@ const CHANNEL: PlotChannel = {
   runName: 'Static Fire #7',
 };
 
-// Buckets every 10s over 100s: the handler's data extent is [0, 100000] ms.
+// Buckets every 10s over 100s: the x column spans [0, 100000] ms.
 // The envelope spreads the avg ±10 (the band); the centerline is the avg.
 const series = (id = 'ch-1'): SeriesResult[] => [
   {
@@ -166,7 +166,7 @@ const wheel = (
     cancelable: true,
     bubbles: true,
   });
-  // The LATEST container: a rerender recreates the graph, and the previous
+  // The LATEST container: a rerender recreates the plot, and the previous
   // container's listener was removed by the cleanup.
   mocks.containers[mocks.containers.length - 1].dispatchEvent(event);
   return event;
@@ -177,10 +177,20 @@ const hairline = () =>
     d.className.includes('w-px'),
   ) as HTMLElement | undefined;
 
+/** Drive the hover state through the real hook surface: the cursor plugin
+ * sets idx (the snapped bucket) and fires setCursor exactly as a pointer
+ * move would. */
+const hover = (idx: number | null) => {
+  const g = mocks.graphs[mocks.graphs.length - 1];
+  g.cursor.idx = idx;
+  act(() => {
+    g.opts.hooks!.setCursor![0](g);
+  });
+};
+
 beforeEach(() => {
   mocks.graphs = [];
   mocks.containers = [];
-  mocks.zoomRange = null;
   observers.length = 0;
 });
 
@@ -194,99 +204,92 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
     const event = wheel(-100); // one wheel notch up
     expect(event.defaultPrevented).toBe(true);
 
-    const window_ = mocks.graphs[0].lastDateWindow;
-    expect(window_).not.toBeNull();
-    const [from, to] = window_!;
+    const { min, max } = mocks.graphs[0].scales.x;
     // Exponential factor exp(-100 * 0.0015) ≈ 0.8607 on the 100000ms span…
-    expect(to - from).toBeLessThan(100000);
-    expect(to - from).toBeCloseTo(2 * 50000 * Math.exp(-0.15), 0);
+    expect(max - min).toBeLessThan(100000);
+    expect(max - min).toBeCloseTo(2 * 50000 * Math.exp(-0.15), 0);
     // …centred on the cursor (px 500 = the midpoint of the stub's width).
-    expect((from + to) / 2).toBeCloseTo(50000, -1);
+    expect((min + max) / 2).toBeCloseTo(50000, -1);
   });
 
   it('normalizes deltaMode: one line (Firefox) == 16 pixels', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
     wheel(-1, 1); // deltaMode 1 (lines) × 1 == 16 px
-    const lines = mocks.graphs[0].lastDateWindow!;
+    const lines = { ...mocks.graphs[0].scales.x };
 
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
     wheel(-16, 0);
-    const pixels = mocks.graphs[1].lastDateWindow!;
+    const pixels = { ...mocks.graphs[1].scales.x };
     // Identical input after normalization ⇒ identical zoom step, measured
-    // from the same (unzoomed) start: each fresh graph opens at the extent.
-    expect(lines).not.toBeNull();
-    expect(pixels[1] - pixels[0]).toBeCloseTo(lines[1] - lines[0], 6);
+    // from the same (unzoomed) start: each fresh plot opens at the extent.
+    expect(pixels.max - pixels.min).toBeCloseTo(lines.max - lines.min, 6);
   });
 
   it('normalizes deltaMode: one page == 480 pixels', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
     wheel(-1, 2); // deltaMode 2 (pages) × 1 == 480 px
-    const pages = mocks.graphs[0].lastDateWindow!;
+    const pages = { ...mocks.graphs[0].scales.x };
 
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
     wheel(-480, 0);
-    const pixels = mocks.graphs[1].lastDateWindow!;
+    const pixels = { ...mocks.graphs[1].scales.x };
     // Same contract as the line mode above: the pages branch (×480) is the
     // one real Firefox/Chrome "page" scrolls send — pinning it keeps the
     // branch from being deleted silently (CR-5-5).
-    expect(pages).not.toBeNull();
-    expect(pixels[1] - pixels[0]).toBeCloseTo(pages[1] - pages[0], 6);
+    expect(pixels.max - pixels.min).toBeCloseTo(pages.max - pages.min, 6);
   });
 
   it('clamps the span at the degenerate minimum, however hard it is zoomed', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
     for (let i = 0; i < 80; i++) wheel(-100);
-    const [from, to] = mocks.graphs[0].lastDateWindow!;
+    const { min, max } = mocks.graphs[0].scales.x;
     // 2 * MIN_HALF_MS (5ms) — the window can never degenerate to a point.
-    expect(to - from).toBeGreaterThanOrEqual(10 - 1e-9);
-    expect(to - from).toBeLessThan(20);
+    expect(max - min).toBeGreaterThanOrEqual(10 - 1e-9);
+    expect(max - min).toBeLessThan(20);
   });
 
   it('keeps the window inside the data extent at both edges', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
     // Cursor at the LEFT edge: the span-preserving clamp shifts, never
-    // extends, past dataLo.
+    // extends, past the extent's start.
     wheel(-400, 0, 0);
-    let [from, to] = mocks.graphs[0].lastDateWindow!;
-    expect(from).toBeGreaterThanOrEqual(0);
-    expect(to).toBeLessThanOrEqual(100000);
+    let { min, max } = mocks.graphs[0].scales.x;
+    expect(min).toBeGreaterThanOrEqual(0);
+    expect(max).toBeLessThanOrEqual(100000);
     // Then cursor at the RIGHT edge.
     wheel(-400, 0, WIDTH);
-    [from, to] = mocks.graphs[0].lastDateWindow!;
-    expect(from).toBeGreaterThanOrEqual(0);
-    expect(to).toBeLessThanOrEqual(100000);
+    ({ min, max } = mocks.graphs[0].scales.x);
+    expect(min).toBeGreaterThanOrEqual(0);
+    expect(max).toBeLessThanOrEqual(100000);
   });
 
   it('zooming out past the full extent resets instead of pinning a window', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
     wheel(-200);
-    expect(mocks.zoomRange).not.toBeNull(); // zoomed in first
+    expect(mocks.graphs[0].scales.x.min).toBeGreaterThan(0); // zoomed in first
     for (let i = 0; i < 40; i++) wheel(200);
-    expect(mocks.graphs[0].resetZooms).toBeGreaterThan(0);
-    expect(mocks.zoomRange).toBeNull(); // dateWindow_ cleared → not zoomed
+    // The reset branch sets the scale back to the data extent EXACTLY —
+    // which is what the handle's "zoomed" derivation compares against.
+    expect(mocks.graphs[0].scales.x.min).toBe(0);
+    expect(mocks.graphs[0].scales.x.max).toBe(100000);
   });
 });
 
 describe('TimeseriesPlot recreation reset (CR-4-4)', () => {
-  it('a recreated graph starts with no stale hairline or readout', async () => {
+  it('a recreated plot starts with no stale hairline or readout', async () => {
     const view = render(
       <TimeseriesPlot channels={[CHANNEL]} series={series()} />,
     );
-    // Drive the hover state through the real plugin surface: select fires
-    // the crosshair + readout exactly as a pointer move would.
-    const plugin = mocks.graphs[0].options.plugins![0];
-    plugin.activate().select({
-      dygraph: mocks.graphs[0],
-      selectedX: 50000,
-      selectedRow: 5,
-    });
+    // Drive the hover state through the real hook surface: idx 5 is the
+    // snapped bucket, exactly as a pointer move would set it.
+    hover(5);
     // The snapped bucket's full UTC timestamp (epoch 50000ms), the readout
     // header's format — a unique marker for "the hover state is live".
     await screen.findByText('1970-01-01 00:00:50 UTC');
     expect(hairline()!.classList.contains('hidden')).toBe(false);
 
-    // Series change → the effect recreates the graph (cleanup destroys the
-    // old one WITHOUT a deselect event).
+    // Series change → the effect recreates the plot (cleanup destroys the
+    // old one WITHOUT a cursor event).
     view.rerender(
       <TimeseriesPlot channels={[CHANNEL]} series={series('ch-2')} />,
     );
@@ -299,10 +302,10 @@ describe('TimeseriesPlot recreation reset (CR-4-4)', () => {
 });
 
 describe('TimeseriesPlot envelope + width reporting (plot-resolution D1/D5)', () => {
-  it('feeds dygraphs [min, avg, max] cells under customBars; empty buckets stay null gaps', () => {
+  it('feeds uPlot per-channel [min, max, avg] columns with a band between the edges; empty buckets stay null gaps', () => {
     // One bucket of the middle has no samples: null in all three arrays
-    // (the server's all-or-nothing contract) → a null CELL, which the
-    // CustomBarsHandler renders as a gap — not a zero.
+    // (the server's all-or-nothing contract) → a null cell in each column,
+    // which breaks the band and the centerline together — not a zero.
     const gapped: SeriesResult[] = [
       {
         channel: { id: 'ch-1', name: CHANNEL.name, unit: CHANNEL.unit },
@@ -313,22 +316,31 @@ describe('TimeseriesPlot envelope + width reporting (plot-resolution D1/D5)', ()
       },
     ];
     render(<TimeseriesPlot channels={[CHANNEL]} series={gapped} />);
-    const graph = mocks.graphs[0];
-    expect(graph.options.customBars).toBe(true);
-    // Each row is [Date, cell]: the cell is the [min, avg, max] triple —
-    // or null for the gap.
-    expect(graph.rows.map((row) => row[1])).toEqual([
-      [4, 5, 6],
-      null,
-      [14, 15, 16],
+    const g = mocks.graphs[0];
+    // Epoch milliseconds on a `ms: 1` scale (the storage precision's unit).
+    expect(g.opts.ms).toBe(1);
+    expect(g.data[0]).toEqual([0, 10000, 20000]);
+    // Column layout: per channel [min, max, avg].
+    expect(g.data[1]).toEqual([4, null, 14]);
+    expect(g.data[2]).toEqual([6, null, 16]);
+    expect(g.data[3]).toEqual([5, null, 15]);
+    // The band spans the channel's min/max columns, filled with the series
+    // color at the customBars-equivalent alpha, filling from the LOWER
+    // edge (dir: 1) towards the upper one.
+    expect(g.opts.bands).toEqual([
+      { series: [1, 2], fill: 'rgba(56, 189, 248, 0.15)', dir: 1 },
     ]);
+    // The edge series stay invisible (their stroke paths only drive the
+    // band's clip geometry); the avg line carries the color.
+    expect(g.opts.series?.[1]?.stroke).toBe('transparent');
+    expect(g.opts.series?.[2]?.stroke).toBe('transparent');
+    expect(g.opts.series?.[3]?.stroke).toBe('#38bdf8');
   });
 
   it('draws points only where a bucket holds ≈ one sample (D5 amendment)', () => {
+    // The avg line is the third column of the first channel (index 3).
     const drewPoints = () =>
-      mocks.graphs[mocks.graphs.length - 1].options.series?.[
-        'thrust (lbf)'
-      ]?.drawPoints;
+      mocks.graphs[mocks.graphs.length - 1].opts.series?.[3]?.points?.show;
 
     // DENSE: the default fixture's grid step is 10 s while its catalog row
     // averages ~1.01 s/sample (100 rows over 100 s) — a dot there is a
@@ -374,7 +386,7 @@ describe('TimeseriesPlot envelope + width reporting (plot-resolution D1/D5)', ()
     expect(drewPoints()).toBe(false);
   });
 
-  it('reports the measured width upward, and a resize redraws without recreating the graph', () => {
+  it('reports the measured width upward, and a resize redraws without recreating the plot', () => {
     const ref = createRef<TimeseriesPlotHandle>();
     render(
       <TimeseriesPlot ref={ref} channels={[CHANNEL]} series={series()} />,
@@ -386,29 +398,74 @@ describe('TimeseriesPlot envelope + width reporting (plot-resolution D1/D5)', ()
     resizeTo(820);
     expect(ref.current?.getPlotWidth()).toBe(820);
 
-    // A resize must stay OUT of the graph-creation effect's deps: the
-    // graph is redrawn (resize()) but never recreated — a dep would rebuild
-    // it on every resize (and reset the zoom with it).
+    // A resize must stay OUT of the plot-creation effect's deps: the plot
+    // is redrawn (setSize) but never recreated — a dep would rebuild it on
+    // every resize (and reset the zoom with it).
     const graphsBefore = mocks.graphs.length;
     resizeTo(640);
     resizeTo(1280);
     expect(mocks.graphs.length).toBe(graphsBefore);
     expect(ref.current?.getPlotWidth()).toBe(1280);
-    expect(mocks.graphs[0].resizes).toBeGreaterThan(0);
+    expect(mocks.graphs[0].setSizeCalls).toBeGreaterThan(0);
   });
 
   it('the hover readout shows the AVG — the band middle, not its bounds', async () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    // Drive the hover state through the real plugin surface: row 5's cell
-    // is [40, 50, 60] — the readout must show the middle (50).
-    const plugin = mocks.graphs[0].options.plugins![0];
-    plugin.activate().select({
-      dygraph: mocks.graphs[0],
-      selectedX: 50000,
-      selectedRow: 5,
-    });
+    // Row 5's cell is [40, 50, 60] — the readout must show the middle (50).
+    hover(5);
     expect(await screen.findByText('50')).toBeInTheDocument();
     expect(screen.queryByText('40')).toBeNull();
     expect(screen.queryByText('60')).toBeNull();
+  });
+
+  it('leaves the pointer hides the hairline and the readout', async () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    hover(5);
+    await screen.findByText('1970-01-01 00:00:50 UTC');
+    // The cursor plugin fires setCursor with a null idx on mouseleave.
+    hover(null);
+    expect(hairline()!.classList.contains('hidden')).toBe(true);
+    await screen.findByText('Hover the chart for values');
+  });
+});
+
+describe('TimeseriesPlot seeded zoom window (design D7)', () => {
+  it('rides creation as the x scale window, and the handle reports it as zoomed', () => {
+    const ref = createRef<TimeseriesPlotHandle>();
+    render(
+      <TimeseriesPlot
+        ref={ref}
+        channels={[CHANNEL]}
+        series={series()}
+        initialDateWindow={[20000, 60000]}
+      />,
+    );
+    const g = mocks.graphs[0];
+    // The window rode the creation (scales.x min/max) — a post-hoc handle
+    // call would not survive the seeded load's (re)creation.
+    expect(g.opts.scales?.x).toMatchObject({ min: 20000, max: 60000 });
+    expect(ref.current?.getVisibleXRange()).toEqual([20000, 60000]);
+    // …so the capture's "zoomed" derivation sees a window inside the extent.
+    expect(ref.current?.getZoomedXRange()).toEqual([20000, 60000]);
+  });
+
+  it('resetZoom returns to the data extent exactly, clearing the zoomed state', () => {
+    const ref = createRef<TimeseriesPlotHandle>();
+    render(
+      <TimeseriesPlot
+        ref={ref}
+        channels={[CHANNEL]}
+        series={series()}
+        initialDateWindow={[20000, 60000]}
+      />,
+    );
+    expect(ref.current?.getZoomedXRange()).not.toBeNull();
+    act(() => {
+      ref.current?.resetZoom();
+    });
+    expect(ref.current?.getVisibleXRange()).toEqual([0, 100000]);
+    // A window equal to the extent is not a zoom — capture falls back to
+    // the queried range.
+    expect(ref.current?.getZoomedXRange()).toBeNull();
   });
 });

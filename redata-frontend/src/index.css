@@ -2,7 +2,6 @@
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @import '@fontsource-variable/inter';
-@import 'dygraphs/dist/dygraph.css';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -142,23 +141,16 @@
   }
 }
 
-/* dygraphs dark-theme overrides. dygraphs v2 renders axis tick labels and
-   the legend as DOM (its own CSS documents the axis-label color as
-   "replaces old axisLabelColor option"), so text styling lives here; the
-   canvas-side colors (grid, axis lines, highlight background) are chart
-   options set in TimeseriesPlot. The app is dark-only, so the values below
-   target the dark scheme. */
-.dygraph-axis-label {
-  color: var(--muted-foreground);
-}
-
-.dygraph-legend {
-  background: var(--card);
-  border: 1px solid var(--border);
-  color: var(--foreground);
-  font-size: 0.6875rem; /* Mira density; dygraphs defaults to 14px */
-  line-height: 1.4;
-  padding: 0.25rem 0.5rem;
+/* uPlot dark-theme overrides. uPlot draws its axis values as canvas text
+   (color + font ride the chart options in TimeseriesPlot) and its legend
+   is off (the DOM hover-readout panel replaces it), so the only DOM-side
+   chrome is the drag-zoom selection rect — uPlot's default is black at 7%
+   opacity, invisible on the dark scheme. The native crosshair lines are
+   disabled via chart options (the snapped hairline is a sibling DOM
+   element). The app is dark-only, so the value below targets the dark
+   scheme. */
+.u-select {
+  background: rgba(255, 255, 255, 0.08);
 }
 
 /* Respect reduced-motion system preference (accessibility checklist; also

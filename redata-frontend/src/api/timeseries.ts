@@ -208,7 +208,8 @@ export function formatBytes(n: number): string {
 /**
  * Series display labels: "name (unit)", disambiguated with the run name when
  * the same label appears more than once (channels from different runs can
- * share a name). Always unique — dygraphs keys per-series options by label.
+ * share a name). Always unique — the hover readout's rows and the plot's
+ * series labels key on them.
  */
 export function seriesLabels(channels: PlotChannel[]): string[] {
   const seen = new Set<string>();

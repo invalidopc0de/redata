@@ -9,7 +9,7 @@ if (typeof Element.prototype.scrollIntoView !== 'function') {
 }
 
 // jsdom also lacks matchMedia (Explore's inspector auto-collapse) and
-// ResizeObserver (the dygraphs wrapper's resize handling). Both are only
+// ResizeObserver (the plot wrapper's resize handling). Both are only
 // observed, never meaningfully exercised here — inert stand-ins.
 if (typeof window.matchMedia !== 'function') {
   window.matchMedia = ((query: string) => ({

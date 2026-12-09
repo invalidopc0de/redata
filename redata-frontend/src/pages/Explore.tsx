@@ -326,7 +326,7 @@ function Explore() {
   // seed commits (null when the capture was unzoomed — always set, so a
   // previous code's window can never leak into the next), cleared when a
   // user plot operation commits: after that the session behaves like a
-  // normal Explore (dygraphs' reset-zoom returns to the queried range —
+  // normal Explore (the plot's reset-zoom returns to the queried range —
   // the plot's own range).
   const [seededZoom, setSeededZoom] = useState<[number, number] | null>(null);
 
@@ -606,8 +606,8 @@ function Explore() {
           isStale: () => snapshotGenRef.current !== gen,
           // The frozen zoom window becomes the seeded session's initial
           // viewport (D7 zoom refinement) — committed in the same batch as
-          // the series, so the graph's (re)creation applies it right away
-          // (dygraphs clears dateWindow_ on recreation, so the window has
+          // the series, so the plot's (re)creation applies it right away
+          // (uPlot's scale window is per-creation, so the window has
           // to ride the commit, not a post-hoc handle call). Always set
           // (null when unzoomed): the previous code's window must not leak.
           onCommit: () => setSeededZoom(snapshotZoomWindow(snap)),

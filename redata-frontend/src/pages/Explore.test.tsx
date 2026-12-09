@@ -16,12 +16,28 @@ import { installDrivableResizeObserver } from '@/test-utils/resizeObserver';
 // Explore is a page, not a leaf component: the harness mocks its data edges
 // the same way TelemetrySection.test.tsx mocks urql — the urql hook, the
 // imperative client, and fetchSeries — and drives the real component logic
-// (state machine, busy rules, announcements) against them. dygraphs is
+// (state machine, busy rules, announcements) against them. uPlot is
 // stubbed at the module boundary (jsdom has no canvas); the fake models the
-// real xAxisRange() contract (never null — the data extent when unzoomed,
-// the dateWindow when zoomed), which feeds the reload-at-range and capture
-// tests, and records the dateWindow/resetZoom calls so the seed-viewport
-// tests can assert the frozen zoom window rode the seeded graph's creation.
+// real x-scale contract (the window lives on scales.x — the data extent when
+// unzoomed, the seeded or user window when zoomed), which feeds the
+// reload-at-range and capture tests, and records the creation-time window
+// and setScale calls so the seed-viewport tests can assert the frozen zoom
+// window rode the seeded plot's creation.
+
+/** The fake uPlot's recorded surface — the tests' view of a created plot. */
+interface PlotStub {
+  /** The window the plot was CREATED with (its scales.x min/max) — null
+   * when creation carried none (the plot opens on the data extent). */
+  seedWindow: [number, number] | null;
+  /** The live x-scale window — tests write it to simulate a user zoom;
+   * the handle's getters and the reset path read/move it. */
+  scales: { x: { min: number; max: number } };
+  /** setScale() call count — the reset-parity test (the component's only
+   * setScale sources are resetZoom and the wheel handler, and no test
+   * wheels here). */
+  setScaleCalls: number;
+  destroyed: boolean;
+}
 
 const mocks = vi.hoisted(() => ({
   runsState: {
@@ -32,14 +48,6 @@ const mocks = vi.hoisted(() => ({
   clientQuery: vi.fn(),
   clientMutation: vi.fn(),
   fetchSeries: vi.fn(),
-  // The user's zoom window (dygraphs' dateWindow); null = not zoomed.
-  zoomRange: null as [number, number] | null,
-  // The fake's data extent (the fixture's full span) — what xAxisRange()
-  // reports when unzoomed.
-  dataRange: [
-    Date.parse('2026-12-01T00:00:00Z'),
-    Date.parse('2026-12-01T00:09:59Z'),
-  ] as [number, number],
   // The plotSnapshot lookup's answer: null = unknown code; snapshotError =
   // a failed lookup (distinct from unknown).
   snapshot: null as unknown,
@@ -48,10 +56,10 @@ const mocks = vi.hoisted(() => ({
   // set, it overrides `snapshot` for the matching code.
   snapshotByCode: undefined as
     Record<string, { snapshot?: unknown; error?: Error }> | undefined,
-  // The dygraphs instances created during the test (the seed-zoom tests
-  // assert the frozen window rode the seeded graph's creation, and the
-  // reset-zoom parity test that the reset path reaches the seeded graph).
-  graphs: [] as { dateWindow: [number, number] | null; resetZooms: number }[],
+  // The uPlot instances created during the test (the seed-zoom tests
+  // assert the frozen window rode the seeded plot's creation, and the
+  // reset-zoom parity test that the reset path reaches the seeded plot).
+  graphs: [] as PlotStub[],
   // The plot containers the graphs were created in — the drivable
   // ResizeObserver defines clientWidth on them (the pixel-width source).
   containers: [] as HTMLElement[],
@@ -83,35 +91,54 @@ vi.mock('@/api/timeseries', async (importOriginal) => {
   return { ...actual, fetchSeries: mocks.fetchSeries };
 });
 
-vi.mock('dygraphs', () => ({
-  default: class FakeDygraph {
-    // The dateWindow the graph was created with (dygraphs' option) — the
-    // seed-zoom tests assert the frozen window rode the seeded graph's
-    // creation (the graph is recreated on series change, which clears
-    // dateWindow_, so the window must be there at creation).
-    dateWindow: [number, number] | null = null;
-    // The resetZoom call count (the reset-parity test).
-    resetZooms = 0;
+vi.mock('uplot', () => ({
+  default: class FakeUPlot {
+    // The component's tzDate option references the static; jsdom never
+    // formats a tick, so identity is all the contract needs.
+    static tzDate(d: Date): Date {
+      return d;
+    }
+
+    seedWindow: [number, number] | null = null;
+    scales: { x: { min: number; max: number } };
+    setScaleCalls = 0;
+    destroyed = false;
+
     constructor(
+      opts: { scales?: { x?: { min?: number; max?: number } } },
+      data: (number | null)[][],
       container: HTMLElement,
-      _data: unknown,
-      options: { dateWindow?: [number, number] },
     ) {
-      this.dateWindow = options?.dateWindow ?? null;
+      // The window the plot was CREATED with: the seeded window when the
+      // creation carried one (initialDateWindow rides scales.x), else the
+      // data extent derived from the x column — the same lifecycle the
+      // handle's "zoomed ⇔ window ≠ extent" derivation relies on. A NEW
+      // plot starts from its own creation opts, so a recreation never
+      // leaks the previous plot's window.
+      const xs = data[0] as number[];
+      const seed = opts?.scales?.x;
+      this.seedWindow =
+        seed?.min != null && seed?.max != null ? [seed.min, seed.max] : null;
+      this.scales = {
+        x: {
+          min: seed?.min ?? xs[0],
+          max: seed?.max ?? xs[xs.length - 1],
+        },
+      };
       mocks.containers.push(container);
       mocks.graphs.push(this);
     }
-    xAxisRange() {
-      return mocks.zoomRange ?? mocks.dataRange;
+
+    setScale(_key: 'x', limits: { min: number; max: number }): void {
+      this.scales.x = { min: limits.min, max: limits.max };
+      this.setScaleCalls += 1;
     }
-    isZoomed() {
-      return mocks.zoomRange !== null;
+
+    setSize(): void {}
+
+    destroy(): void {
+      this.destroyed = true;
     }
-    resetZoom() {
-      this.resetZooms += 1;
-    }
-    destroy() {}
-    resize() {}
   },
 }));
 
@@ -306,7 +333,6 @@ function stubClipboard() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.zoomRange = null;
   mocks.snapshot = null;
   mocks.snapshotError = undefined;
   mocks.snapshotByCode = undefined;
@@ -577,12 +603,13 @@ describe('Explore snapshot capture (one click, D7)', () => {
     await expandRunA(user);
     await addThrust(user);
 
-    // The user has zoomed into a sub-range of the committed one (the
-    // dateWindow the drag set — dygraphs' isZoomed('x') is true).
-    mocks.zoomRange = [
-      Date.parse('2026-12-01T00:02:00Z'),
-      Date.parse('2026-12-01T00:04:00Z'),
-    ];
+    // The user has zoomed into a sub-range of the committed one: the
+    // plot's x-scale window differs from the data extent, so the
+    // handle's "zoomed" derivation reports it.
+    mocks.graphs[mocks.graphs.length - 1].scales.x = {
+      min: Date.parse('2026-12-01T00:02:00Z'),
+      max: Date.parse('2026-12-01T00:04:00Z'),
+    };
     let mutationVars: unknown;
     mocks.clientMutation.mockImplementation(
       (_doc: { kind?: string }, vars: unknown) => {
@@ -848,11 +875,11 @@ describe('Explore snapshot mode', () => {
     // bar is the only provenance). The strip is gone; nothing replaces it.
     expect(screen.queryByRole('group', { name: 'Snapshot' })).toBeNull();
 
-    // Unzoomed capture: no initial viewport is applied — every graph
+    // Unzoomed capture: no initial viewport is applied — every plot
     // created opens on the plain queried range (the zoom fields are
     // absent, so the frozen-window path never engages).
     expect(mocks.graphs.length).toBeGreaterThan(0);
-    expect(mocks.graphs.every((g) => g.dateWindow === null)).toBe(true);
+    expect(mocks.graphs.every((g) => g.seedWindow === null)).toBe(true);
   });
 
   it('seeds zoomed: the frozen zoom window becomes the initial viewport (D7 zoom refinement)', async () => {
@@ -878,12 +905,12 @@ describe('Explore snapshot mode', () => {
       300,
     );
 
-    // …and the seeded graph was created zoomed to the frozen window:
-    // dygraphs clears dateWindow_ whenever the graph is recreated, so the
+    // …and the seeded plot was created zoomed to the frozen window:
+    // uPlot's scale window is per-creation (it rides the opts), so the
     // window has to ride the (re)creation — the TimeseriesPlot prop,
     // committed in the same batch as the series.
     const graph = mocks.graphs[mocks.graphs.length - 1];
-    expect(graph.dateWindow).toEqual([
+    expect(graph.seedWindow).toEqual([
       Date.parse('2026-12-01T00:02:00Z'),
       Date.parse('2026-12-01T00:04:00Z'),
     ]);
@@ -902,15 +929,15 @@ describe('Explore snapshot mode', () => {
       name: 'Remove thrust (lbf) from plot',
     });
     // The seed's recreation rode the frozen window into creation.
-    expect(mocks.graphs[mocks.graphs.length - 1].dateWindow).toEqual([
+    expect(mocks.graphs[mocks.graphs.length - 1].seedWindow).toEqual([
       Date.parse('2026-12-01T00:02:00Z'),
       Date.parse('2026-12-01T00:04:00Z'),
     ]);
 
-    // A user operation commits with the prop cleared: the fresh graph
-    // opens unzoomed — dygraphs clears dateWindow_ on recreation, and
-    // the parent's onCommit discipline means no later recreation ever
-    // re-applies the frozen window (no stale zoom).
+    // A user operation commits with the prop cleared: the fresh plot
+    // opens unzoomed — uPlot's window is per-creation, and the parent's
+    // onCommit discipline means no later recreation ever re-applies the
+    // frozen window (no stale zoom).
     const graphsBefore = mocks.graphs.length;
     await user.click(
       screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
@@ -918,7 +945,7 @@ describe('Explore snapshot mode', () => {
     await waitFor(() =>
       expect(mocks.graphs.length).toBeGreaterThan(graphsBefore),
     );
-    expect(mocks.graphs[mocks.graphs.length - 1].dateWindow).toBeNull();
+    expect(mocks.graphs[mocks.graphs.length - 1].seedWindow).toBeNull();
   });
 
   it('replays an echoed sub-second range unchanged — the full-precision round trip', async () => {
@@ -951,7 +978,7 @@ describe('Explore snapshot mode', () => {
       300,
     );
     const graph = mocks.graphs[mocks.graphs.length - 1];
-    expect(graph.dateWindow).toEqual([
+    expect(graph.seedWindow).toEqual([
       Date.parse('2026-12-01T00:02:00.789Z'),
       Date.parse('2026-12-01T00:04:00.321Z'),
     ]);
@@ -971,23 +998,23 @@ describe('Explore snapshot mode', () => {
     });
     const seriesCalls = mocks.fetchSeries.mock.calls.length;
 
-    // The seeded session opens zoomed (the window rode the graph's
+    // The seeded session opens zoomed (the window rode the plot's
     // creation)…
     const graph = mocks.graphs[mocks.graphs.length - 1];
-    expect(graph.dateWindow).toEqual([
+    expect(graph.seedWindow).toEqual([
       Date.parse('2026-12-01T00:02:00Z'),
       Date.parse('2026-12-01T00:04:00Z'),
     ]);
-    expect(graph.resetZooms).toBe(0);
+    expect(graph.setScaleCalls).toBe(0);
 
-    // …and Reset zoom is the ordinary dygraphs reset on THAT graph: it
-    // returns to the data extent, which for the bucketed axis is the
+    // …and Reset zoom is the ordinary reset on THAT plot: it sets the x
+    // scale back to the data extent, which for the bucketed axis is the
     // queried range — the plot's own range — the same behavior the
     // capturing user has. The fake models the call and the wiring; the
-    // extent parity itself is dygraphs' native contract, verified
-    // end-to-end in the e2e zoom spec.
+    // window-is-the-extent parity itself is the handle's derivation,
+    // pinned in the TimeseriesPlot suite.
     await user.click(screen.getByRole('button', { name: 'Reset zoom' }));
-    expect(graph.resetZooms).toBe(1);
+    expect(graph.setScaleCalls).toBe(1);
     // Nothing else moved: no re-query, still the same code.
     expect(mocks.fetchSeries).toHaveBeenCalledTimes(seriesCalls);
     expect(locationText()).toBe('/explore/snapshot/zoomed01');
@@ -1833,10 +1860,10 @@ describe('Explore reloadAtRange rollback', () => {
     // Zoom/pan OUT beyond the data, then fail the re-query. (A window
     // WIDER than the committed one, so the rollback is observable below —
     // an inward zoom would be swallowed by the channels' own bounds.)
-    mocks.zoomRange = [
-      Date.parse('2026-11-30T23:00:00Z'),
-      Date.parse('2026-12-01T01:00:00Z'),
-    ];
+    mocks.graphs[mocks.graphs.length - 1].scales.x = {
+      min: Date.parse('2026-11-30T23:00:00Z'),
+      max: Date.parse('2026-12-01T01:00:00Z'),
+    };
     mocks.fetchSeries.mockRejectedValue(new Error('boom'));
     await user.click(
       screen.getByRole('button', { name: 'Reload at this range' }),

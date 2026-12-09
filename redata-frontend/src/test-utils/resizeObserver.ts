@@ -9,7 +9,7 @@ import { act } from 'react';
  * rides a REAL observer callback — so the suites replace the global with a
  * recording stub and DRIVE it: `resizeTo` defines clientWidth on the
  * suite's latest container (supplied by the caller's provider — the same
- * read dygraphs' zero-arg resize() draws to) and fires the latest observer's
+ * read uPlot's setSize() redraws to) and fires the latest observer's
  * callback inside act(), exactly as a browser resize would. The act() wrap
  * (review CR-2-1) flushes the resulting React update before assertions run,
  * so a regression that puts width into the graph-creation effect's deps
