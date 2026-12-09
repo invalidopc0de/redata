@@ -46,6 +46,14 @@ export interface SeriesResult {
   timestamps: number[];
   /** Same length as timestamps; null where a bucket holds no samples. */
   values: (number | null)[];
+  /**
+   * Per-bucket envelope bounds (plot-resolution D3/D4), parallel to
+   * `values`: the same length, null in ALL arrays where a bucket holds no
+   * samples, min <= avg <= max otherwise. `values` stays the AVG centerline
+   * (Fork A — additive fields only).
+   */
+  valuesMin: (number | null)[];
+  valuesMax: (number | null)[];
 }
 
 export interface Range {
@@ -53,14 +61,22 @@ export interface Range {
   to: string;
 }
 
-/** Downsampling buckets per plot query (the schema's default). */
+/**
+ * Fallback bucket count for a plot query (the schema's default) — used only
+ * before the plot's pixel width has been measured (plot-resolution D1):
+ * live queries derive their count from the measured container width, and
+ * the snapshot-seed path replays its stored count.
+ */
 export const DEFAULT_BUCKETS = 1200;
 
 /**
  * Fetch all plotted channels in one query (ids may span runs). Errors throw
  * with the server's message — the caller routes it to the alert callout and
  * the polite live region (the add path plots nothing new; the reload path
- * keeps the previous chart).
+ * keeps the previous chart). `buckets` is the count actually queried —
+ * callers pass the pixel-derived width for live queries (D1) or a snapshot's
+ * stored count for the seed path (D6); the default is the pre-measurement
+ * fallback.
  */
 export async function fetchSeries(
   channels: PlotChannel[],
@@ -84,6 +100,8 @@ export async function fetchSeries(
     channel: s.channel,
     timestamps: s.timestamps,
     values: s.values,
+    valuesMin: s.valuesMin,
+    valuesMax: s.valuesMax,
   }));
 }
 

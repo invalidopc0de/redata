@@ -39,6 +39,16 @@ function formatValue(v: number | null): string {
   return v.toLocaleString(undefined, { maximumFractionDigits: 3 });
 }
 
+/**
+ * One bucket's dygraphs y-cell (plot-resolution D5): the [min, avg, max]
+ * triple `customBars` draws as a band low↔high with the series line through
+ * the middle — or null for an empty bucket. The server nulls all three
+ * arrays together (the all-or-nothing contract), so a null cell IS the
+ * gap: dygraphs' CustomBarsHandler renders it `[x, null, [null, null]]` and
+ * both the band and the centerline break there.
+ */
+type EnvelopeCell = [number, number, number] | null;
+
 export interface TimeseriesPlotHandle {
   /** Back to the full queried range (dygraphs' native reset). */
   resetZoom(): void;
@@ -53,6 +63,15 @@ export interface TimeseriesPlotHandle {
    * snapshots must not reset the zoom).
    */
   getZoomedXRange(): [number, number] | null;
+  /**
+   * The container's measured width in CSS pixels (plot-resolution D1), or
+   * null before the first measurement — live queries derive their bucket
+   * count from it. Delivered through this REF-getter rather than a callback
+   * prop or state: a resize must never re-render the plot, and the width
+   * must stay OUT of the graph-creation effect's deps (a dep would recreate
+   * the graph on every resize).
+   */
+  getPlotWidth(): number | null;
 }
 
 interface TimeseriesPlotProps {
@@ -79,12 +98,22 @@ interface TimeseriesPlotProps {
  * recreation keeps options correct after a re-query). Numeric epoch-ms x
  * values get dygraphs' default date axis (dateTicker + UTC formatting via
  * `labelsUTC`); null values render as gaps.
+ *
+ * Plot-resolution (D5): every series draws as a min/avg/max ENVELOPE —
+ * dygraphs' `customBars` band low↔high with the AVG centerline through the
+ * middle (a slow channel's collapsed band reads as the old flat line), and
+ * the container's measured width is reported upward for the pixel-derived
+ * bucket count (D1, `getPlotWidth`).
  */
 const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
   function TimeseriesPlot({ channels, series, initialDateWindow }, ref) {
     const containerRef = useRef<HTMLDivElement>(null);
     const graphRef = useRef<Dygraph | null>(null);
     const cursorRef = useRef<HTMLDivElement>(null);
+    // The container's measured width (CSS px), reported upward through the
+    // handle (D1). A ref, NOT state: a resize redraws but must never
+    // re-render this component nor re-enter the creation effect's deps.
+    const widthRef = useRef<number | null>(null);
 
     // The hover readout: the snapped bucket's timestamp (epoch ms) and every
     // series' value at that row. null = not hovering (the panel shows its
@@ -114,6 +143,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
           // is the user's window rather than the data extent.
           return graph && graph.isZoomed('x') ? graph.xAxisRange() : null;
         },
+        getPlotWidth: () => widthRef.current,
       }),
       [],
     );
@@ -141,11 +171,30 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         for (const t of s.timestamps) axisSet.add(t);
       }
       const axis = [...axisSet].sort((a, b) => a - b);
+      // [min, avg, max] ENVELOPE cells (plot-resolution D5): customBars
+      // parses each y cell as a 3-element array — band drawn low↔high,
+      // series line through the middle. An empty bucket is null in all
+      // three arrays (the server's all-or-nothing contract) → a null CELL:
+      // the handler emits [x, null, [null, null]] and both band and line
+      // break there (the gap, not a zero). A cell missing any leg can only
+      // come from a contract violation — it gaps too, defensively.
       const columns = channels.map((c) => {
         const s = byId.get(c.id);
-        const valueAt = new Map<number, number | null>();
-        if (s) s.timestamps.forEach((t, i) => valueAt.set(t, s.values[i]));
-        return axis.map((t) => valueAt.get(t) ?? null);
+        const cellAt = new Map<number, EnvelopeCell>();
+        if (s) {
+          s.timestamps.forEach((t, i) => {
+            const min = s.valuesMin[i];
+            const avg = s.values[i];
+            const max = s.valuesMax[i];
+            cellAt.set(
+              t,
+              min === null || avg === null || max === null
+                ? null
+                : [min, avg, max],
+            );
+          });
+        }
+        return axis.map((t) => cellAt.get(t) ?? null);
       });
       // The x cells are DATE objects, not epoch milliseconds: dygraphs
       // picks the axis formatters from the data's shape (isDateLike on the
@@ -156,7 +205,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // which honor labelsUTC below; dateWindow and the crosshair stay in
       // epoch ms (dygraphs converts on ingest). Null y values render as
       // gaps.
-      const rows: (Date | number | null)[][] = axis.map((t, i) => [
+      const rows: (Date | EnvelopeCell)[][] = axis.map((t, i) => [
         new Date(t * 1000),
         ...columns.map((column) => column[i]),
       ]);
@@ -201,7 +250,10 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
             setReadout({
               x: e.selectedX,
               row: rowIdx,
-              values: columns.map((col) => col[rowIdx] ?? null),
+              // The band's MIDDLE — the bucket's AVG (plot-resolution D5):
+              // the readout keeps today's one-value-per-series table while
+              // the band carries the min/max spread visually.
+              values: columns.map((col) => col[rowIdx]?.[1] ?? null),
             });
           },
           deselect: () => {
@@ -220,16 +272,33 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         legend: 'never',
         colors: PALETTE,
         strokeWidth: 1.5,
+        // The min/avg/max envelope (plot-resolution D5): dygraphs' native
+        // primitive — each [min, avg, max] cell draws a band low↔high with
+        // the series line through the middle (bars-custom.js). The y-axis
+        // scales to the envelope extremes (BarsHandler.getExtremeYValues),
+        // so the band always fits. fillGraph stays UNUSED: dygraphs warns
+        // it is incompatible with customBars.
+        customBars: true,
         // Individual samples as dots on the line (Mark, 2026-12-07): the
         // server buckets every query (≤ a few hundred points per series),
         // so dots stay readable at vehicle scale. Radius 2 makes them
         // distinct points rather than a beaded ribbon; isolated points
         // already drew dots — this makes every point do the same.
+        // FLAGGED for the live visual pass (design D5, risk 1): with
+        // customBars the dots ride the AVG centerline inside the band —
+        // source-compatible (no option conflict; the band draws under the
+        // line), but legibility and density at pixel-derived bucket counts
+        // are canvas questions jsdom cannot answer. Fallback if the pass
+        // dislikes them: drop drawPoints and let band + centerline carry
+        // the picture.
         drawPoints: true,
         pointSize: 2,
         // Respect reduced motion (the e2e suite runs reducedMotion: 'reduce').
         animatedZooms: false,
-        // Buckets without samples are null and must stay gaps.
+        // Buckets without samples are null and must stay gaps. Verified
+        // source-compatible with customBars (design D5, risk 1): the band
+        // renderer (_errorPlotter) breaks the polygon at null points the
+        // same way the line does — FLAGGED for the live visual pass anyway.
         connectSeparatedPoints: false,
         // The lakehouse buckets in UTC; render the axis the same way.
         labelsUTC: true,
@@ -253,7 +322,22 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       });
       graphRef.current = graph;
 
+      // Report the container's width (CSS px) UPWARD through the handle's
+      // getPlotWidth (plot-resolution D1): live queries derive their bucket
+      // count from it — one bucket per pixel column. A ref, NOT state, and
+      // deliberately NOT in this effect's deps below: a resize must redraw,
+      // never recreate the graph. clientWidth is exactly what dygraphs'
+      // zero-arg resize() draws to (maindiv_.clientWidth). The synchronous
+      // first measurement makes the width available as soon as the graph
+      // mounts; the observer keeps it current (a non-positive read — jsdom,
+      // or a pre-layout container — reports "no width yet").
+      const reportWidth = () => {
+        const width = container.clientWidth;
+        widthRef.current = width > 0 ? width : null;
+      };
+      reportWidth();
       const observer = new ResizeObserver(() => {
+        reportWidth();
         if (graphRef.current === graph) {
           // Zero-argument resize(): dygraphs reads the container's LIVE
           // size and redraws. The two-argument form must NOT be used here:
@@ -338,6 +422,9 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // effect sees both together — and a user operation clears the prop
       // alongside its own series commit (the parent's onCommit), never on
       // its own, so no recreation is triggered by the prop alone.
+      // The measured width (D1) is deliberately NOT among the deps: it
+      // reaches the parent through widthRef/getPlotWidth, so a resize
+      // redraws (graph.resize) without recreating the graph.
     }, [channels, series, initialDateWindow]);
 
     const labels = seriesLabels(channels);

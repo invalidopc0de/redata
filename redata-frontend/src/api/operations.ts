@@ -218,6 +218,9 @@ export const ingestJobsQuery: TypedDocumentNode<
 
 // Plot query: all plotted channels in one request (ids may span runs), one
 // shared bucket axis; Values holds null where a bucket has no samples.
+// ValuesMin/ValuesMax mirror Values (plot-resolution D3/D4): the per-bucket
+// envelope — null in ALL arrays for an empty bucket, min <= avg <= max
+// otherwise (the server enforces the all-or-nothing contract).
 export const seriesQuery: TypedDocumentNode<SeriesQuery, SeriesQueryVariables> =
   gql`
     query Series($input: SeriesInput!) {
@@ -229,6 +232,8 @@ export const seriesQuery: TypedDocumentNode<SeriesQuery, SeriesQueryVariables> =
         }
         timestamps
         values
+        valuesMin
+        valuesMax
       }
     }
   `;

@@ -51,6 +51,9 @@ const mocks = vi.hoisted(() => ({
   // assert the frozen window rode the seeded graph's creation, and the
   // reset-zoom parity test that the reset path reaches the seeded graph).
   graphs: [] as { dateWindow: [number, number] | null; resetZooms: number }[],
+  // The plot containers the graphs were created in — the drivable
+  // ResizeObserver defines clientWidth on them (the pixel-width source).
+  containers: [] as HTMLElement[],
 }));
 
 vi.mock('urql', () => ({
@@ -89,11 +92,12 @@ vi.mock('dygraphs', () => ({
     // The resetZoom call count (the reset-parity test).
     resetZooms = 0;
     constructor(
-      _container: unknown,
+      container: HTMLElement,
       _data: unknown,
       options: { dateWindow?: [number, number] },
     ) {
       this.dateWindow = options?.dateWindow ?? null;
+      mocks.containers.push(container);
       mocks.graphs.push(this);
     }
     xAxisRange() {
@@ -109,6 +113,40 @@ vi.mock('dygraphs', () => ({
     resize() {}
   },
 }));
+
+// --- Drivable ResizeObserver (plot-resolution D1) -----------------------------
+// setupTests' ResizeObserver is a no-op stub, and the plot's width reporting
+// rides a REAL observer callback — so these tests replace the global with a
+// recording stub and DRIVE it: resizeTo defines clientWidth on the latest
+// container (what the plot component reports — the same read dygraphs'
+// zero-arg resize() draws to) and fires the latest observer's callback,
+// exactly as a browser resize would. Without a resizeTo the width stays
+// unmeasured (null) and live queries fall back to DEFAULT_BUCKETS — the
+// pre-measurement behavior the other tests in this file pin.
+class RecordingResizeObserver {
+  readonly callback: ResizeObserverCallback;
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback;
+    observers.push(this);
+  }
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+}
+const observers: RecordingResizeObserver[] = [];
+globalThis.ResizeObserver =
+  RecordingResizeObserver as unknown as typeof globalThis.ResizeObserver;
+
+/** Resize the latest plot container to `width` CSS px and fire the observer. */
+const resizeTo = (width: number) => {
+  const container = mocks.containers[mocks.containers.length - 1];
+  Object.defineProperty(container, 'clientWidth', {
+    configurable: true,
+    value: width,
+  });
+  const observer = observers[observers.length - 1];
+  observer.callback([], observer);
+};
 
 // --- Fixtures ------------------------------------------------------------------
 
@@ -178,6 +216,8 @@ const seriesFor = (channels: PlotChannel[]): SeriesResult[] =>
     channel: { id: c.id, name: c.name, unit: c.unit },
     timestamps: [Date.parse('2026-12-01T00:00:00Z') / 1000],
     values: [1],
+    valuesMin: [0],
+    valuesMax: [2],
   }));
 
 function LocationProbe() {
@@ -293,6 +333,8 @@ beforeEach(() => {
   mocks.snapshotError = undefined;
   mocks.snapshotByCode = undefined;
   mocks.graphs.length = 0;
+  mocks.containers.length = 0;
+  observers.length = 0;
   mocks.runsState = {
     data: { runs: [RUN_A, RUN_B] },
     error: undefined,
@@ -1074,6 +1116,108 @@ describe('Explore snapshot mode', () => {
       screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
     ).toBeVisible();
     expect(screen.queryByRole('group', { name: 'Snapshot' })).toBeNull();
+  });
+});
+
+// --- Pixel-derived buckets (plot-resolution D1/D6) -----------------------------
+
+describe('Explore pixel-derived bucket count (D1/D6)', () => {
+  it('the first query falls back to the default; later live queries derive from the measured width', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+
+    // The FIRST query runs before any plot exists — no width to measure,
+    // so the schema default is the fallback (D1's pre-measurement case).
+    expect(mocks.fetchSeries.mock.calls[0][2]).toBe(1200);
+
+    // The plot is mounted now; a resize reports its width upward…
+    resizeTo(800);
+
+    // …and the next live query — a channel add, one of the two call sites
+    // that silently defaulted to 1200 before this slice — derives from it.
+    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(2));
+    expect(mocks.fetchSeries.mock.calls[1][2]).toBe(800);
+  });
+
+  it('"Reload at this range" re-queries at the pixel-derived count (D1/D7)', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(750);
+
+    // The second call site that silently defaulted to 1200 before this
+    // slice: the zoom re-query now carries the measured width — a sub-second
+    // window on it resolves below the old 1 s floor (D7).
+    await user.click(
+      screen.getByRole('button', { name: 'Reload at this range' }),
+    );
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(2));
+    expect(mocks.fetchSeries.mock.calls[1][2]).toBe(750);
+  });
+
+  it('the seed path replays the STORED count; later live queries derive from width (D6 hybrid)', async () => {
+    const user = userEvent.setup();
+    mocks.snapshot = FROZEN; // buckets: 300 — both channels frozen in
+    renderExplore('/explore/snapshot/frozen01');
+    await screen.findByRole('button', {
+      name: 'Remove thrust (lbf) from plot',
+    });
+
+    // The seed's re-query carries the snapshot's STORED count — the
+    // recipient's window size must not alter the cited resolution.
+    expect(mocks.fetchSeries.mock.calls[0][2]).toBe(300);
+
+    // A later live query on the seeded session derives from the
+    // recipient's measured width instead (the hybrid's live half).
+    resizeTo(640);
+    await user.click(
+      screen.getByRole('button', { name: 'Reload at this range' }),
+    );
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(2));
+    expect(mocks.fetchSeries.mock.calls[1][2]).toBe(640);
+  });
+
+  it('a live capture freezes the pixel-derived count (the committed triple)', async () => {
+    const user = userEvent.setup();
+    stubClipboard();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
+    await screen.findByRole('button', { name: 'Remove ego from plot' });
+
+    let mutationVars: unknown;
+    mocks.clientMutation.mockImplementation(
+      (_doc: { kind?: string }, vars: unknown) => {
+        mutationVars = vars;
+        return {
+          toPromise: () =>
+            Promise.resolve({
+              data: { createPlotSnapshot: { code: 'pxl001' } },
+              error: undefined,
+            }),
+        };
+      },
+    );
+    await user.click(snapshotButton());
+
+    // The capture's buckets are the count the last successful load ACTUALLY
+    // used — the width-derived 900, not the first add's 1200 fallback: the
+    // committed (channels, range, buckets) triple moves with each query.
+    await waitFor(() => expect(mutationVars).toBeDefined());
+    expect(mutationVars).toStrictEqual({
+      input: {
+        channelIds: ['ch-thrust', 'ch-ego'],
+        from: '2026-12-01T00:00:00.000Z',
+        to: '2026-12-01T00:09:59.000Z',
+        buckets: 900,
+      },
+    });
   });
 });
 

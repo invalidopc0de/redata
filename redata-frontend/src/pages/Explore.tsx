@@ -262,8 +262,10 @@ function Explore() {
   }, []);
   const [queriedRange, setQueriedRange] = useState<Range | null>(null);
   // The bucket count the current series was queried at (capture freezes this
-  // triple; the UI always queries the series default today, but a snapshot
-  // seeded from a captured definition replays its own buckets).
+  // triple). Live queries derive it from the plot's measured width (D1); a
+  // snapshot seeded from a captured definition replays its own stored count
+  // (D6) — so the committed value is whichever the last successful load
+  // actually used, and capture stores exactly that.
   const [queriedBuckets, setQueriedBuckets] = useState(DEFAULT_BUCKETS);
   const [series, setSeries] = useState<SeriesResult[] | null>(null);
   const [seriesStatus, setSeriesStatus] = useState<SeriesStatus>('idle');
@@ -342,7 +344,13 @@ function Explore() {
       range: Range,
       opts?: {
         successMessage?: string;
-        /** Bucket count for the query — committed with the series (capture freezes the triple). */
+        /**
+         * Bucket count for the query — committed with the series (capture
+         * freezes the triple). ONLY the snapshot-seed paths pass it (the
+         * snapshot's STORED count — replay fidelity, D6); every live query
+         * omits it and the loader derives the count from the plot's
+         * measured width (D1, below).
+         */
         buckets?: number;
         /** Commit plot state — invoked ONLY after the query succeeds. */
         onCommit?: () => void;
@@ -370,7 +378,19 @@ function Explore() {
         gen?: number;
       },
     ) => {
-      const buckets = opts?.buckets ?? DEFAULT_BUCKETS;
+      // The bucket count actually queried (plot-resolution D1/D6): the
+      // snapshot-seed path passes its STORED count (opts.buckets — the
+      // recipient's window size must not alter the cited resolution);
+      // every LIVE query (the first add, channel adds, "Reload at this
+      // range") derives one bucket per pixel column from the plot's
+      // measured width — falling back to DEFAULT_BUCKETS only before the
+      // first measurement (no plot mounted yet, or jsdom's zero-width
+      // container). The committed triple below records whichever count was
+      // used, so a live capture stores the pixel-derived number.
+      const buckets =
+        opts?.buckets ??
+        plotRef.current?.getPlotWidth() ??
+        DEFAULT_BUCKETS;
       if (opts?.gen !== undefined) lastLoadGenRef.current = opts.gen;
       setSeriesStatus('loading');
       setSeriesError(null);
@@ -1176,6 +1196,10 @@ function Explore() {
       })),
     [series, labelsById],
   );
+  // `values` stays the AVG centerline (Fork A — the envelope is the additive
+  // valuesMin/valuesMax arrays), and an empty bucket nulls ALL of them
+  // together, so the gap check is unchanged by the envelope
+  // (plot-resolution D3/D5).
   const hasData = useMemo(
     () => (series ?? []).some((s) => s.values.some((v) => v !== null)),
     [series],

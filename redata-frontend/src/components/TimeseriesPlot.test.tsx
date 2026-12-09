@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createRef } from 'react';
 import { render, screen } from '@testing-library/react';
 import type { PlotChannel, SeriesResult } from '@/api/timeseries';
-import TimeseriesPlot from './TimeseriesPlot';
+import TimeseriesPlot, {
+  type TimeseriesPlotHandle,
+} from './TimeseriesPlot';
 
 // The wheel-zoom handler (design D12) is a plain DOM listener over the
 // graph's PUBLIC methods — so a fake dygraphs pins its contract without a
@@ -26,7 +29,15 @@ interface GraphStub {
   dateWindow: [number, number] | null;
   resetZooms: number;
   lastDateWindow: [number, number] | null;
-  options: { plugins?: PluginStub[]; dateWindow?: [number, number] };
+  /** The data rows the graph was created with (envelope-cell assertions). */
+  rows: unknown[][];
+  /** resize() call count — a container resize must REDRAW, not recreate. */
+  resizes: number;
+  options: {
+    plugins?: PluginStub[];
+    dateWindow?: [number, number];
+    customBars?: boolean;
+  };
 }
 interface PluginStub {
   activate: () => {
@@ -39,19 +50,62 @@ interface PluginStub {
   };
 }
 
+// --- Drivable ResizeObserver (plot-resolution D1) -----------------------------
+// setupTests' ResizeObserver is a no-op stub, and the plot's width reporting
+// rides a REAL observer callback — so these tests replace the global with a
+// recording stub and DRIVE it: resizeTo defines clientWidth on the latest
+// container (what the component reports — the same read dygraphs' zero-arg
+// resize() draws to) and fires the latest observer's callback, exactly as a
+// browser resize would.
+class RecordingResizeObserver {
+  readonly callback: ResizeObserverCallback;
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback;
+    observers.push(this);
+  }
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+}
+const observers: RecordingResizeObserver[] = [];
+globalThis.ResizeObserver =
+  RecordingResizeObserver as unknown as typeof globalThis.ResizeObserver;
+
+/** Resize the latest plot container to `width` CSS px and fire the observer. */
+const resizeTo = (width: number) => {
+  const container = mocks.containers[mocks.containers.length - 1];
+  Object.defineProperty(container, 'clientWidth', {
+    configurable: true,
+    value: width,
+  });
+  const observer = observers[observers.length - 1];
+  observer.callback([], observer);
+};
+
 vi.mock('dygraphs', () => ({
   default: class FakeDygraph {
     dateWindow: [number, number] | null = null;
     resetZooms = 0;
     lastDateWindow: [number, number] | null = null;
-    options: { plugins?: PluginStub[]; dateWindow?: [number, number] };
+    rows: unknown[][];
+    resizes = 0;
+    options: {
+      plugins?: PluginStub[];
+      dateWindow?: [number, number];
+      customBars?: boolean;
+    };
 
     constructor(
       _container: HTMLElement,
-      _data: unknown,
-      options: { plugins?: PluginStub[]; dateWindow?: [number, number] },
+      data: unknown,
+      options: {
+        plugins?: PluginStub[];
+        dateWindow?: [number, number];
+        customBars?: boolean;
+      },
     ) {
       this.options = options;
+      this.rows = data as unknown[][];
       this.dateWindow = options?.dateWindow ?? null;
       // A NEW graph starts unzoomed (dygraphs clears dateWindow_ on
       // recreation) — the stub must not leak the previous graph's window.
@@ -85,7 +139,9 @@ vi.mock('dygraphs', () => ({
       }
     }
     destroy(): void {}
-    resize(): void {}
+    resize(): void {
+      this.resizes += 1;
+    }
   },
 }));
 
@@ -104,11 +160,14 @@ const CHANNEL: PlotChannel = {
 };
 
 // Buckets every 10s over 100s: the handler's data extent is [0, 100000] ms.
+// The envelope spreads the avg ±10 (the band); the centerline is the avg.
 const series = (id = 'ch-1'): SeriesResult[] => [
   {
     channel: { id, name: CHANNEL.name, unit: CHANNEL.unit },
     timestamps: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
     values: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+    valuesMin: [-10, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90],
+    valuesMax: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110],
   },
 ];
 
@@ -140,6 +199,7 @@ beforeEach(() => {
   mocks.graphs = [];
   mocks.containers = [];
   mocks.zoomRange = null;
+  observers.length = 0;
 });
 
 afterEach(() => {
@@ -253,5 +313,70 @@ describe('TimeseriesPlot recreation reset (CR-4-4)', () => {
     // stale bucket's values must not linger until the next pointer move.
     expect(hairline()!.classList.contains('hidden')).toBe(true);
     await screen.findByText('Hover the chart for values');
+  });
+});
+
+describe('TimeseriesPlot envelope + width reporting (plot-resolution D1/D5)', () => {
+  it('feeds dygraphs [min, avg, max] cells under customBars; empty buckets stay null gaps', () => {
+    // One bucket of the middle has no samples: null in all three arrays
+    // (the server's all-or-nothing contract) → a null CELL, which the
+    // CustomBarsHandler renders as a gap — not a zero.
+    const gapped: SeriesResult[] = [
+      {
+        channel: { id: 'ch-1', name: CHANNEL.name, unit: CHANNEL.unit },
+        timestamps: [0, 10, 20],
+        values: [5, null, 15],
+        valuesMin: [4, null, 14],
+        valuesMax: [6, null, 16],
+      },
+    ];
+    render(<TimeseriesPlot channels={[CHANNEL]} series={gapped} />);
+    const graph = mocks.graphs[0];
+    expect(graph.options.customBars).toBe(true);
+    // Each row is [Date, cell]: the cell is the [min, avg, max] triple —
+    // or null for the gap.
+    expect(graph.rows.map((row) => row[1])).toEqual([
+      [4, 5, 6],
+      null,
+      [14, 15, 16],
+    ]);
+  });
+
+  it('reports the measured width upward, and a resize redraws without recreating the graph', () => {
+    const ref = createRef<TimeseriesPlotHandle>();
+    render(
+      <TimeseriesPlot ref={ref} channels={[CHANNEL]} series={series()} />,
+    );
+    // No measurement yet: jsdom's clientWidth is 0 → "no width" (the
+    // parent's pre-measurement fallback case).
+    expect(ref.current?.getPlotWidth()).toBeNull();
+
+    resizeTo(820);
+    expect(ref.current?.getPlotWidth()).toBe(820);
+
+    // A resize must stay OUT of the graph-creation effect's deps: the
+    // graph is redrawn (resize()) but never recreated — a dep would rebuild
+    // it on every resize (and reset the zoom with it).
+    const graphsBefore = mocks.graphs.length;
+    resizeTo(640);
+    resizeTo(1280);
+    expect(mocks.graphs.length).toBe(graphsBefore);
+    expect(ref.current?.getPlotWidth()).toBe(1280);
+    expect(mocks.graphs[0].resizes).toBeGreaterThan(0);
+  });
+
+  it('the hover readout shows the AVG — the band middle, not its bounds', async () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    // Drive the hover state through the real plugin surface: row 5's cell
+    // is [40, 50, 60] — the readout must show the middle (50).
+    const plugin = mocks.graphs[0].options.plugins![0];
+    plugin.activate().select({
+      dygraph: mocks.graphs[0],
+      selectedX: 50000,
+      selectedRow: 5,
+    });
+    expect(await screen.findByText('50')).toBeInTheDocument();
+    expect(screen.queryByText('40')).toBeNull();
+    expect(screen.queryByText('60')).toBeNull();
   });
 });
