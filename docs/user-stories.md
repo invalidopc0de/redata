@@ -1102,7 +1102,7 @@ zoom level or window size.
 - **Derived requirements:** REQ-ts.plot-resolution
 - **Status:** implemented (CDR passed 2026-12-09; verified on `feature/plot-resolution`, merged to `develop`; map-zoom amendment A1, 2026-12-09 — settled zooms auto re-query; field-report round, 2026-12-09 — density floor + full-run lens ceiling)
 
-## Stories — row plot (slice: row-plot — proposed)
+## Stories — row plot (slice: row-plot — approved)
 
 The main plot becomes a **row stack**, in the spirit of Surfer's lanes or the
 QuestaSim Wave window (from memory, unverified): drag a channel from the tree
@@ -1125,7 +1125,7 @@ direction: right
 explore: Explore page {
   tree: Channel tree {
     drag: drag channel row
-    keys: Enter / + on focused channel
+    keys: Enter on focused channel
   }
   stack: Row stack {
     empty: empty state (drop hint)
@@ -1162,9 +1162,10 @@ squeezed onto one shared y-axis.
     it, then a new row appears containing that channel, drawn as a trace on a
     y-axis auto-fit to the row's channels, with a legend naming the channel
     and its unit.
-  - Given a channel row focused in the tree, pressing Enter (or activating
-    its **+** action) creates the same row — no pointer required (parity with
-    today's add actions).
+  - Given a channel row focused in the tree, pressing Enter creates the
+    same row — no pointer required. The tree's trailing ✓/＋ widget is
+    removed with this slice (design amendment A2): the add paths are the
+    drag, Enter, and the inspector's Add button.
   - Given a channel already plotted, dragging it onto empty plot space moves
     it into a new row: a channel lives in exactly one row.
   - Given a row, its controls remove the row (and its channels) from the plot
@@ -1180,7 +1181,7 @@ squeezed onto one shared y-axis.
 - **Entry/exit:** Explore; exits via tree changes, navbar, or snapshot /
   RunInfo deep links.
 - **Derived requirements:** REQ-ts.row-create, REQ-ts.row-query
-- **Status:** proposed (PDR pending)
+- **Status:** approved (PDR passed 2026-12-09)
 
 ### US-ts.row-merge: Related signals share a lane
 
@@ -1201,7 +1202,7 @@ while the rest of the stack stays out of the way.
 - **States:** unchanged from US-ts.row-create.
 - **Entry/exit:** within Explore.
 - **Derived requirements:** REQ-ts.row-merge
-- **Status:** proposed (PDR pending)
+- **Status:** approved (PDR passed 2026-12-09)
 
 ### US-ts.row-cursor: One instant across every lane
 
@@ -1226,7 +1227,7 @@ whole stack re-queries to the visible range together.
 - **States:** per-row loading during a shared re-query.
 - **Entry/exit:** within Explore.
 - **Derived requirements:** REQ-ts.row-cursor, REQ-ts.row-query
-- **Status:** proposed (PDR pending)
+- **Status:** approved (PDR passed 2026-12-09)
 
 ### US-ts.row-expand: Focus one group at full height
 
@@ -1249,7 +1250,37 @@ detail and return to the comparison view.
 - **States:** stack vs focus; otherwise unchanged.
 - **Entry/exit:** within Explore.
 - **Derived requirements:** REQ-ts.row-expand
-- **Status:** proposed (PDR pending)
+- **Status:** approved (PDR passed 2026-12-09)
+
+### US-ts.row-arrange: The stack lays out and orders itself
+
+As a test engineer, I want rows to keep a readable minimum height — the
+stack scrolling as a list when it outgrows the plot area — and to reorder
+rows by dragging them, so that a long stack stays legible and the lanes sit
+in the order that matches my analysis.
+
+- **Priority:** 2 (should ship)
+- **Interface:** the row stack's layout; the legend column as the reorder
+  drag surface.
+- **Acceptance criteria:**
+  - Given the stack, each row holds at least its kind's minimum height
+    (numeric: 180 px) and rows share the available height when the stack is
+    short; a stack taller than the plot area scrolls as a list — no row is
+    ever crushed below its minimum.
+  - Given a stack of at least two rows, when a row's legend column is
+    dragged onto another row and released, then the dragged row takes the
+    target's slot — an upper-half drop inserts above the target, a
+    lower-half drop below — with an insertion line marking the drop during
+    the drag.
+  - Given a plain press (under the 4 px drag threshold) or a press on a
+    row's buttons, no reorder happens — the row's controls keep their
+    native clicks.
+  - Given focus mode, reordering is disabled (the expanded row fills the
+    area; the strips are labels).
+- **States:** stack filling vs scrolling; reorder drag in flight.
+- **Entry/exit:** within Explore.
+- **Derived requirements:** REQ-ts.row-arrange
+- **Status:** approved (Mark direction, 2026-12-09 — rides the row-plot slice)
 
 ### US-ts.row-types: The stack grows new row kinds
 
@@ -1268,4 +1299,4 @@ types can be added later without reworking the stack or existing rows.
 - **States:** n/a.
 - **Entry/exit:** n/a.
 - **Derived requirements:** REQ-ts.row-types
-- **Status:** proposed (PDR pending)
+- **Status:** approved (PDR passed 2026-12-09)
