@@ -24,11 +24,19 @@ from .errors import (
     SchemaMismatch,
     UploadError,
 )
-from .models import IngestJob, IngestJobStatus, Run, RunChannel, Series, Stream
+from .models import (
+    IngestJob,
+    IngestJobStatus,
+    Run,
+    RunChannel,
+    RunProperty,
+    Series,
+    Stream,
+)
 from .session import Session
 from .upload import JobHandle
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "Client",
@@ -37,6 +45,7 @@ __all__ = [
     "JobHandle",
     "Run",
     "RunChannel",
+    "RunProperty",
     "Series",
     "Session",
     "Stream",

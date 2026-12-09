@@ -96,6 +96,7 @@ client change; the server is open in v1). Use as a context manager, or call
 | `run(name_or_id)` | `Run` | By UUID or exact name; unknown → `NotFoundError`. |
 | `run_channels(run)` | `list[RunChannel]` | Also `run.channels()`. |
 | `run_streams(run)` | `list[Stream]` | The run's streams, implicit `""` first. Also `run.streams()`. |
+| `run_properties(run)` | `list[RunProperty]` | The run's metadata properties, ordered by name. Also `run.properties()`. |
 | `ingest_job(job_id)` | `IngestJob` | Unknown → `NotFoundError`. |
 | `session(run, *, stream="")` | `Session` | Context manager; one session = one logical stream. |
 | `upload_file(run, path, *, time_column=None)` | `JobHandle` | Recorded Parquet; `msg_id`/`stream_id` columns pass through. |

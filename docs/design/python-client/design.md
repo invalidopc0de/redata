@@ -7,6 +7,13 @@ Date: 2026-12-07
 Design folder: `docs/design/python-client/` — this document and the frozen
 `pdr.md` / `cdr.md` review records.
 
+**Amendment (2026-12-09):** run properties joined the client surface —
+`RunProperty(id, name, value)`, `Client.run_properties(run)` with
+`run.properties()` sugar, version 0.2.0. Pyreviewer slice-3 PDR decision 2
+(Mark) directed fixing the properties gap upstream rather than working
+around it consumer-side; the `query.py` v1-surface comment is amended
+accordingly (`system` remains out). No wire or behavior change elsewhere.
+
 ## Problem
 
 reData is a self-hosted service, and its product model has three review
