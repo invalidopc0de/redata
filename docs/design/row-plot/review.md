@@ -954,3 +954,32 @@ Items 2 and 4 fixed and gated: 272 unit · app tsc clean · lint 0 errors
 
 Both fixes queue behind the item 1/5 rework (same files — serialized to
 keep the diffs reviewable) and ride the next stack rebuild.
+
+### Product direction (Mark, 2026-12-09) — toolbar rework (item 8)
+
+Mark: "Reload at this range" becomes **Refresh**, and the toolbar grows
+a zoom group — **Zoom In / Zoom Out / Zoom to Fit**. Design decisions
+carried at risk (flagged for veto):
+
+- ×2 per step, centered on the visible window's centre (cursor-centred
+  zoom a possible follow-up, not this round).
+- The wheel's clamps ride over: 10 ms minimum span; zooming all the way
+  out returns to the full-run overview.
+- "Zoom to Fit" IS today's "Reset zoom" renamed — same behavior (the
+  full-run overview, the union of the channels' bounds), now grouped
+  with the step buttons on the toolbar's LEFT: [Zoom In | Zoom Out |
+  Zoom to Fit] · Refresh — and **Snapshot moves to the RIGHT side**
+  (right-aligned, `ml-auto`): view/navigation controls on the left, the
+  capture/output action on the right. It must survive the narrow-viewport
+  reflow (the inspector auto-collapse e2e accounts for the pane legs).
+- The buttons ride the ONE shared lens/settle path (broadcast + the
+  triggering-set re-query) — no parallel zoom path; that drift class is
+  exactly what the item-4 fixes just closed.
+- The buttons are natively keyboard-reachable, closing a real gap: zoom
+  is pointer-only today (wheel + drag-select), so keyboard and touch
+  users have no zoom path.
+- Refresh keeps its "explicit override" role; the guide's wording and
+  the tests/e2e selectors follow the renames.
+
+Queued with items 6-7 for the dispatch after the item 1/5 rework; one
+rebuild carries everything.
