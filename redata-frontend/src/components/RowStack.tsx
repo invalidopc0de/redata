@@ -6,7 +6,10 @@ import {
 import { seriesLabels, type PlotChannel } from '@/api/timeseries';
 import { timeAxisSplits, timeAxisValues } from './timeAxis';
 import RowPanel from './RowPanel';
-import type { TimeseriesPlotHandle } from './TimeseriesPlot';
+import {
+  Y_AXIS_WIDTH,
+  type TimeseriesPlotHandle,
+} from './TimeseriesPlot';
 import { ROW_MIN_HEIGHT, type Row, type RowData } from './rowModel';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -23,12 +26,26 @@ interface ReorderState {
  * ladder for the shared lens, rendered ONCE at the bottom of the stack.
  * Every row's own x-axis band is collapsed (TimeseriesPlot showXAxis
  * false), so this strip and the rows' gridlines are the stack's only time
- * chrome. Width rides a ResizeObserver on the strip itself; each label sits
- * at its tick's fraction of the span, and the first/last clamp inward so no
- * label escapes the strip. aria-hidden: the axis restates the gridlines the
- * charts already draw, and the legends carry the readable values.
+ * chrome. Width rides a ResizeObserver on the strip itself; the tick scale
+ * INSETS to the plot area's x-range (item 15): labels lay out within
+ * [inset, width] — the rows' plot areas begin after the legend column and
+ * the y-axis band, so a full-width scale would drift every label off its
+ * gridline (up to the inset, landing under the legend chrome). The strip
+ * keeps its full-width border for visual continuity; the chrome region
+ * carries no ticks. The first/last labels clamp inward so neither escapes
+ * the track. aria-hidden: the axis restates the gridlines the charts
+ * already draw, and the legends carry the readable values.
  */
-function StackTimeAxis({ range }: { range: [number, number] | null }) {
+function StackTimeAxis({
+  range,
+  inset,
+}: {
+  range: [number, number] | null;
+  /** The plot area's left edge relative to the strip (px) — measured
+   *  from the rendered rows by RowStack, not re-derived from the legend's
+   *  width class. */
+  inset: number;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 
@@ -55,7 +72,11 @@ function StackTimeAxis({ range }: { range: [number, number] | null }) {
   const [min, max] = range;
   const span = max - min;
   if (!(span > 0)) return null;
-  const splits = width > 0 ? timeAxisSplits(min, max, width) : [];
+  // The track: the plot area's x-range within the strip. The ladder is
+  // chosen against the track's width — the space labels actually have —
+  // not the strip's, which includes the legend chrome.
+  const trackWidth = Math.max(0, width - inset);
+  const splits = trackWidth > 0 ? timeAxisSplits(min, max, trackWidth) : [];
   const labels =
     splits.length > 0
       ? timeAxisValues(splits, (ts) => {
@@ -86,9 +107,11 @@ function StackTimeAxis({ range }: { range: [number, number] | null }) {
           key={t}
           className="absolute top-0.5 whitespace-nowrap font-mono tabular-nums"
           style={{
-            left: `${((t - min) / span) * 100}%`,
+            // The tick's position within the track, offset by the inset —
+            // every label sits on its gridline (item 15).
+            left: `${inset + ((t - min) / span) * trackWidth}px`,
             // Edge clamp: the first label hangs left of its tick and the
-            // last hangs right, so neither escapes the strip.
+            // last hangs right, so neither escapes the track.
             transform:
               i === 0
                 ? 'translateX(0)'
@@ -225,6 +248,43 @@ function RowStack({
 }: RowStackProps) {
   const [reorder, setReorder] = useState<ReorderState | null>(null);
   const stackRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // The plot area's left inset (px), measured from the RENDERED rows
+  // (item 15): the shared axis and the run navigator lay their scales out
+  // within the rows' plot areas, which begin after the legend column and
+  // the fixed y-axis band. A full-width scale drifts every label off its
+  // gridline — the drift lands under the legend chrome. The measurement
+  // reads the DOM rather than re-deriving the legend's width class, so a
+  // future legend-width change moves the measurement, not the constants.
+  const [plotInset, setPlotInset] = useState(0);
+
+  const measurePlotInset = useCallback(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const plotArea = root.querySelector<HTMLElement>('[data-plot-area]');
+    if (!plotArea) return;
+    // Once a plot exists, its .u-over overlay sits exactly on the plot
+    // area (uPlot positions it at the plot-area rect, past the y-axis
+    // band) — measuring it captures the legend column AND the band in one
+    // read. Before a plot exists (the first load), the plot container's
+    // own left edge plus the pinned band width is the same geometry.
+    const overlay = plotArea.querySelector<HTMLElement>('.u-over');
+    const left = overlay
+      ? overlay.getBoundingClientRect().left
+      : plotArea.getBoundingClientRect().left + Y_AXIS_WIDTH;
+    const inset = Math.max(0, left - root.getBoundingClientRect().left);
+    setPlotInset((prev) => (prev === inset ? prev : inset));
+  }, []);
+
+  // Re-measure when the rows, the focus mode, or the row data change: the
+  // plots appear (or the layout swaps) with those commits, and the
+  // measurement reads the DOM the commit produced. The inset is invariant
+  // under window resizes (both edges shift together), so no observer is
+  // needed for layout moves.
+  useEffect(() => {
+    measurePlotInset();
+  }, [measurePlotInset, rows, expandedId, rowsData]);
 
   // The drop-target preview (REQ-ts.row-create, CDR feedback): while a
   // channel drag is over the plot pane but NOT over a row, the landing is
@@ -401,6 +461,7 @@ function RowStack({
 
   return (
     <div
+      ref={rootRef}
       data-dropping={dropActive ? (hoverRowId ? 'over' : 'target') : undefined}
       className={cn(
         'flex min-h-0 flex-1 flex-col',
@@ -485,8 +546,9 @@ function RowStack({
         </div>
       )}
       {/* The shared time axis renders once, at the bottom of the stack —
-          below the scroll column (stack mode) or the strips (focus mode). */}
-      <StackTimeAxis range={axisRange ?? null} />
+          below the scroll column (stack mode) or the strips (focus mode).
+          Its tick scale insets to the rows' plot area (item 15). */}
+      <StackTimeAxis range={axisRange ?? null} inset={plotInset} />
     </div>
   );
 }

@@ -1,8 +1,33 @@
 import { describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { PlotChannel, SeriesResult } from '@/api/timeseries';
 import RowStack from './RowStack';
 import type { Row, RowData } from './rowModel';
+import { installDrivableResizeObserver } from '@/test-utils/resizeObserver';
+
+// The strips' widths ride a ResizeObserver; the drivable stub records the
+// instances so the suites can fire them (the shared idiom — CR-2-3).
+const { observers } = installDrivableResizeObserver(
+  () => document.createElement('div'),
+);
+
+/**
+ * Drive every observed strip's width. The drivable resize fires EMPTY
+ * entries (O7), which leaves an entries-reading observer at its last
+ * width — so the suites fire the observers with a synthetic entry instead.
+ * The shared axis and the run navigator are the same width in the app
+ * (both span the stack), so one width drives both.
+ */
+const driveStrip = (width: number) =>
+  act(() => {
+    for (const observer of observers) {
+      observer.callback(
+        [{ contentRect: { width } } as unknown as ResizeObserverEntry],
+        observer,
+      );
+    }
+  });
 
 // The chart itself is covered by TimeseriesPlot's suite (which pins a fake
 // uPlot); here the stack's own logic — legend values at the shared cursor,
@@ -14,12 +39,19 @@ import type { Row, RowData } from './rowModel';
 // mid-gesture zoom).
 const plotChannelsSeen = vi.hoisted(() => ({ seen: [] as unknown[][] }));
 
-vi.mock('./TimeseriesPlot', () => ({
-  default: (props: { channels: unknown[] }) => {
-    plotChannelsSeen.seen.push(props.channels);
-    return <div data-testid="plot-stub" />;
-  },
-}));
+vi.mock('./TimeseriesPlot', async (importOriginal) => {
+  // The real module rides along for its exports (Y_AXIS_WIDTH — the
+  // stack's inset measurement reads the pinned band width); only the
+  // component is stubbed.
+  const actual = await importOriginal<typeof import('./TimeseriesPlot')>();
+  return {
+    ...actual,
+    default: (props: { channels: unknown[] }) => {
+      plotChannelsSeen.seen.push(props.channels);
+      return <div data-testid="plot-stub" />;
+    },
+  };
+});
 
 const channel = (id: string, name: string, unit: string | null): PlotChannel => ({
   id,
@@ -90,6 +122,61 @@ const renderStack = (overrides: Partial<Parameters<typeof RowStack>[0]> = {}) =>
       {...overrides}
     />,
   );
+
+// --- The shared time axis's geometry (item 15) --------------------------------
+
+const ROWS = [ROW_A, ROW_B];
+const CHANNELS_BY_ID = { 'ch-a': CH_A, 'ch-b': CH_B };
+
+/** A stack with a lens over [0, 100s] — the axis's subject. `rowsData`
+ *  is a parameter so a test can re-render with a FRESH identity (the
+ *  measurement re-runs with it, exactly as the query landing triggers it
+ *  in the app). */
+const axisStackElement = (rowsData: Record<string, RowData>) => (
+  <RowStack
+    rows={ROWS}
+    channelsById={CHANNELS_BY_ID}
+    rowsData={rowsData}
+    expandedId={null}
+    pointerTime={20_000}
+    sourceRowId="r1"
+    busy={false}
+    dropActive={false}
+    dropHover={false}
+    hoverRowId={null}
+    axisRange={[0, 100_000]}
+    onCursor={() => {}}
+    onToggleExpand={() => {}}
+    onRemoveRow={() => {}}
+    onZoomSettle={() => {}}
+    onZoomInterim={() => {}}
+    onRetryRow={() => {}}
+    registerHandle={() => {}}
+    onReorder={() => {}}
+  />
+);
+
+/** Stub an element's rect so its left edge reads `left` (the inset
+ *  measurement reads getBoundingClientRect; jsdom reports zeros). */
+const stubLeftAt = (el: Element, left: number) => {
+  el.getBoundingClientRect = () =>
+    ({
+      left,
+      right: left + 400,
+      top: 0,
+      bottom: 180,
+      width: 400,
+      height: 180,
+      x: left,
+      y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect;
+};
+
+const stripLabels = () =>
+  [...screen.getByTestId('stack-time-axis').querySelectorAll('span')] as (
+    | HTMLElement
+  )[];
 
 describe('RowStack', () => {
   it('shows the drop hint while the stack is empty', () => {
@@ -229,6 +316,46 @@ describe('RowStack', () => {
     expect(screen.getByTestId('stack-time-axis')).toBeInTheDocument();
   });
 
+  it('lays every tick label within the plot area x-range (item 15)', () => {
+    // The inset is measured from the RENDERED rows: the plot area's left
+    // edge relative to the stack root. jsdom reports zero rects, so the
+    // test stubs the measured element and re-renders with fresh row data
+    // — in the app the query landing is the trigger that re-measures (the
+    // plots appear with it).
+    const { rerender } = render(axisStackElement(DATA));
+    stubLeftAt(document.querySelector('[data-plot-area]')!, 192);
+    rerender(axisStackElement({ ...DATA }));
+    driveStrip(800);
+
+    const labels = stripLabels();
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) {
+      const left = parseFloat(label.style.left);
+      // The plot area begins at the legend column (192px, stubbed) plus
+      // the pinned 64px y-axis band; every label sits on its gridline
+      // within [inset, strip width] — none lands under the legend chrome.
+      expect(left).toBeGreaterThanOrEqual(256);
+      expect(left).toBeLessThanOrEqual(800);
+    }
+  });
+
+  it('the inset follows the rendered legend width, not a constant', () => {
+    // A different stubbed legend width moves the inset with it: the
+    // measurement reads the DOM, so a future legend-width change cannot
+    // drift the labels off their gridlines.
+    const { rerender } = render(axisStackElement(DATA));
+    stubLeftAt(document.querySelector('[data-plot-area]')!, 300);
+    rerender(axisStackElement({ ...DATA }));
+    driveStrip(800);
+
+    const labels = stripLabels();
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) {
+      // 300px legend + the 64px band.
+      expect(parseFloat(label.style.left)).toBeGreaterThanOrEqual(364);
+    }
+  });
+
   it('a cursor-only re-render hands the plots a stable channels identity', () => {
     // The rows/channelsById identities are the memo's keys — held stable
     // across the two renders, exactly as the parent's state holds them;
@@ -260,11 +387,15 @@ describe('RowStack', () => {
     plotChannelsSeen.seen.length = 0;
     const { rerender } = render(element(20_000));
     rerender(element(30_000));
-    // Two rows × two renders — and each row's array is the SAME object
-    // across the cursor step (resolved once per [rows, channelsById]).
-    expect(plotChannelsSeen.seen).toHaveLength(4);
+    // Three renders — mount, the inset measurement's state landing (item
+    // 15), and the cursor step — × two rows — and each row's array is the
+    // SAME object across all of them (resolved once per
+    // [rows, channelsById]).
+    expect(plotChannelsSeen.seen).toHaveLength(6);
     expect(plotChannelsSeen.seen[0]).toBe(plotChannelsSeen.seen[2]);
+    expect(plotChannelsSeen.seen[0]).toBe(plotChannelsSeen.seen[4]);
     expect(plotChannelsSeen.seen[1]).toBe(plotChannelsSeen.seen[3]);
+    expect(plotChannelsSeen.seen[1]).toBe(plotChannelsSeen.seen[5]);
   });
 });
 describe('RowStack arrangement (REQ-ts.row-arrange)', () => {
