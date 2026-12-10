@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { APIRequestContext, Page } from '@playwright/test';
+import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
@@ -196,4 +196,52 @@ export async function scopeRuns(page: Page, names: string[]) {
     })
     .click();
   await expect(dialog).toBeHidden();
+}
+
+// --- Row-stack helpers (row-plot slice) --------------------------------------
+// The flat plot's chips (and their "Remove <label> from plot" buttons) are
+// gone: a ROW is the plotted-channel surface now. "The channel is plotted"
+// reads as "a row whose legend carries the label exists"; the row's ×
+// (aria-label "Remove this row from the plot") removes the WHOLE row —
+// per-channel removal lives in the inspector's "Remove from plot".
+
+/**
+ * The row of the plot's row stack whose legend carries the given channel
+ * label (seriesLabels' "name (unit)" — a row holding two same-label
+ * channels disambiguates the second with " — <runName>", which still
+ * contains the base label, so substring matching catches both). Scope
+ * `base` to the plot region (or the page) and pass the label.
+ */
+export function rowWithLegend(
+  base: Page | Locator,
+  label: string,
+): Locator {
+  return base.locator('[data-row-id]').filter({ hasText: label });
+}
+
+/**
+ * The FIRST row's chart-container width — the element uPlot measures
+ * (TimeseriesPlot's getPlotWidth: the mount div one level above .uplot,
+ * inside the row's chart area). A live query's pixel-derived bucket count
+ * reads exactly this width, so every width-pinned assertion must measure
+ * HERE. The old flat-plot idiom (the canvas's parent spans the pane) no
+ * longer holds: the row's legend column takes w-48 of the pane, and the
+ * canvas's parent is uPlot's own wrap div.
+ *
+ * Waits for the canvas to exist first: the row's div commits before
+ * uPlot's (passive) effect creates the canvas, and a read in that window
+ * would report zero.
+ */
+export async function firstRowPlotWidth(page: Page): Promise<number> {
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('[data-row-id] canvas');
+    return (
+      canvas !== null && canvas.closest('.uplot')?.parentElement !== null
+    );
+  });
+  return page.evaluate(() => {
+    const canvas = document.querySelector('[data-row-id] canvas');
+    const mount = canvas?.closest('.uplot')?.parentElement;
+    return mount instanceof HTMLElement ? mount.clientWidth : 0;
+  });
 }

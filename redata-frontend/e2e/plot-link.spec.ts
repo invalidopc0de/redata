@@ -8,7 +8,9 @@ import {
   createRun,
   deleteRunById,
   expectNoViolations,
+  firstRowPlotWidth,
   gql,
+  rowWithLegend,
   scopeRuns,
   uniqueName,
   uploadAndWaitComplete,
@@ -190,46 +192,53 @@ test.describe('plot snapshots', () => {
     const page = await context.newPage();
     const consoleErrors = watchConsoleErrors(page);
     const seriesInputs = captureSeriesInputs(page);
+    // The createPlotSnapshot mutation's input — the frozen definition.
+    // The row stack queries PER ROW (each add is its own row's query), so
+    // the last series query is a single row's, NOT the flat plotted set's
+    // — the mutation is the honest reader of the frozen triple (the zoom
+    // test's idiom).
+    const snapshotMutations: SnapshotInput[] = [];
+    page.on('request', (req) => {
+      const body = req.postData();
+      if (!body?.includes('createPlotSnapshot(input')) return;
+      try {
+        const parsed = JSON.parse(body) as {
+          variables?: { input?: SnapshotInput };
+        };
+        if (parsed.variables?.input)
+          snapshotMutations.push(parsed.variables.input);
+      } catch {
+        // Not a parseable GraphQL body — ignore.
+      }
+    });
 
     // Plot the fixture's two channels from run A (the committed triple:
     // both ids in plot order, the union range, the bucket count in use).
+    // Each add starts its OWN row (a channel lives in exactly one row);
+    // the tree's per-row + button is gone with the chips — Enter on the
+    // focused row is the keyboard add path.
     await gotoExplore(page);
     await expandRun(page, runA.name);
     const ids = await channelIdsByName(page.request, runA.id);
-    await page
-      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
-      .getByRole('button', { name: 'Add thrust to plot' })
-      .click();
-    await expect(
-      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeVisible();
-    await page
-      .getByRole('treeitem', { name: /^ego$/ })
-      .getByRole('button', { name: 'Add ego to plot' })
-      .click();
-    await expect(
-      page.getByRole('button', { name: 'Remove ego from plot', exact: true }),
-    ).toBeVisible();
+    await page.getByRole('treeitem', { name: /thrust \(lbf\)/ }).focus();
+    await page.keyboard.press('Enter');
+    await expect(rowWithLegend(page, 'thrust (lbf)')).toHaveCount(1);
+    await page.getByRole('treeitem', { name: /^ego$/ }).focus();
+    await page.keyboard.press('Enter');
+    await expect(rowWithLegend(page, 'ego')).toHaveCount(1);
 
-    // The truth of what capture freezes: the last series query before the
-    // click (the add path commits range/buckets only on success).
     // plot-resolution: the FIRST add ran before the plot mounted — the
     // pre-measurement fallback (D1), trimmed by the density floor to the
     // 599 one-second buckets the fixture's 600 samples can fill — and the
-    // second add derives the count from the mounted plot's measured pixel
-    // width, capped the same way; the frozen count is the last committed one.
+    // second add derives the count from the mounted row's measured pixel
+    // width, capped the same way. The measured element is the row's chart
+    // container (what getPlotWidth reads — the legend column takes w-48
+    // of the pane).
     const DENSITY_CAP = 599; // 600 fixture samples over 599 s → 1 Hz
     const first = seriesInputs[0];
-    const captured = seriesInputs[seriesInputs.length - 1];
     expect(first.buckets).toBe(DENSITY_CAP);
-    const plotWidth = await page.evaluate(() => {
-      const canvas = document.querySelector('canvas');
-      return canvas?.parentElement?.clientWidth ?? 0;
-    });
+    const plotWidth = await firstRowPlotWidth(page);
     expect(plotWidth).toBeGreaterThan(0);
-    expect(captured.channelIds).toEqual([ids.thrust, ids.ego]);
-    expect(captured.buckets).toBe(Math.min(plotWidth, DENSITY_CAP));
-    expect(Date.parse(captured.from)).toBeLessThan(Date.parse(captured.to));
 
     // One click: the link lands in the clipboard (the click gesture
     // satisfies the browser requirement) — and NOTHING else changes: the
@@ -259,6 +268,16 @@ test.describe('plot snapshots', () => {
     ).toBeVisible();
     expect(seriesInputs.length).toBe(seriesBeforeCapture); // no re-query
 
+    // The truth of what capture freezes: the mutation's input — the flat
+    // plotted set in row order, the queried range, the committed bucket
+    // count (the row stack's per-row queries are NOT the flat set's; the
+    // mutation is the only honest reader of the frozen triple).
+    expect(snapshotMutations.length).toBeGreaterThanOrEqual(1);
+    const frozen = snapshotMutations[0];
+    expect(frozen.channelIds).toEqual([ids.thrust, ids.ego]);
+    expect(frozen.buckets).toBe(Math.min(plotWidth, DENSITY_CAP));
+    expect(Date.parse(frozen.from)).toBeLessThan(Date.parse(frozen.to));
+
     // Repeatable: a second click mints a NEW code and copies its link —
     // the view never moved between the two captures.
     await expect(snapshotToolButton(page)).toBeEnabled();
@@ -281,17 +300,11 @@ test.describe('plot snapshots', () => {
     const recipient = await recipientContext.newPage();
     const seededInputs = captureSeriesInputs(recipient);
     await recipient.goto(snapshotUrl);
-    await expect(
-      recipient.getByRole('button', {
-        name: 'Remove thrust (lbf) from plot',
-      }),
-    ).toBeVisible({ timeout: 60_000 });
-    await expect(
-      recipient.getByRole('button', {
-        name: 'Remove ego from plot',
-        exact: true,
-      }),
-    ).toBeVisible();
+    // The seed lands as ONE row over the captured channels (the chips are
+    // gone; the row's legend carries them both).
+    const seededRow = rowWithLegend(recipient, 'thrust (lbf)');
+    await expect(seededRow).toHaveCount(1, { timeout: 60_000 });
+    await expect(seededRow).toContainText('ego');
     // Round 6: the recipient's view is INDISTINGUISHABLE from a self-built
     // session — no snapshot chrome of any kind (the URL is the only
     // provenance); the strip is gone and nothing replaced it.
@@ -299,12 +312,12 @@ test.describe('plot snapshots', () => {
       recipient.getByRole('group', { name: 'Snapshot' }),
     ).toHaveCount(0);
     const seeded = seededInputs[seededInputs.length - 1];
-    expect(seeded.channelIds).toEqual(captured.channelIds);
+    expect(seeded.channelIds).toEqual(frozen.channelIds);
     // The range round-trips through Postgres timestamptz + RFC3339
     // (millisecond rendering), so compare instants, not wire strings.
-    expect(Date.parse(seeded.from)).toBe(Date.parse(captured.from));
-    expect(Date.parse(seeded.to)).toBe(Date.parse(captured.to));
-    expect(seeded.buckets).toBe(captured.buckets);
+    expect(Date.parse(seeded.from)).toBe(Date.parse(frozen.from));
+    expect(Date.parse(seeded.to)).toBe(Date.parse(frozen.to));
+    expect(seeded.buckets).toBe(frozen.buckets);
 
     // Freedom check: the seeded session is a live baseline — add a cross-run
     // channel and remove one; none of it writes back to the snapshot.
@@ -312,24 +325,38 @@ test.describe('plot snapshots', () => {
     // cross-run channel means adding run B through the dialog first (D11).
     await scopeRuns(recipient, [runB.name]);
     await expandRun(recipient, runB.name);
+    // The cross-run thrust: focus its tree row and press Enter — it starts
+    // its OWN row; the seeded row keeps both of its channels (a channel
+    // lives in exactly one row, and these are different channels).
     await recipient
       .locator(`#group-run-${runB.id}`)
-      .getByRole('button', { name: 'Add thrust to plot' })
-      .click();
-    await expect(
-      recipient.getByRole('button', {
-        name: new RegExp(`Remove thrust \\(lbf\\) — ${runB.name} from plot`),
-      }),
-    ).toBeVisible();
+      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
+      .focus();
+    await recipient.keyboard.press('Enter');
+    await expect(rowWithLegend(recipient, 'thrust (lbf)')).toHaveCount(2);
+    // Removing one channel (ego) out of the seeded row: the row's × would
+    // drop the WHOLE row, so the removal rides the inspector (select the
+    // channel → "Remove from plot") — the per-channel surface.
+    await expandRun(recipient, runA.name);
     await recipient
-      .getByRole('button', { name: 'Remove ego from plot', exact: true })
+      .locator(`#group-run-${runA.id}`)
+      .getByRole('treeitem', { name: /^ego$/ })
       .click();
+    const recipientInspector = recipient.getByRole('complementary', {
+      name: 'Inspector',
+    });
     await expect(
-      recipient.getByRole('button', {
-        name: 'Remove ego from plot',
-        exact: true,
-      }),
-    ).toHaveCount(0);
+      recipientInspector.getByRole('button', { name: 'Remove from plot' }),
+    ).toBeVisible();
+    await recipientInspector
+      .getByRole('button', { name: 'Remove from plot' })
+      .click();
+    // The seeded row survives minus ego: no row's legend carries it any
+    // more, and both thrust rows stand. Identical legends can't tell the
+    // runs apart any more (the per-row label carries no cross-row suffix)
+    // — the branch capture's wire triple below is the disambiguation.
+    await expect(rowWithLegend(recipient, 'ego')).toHaveCount(0);
+    await expect(rowWithLegend(recipient, 'thrust (lbf)')).toHaveCount(2);
 
     // The original definition is untouched: re-opening the code in another
     // fresh context replays the captured triple, not the modified session's.
@@ -337,14 +364,12 @@ test.describe('plot snapshots', () => {
     const verify = await verifyContext.newPage();
     const reopenedInputs = captureSeriesInputs(verify);
     await verify.goto(snapshotUrl);
-    await expect(
-      verify.getByRole('button', { name: 'Remove ego from plot', exact: true }),
-    ).toBeVisible({ timeout: 60_000 });
+    await expect(rowWithLegend(verify, 'ego')).toBeVisible({ timeout: 60_000 });
     const reopened = reopenedInputs[reopenedInputs.length - 1];
-    expect(reopened.channelIds).toEqual(captured.channelIds);
-    expect(Date.parse(reopened.from)).toBe(Date.parse(captured.from));
-    expect(Date.parse(reopened.to)).toBe(Date.parse(captured.to));
-    expect(reopened.buckets).toBe(captured.buckets);
+    expect(reopened.channelIds).toEqual(frozen.channelIds);
+    expect(Date.parse(reopened.from)).toBe(Date.parse(frozen.from));
+    expect(Date.parse(reopened.to)).toBe(Date.parse(frozen.to));
+    expect(reopened.buckets).toBe(frozen.buckets);
 
     // Branch check: capturing the modified session mints a NEW code —
     // baselines are reset points, never edited in place (D4). Capture is
@@ -383,32 +408,31 @@ test.describe('plot snapshots', () => {
     const branch = await branchContext.newPage();
     const branchInputs = captureSeriesInputs(branch);
     await branch.goto(branchUrl);
-    // The seed lands as ordinary chips — no snapshot chrome to wait on
-    // (round 6): the cross-run thrust chip IS the seeded-state signal.
-    await expect(
-      branch.getByRole('button', {
-        name: new RegExp(`Remove thrust \\(lbf\\) — ${runB.name} from plot`),
-      }),
-    ).toBeVisible({ timeout: 60_000 });
+    // The branch's seed lands as ONE row over the MODIFIED set (the
+    // cross-run thrust replaced ego): the row's legend carries both
+    // thrusts — within one row the labels disambiguate with the run
+    // name ("thrust (lbf)" and "thrust (lbf) — <runB>"), and the wire
+    // triple below is the disambiguation of record.
+    const branchRow = rowWithLegend(branch, 'thrust (lbf)');
+    await expect(branchRow).toHaveCount(1, { timeout: 60_000 });
+    await expect(branchRow.locator('li')).toHaveCount(2);
     const branchSeeded = branchInputs[branchInputs.length - 1];
     expect(branchSeeded.channelIds).toEqual([ids.thrust, idsB.thrust]);
     // The modified session's queried range (the fixture's full span — the
     // add/remove kept it) and buckets; compare instants, not wire strings.
-    expect(Date.parse(branchSeeded.from)).toBe(Date.parse(captured.from));
-    expect(Date.parse(branchSeeded.to)).toBe(Date.parse(captured.to));
-    expect(branchSeeded.buckets).toBe(captured.buckets);
+    expect(Date.parse(branchSeeded.from)).toBe(Date.parse(frozen.from));
+    expect(Date.parse(branchSeeded.to)).toBe(Date.parse(frozen.to));
+    expect(branchSeeded.buckets).toBe(frozen.buckets);
 
     // …and the baseline is STILL untouched after the branch: re-open the
     // original code and re-assert the original frozen triple.
     await verify.reload();
-    await expect(
-      verify.getByRole('button', { name: 'Remove ego from plot', exact: true }),
-    ).toBeVisible({ timeout: 60_000 });
+    await expect(rowWithLegend(verify, 'ego')).toBeVisible({ timeout: 60_000 });
     const reopenedAgain = reopenedInputs[reopenedInputs.length - 1];
-    expect(reopenedAgain.channelIds).toEqual(captured.channelIds);
-    expect(Date.parse(reopenedAgain.from)).toBe(Date.parse(captured.from));
-    expect(Date.parse(reopenedAgain.to)).toBe(Date.parse(captured.to));
-    expect(reopenedAgain.buckets).toBe(captured.buckets);
+    expect(reopenedAgain.channelIds).toEqual(frozen.channelIds);
+    expect(Date.parse(reopenedAgain.from)).toBe(Date.parse(frozen.from));
+    expect(Date.parse(reopenedAgain.to)).toBe(Date.parse(frozen.to));
+    expect(reopenedAgain.buckets).toBe(frozen.buckets);
     await branchContext.close();
 
     expect(
@@ -464,13 +488,9 @@ test.describe('plot snapshots', () => {
 
     await gotoExplore(page);
     await expandRun(page, runA.name);
-    await page
-      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
-      .getByRole('button', { name: 'Add thrust to plot' })
-      .click();
-    await expect(
-      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeVisible();
+    await page.getByRole('treeitem', { name: /thrust \(lbf\)/ }).focus();
+    await page.keyboard.press('Enter');
+    await expect(rowWithLegend(page, 'thrust (lbf)')).toHaveCount(1);
     await expect
       .poll(() => seriesInputs.length, { timeout: 15_000 })
       .toBeGreaterThanOrEqual(1);
@@ -565,9 +585,9 @@ test.describe('plot snapshots', () => {
     const recipient = await recipientContext.newPage();
     const seededInputs = captureSeriesInputs(recipient);
     await recipient.goto(snapshotUrl);
-    await expect(
-      recipient.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeVisible({ timeout: 60_000 });
+    await expect(rowWithLegend(recipient, 'thrust (lbf)')).toHaveCount(1, {
+      timeout: 60_000,
+    });
     const seeded = seededInputs[seededInputs.length - 1];
     expect(seeded.channelIds).toEqual(frozen.channelIds);
     expect(second(seeded.from)).toBe(second(queried.from));
@@ -650,9 +670,7 @@ test.describe('plot snapshots', () => {
       .getByRole('treeitem', { name: /thrust \(lbf\)/ })
       .focus();
     await page.keyboard.press('Enter');
-    await expect(
-      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeVisible();
+    await expect(rowWithLegend(page, 'thrust (lbf)')).toHaveCount(1);
     expect(
       consoleErrors,
       `console errors: ${consoleErrors.join(' | ')}`,
@@ -674,13 +692,9 @@ test.describe('plot snapshots', () => {
       // about its deleted source, and the tree stays minimal around it.
       await gotoExplore(page, [runName]);
       await expandRun(page, runName);
-      await page
-        .getByRole('treeitem', { name: /thrust \(lbf\)/ })
-        .getByRole('button', { name: 'Add thrust to plot' })
-        .click();
-      await expect(
-        page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-      ).toBeVisible();
+      await page.getByRole('treeitem', { name: /thrust \(lbf\)/ }).focus();
+      await page.keyboard.press('Enter');
+      await expect(rowWithLegend(page, 'thrust (lbf)')).toHaveCount(1);
       // Capture is non-mutating: the link arrives via the clipboard and
       // the page stays put — open the code explicitly to seed from it.
       const snapshotUrl = await captureViaClipboard(page);
@@ -703,7 +717,7 @@ test.describe('plot snapshots', () => {
         0,
       );
       await expect(
-        plot.getByText('Drag a channel here, or select one and press +'),
+        plot.getByText('Drag a channel here, or focus one in the tree'),
       ).toBeVisible();
       await expect(
         page.getByRole('tree', { name: 'Runs and telemetry channels' }),
@@ -729,8 +743,10 @@ test.describe('plot snapshots', () => {
     await expect(
       page.getByRole('treeitem', { name: /thrust \(lbf\)/ }),
     ).toBeVisible();
-    // …and nothing is auto-plotted (plotting stays deliberate, US-ts.plot).
-    await expect(page.getByText('plotted:')).toHaveCount(0);
+    // …and nothing is auto-plotted (plotting stays deliberate, US-ts.plot):
+    // the stack is empty (the chips and the "plotted:" tree marker are
+    // gone — a row IS the plotted surface).
+    await expect(page.locator('[data-row-id]')).toHaveCount(0);
     await expect(page.locator('canvas')).toHaveCount(0);
 
     // Unknown run id: Explore loads normally, the parameter is ignored
@@ -740,7 +756,7 @@ test.describe('plot snapshots', () => {
       page.getByRole('tree', { name: 'Runs and telemetry channels' }),
     ).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
-    await expect(page.getByText('plotted:')).toHaveCount(0);
+    await expect(page.locator('[data-row-id]')).toHaveCount(0);
 
     expect(
       consoleErrors,
@@ -752,35 +768,51 @@ test.describe('plot snapshots', () => {
     page,
   }) => {
     // Regression for the round-6 defect ("the plot view isn't responsive to
-    // window resizes"): the two-argument graph.resize() pinned the
-    // absolute-positioned plot container with inline px sizes, so the
-    // container stopped tracking the pane — the ResizeObserver never fired
-    // again and the canvas kept its old dimensions. The canvas must follow
-    // the pane on every resize (zero-argument resize() reads the live
-    // container size and never pins).
+    // window resizes"): the plot container stopped tracking the pane and
+    // the canvas kept its old dimensions. The row stack's chain: the pane
+    // narrows → the row's chart container (absolute inset-0, pure flex —
+    // no inline pinning any more) narrows with it → uPlot's ResizeObserver
+    // re-measures and setSize re-sizes the canvas. The canvas must follow
+    // its container on every resize: a broken observer/reportSize path
+    // leaves the canvas at its old width while the container shrinks.
     await page.setViewportSize({ width: 1280, height: 800 });
     await gotoExplore(page);
     await expandRun(page, runA.name);
-    await page
-      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
-      .getByRole('button', { name: 'Add thrust to plot' })
-      .click();
+    await page.getByRole('treeitem', { name: /thrust \(lbf\)/ }).focus();
+    await page.keyboard.press('Enter');
     const plot = page.getByRole('region', { name: 'Plot' });
-    const canvas = plot.locator('canvas').first(); // dygraphs renders two
+    const canvas = plot.locator('canvas').first(); // uPlot renders one
     await expect(canvas).toBeVisible();
 
-    // The invariant: the canvas fills the pane's width (dygraphs sizes to
-    // its container). Poll — the resize path is observer + redraw.
-    const gap = async () => {
-      const pane = (await plot.boundingBox())?.width ?? -1;
-      const drawn = (await canvas.boundingBox())?.width ?? -1;
-      return Math.abs(pane - drawn);
-    };
+    // The invariant: the canvas fills its row's chart container — the
+    // element uPlot measures (one level above .uplot). Poll — the resize
+    // path is observer + redraw.
+    const measure = () =>
+      page.evaluate(() => {
+        const canvas = document.querySelector('[data-row-id] canvas');
+        const mount = canvas?.closest('.uplot')?.parentElement;
+        if (!(mount instanceof HTMLElement)) return null;
+        const drawn =
+          canvas instanceof HTMLCanvasElement
+            ? canvas.getBoundingClientRect().width
+            : -1;
+        return {
+          gap: Math.abs(mount.clientWidth - drawn),
+          width: mount.clientWidth,
+        };
+      });
+    const gap = async () => (await measure())?.gap ?? -1;
+    const containerWidth = async () => (await measure())?.width ?? -1;
     await expect.poll(gap, { timeout: 5_000 }).toBeLessThan(2);
 
-    // Shrink the window: the pane narrows and the canvas must follow.
+    // Shrink the window: the container narrows with the pane (below
+    // ~1100px the inspector auto-collapses, which widens the pane — but
+    // the tree-only layout is still narrower than the three-pane one) and
+    // the canvas must follow.
+    const wide = await containerWidth();
     await page.setViewportSize({ width: 900, height: 800 });
     await expect.poll(gap, { timeout: 5_000 }).toBeLessThan(2);
+    expect(await containerWidth()).toBeLessThan(wide);
 
     // …and grow it back.
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -796,23 +828,20 @@ test.describe('plot snapshots', () => {
     await expectNoViolations(page, 'snapshot not-found notice');
 
     // Snapshot mode: a seeded baseline — chrome-free (round 6) with the
-    // plot and chips.
+    // row stack.
     await gotoExplore(page);
     await expandRun(page, runA.name);
-    await page
-      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
-      .getByRole('button', { name: 'Add thrust to plot' })
-      .click();
-    await expect(
-      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeVisible();
+    await page.getByRole('treeitem', { name: /thrust \(lbf\)/ }).focus();
+    await page.keyboard.press('Enter');
+    await expect(rowWithLegend(page, 'thrust (lbf)')).toHaveCount(1);
     // Capture is non-mutating (the link arrives via the clipboard); open
     // the code to land in the seeded baseline.
     const snapshotUrl = await captureViaClipboard(page);
     await page.goto(snapshotUrl);
-    await expect(
-      page.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeVisible({ timeout: 60_000 }); // the seed landed (chips = state)
+    // The seed landed (the row's legend IS the state now).
+    await expect(rowWithLegend(page, 'thrust (lbf)')).toHaveCount(1, {
+      timeout: 60_000,
+    });
     await expect(page.locator('canvas').first()).toBeVisible();
     await expectNoViolations(page, 'snapshot mode');
 
