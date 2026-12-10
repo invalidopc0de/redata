@@ -162,6 +162,21 @@ lens+cursor sync module. `TimeseriesPlot` refactors into a per-row chart
 component with an axis-visibility prop, reusing `timeAxis.ts`,
 `plotQueryRange`, `densityCappedBuckets`, and `parseEpochUs` unchanged.
 
+### Implementation deviations
+
+The behavioral contract shipped as specified; the structural form differs
+(review round 2, CR-2-1). There is no standalone row-stack state module and
+no lens+cursor sync module: the stack state is parent-owned inside
+`Explore` — `rows`, `rowsData`, `lensWindow`, `cursorTime`, `sourceRowId`,
+and `expandedId` are React state there — and `rowModel.ts` ships the pure
+actions create/merge/move/remove/reorder only (expand is a layout state,
+not a model action). The cursor and lens broadcast rides component props
+(`onCursor` / `externalCursorTime` / `isCursorSource`) plus the per-row
+handle registry (`setXWindow`), not a sync module. `TimeseriesPlot`'s
+axis-visibility prop shipped as `showXAxis` (collapsed rows keep their
+gridlines via a size-0 x axis). The traceability matrix's "Vitest sync"
+check therefore means prop-level and page-level tests, not module tests.
+
 ## Data flow
 
 ```d2
@@ -272,7 +287,7 @@ drag/keyboard paths stay; only the widget leaves).
 | ----------- | ------- | ---------------------- |
 | REQ-ts.row-create | US-ts.row-create | Vitest row model; Playwright create/keyboard/seed journeys; axe |
 | REQ-ts.row-merge | US-ts.row-merge | Vitest merge + cap; Playwright merge journey |
-| REQ-ts.row-cursor | US-ts.row-cursor | Vitest sync; Playwright hover/zoom + request-capture; live visual |
+| REQ-ts.row-cursor | US-ts.row-cursor | Vitest lens/cursor sync (prop-level; two-row broadcast pin); Playwright hover/zoom + request-capture; live visual |
 | REQ-ts.row-expand | US-ts.row-expand | Vitest focus state; Playwright expand/restore + axe |
 | REQ-ts.row-arrange | US-ts.row-arrange | Vitest `reorderRows` + stack gesture (min-height, insertion line, threshold, button opt-out, focus-mode disable); Playwright reorder journey |
 | REQ-ts.row-query | US-ts.row-create, US-ts.row-cursor | Vitest bucket derivation; request-capture (no new operations) |

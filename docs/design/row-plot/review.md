@@ -430,3 +430,377 @@ are deferred with reasons. Dispositions below are final once commit 3 lands
 | G4 | DEFERRED + RECORDED: A1 now notes the auto-scroll default is unimplemented (wheel-then-drag reaches off-screen rows); fast-follow candidate, flagged to Mark. |
 | O1 | WATCH on the live pass: if per-row legend timestamps read as inconsistent, switch the legend to the raw cursorTime. |
 | O2 | WATCH with CR-1-5 on the e2e/live pass. |
+
+---
+
+# Round 2 — the Explore rewiring
+
+Round 2 · reviewer: independent subagent (code-review skill) · date: 2026-12-09
+Review unit: `feature/row-plot` commits 1b2ba90 (rewire the plot surface to the
+row stack), db93ddc (capture cites the queried bucket count), da39814 (round-1
+fix pass). Range `79c1063..da39814`, 11 files, +1595/−942.
+
+## Summary table
+
+| Round | Commits | blocker | major | minor | nit | Total |
+| ----- | ------- | ------- | ----- | ----- | --- | ----- |
+| 2 | 1b2ba90, db93ddc, da39814 | 0 | 0 | 2 | 3 | 5 |
+
+Gates (run on the review unit): `bun run test:unit` — 267 passed (15 files);
+`bunx tsc -p tsconfig.app.json --noEmit` — clean; `bun run lint` — 0 errors,
+the 2 known badge/button react-refresh warnings. e2e not run (parallel agent
+owns the stack; the Playwright rework is in flight, uncommitted — see Gaps).
+
+### Summary
+
+The rewiring lands the hard parts of the design in a testable shape: rows are
+the source of truth, the fan-out/deadband/escape rules are per row, the
+generation discipline (the stale-drop guards the code comments carry —
+CR-2-1/CR-3-2/CR-5-1, plot-link-lineage IDs, not this register's) transfers
+cleanly to the rows model and is pinned by interleaved-promise tests that
+reproduce the exact navigation races, and every round-1 FOLDED disposition is
+verifiably closed in
+code — the memoized channels, the id-keyed readout, the stable ref callbacks,
+the resolved-expanded guards, the visible drop highlight, the title fix, and
+the whole fix pass. The shared bottom axis (CR-1-2) is implemented and its
+collapse mechanism checks out against the pinned uPlot 1.6.32 source
+(`size: () => 0` keeps the grid pass alive where `show: false` would skip it;
+`padding: [0,0,0,0]` retires the auto-pad strips). Two minors stand: the
+agreed design.md recording of the structural deviation (CR-1-10's disposition)
+never happened, and the multi-row lens broadcast + triggering-set fan-out — the
+core clause of REQ-ts.row-cursor — has no Vitest coverage even though the
+Explore harness can now pin it. The nits are comment-accuracy and scoping
+items. No correctness defect found in the fan-out, the seed/rollback, the
+capture rule, or the busy/generation state machine; the riskiest remaining
+areas are the transient lens/data mismatch classes (all self-healing — see
+Observations) and the not-yet-reworked e2e suite.
+
+### Coverage
+
+Reviewed: Explore.tsx in full (final state + diff), Explore.test.tsx (harness,
+helpers, and every describe block; test-name diff old-vs-new: 49→49, two
+renames, no deletions), RowStack.tsx + tests, RowPanel.tsx, TimeseriesPlot.tsx
+diff + new row-mode lens/axis tests, rowModel.test.ts diff, ChannelTree.tsx +
+test diff (A2), test-utils/resizeObserver.ts. Cross-checked against design.md
+(D1–D10, A1/A2), requirements.md REQ-ts.row-*, user-stories.md "Stories — row
+plot", test-plan.md row-* rows, and the uPlot 1.6.32 source in node_modules
+(grid pass, axis sizing, autoPadSide, setData scale reset). Not reviewed: the
+e2e suite (stale at the review unit's commits; rework in flight, uncommitted —
+a parallel agent owns the stack), and the live visual pass (not runnable here).
+
+## Round-1 closure verification
+
+| ID | Disposition | Status | Evidence |
+| -- | ----------- | ------ | -------- |
+| CR-1-1 (major) | FOLDED | **VERIFIED CLOSED** | RowStack.tsx:178-189 — `channelsByRow` useMemo keyed `[rows, channelsById]`; cursor-only re-renders hand TimeseriesPlot a stable `channels` identity, so the creation effect (deps TimeseriesPlot.tsx:1010) is not re-entered. Pinned by RowStack.test.tsx:167-196 ("a cursor-only re-render hands the plots a stable channels identity" — `toBe` on the array across renders, the identity test the disposition asked for). |
+| CR-1-2 (major) | COVERED by brief §4 | **VERIFIED CLOSED** | `showXAxis` prop on TimeseriesPlot (docs at :199-204, default true; collapse at :768-781 + padding :704-711) and the stack-bottom shared axis (RowStack.tsx:31-100 `StackTimeAxis`, rendered once at :417-419 below the scroll column AND the focus strips) fed by `axisRange` (Explore.tsx:1673-1680 — lensWindow, else the queried range). The interface contract's "axis-visibility prop" now exists. Collapse mechanism verified against uPlot 1.6.32 source: `drawAxesGrid` skips `!axis.show` axes wholesale (grid included) but a `size: () => 0` axis stays in the grid pass — `axis._size = ceil(axis.size(...))` (:4520), `sidesWithAxes` skips zero-size axes (:3789), and `autoPadSide` would otherwise reserve a strip on the top/bottom sides whenever the y axis remains — which the `padding: [0,0,0,0]` override retires. Tests pin the option shape (TimeseriesPlot.test.tsx:1157-1193) and the axis renders once (RowStack.test.tsx:162-165). |
+| CR-1-3 | FOLDED | **VERIFIED CLOSED** | RowPanel.tsx:90-96 — the readout builds a `Map<channel.id, value>` from `data.series` and reads `channels.map((c) => byId.get(c.id) ?? null)`: order-independent, missing series → null. Pinned by RowStack.test.tsx:355-393 (reversed-series and partial-series cases, fix pass). |
+| CR-1-4 | FOLDED | **VERIFIED CLOSED** | RowPanel.tsx:101-106 — `attachPlot` useCallback keyed `[row.id, registerHandle]`, block body (returns void — React 19 cleanup path not triggered). Explore.tsx:328-338 — `registerHandle` is a ref-based useCallback (a `Map` in a ref, never state — the render-loop hazard is gone); the prop contract is documented at RowPanel.tsx:38-43 ("must return void; called with null on detach; store handles in a ref, never state"). |
+| CR-1-5 | DEFERRED | **STILL OPEN (deferred), no regression** | Untouched by the diff: the external-cursor effect's deps remain `[externalCursorTime, isCursorSource]` (TimeseriesPlot.tsx:1044); the comment now argues the shared dedup guard is safe by construction (non-source rows only; source change re-runs). The grid-change staleness half (hairline pixel position after an in-place swap or a `setXWindow` broadcast) remains as round 1 described — transient, self-healing. Watch conditions (O2, live/e2e) stand. |
+| CR-1-6 | FOLDED | **VERIFIED CLOSED** | RowStack.tsx:195-196 — `expandedRow` resolved ONCE (found row, not the id); `startReorder` guards on it (:203) and `reorderDraggable={expandedRow === null}` (:331) — layout, strips, and reorder guards can no longer disagree. Row removal clears `expandedId` on every path: removeChannel (Explore.tsx:965-967), removeRow (:1004), confirmScopeRemoval (:1153-1155), resetPlotToEmpty (:597). |
+| CR-1-7 | FOLDED | **VERIFIED CLOSED** | Visible highlight: section-level ring while `dropActive` (RowStack.tsx:349; the plot pane mirrors it at Explore.tsx:1750-1754), per-row ring on `dropHovered` (RowPanel.tsx:113) and on focus-mode strips (RowStack.tsx:367). The test now asserts the visible effect — `ring-2` on the stack and the hovered row, absent on the others (RowStack.test.tsx:132-146) — not just the attribute. |
+| CR-1-8 | FOLDED | **VERIFIED CLOSED** | RowPanel.tsx:185 — `title={labels[i]}`; the unit-duplicating ternary and its cast are gone. |
+| CR-1-9 | DEFERRED | **STILL OPEN (deferred), no regression** | The readout memo's deps remain `[cursorTime, data.series, channels]` (RowPanel.tsx:96) — the union-axis rebuild per cursor step stands; the fix pass added the byId map INSIDE the same memo (O(S) per step), which the deferral subsumes. Measure-on-live-pass condition stands. |
+| CR-1-10 | record when commit 3 lands | **CODE CLOSED, RECORDING NOT DONE** | The shipped shape matches the disposition's description (parent-owned stack state in Explore; props-based broadcast; expand via parent `expandedId`; rowModel has no expand action). But design.md's Interface contracts (:157-163) still promise "the row-stack state (model + actions create/merge/move/remove/expand)" and "the lens+cursor sync module", and no doc records the deviation (grep: no "deviation"/"parent-owned" in the row-plot docs; the post-rewiring docs commits touched only the status header, A1, and the test plan). → carries forward as CR-2-1. |
+| CR-1-11 | FIXED | **VERIFIED FIXED** | design.md:3 — "Status: **approved** — PDR passed (2026-12-09…)". |
+| CR-1-12 | FIX PASS | **VERIFIED CLOSED** | `seriesColor(i)` at both TimeseriesPlot sites (:599, :1088); the `PALETTE` import is gone. |
+| CR-1-13 | FIX PASS | **VERIFIED CLOSED** | rowModel.test.ts:194-200 — the test now pins the shipped value (`toBe(180)`) and names the Record type as the enforcement, honestly. |
+| CR-1-14 | FIX PASS | **VERIFIED CLOSED** | RowStack.tsx:409 — the dead `min-h-0` is off the row wrapper (inline `minHeight` remains). |
+| G1 | FOLDED with CR-1-6 | **CODE VERIFIED CLOSED; Vitest coverage delegated** | Every removal path clears the cursor/focus state when the referenced row goes: removeChannel (Explore.tsx:961-967), removeRow (:1000-1004), confirmScopeRemoval (:1149-1155), and resetPlotToEmpty (:597-599, used by every seed rollback). The test-plan row-cursor line carries the clause (60ee883). No Vitest drives it — the Explore harness's uPlot stub cannot emit setCursor events, so cursor state cannot be set there; the clause rides the planned Playwright rework (test-plan delegates cross-row behavior to it). |
+| G3a/b | ride the rewiring | **VERIFIED CLOSED** | RowStack.test.tsx — "dropping on a row's UPPER half inserts above it" (insertion line at `top`, `onReorder(…, false)`) and "pointercancel aborts the drag — no reorder, the cursor is restored". |
+| G3c/d | join the fix pass | **VERIFIED CLOSED** | rowModel.test.ts:146-155 — out-of-range cursor clamps to first/last data row; RowStack.test.tsx:355-393 — id-keyed alignment under a reordered series + em dash for a channel missing from the series (CR-1-3's failure mode). |
+| G2 | DEFERRED fast-follow | **STILL OPEN (deferred)** | Out of this commit's scope per disposition; flagged to Mark for slice acceptance. |
+| G4 | DEFERRED + RECORDED | **AS DISPOSED** | design.md A1 (:252-256) records the auto-scroll default as unimplemented; fast-follow candidate. |
+| O1 / O2 | WATCH | **STILL WATCHING** | O1 stands (RowPanel.tsx:199 still formats the row's OWN snapped `readout.x`); O2 folds into the CR-1-5 watch. |
+
+## Findings
+
+### CR-2-1 · minor · design.md:157-163 (Interface contracts)
+
+**What's wrong:** The CR-1-10 disposition's recording half never happened. The
+contract still names modules the slice does not ship — "the row-stack state
+(model + actions create/merge/move/remove/expand)" and "the lens+cursor sync
+module" — while the shipped shape is parent-owned state inside Explore,
+props-based broadcast, and expand as parent `expandedId` state (rowModel.ts
+ships create/merge/move/remove/reorder only). The triage table's own words:
+"Record the structural deviation in design.md's interface contracts when commit
+3 lands." Commit 3 landed; the two docs commits after it (60ee883, e998401)
+touched design.md only for the status header and A1. An undocumented
+structural deviation is a finding by the checklist; the behavior contract is
+intact, so this stays minor (as round 1 rated CR-1-10), but the agreed record
+is now two commits late.
+
+**Evidence:** design.md:159-161 (verbatim contract text); grep for
+"deviation"/"parent-owned"/"sync module" across docs/design/row-plot/ and
+docs/test-plan.md — only the stale contract line matches; `git show 60ee883`
+(design.md changes: status header + A1 auto-scroll note only).
+
+**Suggested fix:** One paragraph under Interface contracts (or a short
+"Implementation deviations" section): the stack state is parent-owned (Explore
+holds rows/rowsData/lensWindow/cursorTime/expandedId), the cursor+lens
+broadcast rides component props and the per-row handle registry (no sync
+module), and expand state rides the parent's `expandedId` (no model action).
+Update the traceability wording ("Vitest sync") to prop-level tests in the
+same pass.
+
+**Refs:** CR-1-10 disposition (triage table), design D3/D4, Interface
+contracts; review checklist §1 (undocumented deviations).
+
+### CR-2-2 · minor · Explore.tsx:1284-1322 (handleZoomSettle) · Explore.test.tsx:1320-1502
+
+**What's wrong:** The multi-row half of the shared-lens clause has no Vitest
+coverage. REQ-ts.row-cursor: "a settled zoom or pan gesture on any row shall
+apply to the whole stack"; test-plan's row-cursor line lists "settled zoom
+re-queries every row under the existing deadband" as Vitest verification. The
+suite pins single-row settle re-query (wheel → re-query at the narrower window,
+deadband hold, density-floor saturation, escape re-query) and multi-row ADD
+fan-out — but never a settle on a two-row stack: the broadcast loop
+(Explore.tsx:1307-1310 — `setXWindow` to every OTHER row, skipping the
+triggering row) and the triggering-set filter (:1284-1304 — per-row deadband
+across rows with differing committed counts) are exercised only with one row.
+A regression that broadcasts to the triggering row itself, skips non-triggering
+rows, or mis-filters the set would pass the whole suite.
+
+**Evidence:** The map-zoom describe (Explore.test.tsx:1320-1502) renders one
+row in every test; no test asserts another row's window moved or that a
+non-triggering row burned no query. Unlike cross-row CURSOR sync (round 1's
+G3e — not unit-testable without a parent; the stub cannot emit setCursor),
+this is testable in the existing harness today: FakeUPlot records `setScale`
+calls and the live `scales.x` window (Explore.test.tsx:134-141), and the
+density-cap test already builds a two-row stack with differing committed
+counts (:1230-1239).
+
+**Suggested fix:** One two-row settle test: zoom the fast row past the
+deadband; assert (a) the slow row's graph window equals the lens window
+(the broadcast landed, `setScaleCalls` ≥ 1), (b) the triggering row was not
+re-broadcast, (c) `fetchSeries` fanned out over exactly the triggering set
+with the per-row capped counts. The e2e rework covers the same ground at the
+journey level; this pins the wiring at the unit level where it can fail
+fast.
+
+**Refs:** REQ-ts.row-cursor; design D3 ("settle broadcasts the visual window
+to every row — and the re-query fans out"); test-plan REQ-ts.row-cursor;
+review checklist §7 (required behavior tested).
+
+### CR-2-3 · nit · Explore.tsx:1419-1435 (capturePlot committed-count rule)
+
+**What's wrong:** The rule is sound (see Observations O3), but the fallback
+comment oversells it: "derive the flat set's count instead — deterministic
+from the channel list and the range." Deterministic, yes — but for diverging
+per-row caps the flat derivation can be FINER than the slowest row's actual
+committed count (the suite's own case: thrust commits 900, ego commits 599,
+capture cites 900 — Explore.test.tsx:1279-1317). A replay seeds one overlay
+row at the stored count, and the server buckets every channel identically, so
+the slow channel comes back with empty buckets — gapped traces the captured
+session never showed connected. That is the pre-slice flat-plot semantics
+(db93ddc's message documents the trade), not a regression — but a maintainer
+reading the code finds no hint that the cited count may describe no row's
+actual query.
+
+**Evidence:** Explore.tsx:1443-1450 (fallback branch + comment);
+Explore.test.tsx:1304-1316 (the 900 citation over a 599-committed row);
+timeseries.ts:139-159 (`densityCappedBuckets` caps at the FLAT set's finest
+interval — ≥ every single-row cap).
+
+**Suggested fix:** One comment line on the fallback: the flat derivation is
+the legacy snapshot rule — deterministic, but a slow row's replayed trace can
+gap where its own row rendered connected; the single-count contract (D8)
+leaves no better option this slice.
+
+**Refs:** design D8; db93ddc commit message; REQ-ts.row-query.
+
+### CR-2-4 · nit · Explore.tsx:1543-1559 (hitRow)
+
+**What's wrong:** The drop hit-test queries the whole document for
+`[data-row-id]`; RowStack's own reorder hit-test is scoped to `stackRef`
+(RowStack.tsx:216). Today only RowPanel and the focus strips carry the
+attribute (grep-verified), so behavior is correct — but any future component
+that tags a surface `data-row-id` silently becomes a drop target for tree
+drags, and the failure mode (drops landing on the wrong surface) is exactly
+the kind a scoped query prevents at zero cost.
+
+**Suggested fix:** Scope to the plot pane: `plotPanelRef.current?.querySelectorAll(...)`
+(the ref is already on the drop-target section, Explore.tsx:1744-1745).
+
+**Refs:** design D2 (the row is the drop surface); review checklist §5
+(hard to misuse).
+
+### CR-2-5 · nit · Explore.tsx:1238 (reloadAtRange onFailure)
+
+**What's wrong:** `onFailure: () => setQueriedRange(prevRange)` is a no-op:
+`prevRange` is captured from `queriedRange` before the load, the range commit
+moves into `onCommit` (success only), and the busy window blocks every
+concurrent mutator — so at failure time `queriedRange` still equals
+`prevRange`. Harmless defense-in-depth, but it reads as if the range advanced
+optimistically and rolled back, which the design deliberately does not do.
+
+**Suggested fix:** Drop the line (the comment above already states the
+success-path-commit rule), or keep it with a one-line "belt-and-suspenders:
+queriedRange never advances before onCommit" note.
+
+**Refs:** review checklist §6 (names tell the truth); the add/remove
+onCommit/onFailure pattern this mirrors.
+
+## Gaps
+
+- **G-1 (round 2) — e2e rework in flight, not yet committed.** The review
+  unit's commits leave `redata-frontend/e2e/` untouched (timeseries.spec.ts
+  still drives the old flat-plot DOM at 79c1063). The rework is visibly in
+  progress in the working tree (uncommitted, owned by the parallel agent:
+  row-legend/`data-row-id` locators and the empty-state reads are landing as
+  of this review), but until it is committed and green, the cross-row clauses
+  (hover one row → every hairline moves; one `series` query per row at the
+  shared range; the drag journeys; axe in focus mode) are unverified
+  end-to-end — the Vitest suite cannot cover cursor sync (the uPlot stub
+  cannot emit setCursor) or the drag journeys at all. The test plan's row-*
+  rows stay "planned" until then; the register should carry this until the
+  rework lands (and CR-2-2's unit-level pin should land with it, not instead
+  of it).
+- **G-2 (round 2) — collapsed-axis rendering is source-verified only.** The
+  gridlines-survive claim is verified against the uPlot 1.6.32 source and the
+  option shape is pinned, but jsdom has no canvas: the visual result (gridlines
+  present, no bottom band, no stray border at the size-0 axis's basePos, the
+  stack axis's labels aligning with the rows' gridlines post-settle) needs the
+  design's live visual pass on the kept burst runs. Not a finding — the
+  design's test strategy already schedules it — but name the checks so the
+  live pass looks for them.
+
+## Observations
+
+- **O3 — the capture rule is sound; the diverging case is the legacy rule.**
+  Walked every edge from the brief: rows in error with stale series and rows
+  never loaded are both unreachable at capture (the guard requires every row
+  `'ok'`, Explore.tsx:1386-1392 — the button's `disabled` mirrors it); mixed
+  counts fall back to the flat derivation, which is exactly the pre-slice
+  behavior; the single-count cases are provably identical to the flat
+  derivation EXCEPT the seeded session — where db93ddc's citation of the
+  stored count is the fix (re-capture keeps 300, not a re-derived 1200;
+  Explore.test.tsx:1188-1203). For a single row the two rules always agree
+  (same channels, range, width → same derivation). `committed.length === 0`
+  is unreachable behind the guard; the `buckets > 0` filter is defensive
+  (the server validates 1..10000 at capture).
+- **O4 — the generation discipline transfers intact.** Every loader passes its
+  gen (seed, add, reload, settle, reset-zoom, retry — all six call sites), so
+  `lastLoadGenRef` always names the latest loader; the bare-entry settle's
+  stranded-vs-live test (token ≠ current → settle; token === current → leave
+  the live loader alone) is pinned by three interleaved-promise tests
+  (Explore.test.tsx:2361, 2438, 2486) plus the CR-3-1/CR-3-2 pairs. The
+  sharpest edge traced — a newer loader SKIPPING a row an older, stale loader
+  left 'loading' — is unreachable: every gen bump either wipes statuses
+  synchronously (seedFound's `setRowsData({})`, resetPlotToEmpty) or opens the
+  busy window until a landing settles them, and no loader can start while
+  busy. StrictMode's double-effect is guarded by the ref (and the harness
+  renders Explore in StrictMode, so the seed tests exercise it).
+- **O5 — transient lens/data mismatch classes, all self-healing.** (a) A
+  failed zoom re-query leaves `lensWindow` set over a stale `queriedRange`
+  (no onFailure on the settle path) — the axis and the broadcast rows show the
+  failed lens until Reset zoom / Reload / the row's Retry; (b) a partially
+  failed settle commits some rows at the new range while `queriedRange` stays
+  old — the deadband reads a slightly wrong `queriedSpan/buckets` for the
+  winners until the next commit; (c) focus-mode toggling remounts every
+  RowPanel (different DOM position), so a gesture in flight at the toggle is
+  visually lost (recreation opens at the data extent; the pending settle timer
+  dies with the teardown) and `resetToOverview`'s broadcast during busy can be
+  wiped by an in-flight landing's setData scale reset. All three recover via
+  documented controls and converge on the next successful commit; none
+  corrupts state. Worth an eyeball on the live pass (G-2's list).
+- **O6 — render-time ref mirrors (Explore.tsx:415-422).** `rowsDataRef` /
+  `channelsByIdRef` are assigned in the render body — a concurrent-mode
+  discarded render can leave the mirror one step stale, and the loader reads
+  it for the in-flight skip and channel resolution. Blast radius is tiny (one
+  discarded render behind; worst case an extra or skipped query in one
+  fan-out, corrected by the next op), the pattern is the codebase's
+  established latest-value idiom (TimeseriesPlot's `onCursorRef` /
+  `onZoomSettleRef` predate the diff), and an effect-synced mirror has its own
+  event-timing gap. No action; noted so the next maintainer knows the trade
+  was seen.
+- **O7 — the drivable resize observer cannot reach the shared axis.**
+  `resizeTo` fires callbacks with empty entries (resizeObserver.ts:77-81), and
+  `StackTimeAxis` reads `entries[0].contentRect.width` — so in jsdom the strip
+  keeps width 0 and renders no labels (the existence test passes; the label
+  ladder is covered at the `timeAxis` unit level and the strip wiring only by
+  e2e/live). The fire-all change itself is sound for the other suites:
+  single-plot suites hold one live observer at a time (recreation disconnects
+  the retired one — the new `disconnect()` splice), stale observers' callbacks
+  are inert (`uplotRef.current === graph` guards), and the act() wrap still
+  flushes. No masking observed; 267 green.
+- **O8 — adds fan out over every row.** `addChannels` re-queries all rows
+  (range re-affirmed or widened by `plotRange` over the flat set) — K rows →
+  K queries per add, where the flat era sent one. Correct (the range is a
+  union property) and consistent with the design's acknowledged fan-out risk
+  (Risk 2: "watch request counts in e2e"); the reload-rollback test's 3→4
+  call-count change is this fan-out, explained in-test
+  (Explore.test.tsx:2092-2097), with the rollback invariant itself preserved.
+- **O9 — seedError is deliberately session-level.** A failed seed's callout
+  survives code→bare navigation (it describes the seed, not the URL) and
+  clears on the next query start, removal, or code revisit (Explore.tsx:500,
+  730, 971, 1006, 1158) — as documented at :319-323. Noted so the live pass
+  does not read the lingering callout as a bug.
+- **O10 — A2 removal is clean.** `plottedChannelIds` is gone from the prop
+  surface and the whole src tree (grep: zero references); the widget, its
+  tests, and the CheckIcon import are out; Enter-on-focus still routes through
+  `activate()` → `onAddToPlot` (ChannelTree.tsx:503-510) and the inspector's
+  Add path is untouched (ExploreInspector.test.tsx pins it); the three add
+  paths (drag, Enter, inspector) each keep a covering test or the planned
+  e2e. Ruled section banners are converted to plain wraps across the diff's
+  files (grep: none remain) per the comment policy.
+
+## Triage & dispositions (orchestrator, 2026-12-09)
+
+All five round-2 findings closed in the fix pass (ba60280); none deferred.
+The e2e rework landed as b1e14a1 (32/32 green against the live stack, axe
+clean on the new aria surface, zero dropped assertions). Note the 32/32 ran
+against the bundle built BEFORE ba60280's src changes — the re-run against
+the rebuilt stack is the verification gate for the final state.
+
+| Finding | Disposition |
+| --- | --- |
+| CR-2-1 (minor) | CLOSED with the docs commit carrying this triage: design.md gains an "Implementation deviations" section recording the shipped shape (parent-owned stack state in Explore, props-based broadcast + handle registry instead of a sync module, rowModel ships create/merge/move/remove/reorder only — expand is layout state, the axis prop shipped as `showXAxis`), and the traceability matrix's row-cursor cell now reads prop-level/page-level tests. |
+| CR-2-2 (minor) | CLOSED in ba60280: the two-row broadcast pin ("a settled zoom on one row broadcasts the lens to the stack and re-queries only the triggering set") asserts the triggering set (the saturated 1 Hz row burns no query), the visual lens landing on the NON-triggering row through setXWindow (setScale counter + window match within 2 ms of the queried range), and the triggering row's re-query carrying the narrower range. Plot resolution goes through each row's container: adding a row re-computes the channels memo and recreates the other rows' plots, so graph indexes lie. |
+| CR-2-3 (nit) | CLOSED in ba60280: the capture fallback comment names the legacy semantics (the flat derivation can gap a slow row's replay where its own row rendered connected). |
+| CR-2-4 (nit) | CLOSED in ba60280: the drop hit-test scopes to the plot pane's `[data-row-id]` surfaces; a matching surface outside the pane can never become a drop target. |
+| CR-2-5 (nit) | CLOSED in ba60280: reloadAtRange's no-op `onFailure` removed — the range commit lives in the success path alone (the now-unused `queriedRange` dep goes with it; lint back to the 2 known warnings). |
+| G-1 (gap) | CLOSED by b1e14a1 + ba60280 landing together — the reviewer's caveat (the pin lands WITH the rework, not instead of it) holds. The cross-row clauses' e2e coverage is what remains: see the gaps below. |
+| G-2 (gap) | STAYS OPEN — a live visual pass item, scheduled by the design's test strategy: gridlines survive the size-0 axis, no bottom band, no stray border at the axis basePos, stack-axis labels aligning with the rows' gridlines post-settle. The checks are named here so the live pass looks for exactly them. |
+
+### E2E observations (from the rework report)
+
+- **E2E-OBS-1 — cross-run legend ambiguity: DEFERRED.** Rows carry no run
+  attribution, so the same channel plotted from two runs into separate rows
+  renders identical legends (the old chips disambiguated with a "— runName"
+  suffix; within-row multi-run legends do disambiguate). Low frequency — a
+  deliberate two-run plot of one channel. Fast-follow candidate: a row-level
+  run badge or suffix when the stack spans runs. Flagged for Mark's slice
+  acceptance.
+- **E2E-OBS-2 — failed adds are announcement-only: DEFERRED.** A failed add
+  commits no row (R-4), so no row-level strip can render; the status
+  announcement is the only reason, and a user who misses it sees the plot
+  stay empty. Fast-follow candidate: a session-level callout mirroring
+  seedError. Watch condition: reported on the live/e2e pass.
+- **E2E-OBS-3 — per-row queries break the wire premise: NO ACTION.** "The
+  last series query" is no longer the flat plotted set; plot-state assertions
+  must read the createPlotSnapshot mutation. The translated specs encode
+  this; recorded here for future contributors.
+
+### Playwright coverage gaps (translation preserved the old; the new clauses did not land)
+
+The rework translated the existing specs to the new DOM; the test plan's
+row-* Playwright clauses for the NEW behaviors remain planned:
+
+- **row-cursor** — hover on one row moves the whole stack (crosshair on every
+  row, legend values at cursor). The unit pin is prop-level; the uPlot stub
+  cannot emit setCursor, so e2e is the only true check.
+- **row-merge** — drag onto an existing row merges + the ring highlight; cap
+  rejection announced.
+- **row-create** — tree drag → new row (the Enter path is covered by the
+  translation).
+- **row-expand** — expand/restore journey + axe in focus mode.
+- **row-arrange** — legend drag-reorder journey (G2's keyboard clause stays
+  deferred as recorded).
+- **row-query** — request-capture per-row query shape (the capture-mutation
+  read covers the snapshot clause).
+
+Disposition: a coverage dispatch lands these as additional specs against the
+rebuilt stack before the verification pass, so the test plan's row-* rows can
+move off "planned". Zoom capture rode the translation (the plot-link zoom
+fields' semantics are unchanged).
