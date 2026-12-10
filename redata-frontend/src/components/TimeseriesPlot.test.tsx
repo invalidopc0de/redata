@@ -78,8 +78,13 @@ interface GraphStub {
   data: (number | null)[][];
   /** The live x-scale window — the handle's zoom derivation reads it. */
   scales: { x: { min: number; max: number } };
-  /** Driven by the tests: the cursor plugin's snapped bucket (null = away). */
-  cursor: { idx: number | null };
+  /** Driven by the tests: the cursor plugin's snapped bucket (null = away).
+   * `left` is the raw pointer offset in the plot area (CSS px) — the
+   * primary hairline's raw-pointer source; the tests set it alongside idx. */
+  cursor: { idx: number | null; left?: number };
+  /** data x (epoch ms) → px within the plot area, through the live window —
+   * the hover helper uses it to place the raw pointer at a given time. */
+  valToPos(val: number): number;
   /** jsdom's getBoundingClientRect is all zeros, so left: 0 IS the gutter. */
   rect: { left: number; top: number; width: number; height: number };
   /** The plot area in device px — the axis hooks divide by pxRatio. */
@@ -107,7 +112,7 @@ vi.mock('uplot', () => ({
     opts: GraphStub['opts'];
     data: (number | null)[][];
     scales: { x: { min: number; max: number } };
-    cursor = { idx: null as number | null };
+    cursor = { idx: null as number | null, left: undefined as number | undefined };
     rect = { left: 0, top: 0, width: WIDTH, height: 100 };
     bbox = { left: 0, top: 0, width: WIDTH * 2, height: 200 };
     setSizeCalls = 0;
@@ -301,17 +306,27 @@ const wheel = (
   return event;
 };
 
-const hairline = () =>
-  [...document.querySelectorAll('div')].find((d) =>
-    d.className.includes('w-px'),
-  ) as HTMLElement | undefined;
+// The two cursor hairlines, by role. The PRIMARY (cursorRef, foreground/40)
+// is the source row's raw-pointer crosshair; the SECONDARY (secondaryRef,
+// chart-3) is a non-source row's floor-snapped second cursor. Each is a
+// distinct DOM element (data-cursor), so the tests pin them separately.
+const hairline = (cursor: 'primary' | 'secondary' = 'primary') =>
+  document.querySelector<HTMLElement>(`div[data-cursor="${cursor}"]`);
 
 /** Drive the hover state through the real hook surface: the cursor plugin
- * sets idx (the snapped bucket) and fires setCursor exactly as a pointer
- * move would. */
-const hover = (idx: number | null) => {
+ * sets idx (the snapped bucket) AND left (the raw pointer offset — the
+ * primary hairline's raw-pointer source) and fires setCursor exactly as a
+ * pointer move would. `rawTimeMs` overrides the raw pointer time (default:
+ * the hovered bucket's own x), so a test can park the pointer BETWEEN
+ * buckets and pin that the report and the primary hairline carry the raw
+ * time, not a snapped one. */
+const hover = (idx: number | null, rawTimeMs?: number) => {
   const g = mocks.graphs[mocks.graphs.length - 1];
   g.cursor.idx = idx;
+  g.cursor.left =
+    idx === null
+      ? undefined
+      : g.valToPos(rawTimeMs ?? (g.data[0] as number[])[idx]);
   act(() => {
     g.opts.hooks!.setCursor![0](g);
   });
@@ -1094,8 +1109,8 @@ describe('TimeseriesPlot x-axis tick hooks (sub-ms timeAxis)', () => {
   });
 });
 
-describe('TimeseriesPlot row mode (row-plot D4)', () => {
-  it('reports the snapped cursor time upward and null on leave', () => {
+describe('TimeseriesPlot row mode (row-plot D4; dual cursor)', () => {
+  it('reports the RAW pointer time upward — deduped per bucket — and null on leave', () => {
     const seen: (number | null)[] = [];
     render(
       <TimeseriesPlot
@@ -1104,27 +1119,47 @@ describe('TimeseriesPlot row mode (row-plot D4)', () => {
         onCursor={(t) => seen.push(t)}
       />,
     );
-    hover(5);
-    hover(5); // same bucket — the dedup guard keeps one report per point
+    // The pointer parked BETWEEN buckets (35 s): the report carries the RAW
+    // pointer time, not the snapped bucket's (30 s) — every row floors it to
+    // its own data. A second move inside the same bucket is deduped.
+    hover(3, 35_000);
+    hover(3, 36_000);
     hover(null);
-    expect(seen).toEqual([50_000, null]);
+    expect(seen).toEqual([35_000, null]);
   });
 
-  it('places a non-source row’s hairline at the broadcast time', () => {
+  it('places the source row’s PRIMARY hairline at the raw pointer time', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} isCursorSource />);
+    // The pointer between buckets (35 s): the primary hairline tracks the
+    // raw time, not a data point — its position is the raw time's fraction
+    // of the window, not the floored bucket's.
+    hover(3, 35_000);
+    const primary = hairline('primary');
+    expect(primary?.className.includes('hidden')).toBe(false);
+    expect(primary?.style.left).toBe(`${(35_000 / 100_000) * WIDTH}px`);
+    // The source row shows ONLY its primary: the secondary stays hidden
+    // even though a broadcast time is present.
+    expect(hairline('secondary')?.className.includes('hidden')).toBe(true);
+  });
+
+  it('places a non-source row’s SECONDARY hairline floored to its own data', () => {
     const { rerender } = render(
       <TimeseriesPlot
         channels={[CHANNEL]}
         series={series()}
-        externalCursorTime={30_000}
+        externalCursorTime={35_000}
         isCursorSource={false}
       />,
     );
-    const line = hairline();
-    expect(line?.className.includes('hidden')).toBe(false);
-    // The x column spans 0..100000 ms with 10000 ms buckets: 30000 snaps to
-    // bucket idx 3, whose position is the plot-area fraction of the window.
-    expect(line?.style.left).toBe(`${(30_000 / 100_000) * WIDTH}px`);
-    // A cleared broadcast hides the hairline again.
+    // The x column spans 0..100000 ms with 10000 ms buckets: 35000 floors
+    // DOWN to bucket idx 3 (30000) — the earlier neighbour, never the
+    // nearer one — whose position is the plot-area fraction of the window.
+    const secondary = hairline('secondary');
+    expect(secondary?.className.includes('hidden')).toBe(false);
+    expect(secondary?.style.left).toBe(`${(30_000 / 100_000) * WIDTH}px`);
+    // A non-source row shows ONLY its secondary: the primary stays hidden.
+    expect(hairline('primary')?.className.includes('hidden')).toBe(true);
+    // A cleared broadcast hides the secondary again.
     rerender(
       <TimeseriesPlot
         channels={[CHANNEL]}
@@ -1133,19 +1168,36 @@ describe('TimeseriesPlot row mode (row-plot D4)', () => {
         isCursorSource={false}
       />,
     );
-    expect(hairline()?.className.includes('hidden')).toBe(true);
+    expect(hairline('secondary')?.className.includes('hidden')).toBe(true);
   });
 
-  it('a source row keeps its own hairline — the external time is ignored', () => {
+  it('hides the secondary when the broadcast precedes the row’s first data point', () => {
     render(
       <TimeseriesPlot
         channels={[CHANNEL]}
         series={series()}
-        externalCursorTime={90_000}
-        isCursorSource
+        externalCursorTime={-5_000}
+        isCursorSource={false}
       />,
     );
-    expect(hairline()?.className.includes('hidden')).toBe(true);
+    // Nothing to floor onto before the first data row: the second cursor
+    // hides (the legend reads em dash via the row model's null x).
+    expect(hairline('secondary')?.className.includes('hidden')).toBe(true);
+  });
+
+  it('floors the secondary to the last data point past the row’s end', () => {
+    render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        externalCursorTime={150_000}
+        isCursorSource={false}
+      />,
+    );
+    // Past the last bucket (100000) the floor clamps to it.
+    const secondary = hairline('secondary');
+    expect(secondary?.className.includes('hidden')).toBe(false);
+    expect(secondary?.style.left).toBe(`${WIDTH}px`);
   });
 
   it('hides the floating readout table when the row legend carries values', () => {

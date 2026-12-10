@@ -189,21 +189,24 @@ interface TimeseriesPlotProps {
    */
   onZoomSettle?: (range: [number, number]) => void;
   /**
-   * Row mode (row-plot D4): report the snapped cursor time (epoch ms)
-   * whenever the hovered bucket changes, and null when the pointer leaves
-   * the plot — the stack broadcasts it to the other rows so one hover moves
-   * every crosshair. Without it the plot keeps its self-contained cursor.
+   * Row mode (row-plot D4; the dual-cursor amendment): report the RAW
+   * pointer time (epoch ms) whenever the hovered bucket changes, and null
+   * when the pointer leaves the plot — the stack broadcasts it to the other
+   * rows, each of which floors it to its own latest data point for its
+   * second cursor. Without it the plot keeps its self-contained cursor.
    */
   onCursor?: (t: number | null) => void;
   /**
-   * Row mode: the stack's shared cursor time (epoch ms). On a row that is
-   * NOT the cursor's source, the hairline snaps to the nearest data row at
-   * this time; null clears it.
+   * Row mode: the stack's broadcast RAW pointer time (epoch ms). On a row
+   * that is NOT the pointer's source, the SECOND hairline floors to this
+   * row's own latest data point at or before this time; null (or a time
+   * before the row's first data point) hides it.
    */
   externalCursorTime?: number | null;
   /**
    * Row mode: true when this row is the one the pointer hovers — the
-   * cursor's source, whose own setCursor hook owns the hairline.
+   * cursor's source. Its own setCursor hook owns its PRIMARY hairline (at
+   * the raw pointer time); the secondary is hidden.
    */
   isCursorSource?: boolean;
   /**
@@ -254,6 +257,14 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
     const containerRef = useRef<HTMLDivElement>(null);
     const uplotRef = useRef<uPlot | null>(null);
     const cursorRef = useRef<HTMLDivElement>(null);
+    // The SECOND cursor's hairline (the dual-cursor amendment): drawn on a
+    // row that is NOT the pointer's source, floored to that row's own latest
+    // data point at or before the broadcast pointer time. A distinct element
+    // from the primary hairline (cursorRef) — the source row shows only its
+    // primary, every other row only its secondary — so the two never contend
+    // for one node. Same placement mechanics: absolute, pointer-events-none,
+    // direct style writes, no React state per move.
+    const secondaryRef = useRef<HTMLDivElement>(null);
     // The container's measured width (CSS px), reported upward through the
     // handle (D1). A ref, NOT state: a resize redraws but must never
     // re-render this component nor re-enter the creation effect's deps.
@@ -282,6 +293,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       xColumn: number[];
       columns: EnvelopeCell[][];
       nearestDataRow: (x: number) => number | null;
+      floorDataRow: (x: number) => number | null;
       clampLo: number;
       clampHi: number;
     } | null>(null);
@@ -383,6 +395,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         // it).
         lastIdxRef.current = null;
         cursorRef.current?.classList.add('hidden');
+        secondaryRef.current?.classList.add('hidden');
         return;
       }
 
@@ -393,6 +406,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       setReadout(null);
       lastIdxRef.current = null;
       cursorRef.current?.classList.add('hidden');
+      secondaryRef.current?.classList.add('hidden');
 
       const labels = seriesLabels(channels);
       const byId = new Map(series.map((s) => [s.channel.id, s]));
@@ -453,6 +467,28 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         return x - xColumn[dataRows[lo]] <= xColumn[dataRows[hi]] - x
           ? dataRows[lo]
           : dataRows[hi];
+      };
+      // The latest data row at or before an epoch-ms x — the floor the
+      // second cursor snaps to (the dual-cursor amendment: round DOWN in
+      // time to the row's own latest data point, never the nearer
+      // neighbour). Null before the first data row (nothing to floor onto:
+      // the secondary cursor hides); clamps to the last row past it.
+      const floorDataRow = (x: number): number | null => {
+        if (dataRows.length === 0) return null;
+        if (x < xColumn[dataRows[0]]) return null;
+        let lo = 0;
+        let hi = dataRows.length - 1;
+        let floor = 0;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (xColumn[dataRows[mid]] <= x) {
+            floor = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        return dataRows[floor];
       };
       // The x column in epoch MILLISECONDS: uPlot's `ms: 1` makes timestamp
       // units milliseconds, so the axis, the seeded window, and the zoom math
@@ -547,6 +583,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         xColumn,
         columns,
         nearestDataRow,
+        floorDataRow,
         clampLo,
         clampHi,
       };
@@ -849,27 +886,36 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
                   return;
                 }
                 if (!grid) return;
-                // The pointer's bucket remapped to the nearest row that
-                // holds a value (dataRows): the hairline and the readout
-                // describe a drawn point, never an empty bucket between
-                // dots. With no data anywhere the raw bucket stands.
-                const idx = grid.nearestDataRow(grid.xColumn[rawIdx]) ?? rawIdx;
-                if (lastIdxRef.current === idx) {
-                  return; // same point — nothing changed
-                }
-                lastIdxRef.current = idx;
-                // Row mode: report the snapped time upward so the stack can
-                // broadcast it to the other rows' crosshairs.
-                onCursorRef.current?.(grid.xColumn[idx]);
+                // The PRIMARY hairline tracks the RAW pointer time (the
+                // dual-cursor amendment: the hovered row's crosshair follows
+                // the mouse, not a data point). u.cursor.left is the pointer
+                // offset in the plot area; posToVal reads it back as the
+                // pointer's own time. A direct style write per move — no
+                // React state, and no bucket dedup: the hairline moves with
+                // every pixel.
+                const rawTime = u.posToVal(u.cursor.left ?? 0, 'x');
                 const cursor = cursorRef.current;
-                if (cursor) {
+                if (cursor && Number.isFinite(rawTime)) {
                   const gutter =
                     u.rect.left - container.getBoundingClientRect().left;
                   cursor.style.left = `${
-                    gutter + u.valToPos(grid.xColumn[idx], 'x')
+                    gutter + u.valToPos(rawTime, 'x')
                   }px`;
                   cursor.classList.remove('hidden');
                 }
+                // The upward report and the readout stay deduped by the
+                // snapped bucket: the stack's broadcast (and the other rows'
+                // floor-snapped second cursors) only change when the pointer
+                // crosses a bucket, so one report per bucket keeps the
+                // legend churn at one update per point crossed. What is
+                // reported is the RAW pointer time — each row floors it to
+                // its own data.
+                const idx = grid.nearestDataRow(grid.xColumn[rawIdx]) ?? rawIdx;
+                if (lastIdxRef.current === idx) {
+                  return; // same bucket — nothing to broadcast
+                }
+                lastIdxRef.current = idx;
+                onCursorRef.current?.(rawTime);
                 setReadout({
                   x: grid.xColumn[idx],
                   row: idx,
@@ -1032,38 +1078,39 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // destruction.
     }, [channels, series, initialDateWindow, showXAxis, disposePlot]);
 
-    // The shared cursor arriving from the stack (row-plot D4): on a row
-    // that is NOT the cursor's source, snap the hairline to this row's own
-    // nearest data row at the broadcast time — grids can differ per row
-    // (per-row density caps), so each row places its own crosshair. The
-    // source row's own hook owns its hairline; null clears every non-source
-    // hairline. The dedup guard (lastIdxRef) is shared with that hook and
-    // the sharing is safe by construction: this effect only runs for
-    // non-source rows, and a source change re-runs it (isCursorSource is a
-    // dep) so the new source snaps fresh — the two writers never contend
-    // for the same row's hairline.
+    // The shared cursor arriving from the stack (row-plot D4; the
+    // dual-cursor amendment): on a row that is NOT the pointer's source,
+    // floor the broadcast RAW pointer time to this row's OWN latest data
+    // point at or before it and place the SECOND hairline there — grids can
+    // differ per row (per-row density caps), so each row floors its own. The
+    // source row shows only its primary hairline (its own hook owns it, at
+    // the raw pointer time); this row shows only its secondary, in the
+    // distinct color. A null broadcast (the pointer left the plot), a time
+    // before this row's first data point, or no plot hides the secondary.
+    // The secondary has its own element (secondaryRef), so it never contends
+    // with the source hook's primary dedup guard (lastIdxRef).
     useEffect(() => {
-      if (isCursorSource) return;
-      const cursor = cursorRef.current;
+      if (isCursorSource) {
+        secondaryRef.current?.classList.add('hidden');
+        return;
+      }
+      const secondary = secondaryRef.current;
       const u = uplotRef.current;
       const grid = plotDataRef.current;
-      if (!cursor) return;
+      if (!secondary) return;
       if (externalCursorTime == null || !u || !grid) {
-        lastIdxRef.current = null;
-        cursor.classList.add('hidden');
+        secondary.classList.add('hidden');
         return;
       }
-      const idx = grid.nearestDataRow(externalCursorTime);
+      const idx = grid.floorDataRow(externalCursorTime);
       if (idx == null) {
-        lastIdxRef.current = null;
-        cursor.classList.add('hidden');
+        secondary.classList.add('hidden');
         return;
       }
-      lastIdxRef.current = idx;
       const gutter =
         u.rect.left - (containerRef.current?.getBoundingClientRect().left ?? 0);
-      cursor.style.left = `${gutter + u.valToPos(grid.xColumn[idx], 'x')}px`;
-      cursor.classList.remove('hidden');
+      secondary.style.left = `${gutter + u.valToPos(grid.xColumn[idx], 'x')}px`;
+      secondary.classList.remove('hidden');
     }, [externalCursorTime, isCursorSource]);
 
     // Unmount-only teardown: the plot outlives the effect runs, so THIS
@@ -1076,18 +1123,29 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
     return (
       <div className="absolute inset-0">
         <div ref={containerRef} className="absolute inset-0" />
-        {/* Vertical cursor: a hairline snapped to the hovered data point —
-            valToPos of the snapped row's x, so it tracks the drawn dots
-            rather than the raw pointer or an empty bucket (uPlot's own
-            crosshair lines are disabled for exactly this reason). A SIBLING of the plot
-            container (uPlot owns that DOM), pointer-events-none so it
-            cannot steal the plot's own mouse interaction, moved by direct
-            style writes (no React state per cursor move). Shown only while
-            a selection exists. */}
+        {/* Vertical cursor — TWO hairlines, one element each (the
+            dual-cursor amendment). The PRIMARY (foreground/40) belongs to
+            the row under the pointer: its own setCursor hook places it at
+            the RAW pointer time, tracking the mouse. The SECONDARY
+            (chart-3, a distinct color) belongs to every OTHER row: the
+            external effect floors the broadcast pointer time to that row's
+            own latest data point and places it there. A row shows exactly
+            one — the source its primary, the rest their secondary. Both are
+            SIBLINGS of the plot container (uPlot owns that DOM),
+            pointer-events-none so they cannot steal the plot's own mouse
+            interaction, moved by direct style writes (no React state per
+            cursor move). Shown only while their cursor exists. */}
         <div
           ref={cursorRef}
+          data-cursor="primary"
           aria-hidden="true"
           className="pointer-events-none absolute inset-y-0 hidden w-px bg-foreground/40"
+        />
+        <div
+          ref={secondaryRef}
+          data-cursor="secondary"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 hidden w-px bg-chart-3"
         />
         {/* The hover readout — series names always, and on hover the snapped
             bucket's full UTC timestamp + every series' value at it: the
