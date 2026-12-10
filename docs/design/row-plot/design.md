@@ -281,6 +281,32 @@ hint that referenced "press +" are amended. The `plottedChannelIds`
 prop and the widget's tests ride the Explore-rewiring commit (the tree's
 drag/keyboard paths stay; only the widget leaves).
 
+### A3 — CDR feedback + the rework batches (items 6-20)
+
+The CDR's rework — Mark's five feedback notes, then the test-drive
+direction rounds — landed as two batches recorded in `review.md`'s
+batch-landing sections (items 6-13: `da322eb`…`5ec32dc`; items 14-20:
+`d0d5df1`…`3f13b90` + the three verification-driven fixes). The living
+design carries them as register-recorded amendments rather than
+re-numbered A-items, except the one that earned a requirement:
+
+- **REQ-ts.row-view** (items 17-19): per-channel visibility toggles +
+  per-row manual fold + the Windows-ordered control cluster with
+  full-screen focus glyphs — session-only view state; snapshots capture
+  the flat channel list unchanged.
+- **REQ-ts.row-cursor amended** (items 12-14, 20): the gesture map
+  (wheel pans; Ctrl/Cmd+wheel and drag-select zoom; middle-drag pans),
+  live per-event visual sync, the wheel-only settle debounce, and the
+  run navigator below the axis.
+- **REQ-ts.row-create amended** (CDR note 1): the drag preview's
+  in-flow reserved slot.
+- **REQ-ts.explore-page amended** (items 6-9, 11, 15): toolbar layout +
+  shared zoom path, hotkeys, quick guide, gutter stability, added-row
+  lens inheritance, and the time axis inset to the data region.
+
+The register holds the full item-by-item record, the at-risk
+dispositions, and the defect root-cause analyses.
+
 ## Requirements traceability
 
 | Requirement | Stories | Verification (planned) |
@@ -292,3 +318,4 @@ drag/keyboard paths stay; only the widget leaves).
 | REQ-ts.row-arrange | US-ts.row-arrange | Vitest `reorderRows` + stack gesture (min-height, insertion line, threshold, button opt-out, focus-mode disable); Playwright reorder journey |
 | REQ-ts.row-query | US-ts.row-create, US-ts.row-cursor | Vitest bucket derivation; request-capture (no new operations) |
 | REQ-ts.row-types | US-ts.row-types | Inspection at review; Vitest dispatch table |
+| REQ-ts.row-view | US-ts.row-view | Vitest fold/visibility model + stack/panel/Explore; browser coverage rides the row journeys + axe |
