@@ -24,9 +24,11 @@ HELD — Mark reviews in the morning.
    propagation — feeds refetch on local mutation or remount; sibling of
    the LWW limitation), G4 (placement is pointer-only; WCAG 2.1.1
    consideration, not a stated-requirement violation).
-4. The follow-up fix round's landing (CR-ann-1 major: delete-flow and
-   popover UI coverage; CR-ann-2/3/5/6/7/8/9 minors) — dispatched
-   overnight; the packet's evidence updates when it lands.
+4. LANDED: the follow-up fix round — commit `03151ff` (amended once
+   with the popover pointer-events bug the new coverage caught); see
+   review.md's follow-up round section. The CR-ann-1 major and the
+   minors are fixed; what remains for the morning is the verdict
+   itself.
 
 ## Verification evidence
 
@@ -41,6 +43,10 @@ HELD — Mark reviews in the morning.
 - The four spec errors found and resolved in code are recorded in
   review.md (KeyValueInput split; Tags keyed on tree-selection run;
   replay read-only for tags; migration numbering).
+- Follow-up fix round: `03151ff` (amended once with the popover
+  pointer-events bug the new coverage caught); gates unit 450/450, tsc,
+  lint baseline; the round's full e2e 65/65 after rebuild (delete +
+  popover journeys).
 
 ## Scope notes for the reviewer
 

@@ -119,3 +119,17 @@ Gaps:
 Pre-existing, not activated by the slice: the demo docstring drift; the
 query.py module docstring's optimistic "server omits" framing; sqlTypeOf's
 tinyint/smallint mapping.
+
+### Follow-up client fixes (overnight 2026-12-11)
+
+Commit `734de37` carries the dispositioned client and docs findings:
+CR-1-1 (the parse_series framing; the test renamed to what it pins),
+CR-1-2 (the precise numpy-bool rejection message naming np.bool_ and
+the tolist() conversion, plus the docstring note — no numpy dependency
+added, no duck-typing), CR-1-4 (tinyint/smallint and the decimal space
+in all three enumerations), CR-1-5 (the demo rewrap), and G-2 (the
+enum_map convention documented as a schema comment on RunProperty;
+codegen unchanged). Gates: client pytest 80/80, tsc clean, lint at
+baseline; the round's full e2e 65/65 after rebuild with the demo loaded.
+
+Orchestrator independent re-run at landing: 65/65 passed.

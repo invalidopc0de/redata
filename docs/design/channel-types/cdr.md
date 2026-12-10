@@ -29,10 +29,9 @@ HELD — Mark reviews in the morning.
    boolean/enum acceptance pulled into the slice by Mark's
    demo-channel request (the proposal had it decoupled); enums stored
    as int64 codes with the label map as a run property.
-4. The follow-up client fixes landing (CR-1-1 comment/test framing,
-   CR-1-2 numpy-bool rejection message + documented limitation, CR-1-4
-   value-set enumerations, CR-1-5 docstring wrap, G-2 schema comment
-   for the enum_map convention).
+4. LANDED: commit `734de37` — the client and docs fixes (parse_series
+   framing, numpy-bool message, enumerations, demo rewrap, enum_map
+   schema comment); see review.md's follow-up section.
 
 ## Verification evidence
 
@@ -53,6 +52,8 @@ HELD — Mark reviews in the morning.
   no varchar storage verified in code; three minors (two client-
   accuracy, one register accuracy — fixed in the register) and three
   nits dispositioned.
+- Follow-up client fixes: `734de37`; client pytest 80/80; the round's
+  full e2e 65/65 after rebuild with the demo loaded.
 
 ## Scope notes for the reviewer
 
