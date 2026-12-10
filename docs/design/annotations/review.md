@@ -96,3 +96,28 @@ Gaps:
   consideration, not a stated-requirement violation.
 - G5 (recorded): the Python client tag methods are correctly out of
   scope (D7 fast-follow); the contract-only delivery is verified.
+
+### Follow-up fix round (overnight 2026-12-11)
+
+Commit `03151ff` (amended once, with a bug fix) carries every
+dispositioned annotations finding: CR-ann-1 (TagDeleteDialog and
+TagOverlay unit tests; e2e delete and popover journeys), CR-ann-2
+(handleJumpToTag rides jumpedWindow against the full-run bounds; the
+clamp leg pinned through the navigator's brush), CR-ann-3 (feed errors
+through the plot-notice idiom, deduped once per failure), CR-ann-5 (the
+five ruled comments rewritten as plain wraps), CR-ann-6 (six files
+prettier-formatted), CR-ann-7 (frozenRunIds + the run-specific replay
+message, unit-tested), CR-ann-8 (the guard comment), CR-ann-9 (the
+duration carry, unit-tested: 59.95s reads "1m 0s"). Gates: unit
+450/450, tsc clean, lint at baseline.
+
+The round's new popover coverage caught a real product bug the unit
+tests structurally cannot see: the popover card inherited
+`pointer-events: none` from the overlay root, so its Edit and Delete
+buttons could never receive a click (jsdom does not model
+pointer-events). Fixed with `pointer-events-auto` on the card, recorded
+in the commit message via fixup+autosquash, rebuilt and re-run to
+65/65. The first full run was 64/65 — the trace pointed at the popover,
+which is how the bug surfaced.
+
+Orchestrator independent re-run at landing: 65/65 passed.
