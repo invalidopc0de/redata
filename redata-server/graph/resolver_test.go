@@ -47,6 +47,7 @@ type fakeRuns struct {
 	runs                []store.Run
 	err                 error
 	gotLimit, gotOffset int
+	gotFilter           store.RunFilter
 	getCalls            int // GetRun invocations (pins fetch-per-query claims)
 }
 
@@ -114,15 +115,17 @@ func (f *fakeRuns) GetRun(_ context.Context, id uuid.UUID) (store.Run, error) {
 	return store.Run{}, store.ErrNotFound
 }
 
-func (f *fakeRuns) ListRuns(_ context.Context, limit, offset int) ([]store.Run, error) {
-	f.gotLimit, f.gotOffset = limit, offset
+func (f *fakeRuns) ListRuns(_ context.Context, filter store.RunFilter) ([]store.Run, error) {
+	f.gotFilter = filter
+	f.gotLimit, f.gotOffset = filter.Limit, filter.Offset
 	if f.err != nil {
 		return nil, f.err
 	}
+	offset := filter.Offset
 	if offset > len(f.runs) {
 		offset = len(f.runs)
 	}
-	end := offset + limit
+	end := offset + filter.Limit
 	if end > len(f.runs) {
 		end = len(f.runs)
 	}
@@ -131,6 +134,23 @@ func (f *fakeRuns) ListRuns(_ context.Context, limit, offset int) ([]store.Run, 
 		runs = append(runs, f.withProps(run))
 	}
 	return runs, nil
+}
+
+// fakeGroups serves the groups query in memory.
+type fakeGroups struct {
+	groups []store.SystemGroup
+	err    error
+}
+
+func (f *fakeGroups) ListGroups(_ context.Context) ([]store.SystemGroup, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.groups, nil
+}
+
+func (f *fakeGroups) SubtreeSystemIDs(_ context.Context, _ uuid.UUID) ([]uuid.UUID, error) {
+	return nil, nil
 }
 
 type fakeProps struct {
@@ -323,7 +343,8 @@ func TestRunsClampLimitAndOffset(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			runs := &fakeRuns{}
 			r := newTestResolver(&fakeSystems{}, runs, &fakeProps{})
-			if _, err := r.Query().Runs(context.Background(), tt.limit, tt.offset); err != nil {
+			if _, err := r.Query().Runs(context.Background(), tt.limit, tt.offset,
+				nil, nil, nil, nil, nil, nil, nil); err != nil {
 				t.Fatalf("Runs: %v", err)
 			}
 			if runs.gotLimit != tt.wantLimit || runs.gotOffset != tt.wantOffset {
@@ -336,12 +357,148 @@ func TestRunsClampLimitAndOffset(t *testing.T) {
 
 func TestRunsEmptyListIsNotNull(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
-	runs, err := r.Query().Runs(context.Background(), nil, nil)
+	runs, err := r.Query().Runs(context.Background(), nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("Runs: %v", err)
 	}
 	if runs == nil {
 		t.Fatal("runs is nil; non-null list must serialize as []")
+	}
+}
+
+func TestRunsFilterPassThrough(t *testing.T) {
+	runs := &fakeRuns{}
+	r := newTestResolver(&fakeSystems{}, runs, &fakeProps{})
+	sysID := uuid.New().String()
+	groupID := uuid.New().String()
+	if _, err := r.Query().Runs(context.Background(),
+		int32Ptr(100), int32Ptr(5),
+		strPtr(sysID), strPtr(groupID), strPtr("static fire"),
+		strPtr("2026-12-01T00:00:00Z"), strPtr("2026-12-31T23:59:59Z"),
+		strPtr("vehicle"), strPtr("V42"),
+	); err != nil {
+		t.Fatalf("Runs: %v", err)
+	}
+	got := runs.gotFilter
+	if got.SystemID == nil || got.SystemID.String() != sysID {
+		t.Errorf("filter.SystemID = %v, want %s", got.SystemID, sysID)
+	}
+	if got.GroupID == nil || got.GroupID.String() != groupID {
+		t.Errorf("filter.GroupID = %v, want %s", got.GroupID, groupID)
+	}
+	if got.Name != "static fire" {
+		t.Errorf("filter.Name = %q, want %q", got.Name, "static fire")
+	}
+	if got.From == nil || !got.From.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("filter.From = %v, want 2026-12-01T00:00Z", got.From)
+	}
+	if got.To == nil || !got.To.Equal(time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)) {
+		t.Errorf("filter.To = %v, want 2026-12-31T23:59:59Z", got.To)
+	}
+	if got.PropertyKey != "vehicle" || got.PropertyValue != "V42" {
+		t.Errorf("filter property = %q/%q, want vehicle/V42", got.PropertyKey, got.PropertyValue)
+	}
+	if got.Limit != 100 || got.Offset != 5 {
+		t.Errorf("filter limit/offset = %d/%d, want 100/5", got.Limit, got.Offset)
+	}
+}
+
+func TestRunsFilterEmptyNameIsNoFilter(t *testing.T) {
+	runs := &fakeRuns{}
+	r := newTestResolver(&fakeSystems{}, runs, &fakeProps{})
+	if _, err := r.Query().Runs(context.Background(),
+		nil, nil, nil, nil, strPtr("   "), nil, nil, nil, nil,
+	); err != nil {
+		t.Fatalf("Runs: %v", err)
+	}
+	if runs.gotFilter.Name != "" {
+		t.Errorf("filter.Name = %q, want empty (whitespace-only name is no filter)", runs.gotFilter.Name)
+	}
+}
+
+func TestRunsFilterInvalidInputs(t *testing.T) {
+	tests := []struct {
+		name                        string
+		systemID, groupID, from, to *string
+		want                        string
+	}{
+		{"systemId", strPtr("nope"), nil, nil, nil, "systemId"},
+		{"groupId", nil, strPtr("nope"), nil, nil, "groupId"},
+		{"from", nil, nil, strPtr("yesterday"), nil, "from"},
+		{"to", nil, nil, nil, strPtr("yesterday"), "to"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
+			_, err := r.Query().Runs(context.Background(),
+				nil, nil, tt.systemID, tt.groupID, nil, tt.from, tt.to, nil, nil)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want a %s validation error", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestGroupsRollups(t *testing.T) {
+	parentID := uuid.New()
+	groups := &fakeGroups{groups: []store.SystemGroup{
+		{ID: parentID, Name: "Launch Sites", SystemCount: 3, RunCount: 12},
+		{ID: uuid.New(), ParentID: &parentID, Name: "Pad A", SystemCount: 1, RunCount: 4},
+	}}
+	r := &Resolver{GroupStore: groups}
+	got, err := r.Query().Groups(context.Background())
+	if err != nil {
+		t.Fatalf("Groups: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("Groups returned %d groups, want 2", len(got))
+	}
+	if got[0].GroupID != parentID.String() || got[0].SystemCount != 3 || got[0].RunCount != 12 {
+		t.Errorf("group[0] = %+v, want the parent with its rollups", got[0])
+	}
+	if got[0].ParentID != nil {
+		t.Errorf("root group ParentID = %v, want nil", *got[0].ParentID)
+	}
+	if got[1].ParentID == nil || *got[1].ParentID != parentID.String() {
+		t.Errorf("child group ParentID = %v, want %s", got[1].ParentID, parentID)
+	}
+}
+
+func TestGroupsEmptyListIsNotNull(t *testing.T) {
+	r := &Resolver{GroupStore: &fakeGroups{}}
+	groups, err := r.Query().Groups(context.Background())
+	if err != nil {
+		t.Fatalf("Groups: %v", err)
+	}
+	if groups == nil {
+		t.Fatal("groups is nil; non-null list must serialize as []")
+	}
+}
+
+func TestSnapshotCitations(t *testing.T) {
+	runID := uuid.New()
+	snaps := &fakeSnapshotStore{citations: map[uuid.UUID]int{runID: 3}}
+	r := &Resolver{SnapshotStore: snaps}
+	count, err := r.Query().SnapshotCitations(context.Background(), runID.String())
+	if err != nil {
+		t.Fatalf("SnapshotCitations: %v", err)
+	}
+	if count != 3 {
+		t.Errorf("count = %d, want 3", count)
+	}
+
+	// An uncited run counts zero — the count is a query, not a loud reference.
+	zero, err := r.Query().SnapshotCitations(context.Background(), uuid.New().String())
+	if err != nil {
+		t.Fatalf("SnapshotCitations uncited: %v", err)
+	}
+	if zero != 0 {
+		t.Errorf("uncited count = %d, want 0", zero)
+	}
+
+	if _, err := r.Query().SnapshotCitations(context.Background(), "nope"); err == nil ||
+		!strings.Contains(err.Error(), "runId") {
+		t.Fatalf("err = %v, want a runId validation error", err)
 	}
 }
 
@@ -775,6 +932,9 @@ type fakeSnapshotStore struct {
 	snapshots  []store.PlotSnapshot
 	lastCreate store.PlotSnapshotCreate
 	err        error
+	// citations, when set, is what CountCitingRun returns (the fake has no
+	// JSONB to scan); nil means zero.
+	citations map[uuid.UUID]int
 }
 
 func (f *fakeSnapshotStore) CreatePlotSnapshot(_ context.Context, in store.PlotSnapshotCreate) (store.PlotSnapshot, error) {
@@ -806,6 +966,13 @@ func (f *fakeSnapshotStore) GetPlotSnapshot(_ context.Context, code string) (sto
 		}
 	}
 	return store.PlotSnapshot{}, store.ErrNotFound
+}
+
+func (f *fakeSnapshotStore) CountCitingRun(_ context.Context, runID uuid.UUID) (int, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	return f.citations[runID], nil
 }
 
 // fakeSeriesReader feeds the real series.Service canned rows.

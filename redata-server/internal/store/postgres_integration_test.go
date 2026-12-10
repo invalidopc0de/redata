@@ -36,7 +36,7 @@ func openTestStore(t *testing.T) *Postgres {
 	// Tests share one database; start each test from empty app tables so
 	// they stay independent of ordering.
 	if _, err := p.pool.Exec(ctx,
-		`TRUNCATE redata_plot_snapshots, redata_ts_channels, redata_ts_ingests, redata_streams, redata_run_properties, redata_runs, redata_systems CASCADE`); err != nil {
+		`TRUNCATE redata_plot_snapshots, redata_ts_channels, redata_ts_ingests, redata_streams, redata_run_properties, redata_runs, redata_systems, redata_system_groups CASCADE`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
 	return p
@@ -161,7 +161,7 @@ func TestRunWithSystem(t *testing.T) {
 		t.Errorf("GetRun system = %+v, want %+v", got.System, sys)
 	}
 
-	runs, err := p.ListRuns(ctx, 10, 0)
+	runs, err := p.ListRuns(ctx, RunFilter{Limit: 10})
 	if err != nil {
 		t.Fatalf("ListRuns: %v", err)
 	}
@@ -210,7 +210,7 @@ func TestListRunsOrderAndPaging(t *testing.T) {
 		}
 	}
 
-	first, err := p.ListRuns(ctx, 2, 0)
+	first, err := p.ListRuns(ctx, RunFilter{Limit: 2})
 	if err != nil {
 		t.Fatalf("ListRuns: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestListRunsOrderAndPaging(t *testing.T) {
 		t.Fatalf("page 1 = %+v, want [newest middle]", first)
 	}
 
-	second, err := p.ListRuns(ctx, 2, 2)
+	second, err := p.ListRuns(ctx, RunFilter{Limit: 2, Offset: 2})
 	if err != nil {
 		t.Fatalf("ListRuns: %v", err)
 	}
@@ -266,7 +266,7 @@ func TestListRunsPreloadsProperties(t *testing.T) {
 		t.Fatalf("SetProperty: %v", err)
 	}
 
-	runs, err := p.ListRuns(ctx, 10, 0)
+	runs, err := p.ListRuns(ctx, RunFilter{Limit: 10})
 	if err != nil {
 		t.Fatalf("ListRuns: %v", err)
 	}

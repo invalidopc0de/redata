@@ -29,10 +29,27 @@ var (
 	ErrChunkConflict = errors.New("chunk id already used by another run")
 )
 
-// System is a hardware system under test that runs belong to.
+// System is a hardware system under test that runs belong to. GroupID is
+// the system's owning SystemGroup (run-browser D1); nil is the implicit
+// root — membership is one-to-many, so a system appears in exactly one
+// group path.
 type System struct {
-	ID   uuid.UUID
-	Name string
+	ID      uuid.UUID
+	Name    string
+	GroupID *uuid.UUID
+}
+
+// SystemGroup is a recursive grouping node over systems (run-browser D1):
+// a location, a type ("Launch Sites"), etc. ParentID nil is the implicit
+// root. SystemCount and RunCount are SUBTREE rollups (the group's own
+// descendants' systems and their runs), computed by ListGroups — they are
+// zero on a group row fetched by any other path.
+type SystemGroup struct {
+	ID          uuid.UUID
+	ParentID    *uuid.UUID
+	Name        string
+	SystemCount int
+	RunCount    int
 }
 
 // Run is a single test run. System and Properties are populated by the
@@ -63,6 +80,43 @@ type SystemStore interface {
 	ListSystems(ctx context.Context) ([]System, error)
 }
 
+// GroupStore persists SystemGroups (run-browser D1). Read-only in v1: the
+// tree is migration-seeded deploy data, and management CRUD is a deferred
+// slice (direction-round card 2).
+type GroupStore interface {
+	// ListGroups returns all groups ordered by name, each with its subtree
+	// systemCount/runCount rollups.
+	ListGroups(ctx context.Context) ([]SystemGroup, error)
+	// SubtreeSystemIDs returns the ids of every system in the group's
+	// subtree (the group's own systems plus those of its descendant
+	// groups). An unknown group yields an empty list, not an error.
+	SubtreeSystemIDs(ctx context.Context, groupID uuid.UUID) ([]uuid.UUID, error)
+}
+
+// RunFilter narrows a run listing (run-browser D2). Every field is
+// optional; the active ones combine with AND. Limit and Offset are the
+// caller's responsibility to clamp.
+type RunFilter struct {
+	// SystemID restricts to one system's runs.
+	SystemID *uuid.UUID
+	// GroupID restricts to the runs of the group's subtree's systems
+	// (the subtree rollup — same recursive CTE as the group counts).
+	GroupID *uuid.UUID
+	// Name is a case-insensitive substring of the run name (ILIKE; LIKE
+	// metacharacters in the input are escaped, so it matches literally).
+	Name string
+	// From and To bound created_at inclusively.
+	From *time.Time
+	To   *time.Time
+	// PropertyKey and PropertyValue restrict to runs carrying that exact
+	// key/value pair; PropertyKey empty means no property filter (a
+	// PropertyValue without a key is ignored).
+	PropertyKey   string
+	PropertyValue string
+	Limit         int
+	Offset        int
+}
+
 // RunStore persists runs.
 type RunStore interface {
 	// CreateRun inserts a run; systemID may be nil. ErrNotFound if the
@@ -75,9 +129,9 @@ type RunStore interface {
 	DeleteRun(ctx context.Context, id uuid.UUID) error
 	// GetRun returns one fully loaded run. ErrNotFound if missing.
 	GetRun(ctx context.Context, id uuid.UUID) (Run, error)
-	// ListRuns returns runs newest first, fully loaded. limit and offset
-	// are the caller's responsibility to clamp.
-	ListRuns(ctx context.Context, limit, offset int) ([]Run, error)
+	// ListRuns returns the runs matching the filter, newest first, fully
+	// loaded. Limit and Offset are the caller's responsibility to clamp.
+	ListRuns(ctx context.Context, filter RunFilter) ([]Run, error)
 }
 
 // PropertyStore persists run properties.
@@ -392,6 +446,11 @@ type PlotSnapshotStore interface {
 	// code is unknown (the resolver turns that into a null result — the
 	// run-not-found convention).
 	GetPlotSnapshot(ctx context.Context, code string) (PlotSnapshot, error)
+	// CountCitingRun counts the snapshots whose frozen channels carry the
+	// run's id — the run's citation count (run-browser's "Found via"
+	// provenance: review documents cite runs through snapshots). A run
+	// with no citations counts zero.
+	CountCitingRun(ctx context.Context, runID uuid.UUID) (int, error)
 }
 
 // Compile-time checks that the PostgreSQL store satisfies the interfaces.

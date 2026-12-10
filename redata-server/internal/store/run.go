@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -9,7 +10,7 @@ import (
 // runSelect is the shared projection for run reads: the run row plus its
 // (nullable) system via LEFT JOIN.
 const runSelect = `
-	SELECT r.run_id, r.name, r.created_at, r.updated_at, s.system_id, s.name
+	SELECT r.run_id, r.name, r.created_at, r.updated_at, s.system_id, s.name, s.group_id
 	FROM redata_runs r
 	LEFT JOIN redata_systems s ON s.system_id = r.system_id`
 
@@ -20,8 +21,9 @@ func scanRunRow(scan func(dest ...any) error) (Run, error) {
 		run     Run
 		sysID   *uuid.UUID
 		sysName *string
+		groupID *uuid.UUID
 	)
-	if err := scan(&run.ID, &run.Name, &run.CreatedAt, &run.UpdatedAt, &sysID, &sysName); err != nil {
+	if err := scan(&run.ID, &run.Name, &run.CreatedAt, &run.UpdatedAt, &sysID, &sysName, &groupID); err != nil {
 		return Run{}, mapErr(err)
 	}
 	if sysID != nil {
@@ -29,7 +31,7 @@ func scanRunRow(scan func(dest ...any) error) (Run, error) {
 		if sysName != nil {
 			name = *sysName
 		}
-		run.System = &System{ID: *sysID, Name: name}
+		run.System = &System{ID: *sysID, Name: name, GroupID: groupID}
 	}
 	return run, nil
 }
@@ -114,13 +116,62 @@ func (p *Postgres) GetRun(ctx context.Context, id uuid.UUID) (Run, error) {
 	return runs[0], nil
 }
 
-// ListRuns returns runs newest first (created_at DESC, then run_id DESC for
-// a deterministic tiebreak), fully loaded. limit and offset are assumed to
-// be clamped by the caller.
-func (p *Postgres) ListRuns(ctx context.Context, limit, offset int) ([]Run, error) {
-	rows, err := p.pool.Query(ctx,
-		runSelect+` ORDER BY r.created_at DESC, r.run_id DESC LIMIT $1 OFFSET $2`,
-		limit, offset)
+// listRunsQuery is the faceted run listing (run-browser D2). The
+// group_subtree CTE walks the group tree downward from the requested
+// group (run-browser D1's recursive model); a NULL GroupID anchors no
+// rows, so the clause costs nothing when unfiltered. Every filter binds
+// as a nullable parameter — an unset filter is a NULL that passes every
+// row — keeping one statement for every combination. Parameters, in
+// order: system, group, name (already %-wrapped), from, to, property
+// key, property value, limit, offset.
+const listRunsQuery = `
+	WITH RECURSIVE group_subtree AS (
+		SELECT group_id FROM redata_system_groups WHERE group_id = $2
+		UNION ALL
+		SELECT g.group_id FROM redata_system_groups g
+		JOIN group_subtree s ON g.parent_id = s.group_id
+	)
+	SELECT r.run_id, r.name, r.created_at, r.updated_at,
+	       s.system_id, s.name, s.group_id
+	FROM redata_runs r
+	LEFT JOIN redata_systems s ON s.system_id = r.system_id
+	WHERE ($1::uuid IS NULL OR r.system_id = $1)
+	  AND ($2::uuid IS NULL OR s.system_id IN (
+	        SELECT system_id FROM redata_systems
+	        WHERE group_id IN (SELECT group_id FROM group_subtree)))
+	  AND ($3::text IS NULL OR r.name ILIKE $3 ESCAPE '\')
+	  AND ($4::timestamptz IS NULL OR r.created_at >= $4)
+	  AND ($5::timestamptz IS NULL OR r.created_at <= $5)
+	  AND ($6::text IS NULL OR EXISTS (
+	        SELECT 1 FROM redata_run_properties rp
+	        WHERE rp.run_id = r.run_id AND rp.name = $6 AND rp.value = $7))
+	ORDER BY r.created_at DESC, r.run_id DESC
+	LIMIT $8 OFFSET $9`
+
+// escapeLIKE escapes a user string for use inside an ILIKE pattern: the
+// backslash itself and the two wildcards become literal matches (the
+// pattern's own wrapping % stays a wildcard).
+func escapeLIKE(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
+// ListRuns returns the runs matching the filter, newest first
+// (created_at DESC, then run_id DESC for a deterministic tiebreak), fully
+// loaded. Limit and Offset are assumed to be clamped by the caller.
+func (p *Postgres) ListRuns(ctx context.Context, filter RunFilter) ([]Run, error) {
+	var namePattern any
+	if filter.Name != "" {
+		namePattern = "%" + escapeLIKE(filter.Name) + "%"
+	}
+	var propKey, propValue any
+	if filter.PropertyKey != "" {
+		propKey = filter.PropertyKey
+		propValue = filter.PropertyValue
+	}
+	rows, err := p.pool.Query(ctx, listRunsQuery,
+		filter.SystemID, filter.GroupID, namePattern,
+		filter.From, filter.To, propKey, propValue,
+		filter.Limit, filter.Offset)
 	if err != nil {
 		return nil, mapErr(err)
 	}

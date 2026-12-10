@@ -133,6 +133,24 @@ func (p *Postgres) GetPlotSnapshot(ctx context.Context, code string) (PlotSnapsh
 	return scanPlotSnapshot(row.Scan)
 }
 
+// CountCitingRun counts the snapshots whose frozen channels carry the run's
+// id (the channels JSONB's runId key — the citation link review documents
+// rely on). Snapshots deliberately have no FK to runs, so this is a JSONB
+// scan; the table is small (citations, not telemetry).
+func (p *Postgres) CountCitingRun(ctx context.Context, runID uuid.UUID) (int, error) {
+	var count int
+	err := p.pool.QueryRow(ctx,
+		`SELECT count(*) FROM redata_plot_snapshots s
+		 WHERE EXISTS (
+		     SELECT 1 FROM jsonb_array_elements(s.channels) ch
+		     WHERE ch->>'runId' = $1::text)`,
+		runID).Scan(&count)
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	return count, nil
+}
+
 // snapshotChannelWire is the JSONB payload shape: the frozen catalog rows
 // with camelCase keys mirroring the GraphQL PlotSnapshotChannel fields and
 // timestamps as RFC3339 UTC strings at the shared microsecond-bound layout
