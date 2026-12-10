@@ -266,7 +266,7 @@ function RunNavigator({
       ref={rootRef}
       data-testid="run-navigator"
       aria-hidden="true"
-      className="relative h-[46px] shrink-0 overflow-hidden border-t text-xs text-muted-foreground"
+      className="relative h-[46px] shrink-0 border-t text-xs text-muted-foreground"
     >
       {/* The full-run ruler BELOW the track: the ladder with the range's
           ends pinned, inset to the plot area's x-range like the axis
@@ -293,6 +293,21 @@ function RunNavigator({
           {tickLabels[i]}
         </span>
       ))}
+      {/* The window stamp: static in the strip's LEFT GUTTER, right-aligned
+          to the track's left edge — never on top of the track or the brush
+          (the track keeps its alignment with the rows' data region in every
+          reading). Wider than the gutter, it overflows left as needed —
+          the strip clips nothing, and the pill is pointer-events-none,
+          inert over whatever it overhangs. Position fixed; content rides
+          the gesture's direct writes (no state per move). */}
+      <span
+        ref={stampRef}
+        data-testid="run-navigator-stamp"
+        className="pointer-events-none absolute top-1/2 -translate-x-full -translate-y-1/2 rounded-full bg-background/75 px-1.5 py-px font-mono text-[0.6875rem] whitespace-nowrap text-foreground tabular-nums"
+        style={{ left: `${inset}px` }}
+      >
+        {formatWindowStamp(viewWindow)}
+      </span>
       {/* The track: the full run's range within the plot area's x-range,
           at the strip's top so the stack's shared axis reads as its upper
           tick row. A press outside the brush jumps the window there. The
@@ -330,18 +345,6 @@ function RunNavigator({
             <div className="h-3 w-0.5 rounded-full bg-foreground/50" />
           </div>
         </div>
-        {/* The window stamp: static at the track's left edge — position
-            fixed, content riding the gesture's direct writes. It renders
-            after the brush so it paints on top when the window sits at the
-            run start; pointer-events-none keeps the brush draggable under
-            it. */}
-        <span
-          ref={stampRef}
-          data-testid="run-navigator-stamp"
-          className="pointer-events-none absolute top-1/2 left-1 -translate-y-1/2 rounded-full bg-background/75 px-1.5 py-px font-mono text-[0.6875rem] whitespace-nowrap text-foreground tabular-nums"
-        >
-          {formatWindowStamp(viewWindow)}
-        </span>
       </div>
     </div>
   );
