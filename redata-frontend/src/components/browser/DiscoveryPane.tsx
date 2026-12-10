@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MagnifyingGlassIcon, XIcon } from '@phosphor-icons/react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -123,6 +123,33 @@ export function DiscoveryPane({
   const toggleExpand = (key: string) =>
     setExpanded((prev) => ({ ...prev, [key]: !(prev[key] ?? false) }));
 
+  // The search box's local mirror. The input is controlled, but its value
+  // lives in the URL (state.q) and setSearchParams lands a render later —
+  // at machine-typing speed a keystroke's onChange can be overwritten by
+  // the still-old URL and drop characters. searchText updates synchronously
+  // on every keystroke; lastPushed records what we sent to the URL.
+  // The sync effect must NOT roll the box back to a lagging commit while
+  // the user is typing in it: the next keystroke would append to the
+  // rolled-back value and lose the character for good. While the box holds
+  // focus the URL is catching up to the user, not changing under them, so
+  // the effect only pulls an EXTERNAL change (a view apply, Clear all,
+  // navigation) — every one of which blurs the box first.
+  const [searchText, setSearchText] = useState(state.q);
+  const lastPushed = useRef(state.q);
+  const typingRef = useRef(false);
+  useEffect(() => {
+    if (typingRef.current) return;
+    if (state.q !== lastPushed.current) {
+      lastPushed.current = state.q;
+      setSearchText(state.q);
+    }
+  }, [state.q]);
+  const onSearchInput = (value: string) => {
+    lastPushed.current = value;
+    setSearchText(value);
+    onChange({ q: value });
+  };
+
   // Saved views (D6): user-saved live in localStorage; presets render
   // alongside. The active chip is the one whose name is in the URL and
   // whose params still match (a drifted set shows "modified").
@@ -184,8 +211,14 @@ export function DiscoveryPane({
             type="search"
             aria-label="Search runs, systems, and properties"
             placeholder="Search runs, systems, properties…"
-            value={state.q}
-            onChange={(e) => onChange({ q: e.target.value })}
+            value={searchText}
+            onChange={(e) => onSearchInput(e.target.value)}
+            onFocus={() => {
+              typingRef.current = true;
+            }}
+            onBlur={() => {
+              typingRef.current = false;
+            }}
             className="h-7 pl-7 text-xs"
           />
         </div>
