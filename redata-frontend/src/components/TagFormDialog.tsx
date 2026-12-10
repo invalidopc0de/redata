@@ -1,10 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation } from 'urql';
-import {
-  PlusIcon,
-  TrashIcon,
-  WarningOctagonIcon,
-} from '@phosphor-icons/react';
+import { PlusIcon, TrashIcon, WarningOctagonIcon } from '@phosphor-icons/react';
 import {
   createAnnotationDocument,
   updateAnnotationDocument,
@@ -128,9 +124,7 @@ export function TagFormDialog({
             // timestamp rides: RFC3339 with fraction (the server parses
             // any fraction; storage keeps microsecond precision).
             start:
-              anchor !== null
-                ? new Date(anchor.startMs).toISOString()
-                : '',
+              anchor !== null ? new Date(anchor.startMs).toISOString() : '',
             end:
               anchor !== null && anchor.endMs !== null
                 ? new Date(anchor.endMs).toISOString()
@@ -231,7 +225,9 @@ export function TagFormDialog({
                 variant="outline"
                 size="sm"
                 className="justify-self-start"
-                onClick={() => setRows((prev) => [...prev, { key: '', value: '' }])}
+                onClick={() =>
+                  setRows((prev) => [...prev, { key: '', value: '' }])
+                }
               >
                 <PlusIcon aria-hidden="true" data-icon="inline-start" />
                 Add pair

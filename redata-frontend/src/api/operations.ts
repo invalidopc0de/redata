@@ -390,7 +390,9 @@ export const createPlotSnapshotDocument: TypedDocumentNode<
   }
 `;
 
-// --- Annotations (the tag slice) -----------------------------------------------
+//
+// Annotations (the tag slice)
+//
 
 // Every tag operation selects the same shape: the anchor (a point when end
 // is null, a span when it is set), the optional channel association, and

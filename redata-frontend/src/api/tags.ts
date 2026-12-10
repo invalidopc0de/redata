@@ -107,9 +107,17 @@ export function formatSpanDuration(startIso: string, endIso: string): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const seconds = ms / 1000;
-  if (seconds < 60) return `${trimOneDecimal(seconds)}s`;
-  const minutes = Math.floor(seconds / 60);
-  const restSeconds = Math.round(seconds - minutes * 60);
+  // Branch on the ROUNDED seconds: 59.95s rounds to a full minute and must
+  // carry into it, never render as "60s" (CR-ann-9).
+  if (Math.round(seconds * 10) < 600) return `${trimOneDecimal(seconds)}s`;
+  let minutes = Math.floor(seconds / 60);
+  let restSeconds = Math.round(seconds - minutes * 60);
+  // The same carry one level up: a rounding bump to 60 remainder seconds
+  // promotes the minute (3599.95s is 1h 0m, not "60m 0s").
+  if (restSeconds === 60) {
+    minutes += 1;
+    restSeconds = 0;
+  }
   if (minutes < 60) return `${minutes}m ${restSeconds}s`;
   const hours = Math.floor(minutes / 60);
   const restMinutes = minutes - hours * 60;
