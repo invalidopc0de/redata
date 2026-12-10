@@ -2058,6 +2058,73 @@ describe('the run navigator (CDR item 14)', () => {
   });
 });
 
+describe('per-channel collapse (item 17)', () => {
+  it('hides view-side: no re-query, the count reads "N of M", and capture carries the whole row', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(1));
+
+    // Collapse the row's only channel: VIEW state — the row's query shape
+    // is unchanged (the collapsed channel stays in the query), so no
+    // re-query fires and expanding will be instant.
+    await user.click(
+      within(rowFor('thrust (lbf)')).getByRole('button', {
+        name: 'Hide thrust (lbf) from the plot',
+      }),
+    );
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(1);
+
+    // The header counts the visible channels; the expand-all control
+    // appears while any are collapsed.
+    await within(plotPane()).findByText('0 of 1 channel');
+    expect(
+      within(plotPane()).getByRole('button', { name: 'Expand all channels' }),
+    ).toBeDefined();
+
+    // Capture carries the WHOLE row: the snapshot's flat channel list
+    // includes the collapsed channel (a snapshot carries the whole row —
+    // collapse is view state, and row-config-in-snapshots is the deferred
+    // follow-on anyway).
+    stubClipboard();
+    let mutationVars: { input: { channelIds: string[] } } | undefined;
+    mocks.clientMutation.mockImplementation(
+      (_doc: { kind?: string }, vars: unknown) => {
+        mutationVars = vars as { input: { channelIds: string[] } };
+        return {
+          toPromise: () =>
+            Promise.resolve({
+              data: { createPlotSnapshot: { code: 'cap000001' } },
+              error: undefined,
+            }),
+        };
+      },
+    );
+    await user.click(snapshotButton());
+    await waitFor(() => expect(mutationVars).toBeDefined());
+    expect(mutationVars!.input.channelIds).toEqual(['ch-thrust']);
+    // Capture is non-mutating: no re-query rode it.
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(1);
+
+    // Expanding is instant — the toggle flips back, the count returns to
+    // the plain form, and the expand-all control leaves with it.
+    await user.click(
+      within(plotPane()).getByRole('button', {
+        name: 'Show thrust (lbf) in the plot',
+      }),
+    );
+    await within(plotPane()).findByText('1 channel');
+    expect(
+      within(plotPane()).queryByRole('button', {
+        name: 'Expand all channels',
+      }),
+    ).toBeNull();
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Explore add-matches-zoom (CDR item 7)', () => {
   it('a row added onto a zoomed stack opens at the settled lens window, and the lens survives the add', async () => {
     const user = userEvent.setup();

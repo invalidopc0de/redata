@@ -38,6 +38,10 @@ const driveStrip = (width: number) =>
 // TimeseriesPlot's creation effect, and its setData would wipe a
 // mid-gesture zoom).
 const plotChannelsSeen = vi.hoisted(() => ({ seen: [] as unknown[][] }));
+// The plot's hidden-channel set (item 17): the stack must hand each plot
+// its row's collapsedChannelIds — the query shape is unchanged, the plot
+// hides the traces view-side.
+const plotHiddenSeen = vi.hoisted(() => ({ seen: [] as unknown[] }));
 
 vi.mock('./TimeseriesPlot', async (importOriginal) => {
   // The real module rides along for its exports (Y_AXIS_WIDTH — the
@@ -46,8 +50,9 @@ vi.mock('./TimeseriesPlot', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./TimeseriesPlot')>();
   return {
     ...actual,
-    default: (props: { channels: unknown[] }) => {
+    default: (props: { channels: unknown[]; hiddenChannelIds?: unknown[] }) => {
       plotChannelsSeen.seen.push(props.channels);
+      plotHiddenSeen.seen.push(props.hiddenChannelIds);
       return <div data-testid="plot-stub" />;
     },
   };
@@ -80,8 +85,18 @@ const seriesFor = (id: string, at: (number | null)[]): SeriesResult[] => [
   },
 ];
 
-const ROW_A: Row = { id: 'r1', kind: 'numeric', channelIds: ['ch-a'] };
-const ROW_B: Row = { id: 'r2', kind: 'numeric', channelIds: ['ch-b'] };
+const ROW_A: Row = {
+  id: 'r1',
+  kind: 'numeric',
+  channelIds: ['ch-a'],
+  collapsedChannelIds: [],
+};
+const ROW_B: Row = {
+  id: 'r2',
+  kind: 'numeric',
+  channelIds: ['ch-b'],
+  collapsedChannelIds: [],
+};
 
 const DATA: Record<string, RowData> = {
   r1: {
@@ -117,6 +132,8 @@ const renderStack = (overrides: Partial<Parameters<typeof RowStack>[0]> = {}) =>
       onZoomSettle={() => {}}
       onZoomInterim={() => {}}
       onRetryRow={() => {}}
+      onToggleChannel={() => {}}
+      onExpandAllChannels={() => {}}
       registerHandle={() => {}}
       onReorder={() => {}}
       onNavigatorInterim={() => {}}
@@ -153,6 +170,8 @@ const axisStackElement = (rowsData: Record<string, RowData>) => (
     onZoomSettle={() => {}}
     onZoomInterim={() => {}}
     onRetryRow={() => {}}
+    onToggleChannel={() => {}}
+    onExpandAllChannels={() => {}}
     registerHandle={() => {}}
     onReorder={() => {}}
     onNavigatorInterim={() => {}}
@@ -411,6 +430,8 @@ describe('RowStack', () => {
         onZoomSettle={() => {}}
         onZoomInterim={() => {}}
         onRetryRow={() => {}}
+        onToggleChannel={() => {}}
+        onExpandAllChannels={() => {}}
         registerHandle={() => {}}
         onReorder={() => {}}
         onNavigatorInterim={() => {}}
@@ -588,7 +609,9 @@ describe('legend alignment (CR-1-3)', () => {
     const a = seriesFor('ch-a', [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
     const b = seriesFor('ch-b', [0, 2, 5, 7, 9, 11, 13, 15, 17, 19, 21]);
     renderStack({
-      rows: [{ id: 'r9', kind: 'numeric', channelIds: ['ch-a', 'ch-b'] }],
+      rows: [
+        { id: 'r9', kind: 'numeric', channelIds: ['ch-a', 'ch-b'], collapsedChannelIds: [] },
+      ],
       rowsData: {
         r9: {
           // Reversed relative to the row's channel order: position-based
@@ -611,7 +634,9 @@ describe('legend alignment (CR-1-3)', () => {
   it('reads a channel missing from the series as an em dash', () => {
     const a = seriesFor('ch-a', [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
     renderStack({
-      rows: [{ id: 'r9', kind: 'numeric', channelIds: ['ch-a', 'ch-b'] }],
+      rows: [
+        { id: 'r9', kind: 'numeric', channelIds: ['ch-a', 'ch-b'], collapsedChannelIds: [] },
+      ],
       rowsData: {
         r9: { series: [a[0]], status: 'ok', error: null, buckets: 11 },
       },
@@ -621,5 +646,102 @@ describe('legend alignment (CR-1-3)', () => {
     const items = [...document.querySelectorAll('[data-row-id="r9"] li')];
     expect(items[0].textContent).toContain('20');
     expect(items[1].textContent).toContain('—');
+  });
+});
+
+describe('per-channel collapse (item 17)', () => {
+  // A two-channel row with ch-b collapsed: the legend entry becomes a
+  // dimmed pill (value hidden), the header counts "N of M", and the plot
+  // receives the row's collapsed set (the query shape is unchanged —
+  // the hiding is view-side).
+  const ROW_2CH: Row = {
+    id: 'r9',
+    kind: 'numeric',
+    channelIds: ['ch-a', 'ch-b'],
+    collapsedChannelIds: ['ch-b'],
+  };
+  const DATA_2CH: Record<string, RowData> = {
+    r9: {
+      series: [
+        ...seriesFor('ch-a', [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]),
+        ...seriesFor('ch-b', [0, 2, 5, 7, 9, 11, 13, 15, 17, 19, 21]),
+      ],
+      status: 'ok',
+      error: null,
+      buckets: 11,
+    },
+  };
+
+  const render2ch = (
+    overrides: Partial<Parameters<typeof RowStack>[0]> = {},
+  ) =>
+    renderStack({
+      rows: [ROW_2CH],
+      rowsData: DATA_2CH,
+      pointerTime: 20_000,
+      sourceRowId: 'r9',
+      ...overrides,
+    });
+
+  it('dims the collapsed entry to a pill with its value hidden, and counts "N of M"', () => {
+    render2ch();
+    const row = document.querySelector<HTMLElement>('[data-row-id="r9"]')!;
+    const items = [...row.querySelectorAll('li')];
+    // The collapsed entry (ch-b) is a dimmed pill…
+    expect(items[1].querySelector('.rounded-full')).not.toBeNull();
+    // …carrying no value column; the visible channel keeps its cursor read.
+    expect(items[1].querySelector('.font-mono')).toBeNull();
+    expect(items[0].textContent).toContain('20');
+    // The header counts the visible channels while any are collapsed.
+    expect(row.textContent).toContain('1 of 2 channels');
+    // The expand-all control is present while any are collapsed.
+    within(row).getByRole('button', { name: 'Expand all channels' });
+  });
+
+  it('shows the plain count and no expand-all control when nothing is collapsed', () => {
+    render2ch({
+      rows: [
+        {
+          id: 'r9',
+          kind: 'numeric',
+          channelIds: ['ch-a', 'ch-b'],
+          collapsedChannelIds: [],
+        },
+      ],
+    });
+    const row = document.querySelector<HTMLElement>('[data-row-id="r9"]')!;
+    expect(row.textContent).toContain('2 channels');
+    expect(
+      within(row).queryByRole('button', { name: 'Expand all channels' }),
+    ).toBeNull();
+  });
+
+  it('hands the plot the row’s collapsed set', () => {
+    plotHiddenSeen.seen.length = 0;
+    render2ch();
+    // The stack passes the row's collapsedChannelIds through: the query
+    // shape is unchanged, the plot hides the traces view-side.
+    expect(plotHiddenSeen.seen[0]).toEqual(['ch-b']);
+  });
+
+  it('the toggles and expand-all dispatch with the row and channel', () => {
+    const onToggleChannel = vi.fn();
+    const onExpandAllChannels = vi.fn();
+    render2ch({ onToggleChannel, onExpandAllChannels });
+    const row = document.querySelector<HTMLElement>('[data-row-id="r9"]')!;
+    fireEvent.click(
+      within(row).getByRole('button', {
+        name: 'Hide alpha (lbf) from the plot',
+      }),
+    );
+    expect(onToggleChannel).toHaveBeenCalledWith('r9', 'ch-a');
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'Show beta in the plot' }),
+    );
+    expect(onToggleChannel).toHaveBeenCalledWith('r9', 'ch-b');
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'Expand all channels' }),
+    );
+    expect(onExpandAllChannels).toHaveBeenCalledWith('r9');
   });
 });

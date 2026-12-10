@@ -199,6 +199,14 @@ interface RowStackProps {
   onZoomInterim: (rowId: string, range: [number, number]) => void;
   /** Re-query a failed row on its own (D10). */
   onRetryRow: (rowId: string) => void;
+  /**
+   * Per-channel collapse (item 17): fold/unfold one channel's trace —
+   * view state on the row, no re-query (collapsed channels stay in the
+   * row's query; expanding is instant).
+   */
+  onToggleChannel: (rowId: string, channelId: string) => void;
+  /** Unfold every collapsed channel of the row. */
+  onExpandAllChannels: (rowId: string) => void;
   registerHandle: (rowId: string, handle: TimeseriesPlotHandle | null) => void;
   /** A row was dragged onto another: reorder the stack (REQ-ts.row-arrange). */
   onReorder: (dragId: string, targetId: string, after: boolean) => void;
@@ -238,6 +246,8 @@ function RowStack({
   onZoomSettle,
   onZoomInterim,
   onRetryRow,
+  onToggleChannel,
+  onExpandAllChannels,
   registerHandle,
   onReorder,
 }: RowStackProps) {
@@ -454,6 +464,8 @@ function RowStack({
       onZoomSettle={onZoomSettle}
       onZoomInterim={onZoomInterim}
       onRetryRow={onRetryRow}
+      onToggleChannel={onToggleChannel}
+      onExpandAllChannels={onExpandAllChannels}
       registerHandle={registerHandle}
       reorderDraggable={expandedRow === null}
       reorderDragging={reorder?.dragId === row.id}

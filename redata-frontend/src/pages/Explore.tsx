@@ -1092,6 +1092,39 @@ function Explore() {
     setExpandedId((prev) => (prev === rowId ? null : rowId));
   }, []);
 
+  // Per-channel collapse (item 17): view state on the row — the row's
+  // query shape is unchanged (collapsed channels stay in the query; the
+  // plot hides their traces and refits its y frame), so there is no busy
+  // guard and no re-query: expanding is instant. Capture carries the
+  // whole row (the flat channel list is untouched).
+  const toggleChannelCollapse = useCallback(
+    (rowId: string, channelId: string) => {
+      setRows((prev) =>
+        prev.map((r) =>
+          r.id === rowId
+            ? {
+                ...r,
+                collapsedChannelIds: r.collapsedChannelIds.includes(channelId)
+                  ? r.collapsedChannelIds.filter((id) => id !== channelId)
+                  : [...r.collapsedChannelIds, channelId],
+              }
+            : r,
+        ),
+      );
+    },
+    [],
+  );
+
+  const expandAllChannels = useCallback((rowId: string) => {
+    setRows((prev) =>
+      prev.map((r) =>
+        r.id === rowId && r.collapsedChannelIds.length > 0
+          ? { ...r, collapsedChannelIds: [] }
+          : r,
+      ),
+    );
+  }, []);
+
   // The shared cursor (D4; the dual-cursor amendment): whichever row the
   // pointer hovers owns it, and the stack broadcasts the RAW pointer time to
   // the others — each floors it to its own latest data point. A cleared
@@ -2159,6 +2192,8 @@ function Explore() {
               onZoomSettle={handleZoomSettle}
               onZoomInterim={handleZoomInterim}
               onRetryRow={retryRow}
+              onToggleChannel={toggleChannelCollapse}
+              onExpandAllChannels={expandAllChannels}
               registerHandle={registerHandle}
               onReorder={handleReorder}
             />

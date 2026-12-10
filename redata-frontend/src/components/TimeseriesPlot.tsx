@@ -54,6 +54,14 @@ const ZOOM_SETTLE_MS = 500;
 export const Y_AXIS_WIDTH = 64;
 
 /**
+ * The default hidden-channel set: a module constant, NOT an inline `[]`
+ * default — the creation effect depends on hiddenChannelIds, and a fresh
+ * array identity per render would re-enter it (setData churn) on every
+ * re-render of a plot that never hides a channel.
+ */
+const NO_HIDDEN_CHANNELS: readonly string[] = [];
+
+/**
  * Series colors: a fixed 400-weight palette, cycled per series. Chosen to
  * stay legible on the dark background (the app is dark-only). The axis
  * text is canvas-drawn, so its color and font ride the chart options
@@ -235,6 +243,17 @@ interface TimeseriesPlotProps {
    * per row. Defaults to true (the standalone chart keeps its axis).
    */
   showXAxis?: boolean;
+  /**
+   * Per-channel collapse (item 17): the channel ids this row renders
+   * HIDDEN — their columns go all-null (the gap contract: no trace, no
+   * dots) and the pinned y frame refits to the VISIBLE channels. The
+   * row's query is unchanged: the hidden channels' series still arrive
+   * (the x grid keeps their stamps), so expanding is instant — the
+   * parent flips the id set and the in-place swap re-pins the frame.
+   * Identity-stable from the parent (the row holds the array), so a
+   * cursor-only re-render never re-enters the creation effect.
+   */
+  hiddenChannelIds?: readonly string[];
 }
 
 /**
@@ -266,6 +285,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       isCursorSource = false,
       showReadoutTable = true,
       showXAxis = true,
+      hiddenChannelIds = NO_HIDDEN_CHANNELS,
     },
     ref,
   ) {
@@ -444,7 +464,14 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // null cell, which breaks the band, the centerline, and the points
       // together (the gap, not a zero). A cell missing any leg can only come
       // from a contract violation — it gaps too, defensively.
+      // A collapsed channel (item 17) goes all-null here: the trace hides
+      // (the gap contract — no band, no line, no dots) and the y frame's
+      // extent skips nulls, so it refits to the VISIBLE channels. The
+      // channel's series still rides the query (the x grid keeps its
+      // stamps) — expanding is the parent flipping the id set back.
+      const hidden = new Set(hiddenChannelIds);
       const columns = channels.map((c) => {
+        if (hidden.has(c.id)) return axis.map(() => null);
         const s = byId.get(c.id);
         const cellAt = new Map<number, EnvelopeCell>();
         if (s) {
@@ -1254,7 +1281,16 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // This effect carries NO cleanup: the plot's lifecycle is manual
       // (in-place swap, recreate, empty, unmount) and disposePlot owns the
       // destruction.
-    }, [channels, series, initialDateWindow, showXAxis, disposePlot]);
+    },
+    [
+      channels,
+      series,
+      initialDateWindow,
+      showXAxis,
+      hiddenChannelIds,
+      disposePlot,
+    ],
+  );
 
     // The shared cursor arriving from the stack (row-plot D4; the
     // dual-cursor amendment): on a row that is NOT the pointer's source,

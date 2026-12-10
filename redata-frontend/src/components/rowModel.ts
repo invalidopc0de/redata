@@ -13,6 +13,15 @@ export interface Row {
   kind: 'numeric';
   /** The row's channels, in legend order. */
   channelIds: string[];
+  /**
+   * The channels this row renders HIDDEN (item 17): the legend entry
+   * becomes a dimmed pill and the plot's y frame refits to the visible
+   * channels. VIEW state only — the row's query shape is unchanged (the
+   * collapsed channels stay in the query; expanding is instant, no
+   * re-query), and capture carries the whole row. Session-only, like the
+   * rows themselves.
+   */
+  collapsedChannelIds: string[];
 }
 
 /**
@@ -50,7 +59,12 @@ export function newRowId(): string {
 
 /** A new numeric row over the given channels. */
 export function newRow(channelIds: string[], id?: string): Row {
-  return { id: id ?? newRowId(), kind: 'numeric', channelIds: [...channelIds] };
+  return {
+    id: id ?? newRowId(),
+    kind: 'numeric',
+    channelIds: [...channelIds],
+    collapsedChannelIds: [],
+  };
 }
 
 /** Every channel id in the stack, in row order — the flat plotted list. */
@@ -89,13 +103,22 @@ export function mergeIntoRow(
   }
   return {
     // A merge moves the channel out of its old row; a source row left
-    // empty leaves the stack with it (a channel lives in exactly one row).
+    // empty leaves the stack with it (a channel lives in exactly one
+    // row). The channel's collapsed flag leaves with it — the target
+    // row's own flags are untouched (the merged channel arrives visible:
+    // a drop means the user wants to see it land).
     rows: rows
       .map((r) =>
         r.id === rowId
           ? { ...r, channelIds: [...r.channelIds, channelId] }
           : r.channelIds.includes(channelId)
-            ? { ...r, channelIds: r.channelIds.filter((id) => id !== channelId) }
+            ? {
+                ...r,
+                channelIds: r.channelIds.filter((id) => id !== channelId),
+                collapsedChannelIds: r.collapsedChannelIds.filter(
+                  (id) => id !== channelId,
+                ),
+              }
             : r,
       )
       .filter((r) => r.channelIds.length > 0),
@@ -105,7 +128,9 @@ export function mergeIntoRow(
 
 /**
  * Drop a channel from the stack; a row left empty is removed with it.
- * Returns null error always — removal never fails.
+ * Returns null error always — removal never fails. A channel leaving a
+ * row also leaves its collapsed flag behind (the flag names a channel IN
+ * the row; a stale id would only rot).
  */
 export function removeChannelFromRows(
   rows: Row[],
@@ -115,6 +140,7 @@ export function removeChannelFromRows(
     .map((r) => ({
       ...r,
       channelIds: r.channelIds.filter((id) => id !== channelId),
+      collapsedChannelIds: r.collapsedChannelIds.filter((id) => id !== channelId),
     }))
     .filter((r) => r.channelIds.length > 0);
 }

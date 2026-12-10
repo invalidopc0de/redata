@@ -1,5 +1,12 @@
 import { useCallback, useMemo } from 'react';
-import { CornersInIcon, CornersOutIcon, XIcon } from '@phosphor-icons/react';
+import {
+  CaretDoubleUpIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  CornersInIcon,
+  CornersOutIcon,
+  XIcon,
+} from '@phosphor-icons/react';
 import {
   formatEpochMsUtc,
   seriesLabels,
@@ -51,6 +58,15 @@ interface RowPanelProps {
   registerHandle: (rowId: string, handle: TimeseriesPlotHandle | null) => void;
   /** Re-query a failed row on its own (D10 — never touches the other rows). */
   onRetryRow: (rowId: string) => void;
+  /**
+   * Per-channel collapse (item 17): fold/unfold one channel's trace. View
+   * state on the row — the row's query shape is unchanged (collapsed
+   * channels stay in the query; expanding is instant), so this never
+   * re-queries.
+   */
+  onToggleChannel: (rowId: string, channelId: string) => void;
+  /** Unfold every collapsed channel of the row (the header's control). */
+  onExpandAllChannels: (rowId: string) => void;
   /** The legend column starts a reorder drag (stack mode only). */
   reorderDraggable: boolean;
   /** This row is the one being dragged (dimmed while the drag lives). */
@@ -84,12 +100,19 @@ function RowPanel({
   onZoomInterim,
   registerHandle,
   onRetryRow,
+  onToggleChannel,
+  onExpandAllChannels,
   reorderDraggable,
   reorderDragging,
   insertEdge,
   onReorderPointerDown,
 }: RowPanelProps) {
   const labels = useMemo(() => seriesLabels(channels), [channels]);
+  // Per-channel collapse (item 17): the row holds the collapsed set; the
+  // count reads "N of M channels" while any are collapsed, and the plot
+  // hides the collapsed channels' traces (hiddenChannelIds below).
+  const anyCollapsed = row.collapsedChannelIds.length > 0;
+  const visibleCount = row.channelIds.length - row.collapsedChannelIds.length;
   // The legend's value column (row-plot Fork F; the dual-cursor amendment):
   // this row's OWN floor read against the broadcast raw pointer time — the
   // values of the row's latest data point at or before the pointer, never a
@@ -154,70 +177,125 @@ function RowPanel({
           }`}
         >
           <div className="mb-1 flex items-center justify-between gap-1">
-            <span className="text-xs text-muted-foreground">
-              {row.channelIds.length}{' '}
-              {row.channelIds.length === 1 ? 'channel' : 'channels'}
+            <span className="min-w-0 truncate text-xs text-muted-foreground">
+              {anyCollapsed
+                ? `${visibleCount} of ${row.channelIds.length} ${
+                    row.channelIds.length === 1 ? 'channel' : 'channels'
+                  }`
+                : `${row.channelIds.length} ${
+                    row.channelIds.length === 1 ? 'channel' : 'channels'
+                  }`}
             </span>
-            {/* The icon buttons center their 12px glyphs in 24px boxes —
+            <span className="flex items-center">
+              {/* The expand-all control (item 17): present while any
+                  channel is collapsed — the count alone doesn't say
+                  "collapsed" at a glance. */}
+              {anyCollapsed && (
+                <button
+                  type="button"
+                  aria-label="Expand all channels"
+                  title="Expand all channels"
+                  onClick={() => onExpandAllChannels(row.id)}
+                  className="grid size-6 shrink-0 place-items-center text-muted-foreground hover:text-foreground"
+                >
+                  <CaretDoubleUpIcon aria-hidden="true" className="size-3" />
+                </button>
+              )}
+              {/* The icon buttons center their 12px glyphs in 24px boxes —
                 the negative margin cancels that inset so the × glyph's
                 right edge lands on the value text's right edge instead of
                 6px inside it. Both controls move together; their spacing
                 is preserved. */}
-            <span className="flex -mr-1.5">
-              {/* The fold slot (item 18's control lands here — the
-                  Windows-window order [fold][focus][close]): the spacer
-                  reserves its footprint so filling the slot does not
-                  reshuffle the focus and close buttons. */}
-              <span aria-hidden="true" className="w-6 shrink-0" />
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-expanded={expanded}
-                aria-label={
-                  expanded
-                    ? 'Restore the row stack'
-                    : 'Expand this row to full height'
-                }
-                onClick={() => onToggleExpand(row.id)}
-              >
-                {expanded ? (
-                  <CornersInIcon aria-hidden="true" className="size-3" />
-                ) : (
-                  <CornersOutIcon aria-hidden="true" className="size-3" />
-                )}
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Remove this row from the plot"
-                disabled={busy}
-                onClick={() => onRemoveRow(row.id)}
-              >
-                <XIcon aria-hidden="true" className="size-3" />
-              </Button>
+              <span className="flex -mr-1.5">
+                {/* The fold slot (item 18's control lands here — the
+                    Windows-window order [fold][focus][close]): the spacer
+                    reserves its footprint so filling the slot does not
+                    reshuffle the focus and close buttons. */}
+                <span aria-hidden="true" className="w-6 shrink-0" />
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-expanded={expanded}
+                  aria-label={
+                    expanded
+                      ? 'Restore the row stack'
+                      : 'Expand this row to full height'
+                  }
+                  onClick={() => onToggleExpand(row.id)}
+                >
+                  {expanded ? (
+                    <CornersInIcon aria-hidden="true" className="size-3" />
+                  ) : (
+                    <CornersOutIcon aria-hidden="true" className="size-3" />
+                  )}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Remove this row from the plot"
+                  disabled={busy}
+                  onClick={() => onRemoveRow(row.id)}
+                >
+                  <XIcon aria-hidden="true" className="size-3" />
+                </Button>
+              </span>
             </span>
           </div>
           <ul className="min-h-0 space-y-0.5 text-xs">
-            {channels.map((c, i) => (
-              <li key={c.id} className="flex items-center gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className="inline-block size-2 shrink-0 rounded-[2px]"
-                  style={{ backgroundColor: seriesColor(i) }}
-                />
-                <span
-                  className="min-w-0 flex-1 truncate"
-                  title={labels[i]}
-                >
-                  {labels[i]}
-                </span>
-                <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-                  {readout
-                    ? formatValue(readout.values[i] ?? null)
-                    : '—'}
-                </span>
-              </li>
-            ))}
+            {channels.map((c, i) => {
+              const hidden = row.collapsedChannelIds.includes(c.id);
+              return (
+                <li key={c.id} className="flex items-center gap-1.5">
+                  {/* The collapse/expand toggle (item 17): the tree's
+                      disclosure idiom (caret down = open, right = shut).
+                      Collapsing HIDES the trace (the y frame refits to
+                      the visible channels — dimming would keep the
+                      hidden channel's range hostage) and dims the entry
+                      to a pill with its value hidden. */}
+                  <button
+                    type="button"
+                    aria-label={
+                      hidden
+                        ? `Show ${labels[i]} in the plot`
+                        : `Hide ${labels[i]} from the plot`
+                    }
+                    onClick={() => onToggleChannel(row.id, c.id)}
+                    className="grid size-5 shrink-0 place-items-center text-muted-foreground hover:text-foreground"
+                  >
+                    {hidden ? (
+                      <CaretRightIcon aria-hidden="true" className="size-3" />
+                    ) : (
+                      <CaretDownIcon aria-hidden="true" className="size-3" />
+                    )}
+                  </button>
+                  {hidden ? (
+                    <span
+                      className="min-w-0 flex-1 truncate rounded-full bg-muted px-2 py-0.5 text-muted-foreground"
+                      title={labels[i]}
+                    >
+                      {labels[i]}
+                    </span>
+                  ) : (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="inline-block size-2 shrink-0 rounded-[2px]"
+                        style={{ backgroundColor: seriesColor(i) }}
+                      />
+                      <span
+                        className="min-w-0 flex-1 truncate"
+                        title={labels[i]}
+                      >
+                        {labels[i]}
+                      </span>
+                      <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+                        {readout ? formatValue(readout.values[i] ?? null) : '—'}
+                      </span>
+                    </>
+                  )}
+                </li>
+              );
+            })}
           </ul>
           {readout && (
             <div className="mt-1 font-mono text-[0.6875rem] tabular-nums text-muted-foreground">
@@ -258,6 +336,7 @@ function RowPanel({
               ref={attachPlot}
               channels={channels}
               series={data.series}
+              hiddenChannelIds={row.collapsedChannelIds}
               initialDateWindow={initialDateWindow}
               showReadoutTable={false}
               showXAxis={false}
