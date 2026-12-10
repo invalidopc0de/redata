@@ -7,13 +7,15 @@ import TimeseriesPlot, {
 } from './TimeseriesPlot';
 import { installDrivableResizeObserver } from '@/test-utils/resizeObserver';
 
-// The wheel-zoom handler (design D12) is a plain DOM listener over the
-// plot's PUBLIC methods — so a fake uPlot pins its contract without a
-// browser: cursor-centred exponential zoom, deltaMode normalization, the
-// degenerate-span clamp, the extent clamp, and zoom-out-past-the-extent
-// falling back to the data extent. The same fake drives the CR-4-4
-// recreation reset (destroy() never fires a null-idx setCursor, so the
-// crosshair/readout must be reset by the effect, not by uPlot).
+// The wheel handler (design D12; CDR item 12 splits it: Ctrl/Cmd+wheel
+// ZOOMS, the plain wheel PANS, middle-button drag pans) is a plain DOM
+// listener over the plot's PUBLIC methods — so a fake uPlot pins its
+// contract without a browser: cursor-centred exponential zoom, deltaMode
+// normalization, the degenerate-span clamp, the extent clamp, zoom-out-past-
+// the-extent falling back to the data extent, and the pan's constant-span
+// shift + edge clamps. The same fake drives the CR-4-4 recreation reset
+// (destroy() never fires a null-idx setCursor, so the crosshair/readout
+// must be reset by the effect, not by uPlot).
 const WIDTH = 1000; // the stub's px↔data-x mapping width
 
 const mocks = vi.hoisted(() => ({
@@ -286,16 +288,20 @@ type DotFilter = (
 
 const range = (idxs: number[]) => ({ series: [{ idxs }] });
 
-const wheel = (
-  deltaY: number,
-  deltaMode = 0,
-  clientX = WIDTH / 2,
-): WheelEvent => {
+const wheel = (init: {
+  deltaY?: number;
+  deltaX?: number;
+  deltaMode?: number;
+  clientX?: number;
+  ctrlKey?: boolean;
+}): WheelEvent => {
   const event = new WheelEvent('wheel', {
-    deltaY,
-    deltaMode,
-    clientX,
+    deltaY: init.deltaY ?? 0,
+    deltaX: init.deltaX ?? 0,
+    deltaMode: init.deltaMode ?? 0,
+    clientX: init.clientX ?? WIDTH / 2,
     clientY: 10,
+    ctrlKey: init.ctrlKey ?? false,
     cancelable: true,
     bubbles: true,
   });
@@ -305,6 +311,11 @@ const wheel = (
   mocks.containers[mocks.containers.length - 1].dispatchEvent(event);
   return event;
 };
+
+// The zoom gesture is Ctrl/Cmd+wheel (CDR item 12); the plain wheel pans.
+// The helper exists so the zoom suite reads as the gestures it pins.
+const zoomWheel = (deltaY: number, deltaMode = 0, clientX = WIDTH / 2) =>
+  wheel({ deltaY, deltaMode, clientX, ctrlKey: true });
 
 // The two cursor hairlines, by role. The PRIMARY (cursorRef, foreground/40)
 // is the source row's raw-pointer crosshair; the SECONDARY (secondaryRef,
@@ -342,10 +353,10 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('TimeseriesPlot wheel zoom (D12)', () => {
+describe('TimeseriesPlot Ctrl/Cmd+wheel zoom (D12)', () => {
   it('scroll up zooms in around the cursor and never scrolls the page', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    const event = wheel(-100); // one wheel notch up
+    const event = zoomWheel(-100); // one wheel notch up
     expect(event.defaultPrevented).toBe(true);
 
     const { min, max } = mocks.graphs[0].scales.x;
@@ -359,7 +370,7 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
   it('keeps the value under the cursor stable across repeated notches', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
     // Cursor at 30% of the plot width: the value under it is 30000ms.
-    for (let i = 0; i < 12; i++) wheel(-120, 0, 300);
+    for (let i = 0; i < 12; i++) zoomWheel(-120, 0, 300);
     const { min, max } = mocks.graphs[0].scales.x;
     // The anchor stays at the cursor's FRACTIONAL position. A handler that
     // re-centered the window on the cursor's value would walk the window
@@ -371,11 +382,11 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
 
   it('normalizes deltaMode: one line (Firefox) == 16 pixels', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    wheel(-1, 1); // deltaMode 1 (lines) × 1 == 16 px
+    zoomWheel(-1, 1); // deltaMode 1 (lines) × 1 == 16 px
     const lines = { ...mocks.graphs[0].scales.x };
 
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    wheel(-16, 0);
+    zoomWheel(-16, 0);
     const pixels = { ...mocks.graphs[1].scales.x };
     // Identical input after normalization ⇒ identical zoom step, measured
     // from the same (unzoomed) start: each fresh plot opens at the extent.
@@ -384,11 +395,11 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
 
   it('normalizes deltaMode: one page == 480 pixels', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    wheel(-1, 2); // deltaMode 2 (pages) × 1 == 480 px
+    zoomWheel(-1, 2); // deltaMode 2 (pages) × 1 == 480 px
     const pages = { ...mocks.graphs[0].scales.x };
 
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    wheel(-480, 0);
+    zoomWheel(-480, 0);
     const pixels = { ...mocks.graphs[1].scales.x };
     // Same contract as the line mode above: the pages branch (×480) is the
     // one real Firefox/Chrome "page" scrolls send — pinning it keeps the
@@ -398,7 +409,7 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
 
   it('clamps the span at the degenerate minimum, however hard it is zoomed', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    for (let i = 0; i < 80; i++) wheel(-100);
+    for (let i = 0; i < 80; i++) zoomWheel(-100);
     const { min, max } = mocks.graphs[0].scales.x;
     // 2 * MIN_HALF_MS (5ms) — the window can never degenerate to a point.
     expect(max - min).toBeGreaterThanOrEqual(10 - 1e-9);
@@ -409,12 +420,12 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
     // Cursor at the LEFT edge: the span-preserving clamp shifts, never
     // extends, past the extent's start.
-    wheel(-400, 0, 0);
+    zoomWheel(-400, 0, 0);
     let { min, max } = mocks.graphs[0].scales.x;
     expect(min).toBeGreaterThanOrEqual(0);
     expect(max).toBeLessThanOrEqual(100000);
     // Then cursor at the RIGHT edge.
-    wheel(-400, 0, WIDTH);
+    zoomWheel(-400, 0, WIDTH);
     ({ min, max } = mocks.graphs[0].scales.x);
     expect(min).toBeGreaterThanOrEqual(0);
     expect(max).toBeLessThanOrEqual(100000);
@@ -422,9 +433,9 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
 
   it('zooming out past the full extent resets instead of pinning a window', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    wheel(-200);
+    zoomWheel(-200);
     expect(mocks.graphs[0].scales.x.min).toBeGreaterThan(0); // zoomed in first
-    for (let i = 0; i < 40; i++) wheel(200);
+    for (let i = 0; i < 40; i++) zoomWheel(200);
     // The reset branch sets the scale back to the data extent EXACTLY —
     // which is what the handle's "zoomed" derivation compares against.
     expect(mocks.graphs[0].scales.x.min).toBe(0);
@@ -451,16 +462,177 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
 
     // One zoom-out notch: span 60000 → 60000·exp(0.3) ≈ 80993 ms, still
     // inside the full run — the window grows past BOTH committed edges.
-    wheel(200);
+    zoomWheel(200);
     const { min, max } = mocks.graphs[0].scales.x;
     expect(min).toBeLessThan(20000);
     expect(max).toBeGreaterThan(80000);
 
     // Keep zooming out: the snap branch lands on the FULL-RUN bounds
     // exactly — the same overview "Zoom to Fit" targets.
-    for (let i = 0; i < 10; i++) wheel(200);
+    for (let i = 0; i < 10; i++) zoomWheel(200);
     expect(mocks.graphs[0].scales.x.min).toBe(0);
     expect(mocks.graphs[0].scales.x.max).toBe(100000);
+  });
+});
+
+describe('TimeseriesPlot wheel pan (CDR item 12)', () => {
+  it('a plain wheel notch pans along time at a constant span', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    // Zoom in first so the window has room to move (the overview is pinned
+    // at both edges — nothing to pan there).
+    zoomWheel(-400);
+    const before = { ...mocks.graphs[0].scales.x };
+    const span = before.max - before.min;
+
+    // One notch down (dy 200): shift = 200 × 0.0015 × span = 0.3·span,
+    // LATER in time (the document-scroll metaphor). The span never changes.
+    wheel({ deltaY: 200 });
+    const after = mocks.graphs[0].scales.x;
+    expect(after.max - after.min).toBeCloseTo(span, 6);
+    expect(after.min).toBeCloseTo(before.min + 0.3 * span, 6);
+  });
+
+  it('the horizontal component (deltaX) pans on the same axis', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    zoomWheel(-400);
+    wheel({ deltaX: 200 });
+    const dxPan = { ...mocks.graphs[0].scales.x };
+
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    zoomWheel(-400);
+    wheel({ deltaY: 200 });
+    const dyPan = { ...mocks.graphs[0].scales.x };
+    // Same coefficient, same axis — a tilt wheel / trackpad horizontal
+    // swipe pans exactly like the vertical notch.
+    expect(dxPan).toEqual(dyPan);
+  });
+
+  it('panning pins at the data extent, keeping the span', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    zoomWheel(-400);
+    const { max } = mocks.graphs[0].scales.x;
+    const span = max - mocks.graphs[0].scales.x.min;
+    // Pan far past the end: the span-preserving clamp pins the window's
+    // RIGHT edge at the extent, never extending past it.
+    wheel({ deltaY: 1000000 });
+    const after = mocks.graphs[0].scales.x;
+    expect(after.max).toBe(100000);
+    expect(after.min).toBeCloseTo(100000 - span, 6);
+    expect(after.max - after.min).toBeCloseTo(span, 6);
+  });
+
+  it('pinned at an edge, the plain wheel is a no-op', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    // The fresh plot opens at the full extent — panning either direction
+    // has nowhere to go, and the handler leaves the scale untouched
+    // (no settle, no interim, no wasted redraw).
+    wheel({ deltaY: 100 });
+    wheel({ deltaY: -100 });
+    expect(mocks.graphs[0].scales.x.min).toBe(0);
+    expect(mocks.graphs[0].scales.x.max).toBe(100000);
+  });
+
+  it('middle-button drag pans by the pointer delta, right = earlier', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    zoomWheel(-400);
+    const container = mocks.containers[mocks.containers.length - 1];
+    const before = { ...mocks.graphs[0].scales.x };
+    const span = before.max - before.min;
+
+    // Drag right by 100px (10% of the plot width): the window moves EARLIER
+    // by 0.1·span — the "grab the paper" metaphor — span kept.
+    container.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        button: 1,
+        buttons: 4,
+        clientX: 500,
+        clientY: 50,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    container.dispatchEvent(
+      new MouseEvent('pointermove', {
+        button: -1,
+        buttons: 4,
+        clientX: 600,
+        clientY: 50,
+        bubbles: true,
+      }),
+    );
+    container.dispatchEvent(
+      new MouseEvent('pointerup', {
+        button: 1,
+        buttons: 0,
+        clientX: 600,
+        bubbles: true,
+      }),
+    );
+    const after = mocks.graphs[0].scales.x;
+    expect(after.max - after.min).toBeCloseTo(span, 6);
+    expect(after.min).toBeCloseTo(before.min - 0.1 * span, 6);
+  });
+
+  it('a middle-button release outside the container ends the pan', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    zoomWheel(-400);
+    const container = mocks.containers[mocks.containers.length - 1];
+    container.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        button: 1,
+        buttons: 4,
+        clientX: 500,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    // One real move, then the release lands OUTSIDE (no pointer capture):
+    // the buttons mask goes to 0 mid-stream — the pan ends there and a
+    // further move (no button held) must NOT keep panning.
+    container.dispatchEvent(
+      new MouseEvent('pointermove', {
+        button: -1,
+        buttons: 4,
+        clientX: 550,
+        bubbles: true,
+      }),
+    );
+    const moved = { ...mocks.graphs[0].scales.x };
+    container.dispatchEvent(
+      new MouseEvent('pointermove', {
+        button: -1,
+        buttons: 0,
+        clientX: 800,
+        bubbles: true,
+      }),
+    );
+    expect(mocks.graphs[0].scales.x).toEqual(moved);
+  });
+
+  it('button 0 never starts a pan — the left drag stays uPlot\'s zoom-to-range', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    const container = mocks.containers[mocks.containers.length - 1];
+    const before = { ...mocks.graphs[0].scales.x };
+    container.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        button: 0,
+        buttons: 1,
+        clientX: 300,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    container.dispatchEvent(
+      new MouseEvent('pointermove', {
+        button: -1,
+        buttons: 1,
+        clientX: 700,
+        bubbles: true,
+      }),
+    );
+    // The pan handler ignores button 0 entirely: uPlot's own drag-zoom
+    // (filtBtn0) owns the left button, and Cmd+drag keeps zooming a range.
+    expect(mocks.graphs[0].scales.x).toEqual(before);
   });
 });
 
@@ -738,8 +910,8 @@ describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
       const container = mocks.containers[mocks.containers.length - 1];
 
       // A flick of notches inside the debounce settles into ONE report.
-      wheel(-200);
-      wheel(-100);
+      zoomWheel(-200);
+      zoomWheel(-100);
       expect(reports).toHaveLength(0);
       vi.advanceTimersByTime(499);
       expect(reports).toHaveLength(0);
@@ -762,7 +934,7 @@ describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
     vi.useFakeTimers();
     try {
       render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-      wheel(-200);
+      zoomWheel(-200);
       vi.advanceTimersByTime(600);
       // Nothing to assert but the absence of a crash: the settle timer
       // never arms without onZoomSettle.

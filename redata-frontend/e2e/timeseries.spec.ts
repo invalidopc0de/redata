@@ -612,9 +612,12 @@ test.describe('explore', () => {
       box2!.x + box2!.width * 0.5,
       box2!.y + box2!.height * 0.5,
     );
+    // Zoom-out rides Ctrl+wheel (CDR item 12: the plain wheel pans).
+    await page.keyboard.down('Control');
     await page.mouse.wheel(0, 200);
     await page.mouse.wheel(0, 200);
     await page.mouse.wheel(0, 200);
+    await page.keyboard.up('Control');
     await expect
       .poll(() => seriesQueries.length, { timeout: 15_000 })
       .toBeGreaterThanOrEqual(3);

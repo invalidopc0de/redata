@@ -25,12 +25,12 @@ import {
 } from './seriesStyle';
 
 /**
- * How long a zoom gesture must stay quiet before the visible window is
+ * How long a zoom/pan gesture must stay quiet before the visible window is
  * reported upward (map-zoom amendment A1): half a second, so a continuous
- * zoom sequence — the natural pauses between wheel notches included —
- * settles into ONE report and the re-query lands after the gesture ends.
- * Landing mid-zoom would rebuild the plot at the queried range under an
- * in-flight lens, which reads as the plot stopping to query.
+ * gesture — the natural pauses between wheel notches included — settles
+ * into ONE report and the re-query lands after the gesture ends. Landing
+ * mid-gesture would rebuild the plot at the queried range under an in-flight
+ * lens, which reads as the plot stopping to query.
  */
 const ZOOM_SETTLE_MS = 500;
 
@@ -973,22 +973,29 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       const observer = new ResizeObserver(reportSize);
       observer.observe(container);
 
-      // Wheel zoom: scroll zooms around the cursor, the same lens semantics
-      // as drag-zoom (uPlot's native cursor drag) — the window rides the x
-      // scale, capture freezes it (D7), and the settled window is reported
-      // upward for a re-query at the resolution it deserves (amendment A1);
-      // the manual "Refresh" stays as an explicit override. A
-      // NATIVE non-passive listener: React's onWheel cannot preventDefault
-      // (React attaches wheel passively at the root), so the page would
-      // scroll while the plot zoomed. Zooming all the way out returns to
-      // the full-run overview (the scale is set to the channels' catalog
-      // bounds — capture's "zoomed" derivation falls back to the queried
-      // range again); zooming in clamps at a 10ms span so the window can
-      // never degenerate.
+      // Wheel gestures (CDR item 12 splits them): the PLAIN wheel pans the
+      // window along time at constant span; Ctrl/Cmd+wheel zooms at the
+      // cursor, the same lens semantics as drag-zoom (uPlot's native cursor
+      // drag) — the window rides the x scale, capture freezes it (D7), and
+      // the settled window is reported upward for a re-query at the
+      // resolution it deserves (amendment A1); the manual "Refresh" stays as
+      // an explicit override. A NATIVE non-passive listener: React's
+      // onWheel cannot preventDefault (React attaches wheel passively at the
+      // root), so the page would scroll while the plot moved. Zooming all
+      // the way out returns to the full-run overview (the scale is set to
+      // the channels' catalog bounds — capture's "zoomed" derivation falls
+      // back to the queried range again); zooming in clamps at a 10ms span
+      // so the window can never degenerate; panning clamps at the union
+      // bounds keeping the span.
       const MIN_HALF_MS = 5;
-      // Map-zoom settle report (amendment A1): a zoom gesture — wheel or
-      // the native drag — ends when the pointer goes quiet; after a short
-      // debounce the settled visible window is reported upward so the
+      // The pan rate (CDR item 12): the plain wheel pans along time at a
+      // constant span, proportional to the visible span — a mouse notch
+      // (~100px) moves ~15% of the window, the same coefficient the zoom's
+      // exponential uses, so one gesture family feels consistent.
+      const PAN_RATE = 0.0015;
+      // Map-zoom settle report (amendment A1): a wheel/pointer gesture — pan,
+      // zoom, or the native drag — ends when the pointer goes quiet; after a
+      // short debounce the settled visible window is reported upward so the
       // parent can re-query at the resolution the window deserves. One
       // report per gesture: every notch or drag move reschedules the timer.
       let settleTimer: number | undefined;
@@ -1047,44 +1054,80 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         const { clampLo, clampHi } = grid;
         event.preventDefault();
         // Normalize deltaMode: 0 = pixels, 1 = lines (Firefox), 2 = pages.
-        const dy =
+        const normalize = (value: number) =>
           event.deltaMode === 1
-            ? event.deltaY * 16
+            ? value * 16
             : event.deltaMode === 2
-              ? event.deltaY * 480
-              : event.deltaY;
-        // Scroll down = zoom out, up = zoom in; exponential so trackpad
-        // flicks stay smooth and a wheel notch (~100px) is ~1.16×.
-        const factor = Math.exp(dy * 0.0015);
+              ? value * 480
+              : value;
+        const dy = normalize(event.deltaY);
+        const dx = normalize(event.deltaX);
         const range = xWindow(u);
-        if (!range) return; // the scale isn't ranged yet — nothing to zoom
+        if (!range) return; // the scale isn't ranged yet — nothing to move
         const [lo, hi] = range;
-        // clientX → plot-area px (u.rect is the plot area's global rect).
-        const cursorPx = event.clientX - u.rect.left;
-        // The data value (epoch ms) under the cursor in the CURRENT window.
-        const anchorAt = u.posToVal(cursorPx, 'x');
-        const anchor = Number.isFinite(anchorAt) ? anchorAt : (lo + hi) / 2;
-        const span = Math.max((hi - lo) * factor, MIN_HALF_MS * 2);
-        if (span >= clampHi - clampLo) {
-          u.setScale('x', { min: clampLo, max: clampHi });
+        const span = hi - lo;
+
+        if (event.ctrlKey || event.metaKey) {
+          // Ctrl/Cmd+wheel = zoom at the cursor (the Figma/Sheets
+          // convention; Cmd already means "zoom" in the gesture family —
+          // Cmd+drag zooms a range). The wheel-zoom logic rides over
+          // unchanged, now behind the modifier: scroll up = zoom in, down =
+          // zoom out; exponential so trackpad flicks stay smooth and a wheel
+          // notch (~100px) is ~1.16×. Trackpad pinch arrives as
+          // ctrlKey+wheel, so pinch-zoom lands here too.
+          const factor = Math.exp(dy * 0.0015);
+          // clientX → plot-area px (u.rect is the plot area's global rect).
+          const cursorPx = event.clientX - u.rect.left;
+          // The data value (epoch ms) under the cursor in the CURRENT window.
+          const anchorAt = u.posToVal(cursorPx, 'x');
+          const anchor = Number.isFinite(anchorAt) ? anchorAt : (lo + hi) / 2;
+          const newSpan = Math.max(span * factor, MIN_HALF_MS * 2);
+          if (newSpan >= clampHi - clampLo) {
+            u.setScale('x', { min: clampLo, max: clampHi });
+            scheduleSettle();
+            reportInterim();
+            return;
+          }
+          // Keep the anchor at the cursor's FRACTIONAL position in the plot
+          // area. Centering the window ON the anchor value instead (the naive
+          // lens, and what the dygraphs handler did) walks the window toward
+          // the near edge on successive notches: every redraw moves the value
+          // under the cursor, so the "center" migrates and the extent clamps
+          // pin one edge until the window collapses there.
+          const plotWid = u.valToPos(hi, 'x');
+          const pct =
+            plotWid > 0
+              ? Math.min(1, Math.max(0, cursorPx / plotWid))
+              : 0.5;
+          let from = anchor - pct * newSpan;
+          let to = from + newSpan;
+          // Clamp to the lens ceiling, keeping the span.
+          if (from < clampLo) {
+            from = clampLo;
+            to = clampLo + newSpan;
+          }
+          if (to > clampHi) {
+            to = clampHi;
+            from = clampHi - newSpan;
+          }
+          u.setScale('x', { min: from, max: to });
           scheduleSettle();
           reportInterim();
           return;
         }
-        // Keep the anchor at the cursor's FRACTIONAL position in the plot
-        // area. Centering the window ON the anchor value instead (the naive
-        // lens, and what the dygraphs handler did) walks the window toward
-        // the near edge on successive notches: every redraw moves the value
-        // under the cursor, so the "center" migrates and the extent clamps
-        // pin one edge until the window collapses there.
-        const plotWid = u.valToPos(hi, 'x');
-        const pct =
-          plotWid > 0
-            ? Math.min(1, Math.max(0, cursorPx / plotWid))
-            : 0.5;
-        let from = anchor - pct * span;
+
+        // Wheel = pan along time at a constant span (CDR item 12): wheel-
+        // down = later in time (the document-scroll metaphor), proportional
+        // to the visible span (trackpad inertia smooth, mouse notches sane);
+        // the horizontal component (deltaX — trackpad horizontal swipe, tilt
+        // wheel) pans on the same axis. Clamped at the channels' union bounds,
+        // keeping the span. The pan rides the existing lens machinery:
+        // reportInterim keeps the other rows aligned per event (item 13's
+        // live mechanism), and the settle debounce reports when quiet — a pan
+        // past the committed range triggers the existing escape re-query.
+        const shift = (dx + dy) * PAN_RATE * span;
+        let from = lo + shift;
         let to = from + span;
-        // Clamp to the lens ceiling, keeping the span.
         if (from < clampLo) {
           from = clampLo;
           to = clampLo + span;
@@ -1093,6 +1136,8 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
           to = clampHi;
           from = clampHi - span;
         }
+        // Already pinned at the edge — the window did not move.
+        if (from === lo && to === hi) return;
         u.setScale('x', { min: from, max: to });
         scheduleSettle();
         reportInterim();
@@ -1103,6 +1148,78 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // and that is the settle signal for drag gestures.
       container.addEventListener('pointerup', onPointerUp);
       container.addEventListener('pointercancel', onPointerUp);
+      // Middle-button pan (CDR item 12): uPlot's native drag-zoom rides
+      // button 0 (filtBtn0), so button 1 is free — and the gesture family
+      // wants it for panning (Cmd+drag stays zoom-to-range; uPlot ignores the
+      // modifier). The press starts a tracked pan; movement shifts the window
+      // by the pointer delta's TIME value (posToVal over the plot width),
+      // clamped at the union bounds. The lens machinery carries the rest:
+      // per-event reportInterim (item 13) and the settle debounce.
+      let panBtn: number | null = null;
+      let panStartX = 0;
+      let panStartLo = 0;
+      let panStartHi = 0;
+      const onPanDown = (event: PointerEvent) => {
+        if (event.button !== 1) return;
+        const plot = uplotRef.current;
+        if (!plot || plot !== graph) return;
+        const grid = plotDataRef.current;
+        if (!grid) return;
+        event.preventDefault();
+        panBtn = event.button;
+        panStartX = event.clientX;
+        panStartLo = xWindow(plot)?.[0] ?? 0;
+        panStartHi = xWindow(plot)?.[1] ?? 0;
+      };
+      const onPanMove = (event: PointerEvent) => {
+        if (panBtn === null) return;
+        // The middle button released OUTSIDE the container (no pointer
+        // capture — the release's pointerup never lands here): the buttons
+        // mask (bit 4 = middle) gone ends the pan and settles it.
+        if ((event.buttons & 4) === 0) {
+          panBtn = null;
+          scheduleSettle();
+          return;
+        }
+        const plot = uplotRef.current;
+        if (!plot || plot !== graph) return;
+        const grid = plotDataRef.current;
+        if (!grid) return;
+        const { clampLo, clampHi } = grid;
+        const span = panStartHi - panStartLo;
+        // The pixel delta over the plot width, in TIME units of the window
+        // the drag STARTED on: reading the scale per move would feed the
+        // moved window back in (a feedback loop), so the delta is raw.
+        // Drag right = earlier in time (the "grab the paper" metaphor).
+        const plotWid = plot.rect.width;
+        const delta =
+          plotWid > 0
+            ? ((event.clientX - panStartX) / plotWid) * span
+            : 0;
+        let from = panStartLo - delta;
+        let to = from + span;
+        if (from < clampLo) {
+          from = clampLo;
+          to = clampLo + span;
+        }
+        if (to > clampHi) {
+          to = clampHi;
+          from = clampHi - span;
+        }
+        plot.setScale('x', { min: from, max: to });
+        scheduleSettle();
+        reportInterim();
+      };
+      const onPanUp = (event: PointerEvent) => {
+        if (panBtn === null || event.button !== panBtn) return;
+        panBtn = null;
+        // A drag-release is a gesture end: the settle reports the pan's
+        // window upward (and the interim catch-up rides per-event).
+        scheduleSettle();
+      };
+      container.addEventListener('pointerdown', onPanDown);
+      container.addEventListener('pointermove', onPanMove);
+      container.addEventListener('pointerup', onPanUp);
 
       // The attachments' teardown, held in a ref: the plot outlives the
       // effect runs (an in-place swap keeps it), so destruction is NOT the
@@ -1112,6 +1229,9 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         container.removeEventListener('wheel', onWheel);
         container.removeEventListener('pointerup', onPointerUp);
         container.removeEventListener('pointercancel', onPointerUp);
+        container.removeEventListener('pointerdown', onPanDown);
+        container.removeEventListener('pointermove', onPanMove);
+        container.removeEventListener('pointerup', onPanUp);
         window.clearTimeout(settleTimer);
         cancelInterim();
         observer.disconnect();
