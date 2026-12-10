@@ -211,7 +211,13 @@ type TsChannel struct {
 	// "not recorded" — channels registered before the column existed —
 	// and readers fall back to float formatting.
 	ValueType *string
-	RowCount  *int64
+	// Metadata is the channel's declared metadata object (jsonb): the
+	// enum label map and whatever else the source declares per channel
+	// — the ingest contract carries it at file level and discovery
+	// distributes it by column. Never null: an undeclared channel reads
+	// as "{}". Scanned as the raw JSON bytes.
+	Metadata []byte
+	RowCount *int64
 	TsMin     *time.Time
 	TsMax     *time.Time
 	// Stats (timestamp-precision design D7-D9): the lazily-computed sampled
@@ -260,7 +266,13 @@ type TsChannelUpsert struct {
 	// channel carries the same type (evolution never retypes), so the
 	// rewrite is a no-op in practice.
 	ValueType string
-	RowCount  *int64
+	// Metadata is the channel's declared metadata object, as raw JSON
+	// bytes (ChannelSpec.Metadata — the ingest contract's file-level
+	// declaration, distributed by column at discovery). Nil or empty
+	// stores as "{}" (the column is NOT NULL); last-writer-wins like
+	// the other metadata.
+	Metadata []byte
+	RowCount *int64
 	TsMin     *time.Time
 	TsMax     *time.Time
 }

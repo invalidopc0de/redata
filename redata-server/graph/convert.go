@@ -178,13 +178,29 @@ func toModelRun(run store.Run) *model.Run {
 	return m
 }
 
+// orEmptyJSONObject upholds the metadata field's documented floor: the
+// wire always carries a JSON object ("{}" for an undeclared channel). A
+// real store read always does (the column is NOT NULL DEFAULT '{}'); the
+// guard covers stores that hand an empty value.
+func orEmptyJSONObject(s string) string {
+	if s == "" {
+		return "{}"
+	}
+	return s
+}
+
 func toModelRunChannel(ch store.TsChannel) *model.RunChannel {
 	m := &model.RunChannel{
 		ID:            ch.ID.String(),
 		Name:          ch.Name,
 		QualifiedName: ch.QualifiedName,
 		SourceColumn:  ch.SourceColumn,
-		CreatedAt:     ch.CreatedAt.Format(time.RFC3339),
+		// The declared metadata object rides as its raw JSON string;
+		// the catalog column is NOT NULL DEFAULT '{}', so a store read
+		// always carries one (the fake stores in tests may hand nil —
+		// the wire then carries the empty object, the honest floor).
+		Metadata:  orEmptyJSONObject(string(ch.Metadata)),
+		CreatedAt: ch.CreatedAt.Format(time.RFC3339),
 	}
 	if ch.Unit != nil {
 		unit := *ch.Unit

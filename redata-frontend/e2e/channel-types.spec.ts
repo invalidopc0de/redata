@@ -61,6 +61,46 @@ async function findDemoChannels(
   return null;
 }
 
+/**
+ * The newest pf07 run whose "mode" channel declares an enum label map
+ * (the round-2 follow-up's typed run — the demo's later runs carry the
+ * map as per-channel metadata; the earlier ones only as the run's
+ * enum_map property, which the follow-up dropped).
+ */
+async function findEnumDemoRun(
+  request: APIRequestContext,
+): Promise<{ run: DemoRun } | null> {
+  const runs = await gql<{ runs: DemoRun[] }>(
+    request,
+    'query { runs(name: "pf07", limit: 40) { id name } }',
+  );
+  for (const run of runs.runs) {
+    const data = await gql<{
+      runChannels: { id: string; name: string; metadata: string }[];
+    }>(
+      request,
+      'query($runId: ID!) { runChannels(runId: $runId) { id name metadata } }',
+      { runId: run.id },
+    );
+    const declaresEnum = (metadata: string): boolean => {
+      try {
+        return Boolean(
+          (JSON.parse(metadata) as { enum_map?: Record<string, string> })
+            .enum_map?.['0'],
+        );
+      } catch {
+        return false;
+      }
+    };
+    if (
+      data.runChannels.some((c) => c.name === 'mode' && declaresEnum(c.metadata))
+    ) {
+      return { run };
+    }
+  }
+  return null;
+}
+
 /** /explore with the demo run scoped and its veh.state stream expanded. */
 async function gotoDemoStream(page: Page, runName: string) {
   await page.goto('/explore');
@@ -133,6 +173,42 @@ test.describe('channel types', () => {
     await expect(rowWithLegend(plot, 'mode')).toHaveCount(1);
     await expect(rowWithLegend(plot, 'valve_open')).toHaveCount(1);
     await expect(plot.locator('[data-row-id] canvas')).toHaveCount(2);
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
+  test('the inspector shows the mode channel’s enum label map', async ({
+    page,
+    request,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    const demo = await findEnumDemoRun(request);
+    test.skip(
+      !demo,
+      'no demo run with per-channel enum metadata loaded — re-run scripts/rocket_telemetry_demo.py',
+    );
+    if (!demo) return; // narrowing only; test.skip aborted above
+
+    const tree = await gotoDemoStream(page, demo.run.name);
+    const inspector = page.getByRole('complementary', { name: 'Inspector' });
+
+    const modeItem = tree.getByRole('treeitem', { name: /^mode$/ });
+    await expect(modeItem).toBeVisible();
+    await modeItem.click();
+    await expect(
+      inspector.getByRole('heading', { name: 'mode' }),
+    ).toBeVisible();
+    // The labels the channel declares — the map that rode the run's
+    // properties until the round-2 follow-up moved it onto the channel.
+    await expect(
+      inspector.getByText('Enum map', { exact: true }),
+    ).toBeVisible();
+    const enumRow = inspector.locator('dd', { hasText: 'PAD_HOLD' });
+    await expect(enumRow).toContainText('0=PAD_HOLD');
+    await expect(enumRow).toContainText('7=LANDED');
 
     expect(
       consoleErrors,

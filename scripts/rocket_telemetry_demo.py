@@ -27,13 +27,14 @@ would.
 
 The veh.state stream carries the demo's non-float channel types: the
 flight computer's state word — a state-machine mode code (an enum: the
-code→label map rides the run's enum_map property, declared by the
-source, since reData stays config-agnostic), two digital states as
-booleans (main valve, gimbal limit switch), and the recorder clock as
-epoch nanoseconds (int64, past 2^53 — the float64 wire's documented
-ceiling). The run records a config_hash property too: the catalog
-holds no vehicle config (REQ-arch.config-agnostic), only a hash of the
-database the flight flew with.
+code→label map rides the CHANNEL's metadata — the ingest contract's
+file-level declaration, distributed by column at discovery — since
+reData stays config-agnostic), two digital states as booleans (main
+valve, gimbal limit switch), and the recorder clock as epoch
+nanoseconds (int64, past 2^53 — the float64 wire's documented ceiling).
+The run records a config_hash property too: the catalog holds no
+vehicle config (REQ-arch.config-agnostic), only a hash of the database
+the flight flew with.
 
 Data path: the recorded-file path a ground recorder hands over — per
 stream, Parquet chunks of <= 300k rows (what Trino's 1 GiB heap takes
@@ -117,8 +118,8 @@ SYSTEM_NAME = "pathfinder"
 
 # The state word's state machine: the codes gen_state assigns to
 # veh.state.mode. reData is config-agnostic (REQ-arch) — the code→label
-# map is not catalog metadata; it rides the run as a property, declared
-# by the source at ingest.
+# map is not catalog metadata; it rides the channel's metadata, declared
+# by the source at ingest (CHANNEL_METADATA below).
 MODE_LABELS = {
     0: "PAD_HOLD",
     1: "IGNITION",
@@ -128,6 +129,21 @@ MODE_LABELS = {
     5: "DESCENT",
     6: "DROGUE",
     7: "LANDED",
+}
+
+# The per-channel metadata the ingest contract carries: the state word's
+# enum map rides the mode CHANNEL (the round-2 follow-up moved it off the
+# run's properties — the encoding belongs to the source system, and the
+# source system belongs to the channel). Keys are Parquet source columns,
+# values the channels' metadata objects; they ride the files as
+# file-level key-value metadata (the Parquet format carries no per-column
+# schema metadata) and discovery distributes them by column.
+CHANNEL_METADATA = {
+    "veh.state": {
+        "mode": {
+            "enum_map": {str(code): label for code, label in MODE_LABELS.items()}
+        },
+    },
 }
 
 # The vehicle config database the flight flew with. reData never stores
@@ -152,10 +168,10 @@ RUN_PROPERTIES = {
     "site": "White Sands Range",
     "propellant": "LOX / RP-1",
     "operator": "reData demo",
-    # The state word's enum: code→label map, declared by the source.
-    "enum_map": json.dumps(MODE_LABELS),
     # Hash of the config database the flight flew with (the config
-    # itself lives outside reData).
+    # itself lives outside reData). Genuinely run-level values stay
+    # run properties; the enum map moved to the channel's metadata
+    # (CHANNEL_METADATA).
     "config_hash": CONFIG_HASH,
 }
 
@@ -529,7 +545,8 @@ STREAMS = [
 def write_chunks(stream_label: str, rate: int, msg_offset: int,
                  channels: dict, n: int, start_epoch: float,
                  out_dir: Path, ts_us: np.ndarray | None = None,
-                 msg_idx: np.ndarray | None = None) -> list[Path]:
+                 msg_idx: np.ndarray | None = None,
+                 column_metadata: dict | None = None) -> list[Path]:
     """Slice one stream's channels into <= SEGMENT_ROWS-row Parquet chunks
     with the reserved stream_id/msg_id columns, client-convention types.
 
@@ -539,6 +556,11 @@ def write_chunks(stream_label: str, rate: int, msg_offset: int,
     ORIGINAL ones (the transmitter kept counting through the blackout).
     The defaults (the uniform arange(n)/rate grid) remain for standalone
     use.
+
+    column_metadata declares the stream's per-channel metadata (source
+    column → metadata object): it rides every chunk as file-level
+    key-value metadata under the ingest contract's key, and discovery
+    distributes it to the channels by column.
     """
     slug = stream_label.replace(".", "_")
     paths: list[Path] = []
@@ -560,6 +582,16 @@ def write_chunks(stream_label: str, rate: int, msg_offset: int,
             [f"{msg_offset + i:08d}" for i in msg_idx[lo:hi]], type=pa.string())
         arrays["stream_id"] = pa.array([stream_label] * (hi - lo), type=pa.string())
         schema = pa.schema([(k, v.type) for k, v in arrays.items()])
+        if column_metadata:
+            # The ingest contract's declaration: file-level key-value
+            # metadata mapping source columns to metadata objects —
+            # pyarrow's schema metadata lands in the Parquet file's
+            # key-value metadata, which discovery reads and distributes
+            # by column.
+            schema = schema.with_metadata({
+                b"redata.channel_metadata":
+                    json.dumps(column_metadata).encode("utf-8"),
+            })
         table = pa.Table.from_arrays(list(arrays.values()), schema=schema)
         path = out_dir / f"pf07_{slug}_seg{seg:03d}.parquet"
         pq.write_table(table, path, compression="snappy")
@@ -663,7 +695,9 @@ def main() -> int:
             n_out = len(next(iter(channels.values())))
             expected_rows[label] = n_out
             paths = write_chunks(label, rate, msg_offset, channels, n_out,
-                                 start_epoch, tmp, ts_us=ts_us, msg_idx=msg_idx)
+                                 start_epoch, tmp, ts_us=ts_us,
+                                 msg_idx=msg_idx,
+                                 column_metadata=CHANNEL_METADATA.get(label))
             elapsed = time.monotonic() - tg
             gen_total += elapsed
             total_rows += n_out
@@ -767,6 +801,15 @@ def main() -> int:
                 check(ch is not None and ch.value_type == want_type,
                       f"{qname}: value_type {want_type}",
                       f"got {getattr(ch, 'value_type', None)}")
+            # The enum map rides the CHANNEL now (the round-2 follow-up):
+            # the mode channel's metadata declares it; the run's
+            # properties no longer carry it.
+            mode_ch = by_q.get("veh.state.mode")
+            emap = (mode_ch.metadata or {}).get("enum_map") if mode_ch else None
+            check(isinstance(emap, dict) and len(emap) == len(MODE_LABELS)
+                  and emap.get("0") == "PAD_HOLD",
+                  "mode channel carries the enum map (per-channel metadata)",
+                  f"metadata={getattr(mode_ch, 'metadata', None)}")
 
             # Stored-data spot checks against the flight profile.
             def iso(off: float) -> str:

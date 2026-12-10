@@ -287,6 +287,33 @@ function RunInspector({
   );
 }
 
+/**
+ * The channel's enum label map, rendered "0=PAD_HOLD, 1=IGNITION, …" —
+ * null when the channel declares none. The metadata is a JSON object
+ * (the catalog always carries one, "{}" when undeclared); a malformed
+ * payload reads as none rather than crashing the inspector. Integer-like
+ * keys come back in numeric order (the JS object-key rule), so the codes
+ * render sorted without a sort.
+ */
+function enumLabels(metadata: string | null | undefined): string | null {
+  if (!metadata) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(metadata);
+  } catch {
+    return null;
+  }
+  const map =
+    typeof parsed === 'object' && parsed !== null
+      ? (parsed as { enum_map?: unknown }).enum_map
+      : undefined;
+  if (typeof map !== 'object' || map === null) return null;
+  const entries = Object.entries(map as Record<string, unknown>);
+  return entries.length > 0
+    ? entries.map(([code, label]) => `${code}=${label}`).join(', ')
+    : null;
+}
+
 function ChannelInspector({
   channel,
   plotted,
@@ -312,6 +339,7 @@ function ChannelInspector({
   tagsReadOnly: boolean;
   tagsUnavailable: boolean;
 }) {
+  const enumMap = enumLabels(channel.metadata);
   return (
     <>
       <h2 className="text-base font-semibold tracking-tight">
@@ -328,6 +356,12 @@ function ChannelInspector({
         <dd className="truncate">{channel.sourceColumn}</dd>
         <dt className="text-muted-foreground">Type</dt>
         <dd>{channel.valueType ?? '—'}</dd>
+        {enumMap !== null && (
+          <>
+            <dt className="text-muted-foreground">Enum map</dt>
+            <dd>{enumMap}</dd>
+          </>
+        )}
         <dt className="text-muted-foreground">Rows</dt>
         <dd>{channel.rowCount ?? '—'}</dd>
         <dt className="text-muted-foreground">Time range</dt>
