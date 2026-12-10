@@ -186,6 +186,12 @@ type PlotSnapshot {
   zoomFrom: String
   zoomTo: String
   channels: [PlotSnapshotChannel!]!
+  # The run's tags frozen at capture (annotations design D3): ALL of the
+  # captured runs' tags as of capture time, ordered by start then name.
+  # Replay seeds THIS set and never queries the live table, so changes
+  # after capture cannot leak. Old snapshots carry the empty list (tags
+  # did not exist when they were captured).
+  tags: [Annotation!]!
 }
 
 # One metadata key/value pair of a tag (annotations design D2): the open

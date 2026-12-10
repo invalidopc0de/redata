@@ -266,3 +266,82 @@ func TestGetTsChannelsByIDsOrderAndMissing(t *testing.T) {
 		t.Errorf("GetTsChannelsByIDs(nil) = (%d, %v, %v), want empty", len(channels), missing, err)
 	}
 }
+
+// TestPlotSnapshotTagsRoundTrip covers the tag embed (annotations design
+// D3): a capture's frozen tag set round-trips through the tags column —
+// order, channel link, span end, metadata pairs, and microsecond anchor
+// precision — and a capture with no tags seeds the empty set (the old
+// snapshots' default '[]' shape).
+func TestPlotSnapshotTagsRoundTrip(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+	run, thrust, _ := snapshotFixture(t, p)
+	frozen := freezeResolved(t, p, []uuid.UUID{thrust.ID})
+
+	base := time.Date(2026, 1, 1, 12, 0, 0, 123456000, time.UTC)
+	end := base.Add(time.Minute)
+	tags := []PlotSnapshotTag{
+		{
+			ID: uuid.New(), RunID: run.ID, Start: base, Name: "alpha",
+			Metadata: []AnnotationKeyValue{{Key: "phase", Value: "climb"}},
+		},
+		{
+			ID: uuid.New(), RunID: run.ID, ChannelID: &thrust.ID,
+			Start: base.Add(time.Hour), End: &end, Name: "beta",
+		},
+	}
+	snap, err := p.CreatePlotSnapshot(ctx, PlotSnapshotCreate{
+		RangeFrom: base, RangeTo: end, Buckets: 1200, Channels: frozen, Tags: tags,
+	})
+	if err != nil {
+		t.Fatalf("CreatePlotSnapshot: %v", err)
+	}
+
+	got, err := p.GetPlotSnapshot(ctx, snap.Code)
+	if err != nil {
+		t.Fatalf("GetPlotSnapshot: %v", err)
+	}
+	if len(got.Tags) != 2 {
+		t.Fatalf("frozen tags = %+v, want 2", got.Tags)
+	}
+	if got.Tags[0].ID != tags[0].ID || got.Tags[1].ID != tags[1].ID {
+		t.Errorf("frozen tag order = [%v %v], want input order",
+			got.Tags[0].ID, got.Tags[1].ID)
+	}
+	first := got.Tags[0]
+	if first.ChannelID != nil || first.End != nil {
+		t.Errorf("point tag gained link/end: %+v", first)
+	}
+	if len(first.Metadata) != 1 || first.Metadata[0].Key != "phase" || first.Metadata[0].Value != "climb" {
+		t.Errorf("frozen metadata = %+v, want the one pair", first.Metadata)
+	}
+	if !first.Start.Equal(base) || first.Start.Nanosecond() != 123456000 {
+		t.Errorf("frozen start = %v, want microsecond precision preserved", first.Start)
+	}
+	second := got.Tags[1]
+	if second.ChannelID == nil || *second.ChannelID != thrust.ID {
+		t.Errorf("frozen channel link = %v, want %s", second.ChannelID, thrust.ID)
+	}
+	if second.End == nil || !second.End.Equal(end) {
+		t.Errorf("frozen end = %v, want %v", second.End, end)
+	}
+	if len(second.Metadata) != 0 {
+		t.Errorf("frozen metadata = %+v, want the empty list (not nil)", second.Metadata)
+	}
+
+	// A capture with no tags seeds the empty set — the same shape old
+	// snapshots carry by the column default.
+	bare, err := p.CreatePlotSnapshot(ctx, PlotSnapshotCreate{
+		RangeFrom: base, RangeTo: end, Buckets: 1200, Channels: frozen,
+	})
+	if err != nil {
+		t.Fatalf("CreatePlotSnapshot(bare): %v", err)
+	}
+	bareGot, err := p.GetPlotSnapshot(ctx, bare.Code)
+	if err != nil {
+		t.Fatalf("GetPlotSnapshot(bare): %v", err)
+	}
+	if bareGot.Tags == nil || len(bareGot.Tags) != 0 {
+		t.Errorf("bare capture tags = %+v, want the empty set", bareGot.Tags)
+	}
+}

@@ -108,6 +108,7 @@ type ComplexityRoot struct {
 		Code      func(childComplexity int) int
 		CreatedAt func(childComplexity int) int
 		From      func(childComplexity int) int
+		Tags      func(childComplexity int) int
 		To        func(childComplexity int) int
 		ZoomFrom  func(childComplexity int) int
 		ZoomTo    func(childComplexity int) int
@@ -629,6 +630,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.PlotSnapshot.From(childComplexity), true
+
+	case "PlotSnapshot.tags":
+		if e.complexity.PlotSnapshot.Tags == nil {
+			break
+		}
+
+		return e.complexity.PlotSnapshot.Tags(childComplexity), true
 
 	case "PlotSnapshot.to":
 		if e.complexity.PlotSnapshot.To == nil {
@@ -3873,6 +3881,8 @@ func (ec *executionContext) fieldContext_Mutation_createPlotSnapshot(ctx context
 				return ec.fieldContext_PlotSnapshot_zoomTo(ctx, field)
 			case "channels":
 				return ec.fieldContext_PlotSnapshot_channels(ctx, field)
+			case "tags":
+				return ec.fieldContext_PlotSnapshot_tags(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type PlotSnapshot", field.Name)
 		},
@@ -4457,6 +4467,70 @@ func (ec *executionContext) fieldContext_PlotSnapshot_channels(_ context.Context
 				return ec.fieldContext_PlotSnapshotChannel_runName(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type PlotSnapshotChannel", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _PlotSnapshot_tags(ctx context.Context, field graphql.CollectedField, obj *model.PlotSnapshot) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_PlotSnapshot_tags(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Tags, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]*model.Annotation)
+	fc.Result = res
+	return ec.marshalNAnnotation2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐAnnotationᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_PlotSnapshot_tags(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "PlotSnapshot",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_Annotation_id(ctx, field)
+			case "runId":
+				return ec.fieldContext_Annotation_runId(ctx, field)
+			case "channelId":
+				return ec.fieldContext_Annotation_channelId(ctx, field)
+			case "start":
+				return ec.fieldContext_Annotation_start(ctx, field)
+			case "end":
+				return ec.fieldContext_Annotation_end(ctx, field)
+			case "name":
+				return ec.fieldContext_Annotation_name(ctx, field)
+			case "metadata":
+				return ec.fieldContext_Annotation_metadata(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_Annotation_createdAt(ctx, field)
+			case "updatedAt":
+				return ec.fieldContext_Annotation_updatedAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type Annotation", field.Name)
 		},
 	}
 	return fc, nil
@@ -5592,6 +5666,8 @@ func (ec *executionContext) fieldContext_Query_plotSnapshot(ctx context.Context,
 				return ec.fieldContext_PlotSnapshot_zoomTo(ctx, field)
 			case "channels":
 				return ec.fieldContext_PlotSnapshot_channels(ctx, field)
+			case "tags":
+				return ec.fieldContext_PlotSnapshot_tags(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type PlotSnapshot", field.Name)
 		},
@@ -10795,6 +10871,11 @@ func (ec *executionContext) _PlotSnapshot(ctx context.Context, sel ast.Selection
 			out.Values[i] = ec._PlotSnapshot_zoomTo(ctx, field, obj)
 		case "channels":
 			out.Values[i] = ec._PlotSnapshot_channels(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "tags":
+			out.Values[i] = ec._PlotSnapshot_tags(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}

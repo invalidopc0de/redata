@@ -406,7 +406,9 @@ type PlotSnapshotChannel struct {
 // definition. The code and CreatedAt are server-generated. ZoomFrom/ZoomTo
 // are the visible zoom window when the capture was taken zoomed (design
 // D7's zoom refinement) — both set or both nil; from/to stay the queried
-// range either way.
+// range either way. Tags is the run's tag set frozen at capture
+// (annotations design D3): ALL of the captured runs' tags as of capture
+// time, ordered by start then name.
 type PlotSnapshotCreate struct {
 	RangeFrom time.Time
 	RangeTo   time.Time
@@ -414,6 +416,24 @@ type PlotSnapshotCreate struct {
 	ZoomFrom  *time.Time
 	ZoomTo    *time.Time
 	Channels  []PlotSnapshotChannel
+	Tags      []PlotSnapshotTag
+}
+
+// PlotSnapshotTag is a tag frozen at capture time (annotations design
+// D3): the tag's full shape as the replay renders it — the same fields
+// the GraphQL Annotation type carries, so the frozen payload needs no
+// second wire dialect. The embedded set is the captured runs' tags as of
+// capture; changes after capture never leak into the citation.
+type PlotSnapshotTag struct {
+	ID        uuid.UUID
+	RunID     uuid.UUID
+	ChannelID *uuid.UUID
+	Start     time.Time
+	End       *time.Time
+	Name      string
+	Metadata  []AnnotationKeyValue
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // PlotSnapshot is a frozen plot definition behind a short code. A snapshot
@@ -431,6 +451,7 @@ type PlotSnapshot struct {
 	ZoomFrom  *time.Time
 	ZoomTo    *time.Time
 	Channels  []PlotSnapshotChannel
+	Tags      []PlotSnapshotTag
 }
 
 // PlotSnapshotStore persists plot snapshots. Deliberately there is no
