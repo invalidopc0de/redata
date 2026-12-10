@@ -7,7 +7,7 @@ import { test, expect } from '@playwright/test';
 // probe first and skip, so the suite stays green on every path. The
 // production path (the Docker image) always has the docs.
 
-const LANDING_H1 = 'reData Overview'; // the /docs/ landing's h1
+const LANDING_H1 = 're:Data Overview'; // the /docs/ landing's h1
 
 test('docs: linked from the app header and served at /docs', async ({ page, request }) => {
   const res = await request.get('/docs/');

@@ -3,9 +3,9 @@ sidebar_position: 1
 slug: /
 ---
 
-# reData Overview
+# re:Data Overview
 
-reData is a self-hosted centralized data storage service for hardware test
+re:Data is a self-hosted centralized data storage service for hardware test
 data. The goal: one place to store and retrieve the artifacts of test
 campaigns — runs and their metadata, high-volume timeseries telemetry
 (Parquet into a Trino/Iceberg/SeaweedFS lakehouse), and the plots and
@@ -64,5 +64,5 @@ deliberately does not design out). The GraphQL schema already carries inert
 - **[GraphQL API](api/index.md)** — conventions, [queries](api/queries.md),
   [mutations](api/mutations.md), and the [raw schema](api/schema.md)
 - **[Architecture](architecture.md)** — how the pieces fit together
-- **[Development](development.md)** — running reData locally
+- **[Development](development.md)** — running re:Data locally
 - **[Docs policy](docs-policy.md)** — the contract rules

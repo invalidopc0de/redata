@@ -8,7 +8,7 @@ From an empty machine to a plotted run in about five minutes.
 
 ## 1. Bring up the stack
 
-The Compose stack runs everything reData needs — the server, PostgreSQL
+The Compose stack runs everything re:Data needs — the server, PostgreSQL
 (metadata), SeaweedFS (S3: staged chunks + the Iceberg warehouse), and Trino
 (the query engine):
 
@@ -41,7 +41,7 @@ its details, properties, and telemetry sections.
 
 ## 3. Upload telemetry
 
-reData takes Parquet telemetry files. For a first taste the repo ships a
+re:Data takes Parquet telemetry files. For a first taste the repo ships a
 fixture — `redata-frontend/e2e/fixtures/telemetry-fixture.parquet`: two
 channels (`thrust` with unit `lbf`, and `ego`) at 1 Hz for ten minutes.
 

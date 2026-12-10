@@ -39,7 +39,7 @@ These docs are a **contract of features that already work**. The rules:
 
 ## Why a contract?
 
-reData is a small, self-hosted service — its users (today: its author)
+re:Data is a small, self-hosted service — its users (today: its author)
 should be able to trust that anything documented here works today, without
 reading the source or the roadmap. Docs that over-promise are worse than
 sparse docs: they erode trust in everything else.

@@ -4,7 +4,7 @@ sidebar_position: 1
 
 # GraphQL API Conventions
 
-reData exposes a single GraphQL endpoint. This page covers the conventions
+re:Data exposes a single GraphQL endpoint. This page covers the conventions
 that apply to every operation; [queries](queries.md) and
 [mutations](mutations.md) document the individual fields.
 
@@ -24,7 +24,7 @@ environment the frontend and API share one origin — no CORS needed.
 
 **None at this stage** (a deliberate scope decision). The service assumes a
 trusted network — today that means a local/minikube dev environment. Do not
-expose a reData instance to untrusted networks without adding auth.
+expose a re:Data instance to untrusted networks without adding auth.
 
 ## Identifiers
 

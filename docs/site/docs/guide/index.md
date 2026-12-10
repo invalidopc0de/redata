@@ -4,7 +4,7 @@ sidebar_position: 1
 
 # User Guide
 
-reData stores the artifacts of hardware test campaigns — runs and their
+re:Data stores the artifacts of hardware test campaigns — runs and their
 metadata, plus high-volume telemetry — so review teams can find, inspect, and
 plot what happened during a test. This guide is the task-oriented path through
 the product. Like the rest of these docs it is a **contract**: every feature
@@ -13,7 +13,7 @@ described here is implemented and verified (see the
 interface renders them.
 
 The [README roadmap](https://github.com/invalidopc0de/redata#roadmap) frames
-reData around the three phases of data review; the guide maps to them:
+re:Data around the three phases of data review; the guide maps to them:
 
 1. **Exploratory review** — plot a run's channels, see what the system did,
    distill findings into review documents with links to plots. Covered by

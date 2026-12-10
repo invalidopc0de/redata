@@ -4,7 +4,7 @@ sidebar_position: 3
 
 # Development
 
-How to run reData locally. Every workflow on this page has been executed and
+How to run re:Data locally. Every workflow on this page has been executed and
 verified on the development machine (macOS, Apple Silicon).
 
 ## Prerequisites
