@@ -1788,10 +1788,11 @@ truncation. The visual batch lands with it:
    (the garbled bracket at narrow brush widths).
 3. The track gets a highlight color (bg-muted/40 is near-invisible on
    the dark theme) so the bar reads as interactive.
-4. Placement and the right-offset from the inspector resizer: pending
-   Mark's clarification of "between the two timelines"; the offset is
-   read as leaving a gutter between the navigator's right edge and the
-   resizer's grab zone.
+4. Placement (Mark, decision card 2026-12-10): the track+brush sits
+   BETWEEN the two tick rows — the shared axis ticks above, the
+   navigator's full-run ladder below as the track's ruler. The
+   right-offset is read as leaving a gutter between the navigator's
+   right edge and the resizer's grab zone.
 5. The per-channel visibility toggle swaps the disclosure carets for an
    open/closed eye — collapsing hides the trace, it does not fold a
    list, so the caret misdescribes the control.
