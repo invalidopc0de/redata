@@ -580,9 +580,11 @@ test.describe('annotations (tags)', () => {
     const layerBox = await layer.boundingBox();
     expect(layerBox).not.toBeNull();
 
-    // Place a tag, then leave tag mode: off-mode, the markers stay
-    // clickable — a click selects and opens the popover (D4). The position
-    // spreads from the other journeys' placements.
+    // Place a tag, then leave tag mode: off-mode, a click at a marker's
+    // position still selects and opens the popover (D4) — the decoration
+    // itself is pointer-events-none (the round-2 rule), so the click
+    // resolves by geometry at the document level. The position spreads
+    // from the other journeys' placements.
     await tagModeButton(page).click();
     await page.mouse.click(
       layerBox!.x + layerBox!.width * 0.2,
@@ -595,8 +597,16 @@ test.describe('annotations (tags)', () => {
     await expect(markerNamed(row, 'popper')).toHaveCount(1);
     await tagModeButton(page).click(); // mode off
 
-    // The marker click: select + the popover at the anchor.
-    await markerNamed(row, 'popper').click();
+    // The marker click: select + the popover at the anchor. The click
+    // goes to the marker's coordinates — landing on the canvas beneath
+    // the transparent decoration — and the overlay's geometry resolution
+    // opens the popover.
+    const markerBox = await markerNamed(row, 'popper').boundingBox();
+    expect(markerBox).not.toBeNull();
+    await page.mouse.click(
+      markerBox!.x + markerBox!.width / 2,
+      markerBox!.y + markerBox!.height / 2,
+    );
     const popover = row.locator('[data-tag-popover]');
     await expect(popover).toBeVisible();
     await expect(popover).toContainText('popper');
@@ -613,6 +623,93 @@ test.describe('annotations (tags)', () => {
     );
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toBeHidden();
+
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('the overlay never captures gestures or focus: Cmd+drag across a band zooms, middle-drag pans, the tab order skips it', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    const row = await gotoExploreWithRow(page);
+
+    // The band to gesture over: the span the first journey placed (the
+    // journeys share one run's tag set).
+    const band = markerNamed(row, 'window');
+    await expect(band).toHaveCount(1);
+    const bandBox = await band.boundingBox();
+    expect(bandBox).not.toBeNull();
+
+    const track = page.getByTestId('run-navigator-track');
+    const brush = page.getByTestId('run-navigator-brush');
+    await expect(track).toBeVisible();
+    const trackBox = await track.boundingBox();
+    const brushFull = await brush.boundingBox();
+    expect(trackBox).not.toBeNull();
+    expect(brushFull).not.toBeNull();
+    // Full window to start: the brush spans the track.
+    expect(brushFull!.width / trackBox!.width).toBeGreaterThan(0.9);
+
+    const bandY = bandBox!.y + bandBox!.height / 2;
+
+    // Cmd+drag ACROSS THE BAND zooms to the range: the band is
+    // pointer-events-none, so the gesture lands on the canvas beneath
+    // (uPlot's native cursor drag) instead of dying on the decoration.
+    await page.keyboard.down('Meta');
+    await page.mouse.move(bandBox!.x - 80, bandY);
+    await page.mouse.down();
+    await page.mouse.move(bandBox!.x + bandBox!.width + 80, bandY, {
+      steps: 8,
+    });
+    await page.mouse.up();
+    await page.keyboard.up('Meta');
+
+    // The window narrowed: the brush is now well short of the track.
+    await expect
+      .poll(
+        async () => {
+          const b = await brush.boundingBox();
+          const t = await track.boundingBox();
+          return b !== null && t !== null ? b.width / t.width : 0;
+        },
+        { timeout: 10_000 },
+      )
+      .toBeLessThan(0.8);
+
+    // Middle-drag over the band PANS: the window (no longer full-range)
+    // moves under the gesture, and the brush rides it.
+    const before = await brush.boundingBox();
+    expect(before).not.toBeNull();
+    await page.mouse.move(bandBox!.x + bandBox!.width / 2, bandY);
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(bandBox!.x + bandBox!.width / 2 - 100, bandY, {
+      steps: 6,
+    });
+    await page.mouse.up({ button: 'middle' });
+    const after = await brush.boundingBox();
+    expect(after).not.toBeNull();
+    expect(Math.abs(after!.x - before!.x)).toBeGreaterThan(2);
+
+    // The tab order skips the overlay: no descendant of the marker layer
+    // is focusable (no buttons, no tabindex) — the decorations hold no
+    // focus at all.
+    const focusableInLayer = await row
+      .locator('[data-tag-layer]')
+      .evaluateAll((els) =>
+        els.filter((el) => {
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') {
+            return false;
+          }
+          if (el.tabIndex >= 0) return true;
+          return (
+            ['A', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(
+              el.tagName,
+            ) && !el.hasAttribute('disabled')
+          );
+        }).length,
+      );
+    expect(focusableInLayer).toBe(0);
 
     expect(consoleErrors).toEqual([]);
   });

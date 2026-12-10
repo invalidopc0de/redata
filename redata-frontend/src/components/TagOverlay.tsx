@@ -17,10 +17,17 @@ import { Y_AXIS_WIDTH } from './TimeseriesPlot';
  */
 const CLUSTER_THRESHOLD_PX = 10;
 
-/** The gesture's drag threshold: a press that moves past it is a span
- *  drag, a press that stays is a point click (the same 4px family as the
- *  tree's and the stack's reorder gestures). */
+/**
+ * The gesture's drag threshold: a press that moves past it is a span
+ * drag, a press that stays is a point click (the same 4px family as the
+ * tree's and the stack's reorder gestures). It also gates the popover:
+ * a click that moved past it was a drag, not a selection.
+ */
 const DRAG_THRESHOLD_PX = 4;
+
+/** The point marker's hit radius (px) for the popover's click
+ *  resolution: the marker paints 12px wide, centered on its slot. */
+const MARKER_HIT_PX = 6;
 
 interface TagOverlayProps {
   /** The row's channels — the visibility rule's subject and the
@@ -58,12 +65,20 @@ interface TagOverlayProps {
  * The row's tag markers (annotations design D4/D5): a point is a tick +
  * small flag at the anchor time, a span a translucent band across the
  * row's plot height — both DOM elements positioned from the lens window
- * (never per-pixel DOM), riding the row's x-scale like the traces. The
- * overlay is the row's plot-area sibling of the chart: it captures
- * gestures only while tag mode is on (the mode is a MODE, not a
- * modifier — the shipped drag-zoom family stays untouched off-mode), and
- * its markers stay clickable off-mode (click selects: the list scrolls
- * and a popover offers Edit/Delete).
+ * (never per-pixel DOM), riding the row's x-scale like the traces.
+ *
+ * The overlay's decorations are GESTURE-TRANSPARENT and never hold
+ * focus (Mark's round-2 rule): markers, bands, and badges are
+ * non-focusable role=img elements, pointer-events-none at all times —
+ * the plot's gesture family (uPlot's native cursor drag-zoom and
+ * Cmd+drag zoom-to-range, the middle-button pan, the wheel) lives on the
+ * plot's own container/canvas, a sibling subtree of this overlay, so a
+ * press landing on a decoration would die there instead of reaching
+ * them. The one interaction that remains is a click without movement
+ * opening the tag's popover (and selecting it in the list): resolved by
+ * the document-level click below, which the canvas-side click bubbles
+ * up through. In tag mode the layer itself is the placement surface (the
+ * mode's gestures, off-mode the layer is inert).
  */
 export function TagOverlay({
   channels,
@@ -151,6 +166,25 @@ export function TagOverlay({
       .filter((s): s is { id: string; x: number } => s !== null)
       .filter((s) => s.x >= -1 && s.x <= width + 1);
     return clusterMarkers(slots, CLUSTER_THRESHOLD_PX);
+  }, [visible, hasGeometry, xOf, width]);
+
+  // The span bands' geometry — the render and the click's hit-test read
+  // the same clamped rectangles: a band clamps to the window (a span
+  // straddling the edge draws from the edge); zero-width spans collapse
+  // to list-only.
+  const spans = useMemo(() => {
+    if (!hasGeometry) return [];
+    return visible
+      .filter((t): t is Tag & { end: string } => t.end !== null)
+      .flatMap((tag) => {
+        const startUs = parseEpochUs(tag.start);
+        const endUs = parseEpochUs(tag.end);
+        if (startUs === null || endUs === null) return [];
+        const left = Math.max(xOf(startUs / 1000), 0);
+        const right = Math.min(xOf(endUs / 1000), width);
+        if (right <= left && right - left < 1) return [];
+        return [{ tag, left, right }];
+      });
   }, [visible, hasGeometry, xOf, width]);
 
   const tagById = useMemo(() => {
@@ -247,10 +281,101 @@ export function TagOverlay({
     return () => document.removeEventListener('pointerdown', away, true);
   }, [popover]);
 
-  const handleMarkerClick = (tag: Tag, x: number) => {
-    onSelectTag(tag);
-    setPopover((prev) => (prev?.tag.id === tag.id ? null : { tag, x }));
-  };
+  // The click's resolution — two paths, one answer. The TARGET path:
+  // the event's target IS a decoration (jsdom's synthetic clicks target
+  // elements directly; pointer-events is inert without the stylesheet,
+  // so the unit pins drive the markers this way). The GEOMETRY path:
+  // the real-browser truth — the decorations are pointer-events-none,
+  // so a press lands on the plot's canvas beneath them and the click
+  // resolves by POSITION: a single-slot marker within the hit radius,
+  // or a band's span. Cluster badges resolve to nothing (the list is
+  // where a pile lives).
+  const resolveClick = useCallback(
+    (event: MouseEvent): { tag: Tag; x: number } | null => {
+      const layer = layerRef.current;
+      if (!layer) return null;
+      if (event.target instanceof Element) {
+        const id = event.target
+          .closest('[data-tag-id]')
+          ?.getAttribute('data-tag-id');
+        const tag = id ? tagById.get(id) : undefined;
+        if (tag) {
+          if (tag.end !== null) {
+            const span = spans.find((s) => s.tag.id === tag.id);
+            if (span) return { tag, x: (span.left + span.right) / 2 };
+          }
+          const cluster = clusters.find((c) => c.ids.includes(tag.id));
+          return { tag, x: cluster ? cluster.x : 0 };
+        }
+      }
+      const rect = layer.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      if (y < 0 || y > rect.height) return null;
+      for (const cluster of clusters) {
+        if (cluster.ids.length > 1) continue; // a badge is list-only
+        const tag = tagById.get(cluster.ids[0]);
+        if (tag && Math.abs(cluster.x - x) <= MARKER_HIT_PX) {
+          return { tag, x: cluster.x };
+        }
+      }
+      for (const span of spans) {
+        if (x >= span.left && x <= span.right) {
+          return { tag: span.tag, x: (span.left + span.right) / 2 };
+        }
+      }
+      return null;
+    },
+    [clusters, spans, tagById],
+  );
+
+  // The round-2 rule's one surviving interaction: OFF-mode, a click
+  // without movement on a marker selects the tag and opens its popover.
+  // The decorations take no pointer events (the plot's gesture family —
+  // drag-zoom, Cmd+drag, middle-drag pan, wheel — lives on the plot's
+  // own container, a sibling subtree), so the resolution listens here:
+  // the canvas-side click bubbles up through the document. The movement
+  // gate separates a selection (a press that stayed) from a drag (a
+  // press that moved past the threshold — a zoom or pan, not this).
+  useEffect(() => {
+    if (tagMode) return;
+    let down: { x: number; y: number } | null = null;
+    const onPointerDown = (event: PointerEvent) => {
+      down = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+    };
+    const onClick = (event: MouseEvent) => {
+      const start = down;
+      down = null;
+      if (!start) return;
+      if (
+        Math.abs(event.clientX - start.x) > DRAG_THRESHOLD_PX ||
+        Math.abs(event.clientY - start.y) > DRAG_THRESHOLD_PX
+      ) {
+        return;
+      }
+      // The popover's own surface handles its clicks (Edit/Delete).
+      if (popoverRef.current?.contains(event.target as Node)) return;
+      const hit = resolveClick(event);
+      if (!hit) return;
+      onSelectTag(hit.tag);
+      setPopover((prev) =>
+        prev?.tag.id === hit.tag.id ? null : { tag: hit.tag, x: hit.x },
+      );
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('click', onClick);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('click', onClick);
+    };
+  }, [tagMode, resolveClick, onSelectTag]);
+
+  // The rule's landing point: focus rides INTO the popover when it
+  // opens — never onto the overlay's decorations (they hold no focus
+  // at all). The card takes focus; Tab from there walks its buttons.
+  useEffect(() => {
+    if (popover !== null) popoverRef.current?.focus();
+  }, [popover]);
 
   if (!hasWindow) {
     // No lens yet (an empty or loading stack): nothing to position
@@ -283,41 +408,32 @@ export function TagOverlay({
       >
         {/* The span bands: translucent across the row's plot height,
             clamped to the window (a span straddling the edge draws from
-            the edge). */}
-        {visible
-          .filter((t): t is Tag & { end: string } => t.end !== null)
-          .map((tag) => {
-            const startUs = parseEpochUs(tag.start);
-            const endUs = parseEpochUs(tag.end);
-            if (startUs === null || endUs === null) return null;
-            const left = Math.max(xOf(startUs / 1000), 0);
-            const right = Math.min(xOf(endUs / 1000), width);
-            // Zero-width spans collapse here (list-only); out-of-window spans clamp away too.
-            if (right <= left && right - left < 1) return null;
-            const selected = tag.id === selectedTagId;
-            return (
-              <button
-                key={tag.id}
-                type="button"
-                data-tag-id={tag.id}
-                data-tag-name={tag.name}
-                aria-label={`Tag ${tag.name}, span from ${formatTagStamp(
-                  tag.start,
-                )} to ${formatTagStamp(tag.end)}`}
-                aria-pressed={selected}
-                onClick={() => handleMarkerClick(tag, (left + right) / 2)}
-                className={`pointer-events-auto absolute inset-y-0 border-x transition-colors${
-                  selected
-                    ? ' border-primary bg-primary/30'
-                    : ' border-primary/40 bg-primary/15 hover:bg-primary/25'
-                }`}
-                style={{
-                  left: `${left}px`,
-                  width: `${Math.max(right - left, 1)}px`,
-                }}
-              />
-            );
-          })}
+            the edge). Decorations: non-focusable, pointer-events-none —
+            the click that opens a band's popover resolves at the
+            document, by geometry. */}
+        {spans.map(({ tag, left, right }) => {
+          const selected = tag.id === selectedTagId;
+          return (
+            <div
+              key={tag.id}
+              role="img"
+              data-tag-id={tag.id}
+              data-tag-name={tag.name}
+              aria-label={`Tag ${tag.name}, span from ${formatTagStamp(
+                tag.start,
+              )} to ${formatTagStamp(tag.end)}`}
+              className={`absolute inset-y-0 border-x${
+                selected
+                  ? ' border-primary bg-primary/30'
+                  : ' border-primary/40 bg-primary/15'
+              }`}
+              style={{
+                left: `${left}px`,
+                width: `${Math.max(right - left, 1)}px`,
+              }}
+            />
+          );
+        })}
         {/* The point markers: one tick + flag per cluster slot; a
             cluster renders as its count badge (role=img — the badge
             states the pile, the list is where the tags live). */}
@@ -340,15 +456,13 @@ export function TagOverlay({
           if (!tag) return null;
           const selected = tag.id === selectedTagId;
           return (
-            <button
+            <div
               key={tag.id}
-              type="button"
+              role="img"
               data-tag-id={tag.id}
               data-tag-name={tag.name}
               aria-label={`Tag ${tag.name} at ${formatTagStamp(tag.start)}`}
-              aria-pressed={selected}
-              onClick={() => handleMarkerClick(tag, cluster.x)}
-              className="pointer-events-auto absolute inset-y-0 w-3 -translate-x-1/2"
+              className="absolute inset-y-0 w-3 -translate-x-1/2"
               style={{ left: `${cluster.x}px` }}
             >
               {/* The tick: the anchor's hairline down the plot height. */}
@@ -366,7 +480,7 @@ export function TagOverlay({
                   selected ? ' text-primary' : ' text-primary/80'
                 }`}
               />
-            </button>
+            </div>
           );
         })}
         {/* The drag preview band: a direct-style-write sibling of the
@@ -387,6 +501,9 @@ export function TagOverlay({
       {popover && (
         <div
           ref={popoverRef}
+          role="dialog"
+          aria-label={`Tag ${popover.tag.name}`}
+          tabIndex={-1}
           data-tag-popover={popover.tag.id}
           className="pointer-events-auto absolute top-6 z-20 w-52 rounded-md border bg-popover p-2 text-xs shadow-md"
           style={{

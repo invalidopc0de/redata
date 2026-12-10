@@ -34,6 +34,11 @@ import {
  */
 const ZOOM_SETTLE_MS = 500;
 
+/** The press-movement threshold (the 4px family as the tree's and the
+ *  stack's reorder gestures): a release whose press stayed within it was
+ *  a click, not a drag — no window to settle. */
+const PRESS_DRAG_THRESHOLD_PX = 4;
+
 /**
  * The y-axis band's fixed width (CSS px). Every plot in the stack must
  * start its plot area at the same x — uPlot reserves an extra 30px band
@@ -1137,6 +1142,21 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         // closure — the first report's load has not committed busy yet,
         // so the re-query could fan out twice.
         if (event.type === 'pointerup' && panBtn !== null) return;
+        // The click gate: a press that stayed within the threshold was a
+        // click, not a drag release — there is no window it changed, and
+        // settling anyway lets an edge snap re-commit the lens under a
+        // gesture that moved nothing (the overlay's marker clicks ride
+        // this canvas; a settle would move the lens out from under the
+        // popover a click opens).
+        const pressed = pressing;
+        pressing = false;
+        if (
+          pressed &&
+          Math.abs(event.clientX - pressX) <= PRESS_DRAG_THRESHOLD_PX &&
+          Math.abs(event.clientY - pressY) <= PRESS_DRAG_THRESHOLD_PX
+        ) {
+          return;
+        }
         // Item 20: the drag-select release is a deliberate act — the
         // window is final at pointer-up, so the settle skips the quiet
         // period. The READ rides the next frame (settleAfterCommit):
@@ -1253,6 +1273,26 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // and that is the settle signal for drag gestures.
       container.addEventListener('pointerup', onPointerUp);
       container.addEventListener('pointercancel', onPointerUp);
+      // The press origin behind the release's settle gate: uPlot's cursor
+      // drag ends at a pointerup — but so does a plain CLICK, and a
+      // click's settle reports the window a frame out, where an edge
+      // snap can re-commit the lens. The press origin (the same 4px
+      // family as the tree's and the stack's reorder gestures) lets the
+      // release tell the two apart: only a press that MOVED was a drag
+      // release; a press that stayed is a click, and a click has no
+      // window to settle. (The overlay's marker clicks resolve at the
+      // document level and ride this same canvas — a settle racing them
+      // would move the lens under the popover they open.)
+      let pressX = 0;
+      let pressY = 0;
+      let pressing = false;
+      const onPressDown = (event: PointerEvent) => {
+        if (event.button !== 0) return;
+        pressing = true;
+        pressX = event.clientX;
+        pressY = event.clientY;
+      };
+      container.addEventListener('pointerdown', onPressDown);
       // Middle-button pan (CDR item 12): uPlot's native drag-zoom rides
       // button 0 (filtBtn0), so button 1 is free — and the gesture family
       // wants it for panning (Cmd+drag stays zoom-to-range; uPlot ignores the
@@ -1338,6 +1378,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         container.removeEventListener('pointerup', onPointerUp);
         container.removeEventListener('pointercancel', onPointerUp);
         container.removeEventListener('pointerdown', onPanDown);
+        container.removeEventListener('pointerdown', onPressDown);
         container.removeEventListener('pointermove', onPanMove);
         container.removeEventListener('pointerup', onPanUp);
         window.clearTimeout(settleTimer);

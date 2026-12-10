@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TagOverlay } from './TagOverlay';
 import type { PlotChannel } from '@/api/timeseries';
@@ -9,7 +9,10 @@ import type { Tag } from '@/api/tags';
 // markers and bands position from the lens window (the geometry rides a
 // ResizeObserver frame), dense anchors collapse into one count badge, the
 // popover offers the management surface off-mode, and the visibility rule
-// hides a hidden channel's linked tags.
+// hides a hidden channel's linked tags. The round-2 rule rides here too:
+// the decorations never capture gestures or focus — transparent to the
+// pointer, out of the tab order — and the one surviving interaction is a
+// click without movement opening the popover (focus lands inside it).
 
 const LAYER_WIDTH = 600;
 
@@ -110,7 +113,7 @@ beforeEach(() => {
 describe('TagOverlay (markers)', () => {
   it('renders a point marker at the anchor time', () => {
     harness({ tags: [tag({ id: 't1', name: 'max Q' })] });
-    const marker = screen.getByRole('button', { name: /^Tag max Q at / });
+    const marker = screen.getByRole('img', { name: /^Tag max Q at / });
     expect(marker).toHaveAttribute('data-tag-name', 'max Q');
     expect(marker).toHaveStyle({ left: '300px' });
   });
@@ -126,7 +129,7 @@ describe('TagOverlay (markers)', () => {
         }),
       ],
     });
-    const band = screen.getByRole('button', {
+    const band = screen.getByRole('img', {
       name: /^Tag window, span from .+ to .+$/,
     });
     expect(band).toHaveAttribute('data-tag-name', 'window');
@@ -145,8 +148,8 @@ describe('TagOverlay (markers)', () => {
     expect(
       screen.getByRole('img', { name: /2 tags at this position/ }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Tag a at / })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Tag b at / })).toBeNull();
+    expect(screen.queryByRole('img', { name: /^Tag a at / })).toBeNull();
+    expect(screen.queryByRole('img', { name: /^Tag b at / })).toBeNull();
   });
 
   it('renders nothing without a lens', () => {
@@ -165,10 +168,10 @@ describe('TagOverlay (visibility rule, D5)', () => {
       hiddenChannelIds: ['ch-1'],
     });
     expect(
-      screen.queryByRole('button', { name: /^Tag linked at / }),
+      screen.queryByRole('img', { name: /^Tag linked at / }),
     ).toBeNull();
     expect(
-      screen.getByRole('button', { name: /^Tag runlevel at / }),
+      screen.getByRole('img', { name: /^Tag runlevel at / }),
     ).toBeTruthy();
   });
 });
@@ -183,7 +186,7 @@ describe('TagOverlay (the marker popover)', () => {
     const { onSelectTag, onPlace } = harness({ tags: [clicked] });
 
     await userEvent.click(
-      screen.getByRole('button', { name: /^Tag max Q at / }),
+      screen.getByRole('img', { name: /^Tag max Q at / }),
     );
 
     expect(onSelectTag).toHaveBeenCalledWith(clicked);
@@ -200,7 +203,7 @@ describe('TagOverlay (the marker popover)', () => {
   it('the popover Edit and Delete hand the clicked tag to their callbacks', async () => {
     const clicked = tag({ id: 't1', name: 'max Q' });
     const { onEditTag, onDeleteTag } = harness({ tags: [clicked] });
-    const marker = screen.getByRole('button', { name: /^Tag max Q at / });
+    const marker = screen.getByRole('img', { name: /^Tag max Q at / });
 
     await userEvent.click(marker);
     await userEvent.click(screen.getByRole('button', { name: /^Edit$/ }));
@@ -216,12 +219,75 @@ describe('TagOverlay (the marker popover)', () => {
     harness({ tags: [tag({ id: 't1', name: 'max Q' })], frozen: true });
 
     await userEvent.click(
-      screen.getByRole('button', { name: /^Tag max Q at / }),
+      screen.getByRole('img', { name: /^Tag max Q at / }),
     );
 
     expect(document.querySelector('[data-tag-popover]')).not.toBeNull();
     expect(screen.queryByRole('button', { name: /^Edit$/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Delete$/ })).toBeNull();
+  });
+
+  it('keeps the decorations out of the tab order and off the pointer', () => {
+    harness({
+      tags: [
+        tag({ id: 't1', name: 'max Q' }),
+        tag({
+          id: 't2',
+          name: 'window',
+          start: '2026-12-01T00:00:25.000000Z',
+          end: '2026-12-01T00:01:15.000000Z',
+        }),
+      ],
+    });
+    // The decorations render as non-focusable role=img — never buttons,
+    // never tabbable: the tab order skips the overlay entirely.
+    const decorations = screen.getAllByRole('img', { name: /^Tag / });
+    expect(decorations.length).toBe(2);
+    for (const el of decorations) {
+      expect(el.tagName).not.toBe('BUTTON');
+      expect(el).not.toHaveAttribute('tabindex');
+      // The pointer passes through them: no decoration re-enables
+      // pointer events (the class is jsdom's only visible signal —
+      // computed pointer-events is inert without the stylesheet).
+      expect(el.className).not.toContain('pointer-events-auto');
+    }
+    // With the popover shut, the overlay renders no buttons at all.
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('a click without movement opens the popover; a moved press does not', () => {
+    const clicked = tag({ id: 't1', name: 'max Q' });
+    const { onSelectTag } = harness({ tags: [clicked] });
+    const marker = screen.getByRole('img', { name: /^Tag max Q at / });
+
+    // A press that stays: the selection and the popover.
+    fireEvent.pointerDown(marker, { clientX: 100, clientY: 100 });
+    fireEvent.click(marker, { clientX: 100, clientY: 100 });
+    expect(onSelectTag).toHaveBeenCalledWith(clicked);
+    expect(document.querySelector('[data-tag-popover]')).not.toBeNull();
+
+    // The away listener owns the close path: a press elsewhere shuts
+    // it (and records a new press origin).
+    fireEvent.pointerDown(document.body, { clientX: 0, clientY: 0 });
+    expect(document.querySelector('[data-tag-popover]')).toBeNull();
+
+    // The same press moved past the threshold: a drag (a zoom or a
+    // pan), not a selection — the popover stays shut.
+    fireEvent.pointerDown(marker, { clientX: 100, clientY: 100 });
+    fireEvent.click(marker, { clientX: 160, clientY: 100 });
+    expect(document.querySelector('[data-tag-popover]')).toBeNull();
+  });
+
+  it('focus rides into the popover when it opens', async () => {
+    harness({ tags: [tag({ id: 't1', name: 'max Q' })] });
+
+    await userEvent.click(
+      screen.getByRole('img', { name: /^Tag max Q at / }),
+    );
+
+    const popover = document.querySelector('[data-tag-popover]');
+    expect(popover).not.toBeNull();
+    expect(popover).toHaveFocus();
   });
 });
 
