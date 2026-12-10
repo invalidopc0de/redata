@@ -1470,7 +1470,7 @@ HITL run I need in one glance instead of the list → details → back loop.
 - **Entry/exit:** app entry; exits via tree selection, saved views, the
   detail pane's Explore jump.
 - **Derived requirements:** REQ-runb.discover, REQ-runb.browse
-- **Status:** proposed (direction round answered 2026-12-09)
+- **Status:** approved (PDR passed 2026-12-09)
 
 ### US-runb.tree: Browse by system group
 
@@ -1494,7 +1494,7 @@ structure instead of remembering run names.
 - **States:** collapsed / expanded / loading (per system) / empty group.
 - **Entry/exit:** discovery pane; exits via selection or filters.
 - **Derived requirements:** REQ-runb.groups, REQ-runb.browse, REQ-runb.deeplink
-- **Status:** proposed
+- **Status:** approved (PDR passed 2026-12-09)
 
 ### US-runb.inspect: Inspect a run in place
 
@@ -1519,7 +1519,7 @@ so that I never leave the browse flow to answer "what is this run?"
 - **States:** placeholder / loading / success / run-deleted (loud).
 - **Entry/exit:** detail pane; exits via Explore jump or deep link.
 - **Derived requirements:** REQ-runb.browse, REQ-runb.discover
-- **Status:** proposed
+- **Status:** approved (PDR passed 2026-12-09)
 
 ### US-runb.saved-views: Save and share discovery views
 
@@ -1541,4 +1541,4 @@ discovery is one click.
 - **States:** none saved / saved / applied / modified-since-saved.
 - **Entry/exit:** discovery pane.
 - **Derived requirements:** REQ-runb.saved-views
-- **Status:** proposed
+- **Status:** approved (PDR passed 2026-12-09)
