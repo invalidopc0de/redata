@@ -1129,3 +1129,43 @@ asked for; wheel + middle-drag cover pan).
 
 Queued with items 6-11 for the dispatch after the item 1/5 rework; one
 rebuild carries everything.
+
+### Product direction (Mark, 2026-12-09) — live visual sync during a
+gesture (item 13)
+
+Mark: UI interactions (like zooming) should apply to all rows at the
+same time, "rather than waiting for the setting time for it to apply to
+all them" — today the other rows follow only when the 500 ms settle
+debounce fires after the gesture goes quiet; during an active zoom on
+one row, that row moves and the rest lag.
+
+Design (carried at risk, flagged for veto):
+
+- The VISUAL half goes LIVE per gesture event: a wheel notch (or a
+  drag-select RELEASE) on one row broadcasts its window to the other
+  rows immediately (direct setXWindow writes — the established
+  no-React-state-per-move idiom), so the whole stack moves together
+  DURING the gesture. An interim report from TimeseriesPlot (alongside
+  the settle report) carries the window upward per event; rAF-throttle
+  if the event rate demands it.
+- The RE-QUERY half stays at settle, unchanged: the deadband, the
+  triggering set, the busy skip, and the query economy all ride the
+  settle debounce exactly as now. Data refinement waiting for the
+  gesture to go quiet is the design (D3), and the in-place swap means
+  there is no visual gap while it waits.
+- The axis strip (StackTimeAxis) reads lensWindow state: whether it
+  updates live (rAF-throttled state writes) or catches up at settle is
+  the implementer's call — the requirement is the ROWS follow live; the
+  strip's liveness is a performance trade-off (the cursor precedent is
+  direct writes, no per-move state).
+- Item 12's pan is live by construction (it sets the window per event);
+  the same interim-report mechanism serves it. Buttons/hotkeys/fit
+  already broadcast via the shared action path.
+- The settle broadcast remains as a final catch-up (idempotent — the
+  same window; covers any event that bypassed the interim report).
+- Tests: a unit pin — an interim wheel event broadcasts to the other
+  rows before any settle fires; the e2e settle semantics are unchanged
+  and the existing zoom tests keep passing.
+
+Queued with items 6-12 for the dispatch after the item 1/5 rework; one
+rebuild carries everything.
