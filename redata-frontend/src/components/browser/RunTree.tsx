@@ -69,11 +69,23 @@ interface RunFocusEntry extends TreeFocusEntry {
 }
 
 /** A count chip: mono, tight (the mockup's density). Run-browser trailing
- * affordance — not shared (the channel tree trails a remove button). */
-function Count({ value }: { value: number }) {
+ * affordance — not shared (the channel tree trails a remove button). Its
+ * id joins the row's accessible name (with the sr-only unit), so the
+ * chip's visible text stays part of the name — axe's
+ * label-content-name-mismatch compares the row's concatenated text
+ * against the name, and the accname join puts a space between the label
+ * and the chip: the leading space keeps the two in agreement (it collapses
+ * out of the rendered line box, so the chip's visual position is
+ * unchanged). */
+function Count({ value, id }: { value: number; id: string }) {
   return (
-    <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+    <span
+      id={id}
+      className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground"
+    >
+      {' '}
       {value}
+      <span className="sr-only"> runs</span>
     </span>
   );
 }
@@ -177,7 +189,9 @@ function SystemRuns({
 
 /** Day sections + their run rows (shared by both sourcing modes). Day
  * headers are run-browser section labels, not scaffold rows — they stay
- * plain treeitems. */
+ * plain treeitems — and each day's runs nest in the day's own indent
+ * group, so the visual tiers step with aria-level (amendment A4: the
+ * tree never collapses to one indent). */
 function DaySections({
   ctx,
   days,
@@ -201,15 +215,17 @@ function DaySections({
           >
             {day.label}
           </div>
-          {day.runs.map((run) => (
-            <RunRow
-              key={run.id}
-              ctx={ctx}
-              run={run}
-              level={level + 1}
-              selected={run.id === ctx.selectedRunId}
-            />
-          ))}
+          <TreeGroup id={`tree-group-day-${parentKey}:${day.day}`}>
+            {day.runs.map((run) => (
+              <RunRow
+                key={run.id}
+                ctx={ctx}
+                run={run}
+                level={level + 1}
+                selected={run.id === ctx.selectedRunId}
+              />
+            ))}
+          </TreeGroup>
         </Fragment>
       ))}
     </>
@@ -263,6 +279,7 @@ function SystemRow({
   const key = `system:${system.systemId}`;
   const open = ctx.isOpen(key);
   const groupId = `tree-group-${system.systemId}`;
+  const countId = `tree-system-count-${system.systemId}`;
   const scoped = ctx.selectedSystem === system.systemId;
   return (
     <Fragment>
@@ -274,6 +291,7 @@ function SystemRow({
         ownsId={groupId}
         selected={false}
         labelId={`tree-system-name-${system.systemId}`}
+        nameExtraIds={countId}
         isActive={ctx.activeNodeKey === key}
         caretLabel={system.name}
         onToggle={() => ctx.onToggleExpand(key)}
@@ -283,7 +301,7 @@ function SystemRow({
             className={cn(TREE_TOKENS.glyph, 'text-muted-foreground')}
           />
         }
-        trailing={<Count value={system.runCount} />}
+        trailing={<Count value={system.runCount} id={countId} />}
         onFocusRow={() => ctx.setActiveKey(key)}
         onRowClick={() => {
           // Drill-in (D4): the row scopes the browser to this system AND
@@ -336,6 +354,7 @@ function GroupRow({
   const expandable = node.children.length > 0 || node.systems.length > 0;
   const open = expandable && ctx.isOpen(key);
   const groupId = `tree-group-${node.groupId}`;
+  const countId = `tree-group-count-${node.groupId}`;
   const scoped = ctx.selectedGroup === node.groupId;
   return (
     <Fragment>
@@ -347,6 +366,7 @@ function GroupRow({
         ownsId={groupId}
         selected={false}
         labelId={`tree-group-name-${node.groupId}`}
+        nameExtraIds={countId}
         isActive={ctx.activeNodeKey === key}
         caretLabel={node.name}
         onToggle={() => ctx.onToggleExpand(key)}
@@ -357,7 +377,7 @@ function GroupRow({
             className={cn(TREE_TOKENS.glyph, 'text-muted-foreground')}
           />
         }
-        trailing={<Count value={node.runCount} />}
+        trailing={<Count value={node.runCount} id={countId} />}
         onFocusRow={() => ctx.setActiveKey(key)}
         onRowClick={() => {
           // Drill-in (D4): the row scopes the browser to this group AND
