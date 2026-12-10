@@ -47,11 +47,12 @@ counter (zero-padded, as transmitters do).
 Device timing: no two devices share a crystal. The GPS/nav receiver and
 the flight computer's state word are PPS-disciplined to GPS time — the
 campaign reference — while the other four free-run on their own
-crystals: a constant offset plus a skew in ppm (DEVICE_TIMING). Cross-stream events therefore land up to ~240 ms
-apart in recorded time, and the gap grows across the flight with the
-skew. That is what real multi-device TM looks like — and what the
-sub-second plot resolution is for: zoom into ignition on two streams
-and watch the transient stagger.
+crystals: a constant offset plus a skew in ppm (DEVICE_TIMING).
+Cross-stream events therefore land up to ~240 ms apart in recorded
+time, and the gap grows across the flight with the skew. That is what
+real multi-device TM looks like — and what the sub-second plot
+resolution is for: zoom into ignition on two streams and watch the
+transient stagger.
 
 Usage:
     clients/python/.venv/bin/python scripts/rocket_telemetry_demo.py \
