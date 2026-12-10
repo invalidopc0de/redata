@@ -93,7 +93,10 @@ frozen tags and NEVER queries the live table, so post-capture changes
 cannot leak (the freeze semantics REQ-ann.snapshot names). Re-capture
 branches with the tags current at that capture. Old snapshots carry
 the default `[]`: historically accurate (tags did not exist then) and
-migration-safe with no backfill.
+migration-safe with no backfill. A run ADDED during a seeded session
+has no tag feed — D3's freeze letter holds — and the inspector shows a
+run-specific message rather than "No tags yet." (code review round 1,
+CR-ann-7; recorded 2026-12-11).
 
 ## D4 — The UI: placement, rendering, list
 
