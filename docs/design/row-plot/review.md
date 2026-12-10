@@ -1594,3 +1594,62 @@ the target look. Direction recorded:
   batch work on the same files).
 - Not folded into the row slice: the CDR re-presentation is a verdict,
   not a scope expansion.
+
+### Rework batch 2 landed (items 14-20, 2026-12-09/10)
+
+The second batch completed on `feature/row-plot`, one commit per item in
+dispatch order: 15 `d0d5df1` (the axis insets to the data region) ·
+14 `14f12a2` (the run navigator, Option A) · 19 `c567938` (the
+full-screen focus glyph; the Windows-ordered cluster) · 17 `84b18c0`
+(per-channel collapse toggles) · 18 `e01fc54` (per-row manual collapse)
+· 20 `3f13b90` (the settle debounce guards wheel gestures only). Three
+verification-driven fixes landed on top, gates re-run after each:
+`902d656` (the drag-select settle reads the window one frame out —
+uPlot commits drag-zoom in a document-level mouseup fired AFTER
+pointerup, so a synchronous read sees the pre-drag window and the
+deadband rejects it; middle-drag pan keeps the synchronous read — our
+own per-move setScale commits it), `0e109b2` (the navigator's width
+observer re-attaches on the range transition — a degenerate-range mount
+stranded the track), `af9f5b1` (the shared-lens journey quiesces before
+marking — the latent race this register flagged materialized exactly as
+predicted once item 20's immediate settle changed the timing; the fix
+is the predicted query-quiescence wait, verified 3/3).
+
+Gates at landing, independently re-verified by the orchestrator (the
+full independent e2e re-verification this register deferred to the
+post-14-20 pass): **351 unit · app tsc clean · lint 0 errors (2 known
+ui/ warnings) · e2e 44/44** (43 baseline + the navigator journey; the
+agent's own runs: 43/44 → 43/44 → 44/44 as the two bugs surfaced and
+were fixed). Tests: +38 unit (313 → 351) + 1 e2e journey.
+
+At-risk decisions — dispositions:
+
+1. Item-20's "immediate" settle is one FRAME out for drag-select, not
+   synchronous (`902d656`) — ACCEPTED. This register's item-20 plan said
+   "fire the settle report synchronously"; the e2e proved the
+   synchronous read structurally wrong. Pan remains synchronous. The
+   batch's only register contradiction.
+2. The shared-lens journey gained a ~600ms quiesce wait (`af9f5b1`) —
+   ACCEPTED; its timing contract changed, recorded here.
+3. Navigator edge chips are compact `HH:MM:SS.mmm UTC`, not the
+   register's "full UTC stamps" — ACCEPTED; a full-date chip (~150px)
+   is unusable at window sizes, and the tick ladder carries date
+   context.
+4. The navigator is aria-hidden per spec (no keyboard path this round)
+   — ACCEPTED for this slice; the register already declined brush
+   keyboard pan. Noted: the navigator is pointer/touch-only like the
+   uPlot canvas itself — an a11y pass over plot-adjacent controls is a
+   future candidate, not this slice's gap.
+5. Item-18 glyphs are CaretDoubleDown/Up (the register said
+   converge/diverge chevrons; the mockup wasn't visible to the
+   implementer) — ACCEPTED; the register left icon choice to the
+   implementer, and the double-caret reads as fold/restore.
+6. Row-header width tension at high channel counts ("N of M" +
+   expand-all + the 3-button cluster vs the 176px legend) — the count
+   span truncates as a backstop — ACCEPTED; watch in test-drive.
+7. One unit flake observed mid-batch (a single failed run, then 3+
+   clean full runs; likely the pre-existing hotkey-timing test) —
+   NOTED; if it recurs it gets its own fix, not a retry habit.
+
+Items 14-20 complete. Next: the docs pass (guide, test-plan matrix,
+README punch list), then the CDR re-presentation.
