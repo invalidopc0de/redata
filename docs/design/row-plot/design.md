@@ -1,8 +1,9 @@
 # reData — Row plot (row stack) design
 
-Status: **proposed** — PDR pending (2026-12-09). Stories: `docs/user-stories.md`
-"Stories — row plot"; requirements: `REQ-ts.row-*` in `docs/requirements.md`;
-verification: `docs/test-plan.md`.
+Status: **approved** — PDR passed (2026-12-09, verdict: `pdr.md`); Amendments
+A1/A2 recorded below (implementation-phase direction). Stories:
+`docs/user-stories.md` "Stories — row plot"; requirements: `REQ-ts.row-*` in
+`docs/requirements.md`; verification: `docs/test-plan.md`.
 
 ## Problem
 
@@ -248,6 +249,11 @@ REQ-ts.row-arrange. The stack's layout gains two behaviors:
   the pure `reorderRows` model helper. The chart area stays the zoom/pan
   surface; reordering is disabled in focus mode (the expanded row fills
   the area; the strips are labels).
+- **Auto-scroll deferred.** The PDR default ("drag auto-scrolls when
+  dropping near a stack edge") is not implemented for either gesture: on a
+  scroll-as-list stack, an off-screen row is reached by wheel-scrolling
+  first, then dragging. Recorded as a fast-follow candidate (review round 1,
+  G4, 2026-12-09) — see `review.md`.
 
 ### A2 — Channel tree: the trailing ✓/＋ widget goes
 
