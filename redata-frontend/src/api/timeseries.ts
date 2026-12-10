@@ -57,7 +57,7 @@ export function parseEpochUs(iso: string): number | null {
  * The full-run time window of the plotted channels, in epoch milliseconds:
  * the union of their catalog bounds. The map-zoom contract (plot-resolution
  * amendment A1) anchors the x-scale's extent, the wheel's zoom-out reset and
- * "Reset zoom" here — the overview is the whole run, not the window the
+ * "Zoom to Fit" here — the overview is the whole run, not the window the
  * series happen to be queried at. Channels without usable bounds contribute
  * nothing; null when no channel carries bounds (nothing to anchor on).
  */

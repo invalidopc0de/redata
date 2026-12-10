@@ -3,8 +3,10 @@ import { useQuery } from 'urql';
 import { useParams, useSearchParams } from 'react-router';
 import {
   ArrowClockwiseIcon,
+  ArrowsOutIcon,
   CameraIcon,
   MagnifyingGlassMinusIcon,
+  MagnifyingGlassPlusIcon,
   WarningOctagonIcon,
 } from '@phosphor-icons/react';
 import {
@@ -48,6 +50,7 @@ import {
 } from '@/components/RunSelectorDialog';
 import { Splitter } from '@/components/Splitter';
 import { usePersistedWidth } from '@/lib/usePersistedWidth';
+import { zoomedWindow } from '@/lib/zoom';
 import RowStack from '@/components/RowStack';
 import {
   flattenRows,
@@ -459,7 +462,7 @@ function Explore() {
   // seed commits (null when the capture was unzoomed — always set, so a
   // previous code's window can never leak into the next), cleared when a
   // user plot operation commits: after that the session behaves like a
-  // normal Explore (the plot's reset-zoom returns to the queried range —
+  // normal Explore (the plot's zoom-to-fit returns to the queried range —
   // the plot's own range).
   const [seededZoom, setSeededZoom] = useState<[number, number] | null>(null);
   // The synchronous mirror: the seed's onCommit sets this in a batch that
@@ -1298,50 +1301,64 @@ function Explore() {
     });
   }, [rows, busy, loadRowsForRange, announce]);
 
-  // Map-zoom (plot-resolution amendment A1): a row reports the settled
-  // visible window after a zoom gesture goes quiet. The settle's two halves
-  // carry different gates. The VISUAL half — broadcasting the window to
-  // every other row and the shared axis — rides EVERY settle: it is a scale
-  // write, not a query, and keeping the stack aligned is the settle's whole
-  // job. A row whose density cap saturates (the deadband holds) or a load
-  // in flight (the busy guard) must still show the window, or the other
-  // rows stop following the moment the zooming row can no longer trigger.
+  // Map-zoom (plot-resolution amendment A1) + the CDR item 8 shared zoom
+  // path: apply a settled visible window to the stack. The settle report
+  // (a wheel/drag gesture going quiet), the toolbar's zoom buttons, and the
+  // hotkeys ALL ride this one path — no parallel zoom logic. Two halves:
+  //
+  // The VISUAL half — broadcasting the window to every row (except the one
+  // that triggered it: its own gesture already carries the window) and the
+  // shared axis — rides EVERY call: it is a scale write, not a query, and
+  // keeping the stack aligned is this path's whole job. A row whose density
+  // cap saturates (the deadband holds) or a load in flight (the busy guard)
+  // must still show the window, or the other rows stop following the moment
+  // the zooming row can no longer trigger.
+  //
   // The RE-QUERY half keeps both gates: the escape test is shared (the
   // committed range belongs to the whole stack); the deadband is per row —
   // it compares the window's pixel width against THAT row's committed bucket
   // width and its own finest sample interval, so a row whose density cap
   // cannot resolve a finer window burns no query (D3) — and one plot
-  // operation runs at a time (the reloadAtRange rule): a settle during an
+  // operation runs at a time (the reloadAtRange rule): a call during an
   // in-flight load, capture or seed skips its re-query, not queued — the
   // next gesture reports again (its broadcast already landed). The old
   // series stays on screen until the new one lands (loadRowsForRange
   // commits only on success), so a zoom never blanks the plot. A 2%
   // deadband keeps accidental notches and sub-pixel resizes from burning
   // queries.
-  const handleZoomSettle = useCallback(
-    (rowId: string, range: [number, number]) => {
+  const applyZoomWindow = useCallback(
+    (
+      fromMs: number,
+      toMs: number,
+      opts: {
+        /** The row whose own gesture already carries this window (the
+         *  settle's triggering row) — excluded from the broadcast. */
+        skipRowId?: string | null;
+        /** The deadband's pixel-width source; defaults to the stack's
+         *  measured width. */
+        width?: number | null;
+      } = {},
+    ) => {
       if (rows.length === 0 || !queriedRange) return;
-      const [fromMs, toMs] = range;
       const visibleSpan = toMs - fromMs;
-      const queriedSpan =
-        ((parseEpochUs(queriedRange.to) ?? 0) -
-          (parseEpochUs(queriedRange.from) ?? 0)) /
-        1000;
-      if (visibleSpan <= 0 || queriedSpan <= 0) return;
-      const width =
-        rowHandlesRef.current.get(rowId)?.getPlotWidth() ??
-        measuredPlotWidth();
-      if (!width) return;
-      // The visual lens broadcasts to every OTHER row ahead of the re-query
-      // — and ahead of both gates: the window lands on the stack whatever
-      // the deadband or the busy window decide about the query.
+      if (visibleSpan <= 0) return;
+      // The visual half — broadcast + lens, ahead of both gates.
       for (const [id, handle] of rowHandlesRef.current) {
-        if (id === rowId) continue;
+        if (id === opts.skipRowId) continue;
         handle?.setXWindow(fromMs, toMs);
       }
       lensBroadcastGenRef.current += 1;
       setLensWindow([fromMs, toMs]);
+      // The re-query half — one plot operation at a time, and the deadband
+      // needs the queried span and a measured width.
       if (busy) return;
+      const queriedSpan =
+        ((parseEpochUs(queriedRange.to) ?? 0) -
+          (parseEpochUs(queriedRange.from) ?? 0)) /
+        1000;
+      if (queriedSpan <= 0) return;
+      const width = opts.width ?? measuredPlotWidth();
+      if (!width) return;
       const pixelWidth = visibleSpan / width;
       // Two triggers: the visible window resolves to a finer bucket width
       // than the committed query (deeper shows resolution the pixels could
@@ -1394,45 +1411,89 @@ function Explore() {
     [rows, channelsById, queriedRange, busy, measuredPlotWidth, loadRowsForRange],
   );
 
-  // "Reset zoom" returns to the FULL-RUN overview (amendment A1): the lens
-  // snaps to the union of the channels' bounds — broadcast to every row at
-  // once — and the query refetches at that range, so lens and data agree
-  // once the background load lands. A session already querying the full run
-  // gets the lens reset only.
-  const resetToOverview = useCallback(() => {
-    const full = fullRunBounds(flatChannels);
-    if (full) {
-      for (const handle of rowHandlesRef.current.values()) {
-        handle?.setXWindow(full[0], full[1]);
+  // The settle report (amendment A1): a row reports the settled visible
+  // window after a zoom gesture goes quiet. The triggering row already
+  // carries the window (its own gesture moved it), so the broadcast skips
+  // it, and the deadband reads that row's committed buckets.
+  const handleZoomSettle = useCallback(
+    (rowId: string, range: [number, number]) => {
+      applyZoomWindow(range[0], range[1], {
+        skipRowId: rowId,
+        width:
+          rowHandlesRef.current.get(rowId)?.getPlotWidth() ??
+          measuredPlotWidth(),
+      });
+    },
+    [applyZoomWindow, measuredPlotWidth],
+  );
+
+  // The stack's current visible window (epoch ms) — after the lens
+  // broadcast every row shares it, so the first registered row speaks for
+  // the stack (the reloadAtRange idiom). Null before any plot exists.
+  const currentVisibleWindow = useCallback((): [number, number] | null => {
+    for (const handle of rowHandlesRef.current.values()) {
+      const visible = handle?.getVisibleXRange() ?? null;
+      if (visible) return visible;
+    }
+    return null;
+  }, []);
+
+  // The CDR item 8 zoom action — the toolbar buttons AND the hotkeys call
+  // this one path. It computes the next window through the shared zoom math
+  // (×2 about the window centre, or about the cursor for the cursor-centred
+  // action — falling back to the window centre with no cursor), then applies
+  // it through the lens/settle path (broadcast + triggering-set re-query).
+  // The clamps ride the wheel's: a 10ms floor; zooming all the way out
+  // returns to the full-run overview. The visual half lands even mid-load
+  // (the busy guard skips only the re-query), as on every settle.
+  const zoomBy = useCallback(
+    (factor: number, anchorAtCursor: boolean) => {
+      if (rows.length === 0) return;
+      const current = currentVisibleWindow();
+      const clamp = fullRunBounds(flatChannels);
+      if (!current || !clamp) return;
+      const [lo, hi] = current;
+      let anchor = (lo + hi) / 2;
+      let pct = 0.5;
+      if (anchorAtCursor && pointerTime !== null && hi > lo) {
+        anchor = pointerTime;
+        pct = Math.min(1, Math.max(0, (pointerTime - lo) / (hi - lo)));
       }
-    }
-    if (rows.length === 0) return;
-    if (!full) return;
-    if (
-      queriedRange &&
-      Math.abs((parseEpochUs(queriedRange.from) ?? 0) / 1000 - full[0]) <= 1 &&
-      Math.abs((parseEpochUs(queriedRange.to) ?? 0) / 1000 - full[1]) <= 1
-    ) {
-      return;
-    }
-    // One plot operation at a time, as everywhere else: during a load,
-    // capture or seed the lens resets and the refetch waits for the next
-    // click.
-    if (busy) return;
-    const next: Range = plotQueryRange(full[0], full[1]);
-    const gen = snapshotGenRef.current;
-    const lensGen = lensBroadcastGenRef.current;
-    void loadRowsForRange(rows, next, {
-      gen,
-      isStale: () => snapshotGenRef.current !== gen,
-      onCommit: () => {
-        setQueriedRange(next);
-        setSeededZoom(null);
-        // A settle that broadcast during the load owns the lens now.
-        if (lensBroadcastGenRef.current === lensGen) setLensWindow(null);
-      },
-    });
-  }, [rows, flatChannels, queriedRange, busy, loadRowsForRange]);
+      const [from, to] = zoomedWindow(
+        current,
+        factor,
+        anchor,
+        pct,
+        clamp[0],
+        clamp[1],
+      );
+      applyZoomWindow(from, to, { width: measuredPlotWidth() });
+    },
+    [
+      rows,
+      flatChannels,
+      pointerTime,
+      currentVisibleWindow,
+      applyZoomWindow,
+      measuredPlotWidth,
+    ],
+  );
+
+  const zoomIn = useCallback(() => zoomBy(0.5, false), [zoomBy]);
+  const zoomOut = useCallback(() => zoomBy(2, false), [zoomBy]);
+
+  // "Zoom to Fit" returns to the FULL-RUN overview (amendment A1; CDR item
+  // 8 renames "Reset zoom" — same behavior): the lens snaps to the union of
+  // the channels' bounds — broadcast to every row at once through the shared
+  // lens/settle path — and the query refetches at that range, so lens and
+  // data agree once the background load lands. A session already querying
+  // the full run gets the lens reset only (the deadband holds — no wasted
+  // query).
+  const zoomToFit = useCallback(() => {
+    const full = fullRunBounds(flatChannels);
+    if (rows.length === 0 || !full) return;
+    applyZoomWindow(full[0], full[1], { width: measuredPlotWidth() });
+  }, [rows, flatChannels, applyZoomWindow, measuredPlotWidth]);
 
   //
   // Snapshot capture (plot-link, D7 one-click)
@@ -1550,7 +1611,7 @@ function Explore() {
       );
       // Confirm in the popover anchored to the button (round 6). Nothing
       // else changes: no navigation, no re-query, no redraw, no
-      // zoom/reset-zoom change (D7's non-mutating capture). The user stays
+      // zoom change (D7's non-mutating capture). The user stays
       // and can capture again — each success re-shows the popover with the
       // latest link.
       setCaptureConfirm({ url, copied });
@@ -1831,17 +1892,42 @@ function Explore() {
           )}
         >
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1.5">
+            {/* The zoom group (LEFT): view/navigation controls. The buttons
+                ride the ONE shared lens/settle path — the same broadcast +
+                triggering-set re-query the wheel/drag settle rides (CDR
+                item 8: no parallel zoom logic). */}
             <Button
               variant="outline"
               size="sm"
-              onClick={resetToOverview}
+              onClick={zoomIn}
+              disabled={rows.length === 0}
+            >
+              <MagnifyingGlassPlusIcon
+                aria-hidden="true"
+                data-icon="inline-start"
+              />
+              Zoom In
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={zoomOut}
               disabled={rows.length === 0}
             >
               <MagnifyingGlassMinusIcon
                 aria-hidden="true"
                 data-icon="inline-start"
               />
-              Reset zoom
+              Zoom Out
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={zoomToFit}
+              disabled={rows.length === 0}
+            >
+              <ArrowsOutIcon aria-hidden="true" data-icon="inline-start" />
+              Zoom to Fit
             </Button>
             <Button
               variant="outline"
@@ -1857,8 +1943,12 @@ function Explore() {
                   data-icon="inline-start"
                 />
               )}
-              Reload at this range
+              Refresh
             </Button>
+            {/* Snapshot (RIGHT): the capture/output action — view/navigation
+                controls on the left, the output action right-aligned. It
+                survives the narrow-viewport reflow (the toolbar wraps; the
+                button stays in the flow). */}
             <CapturePopover
               open={captureConfirm !== null}
               onOpenChange={(open) => {
@@ -1871,6 +1961,7 @@ function Explore() {
               <Button
                 variant="outline"
                 size="sm"
+                className="ml-auto"
                 onClick={() => void capturePlot()}
                 disabled={
                   busy ||

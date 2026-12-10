@@ -457,7 +457,7 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
     expect(max).toBeGreaterThan(80000);
 
     // Keep zooming out: the snap branch lands on the FULL-RUN bounds
-    // exactly — the same overview "Reset zoom" targets.
+    // exactly — the same overview "Zoom to Fit" targets.
     for (let i = 0; i < 10; i++) wheel(200);
     expect(mocks.graphs[0].scales.x.min).toBe(0);
     expect(mocks.graphs[0].scales.x.max).toBe(100000);

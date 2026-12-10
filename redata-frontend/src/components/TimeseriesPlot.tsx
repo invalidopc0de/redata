@@ -511,7 +511,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // escape, so no re-query would ever see a wider window). Clamped to
       // the full run, a zoom-out past the committed data escapes, re-queries,
       // and widens; zooming all the way out lands on the same overview
-      // "Reset zoom" targets. The data extent stays in the union defensively
+      // "Zoom to Fit" targets. The data extent stays in the union defensively
       // (data beyond its channel bounds would otherwise be cut off).
       const full = fullRunBounds(channels);
       const clampLo = full ? Math.min(dataLo, full[0]) : dataLo;
@@ -960,7 +960,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // as drag-zoom (uPlot's native cursor drag) — the window rides the x
       // scale, capture freezes it (D7), and the settled window is reported
       // upward for a re-query at the resolution it deserves (amendment A1);
-      // the manual "Reload at this range" stays as an explicit override. A
+      // the manual "Refresh" stays as an explicit override. A
       // NATIVE non-passive listener: React's onWheel cannot preventDefault
       // (React attaches wheel passively at the root), so the page would
       // scroll while the plot zoomed. Zooming all the way out returns to
