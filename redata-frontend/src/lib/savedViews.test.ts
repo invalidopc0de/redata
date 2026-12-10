@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   collidesWithPreset,
   deleteView,
+  hidePreset,
+  loadHiddenPresets,
   loadSavedViews,
   paramsMatchView,
   PRESET_VIEWS,
@@ -107,6 +109,30 @@ describe('presets', () => {
     expect(collidesWithPreset(PRESET_VIEWS[0].name.toLowerCase())).toBe(
       PRESET_VIEWS[0].name === PRESET_VIEWS[0].name.toLowerCase(),
     );
+  });
+});
+
+describe('hidden presets', () => {
+  it('starts empty (nothing hidden by default)', () => {
+    expect(loadHiddenPresets()).toEqual([]);
+  });
+
+  it('hides a preset and reloads the hidden list', () => {
+    hidePreset('HITL — this month');
+    expect(loadHiddenPresets()).toEqual(['HITL — this month']);
+  });
+
+  it('hiding the same preset twice keeps one entry', () => {
+    hidePreset('a');
+    hidePreset('a');
+    expect(loadHiddenPresets()).toEqual(['a']);
+  });
+
+  it('a corrupt payload degrades to empty, never throws', () => {
+    window.localStorage.setItem('redata.hiddenPresets.v1', '{not json');
+    expect(loadHiddenPresets()).toEqual([]);
+    window.localStorage.setItem('redata.hiddenPresets.v1', '[1,2]');
+    expect(loadHiddenPresets()).toEqual([]);
   });
 });
 
