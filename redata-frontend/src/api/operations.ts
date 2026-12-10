@@ -32,8 +32,6 @@ import type {
   SeriesQueryVariables,
   SetRunPropertyMutation,
   SetRunPropertyMutationVariables,
-  SnapshotCitationsQuery,
-  SnapshotCitationsQueryVariables,
   SystemsQuery,
   SystemsQueryVariables,
   UpdateRunMutation,
@@ -112,18 +110,6 @@ export const metadataRunsQuery: TypedDocumentNode<
         value
       }
     }
-  }
-`;
-
-// The run's citation count: how many plot snapshots' frozen channels carry
-// its id (the browser's "Found via" provenance — review documents cite runs
-// through snapshots).
-export const snapshotCitationsQuery: TypedDocumentNode<
-  SnapshotCitationsQuery,
-  SnapshotCitationsQueryVariables
-> = gql`
-  query SnapshotCitations($runId: ID!) {
-    snapshotCitations(runId: $runId)
   }
 `;
 

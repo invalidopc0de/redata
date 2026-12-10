@@ -49,7 +49,7 @@ import {
   serializeBrowserState,
   type BrowserState,
 } from '@/lib/browserState';
-import { matchesFilters, type MatchableRun, type PropPair } from '@/lib/runMatch';
+import { matchesFilters, type MatchableRun } from '@/lib/runMatch';
 import { viewParams, type SavedView } from '@/lib/savedViews';
 import {
   assembleGroups,
@@ -313,10 +313,6 @@ function RunBrowser() {
             runId={state.run}
             systems={systems}
             groups={groups}
-            allRuns={fetchedRuns}
-            onApplyProp={(prop: PropPair) =>
-              update({ props: [...state.props, prop] })
-            }
             onRunDeleted={backToList}
           />
         </section>
