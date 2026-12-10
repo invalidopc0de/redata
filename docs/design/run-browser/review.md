@@ -422,4 +422,5 @@ lint at baseline; full e2e after docker rebuild: **69/69** (68 baseline
 + the favorites journey, confirmed running by name). Demo run
 pf07-flight-v5 survived the rebuild; the enum pin still discovers it.
 Orchestrator independent re-runs at record time: fast gates 479/479,
-tsc, lint at baseline; full e2e in flight at record time.
+tsc, lint at baseline; full e2e independently re-run at record time:
+69/69 passed.
