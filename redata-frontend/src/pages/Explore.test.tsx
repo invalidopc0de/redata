@@ -33,9 +33,10 @@ interface PlotStub {
    * the handle's getters and the reset path read/move it. */
   scales: { x: { min: number; max: number } };
   /** setScale() call count (x key). The component's sources: resetZoom,
-   * the wheel-zoom handler, and the stack's lens broadcast (setXWindow).
-   * The two-row broadcast test asserts it on the NON-triggering row,
-   * where the broadcast is the only source that can move it. */
+   * the wheel-zoom handler, the stack's lens broadcast (setXWindow), and
+   * the in-place swap's window restore. The two-row broadcast test asserts
+   * it on the NON-triggering row, where the broadcast is the only source
+   * that can move it. */
   setScaleCalls: number;
   /** The DOM container the plot was created in — rows own their
    * container, so tests resolve a row's CURRENT plot through it (a
@@ -1447,6 +1448,137 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     expect(
       Math.abs(egoPlot.scales.x.max - Date.parse(fourth[1].to)),
     ).toBeLessThanOrEqual(2);
+  });
+
+  it('a settle that triggers no re-query still broadcasts the lens — the stack stays aligned past the density floor', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(3));
+
+    const currentPlot = (row: HTMLElement): PlotStub => {
+      const match = [...mocks.graphs]
+        .reverse()
+        .find((g) => g.container != null && row.contains(g.container));
+      if (!match) throw new Error('no plot found for the row');
+      return match;
+    };
+    const thrustPlot = currentPlot(rowFor('thrust (lbf)'));
+    const egoPlot = currentPlot(rowFor('ego'));
+
+    // A small notch on the SATURATED (1 Hz) ego row: the required width
+    // never beats its sample interval, and the thrust row's bucket width
+    // moves 0.3% — inside the 2% deadband — so no row triggers and no
+    // query fires. The settle's VISUAL half must still land: the other
+    // row takes the window, or the stack stops following the moment the
+    // zooming row saturates (CDR feedback #4 — the deadband gates the
+    // re-query, never the alignment).
+    const before = { ...egoPlot.scales.x };
+    const container = egoPlot.container!;
+    container.dispatchEvent(
+      new WheelEvent('wheel', {
+        deltaY: -2,
+        deltaMode: 0,
+        clientX: 450,
+        clientY: 100,
+        cancelable: true,
+        bubbles: true,
+      }),
+    );
+    // The wait outlasts the half-second settle: the count proves the
+    // deadband held by the time the broadcast is checked.
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(3);
+    // The notch narrowed the ego row's window…
+    expect(egoPlot.scales.x.max - egoPlot.scales.x.min).toBeLessThan(
+      before.max - before.min,
+    );
+    // …and the thrust row took exactly it through the broadcast, even
+    // though the settle triggered no re-query.
+    expect(thrustPlot.scales.x).toEqual(egoPlot.scales.x);
+  });
+
+  it('a settle during an in-flight re-query still broadcasts its lens, and the landing keeps the newer window', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(3));
+
+    const currentPlot = (row: HTMLElement): PlotStub => {
+      const match = [...mocks.graphs]
+        .reverse()
+        .find((g) => g.container != null && row.contains(g.container));
+      if (!match) throw new Error('no plot found for the row');
+      return match;
+    };
+    const thrustPlot = currentPlot(rowFor('thrust (lbf)'));
+    const egoPlot = currentPlot(rowFor('ego'));
+
+    // The settle re-query (the first call after this override) stays
+    // pending: the busy window it opens is the race's stage — a second
+    // gesture settles INSIDE it.
+    const realFetch = mocks.fetchSeries.getMockImplementation();
+    let releaseRequery: ((v: SeriesResult[]) => void) | undefined;
+    let callIndex = 0;
+    mocks.fetchSeries.mockImplementation(
+      (channels: PlotChannel[], range: { from: string; to: string }, buckets: number) => {
+        callIndex += 1;
+        if (callIndex === 1) {
+          return new Promise<SeriesResult[]>((resolve) => {
+            releaseRequery = resolve;
+          });
+        }
+        return realFetch?.(channels, range, buckets);
+      },
+    );
+
+    const container = thrustPlot.container!;
+    const notch = () => {
+      container.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: -100,
+          deltaMode: 0,
+          clientX: 450,
+          clientY: 100,
+          cancelable: true,
+          bubbles: true,
+        }),
+      );
+    };
+    // Gesture 1: deep enough to trigger — its re-query goes pending.
+    for (let i = 0; i < 5; i++) notch();
+    await waitFor(() => expect(callIndex).toBe(1), { timeout: 3000 });
+    // Gesture 2 (deeper) settles while the re-query is in flight: the busy
+    // guard skips its RE-QUERY (not queued — the next gesture reports
+    // again), but its VISUAL half must land: the other row takes the
+    // deeper window, or the stack stops following mid-zoom (CDR #4's
+    // busy-skip suspect).
+    for (let i = 0; i < 5; i++) notch();
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(callIndex).toBe(1); // the second settle burned no query
+    const deep = { ...thrustPlot.scales.x };
+    expect(egoPlot.scales.x).toEqual(deep);
+
+    // The pending re-query lands UNDER the deeper window: the swap keeps
+    // the live window (data, not viewport — the landing never snaps the
+    // zoom back), and the stack stays aligned on the newer lens.
+    releaseRequery?.(seriesFor([THRUST]));
+    // A macrotask boundary: the landing's commit has flushed — the busy
+    // window is over and the swap's scale writes (setData's reset, then
+    // the window restore) have run — so the window reads below are the
+    // post-landing truth, not a pre-effect one.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(rowRemoveButton('thrust (lbf)')).toBeEnabled();
+    expect(thrustPlot.scales.x).toEqual(deep);
+    expect(egoPlot.scales.x).toEqual(deep);
   });
 
   it('leaves the committed query alone for a sub-deadband notch', async () => {

@@ -35,6 +35,22 @@ import {
 const ZOOM_SETTLE_MS = 500;
 
 /**
+ * The y-axis band's fixed width (CSS px). Every plot in the stack must
+ * start its plot area at the same x — uPlot reserves an extra 30px band
+ * for an axis LABEL, and a conditional label (shown only when a row's
+ * channels share one unit) would shift those rows' plot areas 30px right
+ * of the others, breaking the stack's gridline alignment. The band is
+ * therefore pinned to a constant and carries no label: the row legend
+ * carries each channel's unit. The width fits the widest realistic tick
+ * label — grouped, signed, one decimal (e.g. -12,345.6 is ~49px of text
+ * at the 11px axis font, and labels end 15px short of the plot area:
+ * 10px ticks + 5px gap). A label wider than the band clips at the canvas
+ * edge instead of widening it; values past ~6 significant digits are the
+ * pathological case, and alignment outranks their legibility.
+ */
+const Y_AXIS_WIDTH = 64;
+
+/**
  * Series colors: a fixed 400-weight palette, cycled per series. Chosen to
  * stay legible on the dark background (the app is dark-only). The axis
  * text is canvas-drawn, so its color and font ride the chart options
@@ -495,11 +511,6 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         data.push(column.map((cell) => cell?.[1] ?? null));
       }
 
-      const units = [
-        ...new Set(
-          channels.map((c) => c.unit).filter((u): u is string => u !== null),
-        ),
-      ];
       // Per-series drawPoints gate (D5 amendment — see the series defs
       // below). The grid's own step IS the server's bucket width (the axis
       // is uniform); the channel's average sample interval comes from its
@@ -573,11 +584,19 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         // the data under the LIVE plot instead of destroying and recreating
         // it — canvas, cursor, listeners, and axes persist, and the landing
         // reads as detail arriving rather than the chart redrawing.
-        // setData's default scale reset re-ranges x over the new grid (the
-        // queried window's own extent — the view a recreation would open
-        // at); the pinned y frame is re-seeded to the new data's extent
-        // right after, and the dots gate flips through showPointsRef.
+        // The landing changes data, never viewport: setData's default scale
+        // reset re-ranges x over the new grid's extent, which would snap the
+        // window back whenever the re-query landed after the user had moved
+        // on (a gesture during the load) — so the live window is captured
+        // before the swap and restored after it. When the window already
+        // equals the new extent (the normal settle re-query), the restore is
+        // a no-op. The pinned y frame is re-seeded to the new data's extent,
+        // and the dots gate flips through showPointsRef.
+        const live = xWindow(existing);
         existing.setData(data);
+        if (live) {
+          existing.setScale('x', { min: live[0], max: live[1] });
+        }
         if (yPinned) {
           existing.setScale('y', { min: yLo - yPad, max: yHi + yPad });
         }
@@ -780,14 +799,18 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
                     ticks: { show: false },
                   }),
             },
-            // y (left): units on the axis label only when every plotted
-            // series shares one (uPlot's native axis label).
+            // y (left): the band is a FIXED width (Y_AXIS_WIDTH) so every
+            // row's plot area starts at the same x and the stack's
+            // gridlines line up. There is no unit label: uPlot's label
+            // band (30px) belongs to an axis that CARRIES a label, and a
+            // conditional one would shift those rows' plot areas right of
+            // the others; the row legend carries each channel's unit.
             {
               stroke: axisStroke,
               font: axisFont,
               grid: { stroke: gridStroke },
               border: { stroke: borderStroke },
-              ...(units.length === 1 ? { label: units[0] } : {}),
+              size: Y_AXIS_WIDTH,
             },
           ],
           // Native crosshair LINES off (cursor.x/y): the hairline is the

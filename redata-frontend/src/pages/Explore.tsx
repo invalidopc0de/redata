@@ -284,6 +284,11 @@ function Explore() {
   // and the capture's zoom field. Null while no zoom has settled since the
   // last range commit (the axis then speaks the queried range).
   const [lensWindow, setLensWindow] = useState<[number, number] | null>(null);
+  // Counts the settles that broadcast a lens. A range commit clears the
+  // lens only while its own broadcast is still the newest one: a gesture
+  // that settled during the load broadcast a newer window, and that window
+  // owns the lens until it commits or is replaced.
+  const lensBroadcastGenRef = useRef(0);
 
   // The snapshot seed is the ONE plot-entry path whose channels did not
   // come from the tree, so its scope union lives HERE — called in the same
@@ -895,6 +900,7 @@ function Explore() {
       // navigation is dropped silently; the current route's state always
       // wins.
       const gen = snapshotGenRef.current;
+      const lensGen = lensBroadcastGenRef.current;
       void loadRowsForRange(next, range, {
         // A cap rejection is the louder message — the success announce
         // would overwrite it in the live region.
@@ -911,9 +917,11 @@ function Explore() {
           setQueriedRange(range);
           // A user operation: the session is a normal Explore from here —
           // the seeded frozen zoom must not ride the graph recreation, and
-          // the lens is the new queried range's business now.
+          // the lens is the new queried range's business now — unless a
+          // settle broadcast a newer lens during the load; that one owns
+          // the lens.
           setSeededZoom(null);
-          setLensWindow(null);
+          if (lensBroadcastGenRef.current === lensGen) setLensWindow(null);
         },
       });
     },
@@ -1222,6 +1230,7 @@ function Explore() {
     // navigation is dropped silently (no range commit, no rollback, no
     // announce).
     const gen = snapshotGenRef.current;
+    const lensGen = lensBroadcastGenRef.current;
     void loadRowsForRange(rows, range, {
       successMessage: 'Plot re-queried at the current range',
       gen,
@@ -1230,32 +1239,37 @@ function Explore() {
         setQueriedRange(range);
         // A user operation: the seeded frozen zoom must not ride the
         // graph recreation (see addChannel), and the lens is the new
-        // queried range's business now.
+        // queried range's business now — unless a settle broadcast a
+        // newer lens during the load; that one owns the lens.
         setSeededZoom(null);
-        setLensWindow(null);
+        if (lensBroadcastGenRef.current === lensGen) setLensWindow(null);
       },
     });
   }, [rows, busy, loadRowsForRange, announce]);
 
   // Map-zoom (plot-resolution amendment A1): a row reports the settled
-  // visible window after a zoom gesture goes quiet. The escape test is
-  // shared (the committed range belongs to the whole stack); the deadband
-  // is per row: `deeper` compares the window's pixel width against THAT
-  // row's committed bucket width and its own finest sample interval, so a
-  // row whose density cap cannot resolve a finer window burns no query
-  // (D3). On a triggering settle the visual lens broadcasts to every other
-  // row — all uPlots show the shared window immediately — and the re-query
-  // fans out. The old series stays on screen until the new one lands
-  // (loadRowsForRange commits only on success), so a zoom never blanks the
-  // plot. A 2% deadband keeps accidental notches and sub-pixel resizes
-  // from burning queries.
+  // visible window after a zoom gesture goes quiet. The settle's two halves
+  // carry different gates. The VISUAL half — broadcasting the window to
+  // every other row and the shared axis — rides EVERY settle: it is a scale
+  // write, not a query, and keeping the stack aligned is the settle's whole
+  // job. A row whose density cap saturates (the deadband holds) or a load
+  // in flight (the busy guard) must still show the window, or the other
+  // rows stop following the moment the zooming row can no longer trigger.
+  // The RE-QUERY half keeps both gates: the escape test is shared (the
+  // committed range belongs to the whole stack); the deadband is per row —
+  // it compares the window's pixel width against THAT row's committed bucket
+  // width and its own finest sample interval, so a row whose density cap
+  // cannot resolve a finer window burns no query (D3) — and one plot
+  // operation runs at a time (the reloadAtRange rule): a settle during an
+  // in-flight load, capture or seed skips its re-query, not queued — the
+  // next gesture reports again (its broadcast already landed). The old
+  // series stays on screen until the new one lands (loadRowsForRange
+  // commits only on success), so a zoom never blanks the plot. A 2%
+  // deadband keeps accidental notches and sub-pixel resizes from burning
+  // queries.
   const handleZoomSettle = useCallback(
     (rowId: string, range: [number, number]) => {
       if (rows.length === 0 || !queriedRange) return;
-      // One plot operation at a time (the reloadAtRange rule): a settle
-      // during an in-flight load, capture or seed is skipped, not queued —
-      // the next gesture reports again.
-      if (busy) return;
       const [fromMs, toMs] = range;
       const visibleSpan = toMs - fromMs;
       const queriedSpan =
@@ -1267,6 +1281,16 @@ function Explore() {
         rowHandlesRef.current.get(rowId)?.getPlotWidth() ??
         measuredPlotWidth();
       if (!width) return;
+      // The visual lens broadcasts to every OTHER row ahead of the re-query
+      // — and ahead of both gates: the window lands on the stack whatever
+      // the deadband or the busy window decide about the query.
+      for (const [id, handle] of rowHandlesRef.current) {
+        if (id === rowId) continue;
+        handle?.setXWindow(fromMs, toMs);
+      }
+      lensBroadcastGenRef.current += 1;
+      setLensWindow([fromMs, toMs]);
+      if (busy) return;
       const pixelWidth = visibleSpan / width;
       // Two triggers: the visible window resolves to a finer bucket width
       // than the committed query (deeper shows resolution the pixels could
@@ -1301,21 +1325,18 @@ function Explore() {
         return 1 - requiredWidth / currentWidth > 0.02;
       });
       if (triggering.length === 0) return;
-      // The visual lens broadcasts to every OTHER row ahead of the re-query.
-      for (const [id, handle] of rowHandlesRef.current) {
-        if (id === rowId) continue;
-        handle?.setXWindow(fromMs, toMs);
-      }
-      setLensWindow([fromMs, toMs]);
       const next: Range = plotQueryRange(fromMs, toMs);
       const gen = snapshotGenRef.current;
+      const lensGen = lensBroadcastGenRef.current;
       void loadRowsForRange(triggering, next, {
         gen,
         isStale: () => snapshotGenRef.current !== gen,
         onCommit: () => {
           setQueriedRange(next);
           setSeededZoom(null);
-          setLensWindow(null);
+          // A newer settle since this loader launched owns the lens now —
+          // its window stays until it commits or is replaced.
+          if (lensBroadcastGenRef.current === lensGen) setLensWindow(null);
         },
       });
     },
@@ -1349,13 +1370,15 @@ function Explore() {
     if (busy) return;
     const next: Range = plotQueryRange(full[0], full[1]);
     const gen = snapshotGenRef.current;
+    const lensGen = lensBroadcastGenRef.current;
     void loadRowsForRange(rows, next, {
       gen,
       isStale: () => snapshotGenRef.current !== gen,
       onCommit: () => {
         setQueriedRange(next);
         setSeededZoom(null);
-        setLensWindow(null);
+        // A settle that broadcast during the load owns the lens now.
+        if (lensBroadcastGenRef.current === lensGen) setLensWindow(null);
       },
     });
   }, [rows, flatChannels, queriedRange, busy, loadRowsForRange]);
