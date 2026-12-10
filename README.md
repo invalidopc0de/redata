@@ -1,6 +1,6 @@
 <div align="center">
 
-  <h1>reData</h1>
+  <h1>re:Data</h1>
 
   <p>
     A self-hosted service for storing and reviewing hardware test data:
@@ -42,7 +42,7 @@
 <!-- About the Project -->
 ## About the Project
 
-reData is a centralized data storage service for hardware test data. The
+re:Data is a centralized data storage service for hardware test data. The
 goal is to provide a self-hosted service where users can store and retrieve
 binary data, timeseries data, logs, and the other artifacts of test
 campaigns — runs and their metadata, high-volume Parquet telemetry in a
@@ -53,7 +53,7 @@ the documentation site from one origin; the system map lives in
 
 ### The three review phases
 
-Hardware test data moves through three review phases, and reData must support
+Hardware test data moves through three review phases, and re:Data must support
 all three — they happen at the same time, across different vehicles and
 teams. This section is product direction, not a feature list: what exists and
 is verified today is described by `docs/` (requirements, user stories, test
@@ -62,13 +62,13 @@ plan, design records) and the docs site, which are the contract.
 1. *Exploratory review.*  Early in a campaign the shape of the data is
    unknown; engineers plot it and annotate manually to see "what the system
    did," then distill their findings into a review document with screenshots
-   and links to plots rendered in reData.  Implemented by the timeseries
+   and links to plots rendered in re:Data.  Implemented by the timeseries
    slice: the `/explore` page (channel tree, plotting, series re-query at a
    zoomed range) and the RunInfo telemetry section.
 
 2. *Automated review.*  Manual checks become routine: engineers develop their
    checks of channels against a source of truth (vehicle configuration,
-   mission parameters).  reData then behaves like a CI tool for data — a run
+   mission parameters).  re:Data then behaves like a CI tool for data — a run
    completes, analysis jobs kick off automatically, and their results
    (annotations, calculated channels, report files) plus pass/fail criteria
    are stored back with the run.  The Python client library is this phase's
@@ -77,7 +77,7 @@ plan, design records) and the docs site, which are the contract.
 
 3. *Long-term trends.*  The data-analyst stage: query across many runs
    (typically selected by properties) for variance and trend analysis
-   ("what was the variance in performance of this controller?").  reData
+   ("what was the variance in performance of this controller?").  re:Data
    should need nothing special here beyond a solid API and client library —
    the cross-run `series` query and property-filtered run lists already
    provide the primitives.
@@ -178,7 +178,7 @@ as roadmap, not as bugs to fix ad hoc.
 
 ### Prerequisites
 
-- **Docker** — the Compose stack runs everything reData needs.
+- **Docker** — the Compose stack runs everything re:Data needs.
 - **Go 1.27+** — the server module (`redata-server/`).
 - **bun 1.4+** — the frontend (`redata-frontend/`).
 - **Node.js 22+ and yarn 1.x** — only for the docs site (`docs/site/`); the
@@ -230,7 +230,7 @@ overridable via a local `.env` (see `.env.example`):
 
 | Service                            | Address                     |
 | ---------------------------------- | --------------------------- |
-| reData app (UI + API + /docs)      | http://localhost:8080       |
+| re:Data app (UI + API + /docs)     | http://localhost:8080       |
 | PostgreSQL                         | localhost:5432              |
 | Trino HTTP                         | localhost:8889              |
 | SeaweedFS S3                       | localhost:8333              |
@@ -255,7 +255,7 @@ A Kubernetes dev loop exists alongside the Compose stack: set up
 [skaffold](https://skaffold.dev/docs/install/#standalone-binary), then
 `skaffold build` (build the images), `skaffold run` (run the stack), or
 `skaffold dev` (watch the source and rebuild automatically). `skaffold run`
-port-forwards the server to http://localhost:18090 — the conventional reData
+port-forwards the server to http://localhost:18090 — the conventional re:Data
 dev port, since :8080 is commonly taken on dev hosts; point the frontend dev
 proxy at it with `REDATA_DEV_PROXY=http://localhost:18090`.
 
@@ -306,7 +306,7 @@ team afterward. The data is timeseries periodic telemetry, system logs, and
 video of the test. Engine tests are experiments, with the goal of learning
 how the engine performs, with the outcome frequently unknown — much of the
 review is done by humans manually looking at the data to understand how the
-system behaved. That is exactly the exploratory phase reData's Explore page
+system behaved. That is exactly the exploratory phase re:Data's Explore page
 serves.
 
 Hardware-in-the-loop (HITL) testing and flight data recording are also
@@ -382,7 +382,7 @@ the auth slice, then the phase-2 objects.
 **Phase 3 — long-term trends**
 
 - [x] Cross-run `series` queries + property-filtered run lists (the
-      primitives; reData needs nothing special beyond these)
+      primitives; re:Data needs nothing special beyond these)
 - [ ] Client-side trend-analysis tooling (rides on the Python client)
 
 **Cross-phase ingest/storage**
@@ -415,7 +415,7 @@ the phase-2 objects)**
 <!-- Contributing -->
 ## Contributing
 
-reData is a single-maintainer project — there is no contributor pipeline
+re:Data is a single-maintainer project — there is no contributor pipeline
 yet. The [AGENTS.md](AGENTS.md) documents how development actually runs:
 the agent-assisted workflow, the design kit
 (`~/Projects/marktonics-design`, private), and the merge gates. Kit-managed
