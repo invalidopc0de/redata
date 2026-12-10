@@ -23,7 +23,13 @@ interface RowPanelProps {
   data: RowData;
   /** This row is the focused one (focus mode fills the plot area with it). */
   expanded: boolean;
-  cursorTime: number | null;
+  /**
+   * The stack's broadcast RAW pointer time (epoch ms) — the dual-cursor
+   * amendment. This row floors it to its own latest data point for its
+   * legend read and (when not the source) its secondary cursor; the source
+   * row reads it raw.
+   */
+  pointerTime: number | null;
   /** This row is the one the pointer hovers — its own hook owns the hairline. */
   isCursorSource: boolean;
   /** The seeded snapshot's frozen window, for the seeded single row. */
@@ -64,7 +70,7 @@ function RowPanel({
   channels,
   data,
   expanded,
-  cursorTime,
+  pointerTime,
   isCursorSource,
   initialDateWindow,
   busy,
@@ -81,19 +87,25 @@ function RowPanel({
   onReorderPointerDown,
 }: RowPanelProps) {
   const labels = useMemo(() => seriesLabels(channels), [channels]);
-  // The legend's value column: the shared cursor's snapped row read against
-  // this row's own series (row-plot Fork F) — null until a cursor exists.
-  // valuesAtCursorTime returns its values in SERIES order; the legend reads
-  // them in CHANNEL order, so the readout is aligned by channel id — a
-  // channel missing from the series reads null instead of shifting onto a
-  // neighbor's value.
+  // The legend's value column (row-plot Fork F; the dual-cursor amendment):
+  // this row's OWN floor read against the broadcast raw pointer time — the
+  // values of the row's latest data point at or before the pointer, never a
+  // nearest snap. valuesAtCursorTime returns its values in SERIES order; the
+  // legend reads them in CHANNEL order, so the readout is aligned by channel
+  // id — a channel missing from the series reads null instead of shifting
+  // onto a neighbor's value. A null x (the pointer precedes this row's first
+  // data point) leaves every value null (em dash).
   const readout = useMemo(() => {
-    if (cursorTime === null || data.series === null) return null;
-    const at = valuesAtCursorTime(data.series, cursorTime);
+    if (pointerTime === null || data.series === null) return null;
+    const at = valuesAtCursorTime(data.series, pointerTime);
     const byId = new Map<string, number | null>();
     data.series.forEach((s, i) => byId.set(s.channel.id, at.values[i] ?? null));
     return { x: at.x, values: channels.map((c) => byId.get(c.id) ?? null) };
-  }, [cursorTime, data.series, channels]);
+  }, [pointerTime, data.series, channels]);
+  // The legend's timestamp line reads THIS row's cursor time: the source row
+  // its raw pointer time, every other row its floor-snapped read (null — em
+  // dash — where the row has no data at or before the pointer).
+  const stampTime = isCursorSource ? pointerTime : (readout?.x ?? null);
   // The handle's attach callback (React 19: the body returns nothing — a
   // ref callback that returns a value is read as a cleanup function).
   // Stable per row: an inline arrow would churn the registry on every
@@ -196,7 +208,7 @@ function RowPanel({
           </ul>
           {readout && (
             <div className="mt-1 font-mono text-[0.6875rem] tabular-nums text-muted-foreground">
-              {formatEpochMsUtc(readout.x ?? cursorTime ?? 0)}
+              {stampTime !== null ? formatEpochMsUtc(stampTime) : '—'}
             </div>
           )}
         </div>
@@ -233,7 +245,7 @@ function RowPanel({
               showReadoutTable={false}
               showXAxis={false}
               onCursor={(t) => onCursor(row.id, t)}
-              externalCursorTime={isCursorSource ? null : cursorTime}
+              externalCursorTime={isCursorSource ? null : pointerTime}
               isCursorSource={isCursorSource}
               onZoomSettle={(range) => onZoomSettle(row.id, range)}
             />

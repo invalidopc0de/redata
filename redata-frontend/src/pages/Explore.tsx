@@ -271,14 +271,17 @@ function Explore() {
   // entered a row (it accumulates — removals drop rows, not registry
   // entries, and orphan entries never render); `rowsData` holds each row's
   // query state. The shared lens (`lensWindow`) and cursor
-  // (`cursorTime`/`sourceRowId`) ride the stack per D3/D4.
+  // (`pointerTime`/`sourceRowId`) ride the stack per D3/D4.
   const [rows, setRows] = useState<Row[]>([]);
   const [channelsById, setChannelsById] = useState<Record<string, PlotChannel>>(
     {},
   );
   const [rowsData, setRowsData] = useState<Record<string, RowData>>({});
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [cursorTime, setCursorTime] = useState<number | null>(null);
+  // The broadcast cursor is the RAW pointer time (the dual-cursor amendment,
+  // REQ-ts.row-cursor): the source row's hook reports it, and every row
+  // floors it to its own latest data point for its legend + secondary cursor.
+  const [pointerTime, setPointerTime] = useState<number | null>(null);
   const [sourceRowId, setSourceRowId] = useState<string | null>(null);
   // The stack's settled visible window (epoch ms) — the shared axis's lens
   // and the capture's zoom field. Null while no zoom has settled since the
@@ -600,7 +603,7 @@ function Explore() {
     setLensWindow(null);
     setSeededZoom(null);
     setExpandedId(null);
-    setCursorTime(null);
+    setPointerTime(null);
     setSourceRowId(null);
   }, []);
 
@@ -968,7 +971,7 @@ function Explore() {
       // every other row.
       if (sourceRowId !== null && !next.some((r) => r.id === sourceRowId)) {
         setSourceRowId(null);
-        setCursorTime(null);
+        setPointerTime(null);
       }
       if (expandedId !== null && !next.some((r) => r.id === expandedId)) {
         setExpandedId(null);
@@ -1007,7 +1010,7 @@ function Explore() {
       // G1: the cursor and focus state leave with the row they describe.
       if (sourceRowId === rowId) {
         setSourceRowId(null);
-        setCursorTime(null);
+        setPointerTime(null);
       }
       if (expandedId === rowId) setExpandedId(null);
       setSeededZoom(null);
@@ -1039,12 +1042,13 @@ function Explore() {
     setExpandedId((prev) => (prev === rowId ? null : rowId));
   }, []);
 
-  // The shared cursor (D4): whichever row the pointer hovers owns it; the
-  // stack broadcasts the time to the others. A cleared cursor (the pointer
-  // left the plot) also releases the source.
+  // The shared cursor (D4; the dual-cursor amendment): whichever row the
+  // pointer hovers owns it, and the stack broadcasts the RAW pointer time to
+  // the others — each floors it to its own latest data point. A cleared
+  // cursor (the pointer left the plot) also releases the source.
   const handleCursor = useCallback((rowId: string, t: number | null) => {
     setSourceRowId(t === null ? null : rowId);
-    setCursorTime(t);
+    setPointerTime(t);
   }, []);
 
   //
@@ -1156,7 +1160,7 @@ function Explore() {
     // G1: cursor and focus state leave with the rows they describe.
     if (sourceRowId !== null && !next.some((r) => r.id === sourceRowId)) {
       setSourceRowId(null);
-      setCursorTime(null);
+      setPointerTime(null);
     }
     if (expandedId !== null && !next.some((r) => r.id === expandedId)) {
       setExpandedId(null);
@@ -1884,10 +1888,11 @@ function Explore() {
               channelsById={channelsById}
               rowsData={rowsData}
               expandedId={expandedId}
-              cursorTime={cursorTime}
+              pointerTime={pointerTime}
               sourceRowId={sourceRowId}
               busy={busy}
               dropActive={dropActive}
+              dropHover={dropHover}
               hoverRowId={hoverRowId}
               initialDateWindow={seededZoom}
               axisRange={axisRange}

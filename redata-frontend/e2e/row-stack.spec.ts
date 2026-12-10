@@ -20,11 +20,14 @@ import {
 //                 unchanged, the legend gains the channel, the mid-gesture
 //                 drop highlight); a plotted channel MOVES on redrop (D1's
 //                 exactly-one-row).
-//   row-cursor  — one shared cursor (D4): hovering a row's plot reads every
-//                 row's legend (the em dashes give way to values at the
-//                 cursor); leaving clears it. One shared lens (D3): a
-//                 triggered zoom re-queries every row at the shared range and
-//                 the stack's time axis follows.
+//   row-cursor  — the dual cursor (D4 + the CDR amendment): hovering a row
+//                 makes IT the source — its primary crosshair tracks the raw
+//                 pointer — while every other row draws a second, distinct-
+//                 colored cursor floored DOWN in time to its own latest data
+//                 point; each legend reads at its own cursor time; leaving
+//                 clears both. One shared lens (D3): a triggered zoom
+//                 re-queries every row at the shared range and the stack's
+//                 time axis follows.
 //   row-expand  — focus mode (D6): the expanded row fills the plot area, the
 //                 others collapse to header strips; restore returns the
 //                 stack; axe in focus mode.
@@ -126,12 +129,18 @@ test.describe('row stack (row-plot)', () => {
   }
 
   /**
-   * The snapped crosshair hairline — the DOM sibling uPlot's canvas leaves
-   * for the stack to place (the native crosshair LINES are disabled; the
-   * hairline tracks the snapped bucket). Hidden until a cursor exists.
+   * The two cursor hairlines (the dual-cursor amendment). Each is a DOM
+   * sibling uPlot's canvas leaves for the stack to place, tagged by role:
+   * the PRIMARY (data-cursor="primary", foreground/40) is the source row's
+   * raw-pointer crosshair; the SECONDARY (data-cursor="secondary", chart-3)
+   * is a non-source row's floor-snapped second cursor. A row shows exactly
+   * one. Hidden until its cursor exists.
    */
-  function hairline(row: Locator): Locator {
-    return row.locator('div.w-px[aria-hidden="true"]');
+  function primaryHairline(row: Locator): Locator {
+    return row.locator('div[data-cursor="primary"]');
+  }
+  function secondaryHairline(row: Locator): Locator {
+    return row.locator('div[data-cursor="secondary"]');
   }
 
   /** The stack's shared time-axis labels (D5 — rendered once, at the bottom). */
@@ -224,6 +233,13 @@ test.describe('row stack (row-plot)', () => {
       { steps: 8 },
     );
     await expect(plot).toHaveAttribute('data-dropping', 'over');
+    // Mid-gesture over EMPTY plot space: the placeholder footprints the
+    // landing (the drop appends a row here), and the empty-state hint gives
+    // way to it.
+    await expect(plot.getByTestId('row-drop-placeholder')).toBeVisible();
+    await expect(
+      plot.getByText('Drag a channel here, or focus one in the tree'),
+    ).toHaveCount(0);
     await page.mouse.up();
 
     // The drop started a row: its chart mounts and the add announces.
@@ -259,9 +275,11 @@ test.describe('row stack (row-plot)', () => {
       { steps: 8 },
     );
     // Mid-gesture: the row under the pointer is the drop target — the
-    // highlight RowPanel paints while a tree drag hovers it.
+    // highlight RowPanel paints while a tree drag hovers it. Over a ROW the
+    // ring carries the target: the empty-space placeholder is gone.
     await expect(rowThrust).toHaveClass(/ring-link/);
     await expect(plot).toHaveAttribute('data-dropping', 'over');
+    await expect(plot.getByTestId('row-drop-placeholder')).toHaveCount(0);
     await page.mouse.up();
 
     // The merge: the row count is unchanged, the legend gains the channel,
@@ -328,9 +346,100 @@ test.describe('row stack (row-plot)', () => {
     ).toEqual([]);
   });
 
-  // --- row-cursor: the shared cursor (D4) -----------------------------------
+  test('the placeholder footprints the END-of-stack landing; the drop appends the row there', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page);
+    await expandRun(page, runA);
+    await expandRun(page, runB);
+    const plot = page.getByRole('region', { name: 'Plot' });
+    const status = page.getByRole('status');
 
-  test('shared cursor: hovering one row reads every legend; leaving clears it', async ({
+    // Run B's thrust channel id: the appended row's legend label collides
+    // with run A's (same fixture, same label), so the query shape is the
+    // identity proof.
+    const { runChannels: runBChannels } = await gql<{
+      runChannels: { id: string; name: string }[];
+    }>(
+      page.request,
+      'query($runId: ID!) { runChannels(runId: $runId) { id name } }',
+      { runId: runB.id },
+    );
+    const runBThrustId = runBChannels.find((c) => c.name === 'thrust')!.id;
+    const seriesInputs = captureSeries(page);
+
+    // Two rows to start — one add at a time: a second add while the first
+    // row's query is still in flight is rejected by the busy window.
+    await addChannelByKey(page, runA.id, /thrust \(lbf\)/);
+    await expect(plot.locator('[data-row-id]')).toHaveCount(1);
+    await addChannelByKey(page, runA.id, /^ego$/);
+    await expect(plot.locator('[data-row-id]')).toHaveCount(2);
+    const mark = seriesInputs.length;
+
+    // The rows fill the plot area, so the only non-row surface inside the
+    // plot pane is the toolbar's empty right end — drag run B's thrust there.
+    const movedItem = page
+      .locator(`#group-run-${runB.id}`)
+      .getByRole('treeitem', { name: /thrust \(lbf\)/ });
+    const movedBox = await movedItem.boundingBox();
+    const plotBox = await plot.boundingBox();
+    expect(movedBox).not.toBeNull();
+    expect(plotBox).not.toBeNull();
+    await page.mouse.move(
+      movedBox!.x + movedBox!.width * 0.25,
+      movedBox!.y + movedBox!.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(movedBox!.x + 20, movedBox!.y + movedBox!.height / 2, {
+      steps: 3,
+    });
+    await page.mouse.move(plotBox!.x + plotBox!.width - 16, plotBox!.y + 12, {
+      steps: 8,
+    });
+
+    // Mid-gesture over empty space: the placeholder footprints the landing —
+    // the LAST item of the scrolling column, below every existing row.
+    const placeholder = plot.getByTestId('row-drop-placeholder');
+    await expect(placeholder).toBeVisible();
+    const lastRowBox = await plot
+      .locator('[data-row-id]')
+      .last()
+      .boundingBox();
+    const placeholderBox = await placeholder.boundingBox();
+    expect(lastRowBox).not.toBeNull();
+    expect(placeholderBox).not.toBeNull();
+    expect(placeholderBox!.y).toBeGreaterThanOrEqual(
+      lastRowBox!.y + lastRowBox!.height - 1,
+    );
+
+    // Drop: the row lands where the placeholder promised — appended at the
+    // END of the stack, and its query carries run B's thrust channel.
+    await page.mouse.up();
+    await expect(status).toContainText('Added thrust to plot');
+    await expect(plot.locator('[data-row-id]')).toHaveCount(3);
+    await expect
+      .poll(
+        () =>
+          seriesInputs
+            .slice(mark)
+            .some(
+              (q) =>
+                q.channelIds.length === 1 && q.channelIds[0] === runBThrustId,
+            ),
+        { timeout: 10_000 },
+      )
+      .toBe(true);
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
+  // row-cursor: the dual cursor (D4 + the CDR amendment)
+
+  test('dual cursor: the hovered row tracks the pointer, the others floor a distinct-colored second cursor; leaving clears both', async ({
     page,
   }) => {
     const consoleErrors = watchConsoleErrors(page);
@@ -350,28 +459,47 @@ test.describe('row stack (row-plot)', () => {
 
     const value1 = legendValues(rowThrust).first();
     const value2 = legendValues(rowEgo).first();
-    // Before a cursor exists: em dashes, no hairlines.
+    // Before a cursor exists: em dashes, and NEITHER hairline on either row.
     await expect(value1).toHaveText('—');
     await expect(value2).toHaveText('—');
-    await expect(hairline(rowThrust)).toBeHidden();
-    await expect(hairline(rowEgo)).toBeHidden();
+    await expect(primaryHairline(rowThrust)).toBeHidden();
+    await expect(secondaryHairline(rowThrust)).toBeHidden();
+    await expect(primaryHairline(rowEgo)).toBeHidden();
+    await expect(secondaryHairline(rowEgo)).toBeHidden();
 
-    // Hover row 1's plot: EVERY row's legend reads the value at the cursor
-    // (the broadcast), every row places its hairline, and the readout stamps
-    // the cursor time.
+    // Hover row 1's plot. Row 1 is the cursor's SOURCE: its PRIMARY hairline
+    // tracks the raw pointer (visible), its SECONDARY stays hidden. Row 2 is
+    // NOT the source: its SECONDARY hairline (a distinct color) is the only
+    // cursor it draws, floored to its own latest data point.
     const box = await rowThrust.locator('canvas').first().boundingBox();
     expect(box).not.toBeNull();
     await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
-    await expect(value1).not.toHaveText('—');
+    // Every row's legend reads (values at that row's cursor time), and each
+    // stamps its own cursor time.
     await expect(value1).toContainText(/\d/);
-    await expect(value2).not.toHaveText('—');
     await expect(value2).toContainText(/\d/);
-    await expect(hairline(rowThrust)).toBeVisible();
-    await expect(hairline(rowEgo)).toBeVisible();
     await expect(rowThrust.locator('div.mt-1')).toBeVisible();
     await expect(rowEgo.locator('div.mt-1')).toBeVisible();
+    // The source shows ONLY its primary; the other row ONLY its secondary.
+    await expect(primaryHairline(rowThrust)).toBeVisible();
+    await expect(secondaryHairline(rowThrust)).toBeHidden();
+    await expect(secondaryHairline(rowEgo)).toBeVisible();
+    await expect(primaryHairline(rowEgo)).toBeHidden();
+    // The second cursor's color is DISTINCT from the primary hairline's.
+    await expect(secondaryHairline(rowEgo)).toHaveClass(/bg-chart-3/);
+    await expect(primaryHairline(rowThrust)).toHaveClass(/bg-foreground\/40/);
+    // Row 2's cursor floors DOWN in time: at or before row 1's raw pointer
+    // position (the rows share one lens + width, so px is monotonic in time).
+    const primaryLeft = await primaryHairline(rowThrust).evaluate((el) =>
+      parseFloat(el.style.left),
+    );
+    const secondaryLeft = await secondaryHairline(rowEgo).evaluate((el) =>
+      parseFloat(el.style.left),
+    );
+    expect(secondaryLeft).toBeLessThanOrEqual(primaryLeft);
 
-    // Move off the plots: the cursor clears and the em dashes return.
+    // Move off the plots: BOTH cursors clear on every row and the em dashes
+    // return.
     const toolbarBox = await plot
       .getByRole('button', { name: 'Reset zoom' })
       .boundingBox();
@@ -382,20 +510,26 @@ test.describe('row stack (row-plot)', () => {
     );
     await expect(value1).toHaveText('—');
     await expect(value2).toHaveText('—');
-    await expect(hairline(rowThrust)).toBeHidden();
-    await expect(hairline(rowEgo)).toBeHidden();
+    await expect(primaryHairline(rowThrust)).toBeHidden();
+    await expect(secondaryHairline(rowThrust)).toBeHidden();
+    await expect(primaryHairline(rowEgo)).toBeHidden();
+    await expect(secondaryHairline(rowEgo)).toBeHidden();
 
-    // The cursor's source FOLLOWS the pointer: hovering the OTHER row reads
-    // both legends again (D4 — whichever row the pointer hovers owns it).
+    // The cursor's source FOLLOWS the pointer: hovering the OTHER row makes
+    // IT the source (its primary tracks the pointer) and row 1 drops to a
+    // floor-snapped secondary.
     const box2 = await rowEgo.locator('canvas').first().boundingBox();
     expect(box2).not.toBeNull();
     await page.mouse.move(
       box2!.x + box2!.width / 2,
       box2!.y + box2!.height / 2,
     );
-    await expect(value1).not.toHaveText('—');
-    await expect(value2).not.toHaveText('—');
-    await expect(hairline(rowEgo)).toBeVisible();
+    await expect(value1).toContainText(/\d/);
+    await expect(value2).toContainText(/\d/);
+    await expect(primaryHairline(rowEgo)).toBeVisible();
+    await expect(secondaryHairline(rowEgo)).toBeHidden();
+    await expect(secondaryHairline(rowThrust)).toBeVisible();
+    await expect(primaryHairline(rowThrust)).toBeHidden();
 
     expect(
       consoleErrors,

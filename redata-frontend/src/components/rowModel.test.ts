@@ -117,16 +117,21 @@ describe('row model', () => {
 });
 
 describe('valuesAtCursorTime', () => {
-  it('snaps to the nearest bucket holding a value, ties to the left', () => {
+  it('floors to the latest data row at or before the cursor, never the nearer neighbour', () => {
     const a = seriesFixture('a', [1, 2, 3]);
     const b = seriesFixture('b', [null, 20, null]);
-    // Union axis: 1796429580..582 s. Cursor midway between 580 and 581:
-    // bucket 580 holds a value in both, 581 holds b only — nearest wins.
-    const at = valuesAtCursorTime([a, b], (1_796_429_580 + 0.2) * 1000);
+    // Union axis: 1796429580..582 s, every bucket a data row (a holds a
+    // value in all three). A cursor at +0.6 s floors to the +0 s row — the
+    // nearest snap would have jumped forward to +1 s.
+    const at = valuesAtCursorTime([a, b], (1_796_429_580 + 0.6) * 1000);
     expect(at.x).toBe(1_796_429_580_000);
     expect(at.values).toEqual([1, null]);
-    const mid = valuesAtCursorTime([a, b], (1_796_429_580 + 0.6) * 1000);
-    expect(mid.values).toEqual([2, 20]);
+    // Exactly on a row, and between rows, both floor to that row / the
+    // earlier one.
+    const exact = valuesAtCursorTime([a, b], (1_796_429_581 + 0.0) * 1000);
+    expect(exact.values).toEqual([2, 20]);
+    const between = valuesAtCursorTime([a, b], (1_796_429_581 + 0.4) * 1000);
+    expect(between.values).toEqual([2, 20]);
   });
 
   it('reports null values where every bucket is empty and null x with no data', () => {
@@ -135,22 +140,28 @@ describe('valuesAtCursorTime', () => {
     expect(valuesAtCursorTime([], 0)).toEqual({ x: null, values: [] });
   });
 
-  it('aligns a channel missing from the axis to null cells', () => {
+  it('aligns a channel missing from the floored row to null cells', () => {
     const a = seriesFixture('a', [1, 2]);
     const late = seriesFixture('late', [null, null, 9], 1_796_429_581);
-    // Nearest data row to 582.9 s is the 583 s bucket (late's 9); `a` has
-    // no bucket there and reads null — the union axis's alignment.
+    // Data rows: 580 (a), 581 (a), 583 (late). A cursor at 582.9 floors to
+    // 581 — a reads 2, late (empty there) reads null. Past 583 the floor is
+    // 583, where `a` has no bucket and reads null (the union alignment).
     const at = valuesAtCursorTime([a, late], (1_796_429_582 + 0.9) * 1000);
-    expect(at.values).toEqual([null, 9]);
+    expect(at.values).toEqual([2, null]);
+    const past = valuesAtCursorTime([a, late], (1_796_429_583 + 0.5) * 1000);
+    expect(past.values).toEqual([null, 9]);
   });
 
-  it('clamps a cursor outside the data range to the first or last data row', () => {
+  it('reports null x before the first data row and clamps to the last after it', () => {
     const a = seriesFixture('a', [1, 2, 3]);
-    // Buckets sit at s0, s0+1, s0+2 seconds; a cursor far outside the
-    // range clamps to the ends rather than reporting null.
+    // Buckets sit at s0, s0+1, s0+2 seconds. A cursor BEFORE the first data
+    // row floors onto nothing: null x (the row's secondary cursor hides) and
+    // all-null values. A cursor past the last row clamps to it.
     const before = valuesAtCursorTime([a], (1_796_429_580 - 100) * 1000);
-    expect(before.values).toEqual([1]);
+    expect(before.x).toBeNull();
+    expect(before.values).toEqual([null]);
     const after = valuesAtCursorTime([a], (1_796_429_580 + 100) * 1000);
+    expect(after.x).toBe((1_796_429_580 + 2) * 1000);
     expect(after.values).toEqual([3]);
   });
 });

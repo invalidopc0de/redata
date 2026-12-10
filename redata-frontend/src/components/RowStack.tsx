@@ -32,6 +32,11 @@ function StackTimeAxis({ range }: { range: [number, number] | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 
+  // The strip's div exists only while a usable range is set, so the observer
+  // (re)attaches on that transition: attaching once at mount would run
+  // against no element and leave the ladder without a width.
+  const hasStrip = range !== null && range[1] - range[0] > 0;
+
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -44,7 +49,7 @@ function StackTimeAxis({ range }: { range: [number, number] | null }) {
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [hasStrip]);
 
   if (range === null) return null;
   const [min, max] = range;
@@ -99,6 +104,33 @@ function StackTimeAxis({ range }: { range: [number, number] | null }) {
   );
 }
 
+/**
+ * The drop-target preview (REQ-ts.row-create, CDR feedback): the ghost row a
+ * drop onto EMPTY plot space will create. A drop there appends a new row at
+ * the END of the stack (moveChannelToRow with a null target), so the
+ * placeholder footprints that landing — the same flex-1 + kind-minimum shape
+ * a real row wrapper takes, reserving the space the new row will occupy. It
+ * collapses when the drag ends (over a row, off the plot, or on drop), and
+ * pointer-events-none so it can never steal the drop. The legend column is
+ * only hinted (its width, divider, and a couple of muted lines) — the ghost
+ * renders no legend.
+ */
+function DropPlaceholder() {
+  return (
+    <div
+      data-testid="row-drop-placeholder"
+      aria-hidden="true"
+      className="pointer-events-none flex flex-1 border-2 border-dashed border-link/60 bg-muted/30"
+      style={{ minHeight: ROW_MIN_HEIGHT.numeric }}
+    >
+      <div className="flex w-48 shrink-0 flex-col justify-center gap-1.5 border-r border-dashed border-link/40 px-2">
+        <div className="h-2 w-20 rounded-sm bg-muted-foreground/25" />
+        <div className="h-2 w-28 rounded-sm bg-muted-foreground/15" />
+      </div>
+    </div>
+  );
+}
+
 interface RowStackProps {
   rows: Row[];
   /** The channel registry: every channel the stack has ever been given. */
@@ -107,13 +139,20 @@ interface RowStackProps {
   rowsData: Record<string, RowData>;
   /** The focused row (focus mode), or null for the plain stack. */
   expandedId: string | null;
-  cursorTime: number | null;
+  /**
+   * The stack's broadcast RAW pointer time (epoch ms) — the dual-cursor
+   * amendment. Each row floors it to its own latest data point for its
+   * legend + secondary cursor; the source row reads it raw.
+   */
+  pointerTime: number | null;
   /** The row the pointer hovers — the cursor's source. */
   sourceRowId: string | null;
   /** One plot operation at a time: row controls disable mid-transition. */
   busy: boolean;
   /** A tree drag is in flight: rows light up as drop surfaces. */
   dropActive: boolean;
+  /** The dragged pointer is over the plot pane (drop targets live here). */
+  dropHover: boolean;
   /** The row under the dragged channel, for the drop highlight. */
   hoverRowId: string | null;
   /** The seeded snapshot's frozen window (the seeded single row). */
@@ -151,10 +190,11 @@ function RowStack({
   channelsById,
   rowsData,
   expandedId,
-  cursorTime,
+  pointerTime,
   sourceRowId,
   busy,
   dropActive,
+  dropHover,
   hoverRowId,
   initialDateWindow,
   axisRange,
@@ -168,6 +208,15 @@ function RowStack({
 }: RowStackProps) {
   const [reorder, setReorder] = useState<ReorderState | null>(null);
   const stackRef = useRef<HTMLDivElement>(null);
+
+  // The drop-target preview (REQ-ts.row-create, CDR feedback): while a
+  // channel drag is over the plot pane but NOT over a row, the landing is
+  // empty space — a drop there appends a new row at the END of the stack
+  // (moveChannelToRow with a null target). The placeholder footprints that
+  // landing. It renders only in the stack-mode column (focus mode has no
+  // empty-space landing to preview — the expanded row fills the area and the
+  // strips are the drop surfaces).
+  const showDropPlaceholder = dropActive && dropHover && hoverRowId === null;
 
   // Resolve each row's channels ONCE per (rows, channelsById): cursor
   // steps and drag highlights re-render the stack, and handing
@@ -289,15 +338,6 @@ function RowStack({
     [expandedRow, onReorder],
   );
 
-  if (rows.length === 0) {
-    return (
-      <div className="grid h-full place-items-center px-4 text-center text-sm text-muted-foreground">
-        Drag a channel here, or focus one in the tree and press Enter — each
-        drop starts a row.
-      </div>
-    );
-  }
-
   const strips =
     expandedRow !== null
       ? rows.filter((r) => r.id !== expandedRow.id)
@@ -317,7 +357,7 @@ function RowStack({
         }
       }
       expanded={expandedRow?.id === row.id}
-      cursorTime={cursorTime}
+      pointerTime={pointerTime}
       isCursorSource={sourceRowId === row.id}
       initialDateWindow={initialDateWindow}
       busy={busy}
@@ -400,18 +440,30 @@ function RowStack({
           ref={stackRef}
           className="flex min-h-0 flex-1 flex-col overflow-y-auto"
         >
-          {rows.map((row) => (
-            // Stack mode (REQ-ts.row-arrange): rows share the available
-            // height but never shrink below their kind's minimum, so a long
-            // stack scrolls as a list instead of crushing the charts.
-            <div
-              key={row.id}
-              className="flex flex-1"
-              style={{ minHeight: ROW_MIN_HEIGHT[row.kind] }}
-            >
-              {panelFor(row)}
+          {rows.length === 0 && !showDropPlaceholder ? (
+            // The stack's empty state: the drop hint. While a drag is over
+            // empty space it gives way to the placeholder footprint.
+            <div className="grid flex-1 place-items-center px-4 text-center text-sm text-muted-foreground">
+              Drag a channel here, or focus one in the tree and press Enter —
+              each drop starts a row.
             </div>
-          ))}
+          ) : (
+            <>
+              {rows.map((row) => (
+                // Stack mode (REQ-ts.row-arrange): rows share the available
+                // height but never shrink below their kind's minimum, so a
+                // long stack scrolls as a list instead of crushing the charts.
+                <div
+                  key={row.id}
+                  className="flex flex-1"
+                  style={{ minHeight: ROW_MIN_HEIGHT[row.kind] }}
+                >
+                  {panelFor(row)}
+                </div>
+              ))}
+              {showDropPlaceholder && <DropPlaceholder />}
+            </>
+          )}
         </div>
       )}
       {/* The shared time axis renders once, at the bottom of the stack —

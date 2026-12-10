@@ -73,10 +73,11 @@ const renderStack = (overrides: Partial<Parameters<typeof RowStack>[0]> = {}) =>
       channelsById={{ 'ch-a': CH_A, 'ch-b': CH_B }}
       rowsData={DATA}
       expandedId={null}
-      cursorTime={20_000}
+      pointerTime={20_000}
       sourceRowId="r1"
       busy={false}
       dropActive={false}
+      dropHover={false}
       hoverRowId={null}
       onCursor={() => {}}
       onToggleExpand={() => {}}
@@ -114,9 +115,22 @@ describe('RowStack', () => {
   });
 
   it('shows no values before a cursor exists', () => {
-    renderStack({ cursorTime: null, sourceRowId: null });
+    renderStack({ pointerTime: null, sourceRowId: null });
     const legends = [...document.querySelectorAll('[data-row-id]')];
     expect(legends[0].textContent).toContain('—');
+  });
+
+  it('reads the source row at the RAW pointer time and the other row floored', () => {
+    // The pointer sits BETWEEN the 20 s and 30 s buckets. The source row
+    // (r1) stamps its RAW pointer time (00:00:25); the other row (r2) stamps
+    // its OWN floor-snapped cursor time (20 s → 00:00:20). Both read their
+    // values from the floored bucket (alpha 20, beta 5).
+    renderStack({ pointerTime: 25_000, sourceRowId: 'r1' });
+    const legends = [...document.querySelectorAll('[data-row-id]')];
+    expect(legends[0].textContent).toContain('00:00:25');
+    expect(legends[0].textContent).toContain('20');
+    expect(legends[1].textContent).toContain('00:00:20');
+    expect(legends[1].textContent).toContain('5');
   });
 
   it('focus mode fills with the expanded row and collapses the others to strips', () => {
@@ -145,6 +159,56 @@ describe('RowStack', () => {
     ).not.toContain('ring-2');
   });
 
+  // The drop-target preview (REQ-ts.row-create, CDR feedback): a drag over
+  // EMPTY plot space footprints where the appended row will land; a drag
+  // over a row keeps the ring (no placeholder); no drag, no placeholder.
+  it('footprints the landing during an empty-space drag, at the end of the stack', () => {
+    const { container } = renderStack({
+      dropActive: true,
+      dropHover: true,
+      hoverRowId: null,
+    });
+    const placeholder = screen.getByTestId('row-drop-placeholder');
+    // The landing is "append at the end": the ghost is the LAST item of the
+    // scrolling column, after every row.
+    const column = container.querySelector('.overflow-y-auto')!;
+    expect(column.lastElementChild).toBe(placeholder);
+    // It is inert — it can never steal the drop.
+    expect(placeholder.className).toContain('pointer-events-none');
+    // No row is highlighted (the pointer is over empty space, not a row).
+    expect(
+      document.querySelector('[data-row-id="r2"]')?.className,
+    ).not.toContain('ring-2');
+  });
+
+  it('keeps the ring and drops the placeholder when the drag is over a row', () => {
+    renderStack({ dropActive: true, dropHover: true, hoverRowId: 'r2' });
+    expect(screen.queryByTestId('row-drop-placeholder')).toBeNull();
+    expect(
+      document.querySelector('[data-row-id="r2"]')?.className,
+    ).toContain('ring-2');
+  });
+
+  it('shows no placeholder when the drag is not over the plot pane', () => {
+    // Armed but outside the plot pane (dropHover false): no footprint.
+    renderStack({ dropActive: true, dropHover: false, hoverRowId: null });
+    expect(screen.queryByTestId('row-drop-placeholder')).toBeNull();
+    // No drag at all: no footprint.
+    renderStack({ dropActive: false, dropHover: false, hoverRowId: null });
+    expect(screen.queryByTestId('row-drop-placeholder')).toBeNull();
+  });
+
+  it('replaces the empty-state hint with the footprint while dragging over an empty stack', () => {
+    renderStack({
+      rows: [],
+      dropActive: true,
+      dropHover: true,
+      hoverRowId: null,
+    });
+    expect(screen.queryByTestId('row-drop-placeholder')).not.toBeNull();
+    expect(screen.queryByText(/Drag a channel here/)).toBeNull();
+  });
+
   it('a failed row offers a Retry that re-queries just that row', () => {
     const onRetryRow = vi.fn();
     renderStack({
@@ -170,16 +234,17 @@ describe('RowStack', () => {
     // only the cursor moves.
     const ROWS = [ROW_A, ROW_B];
     const CHANNELS_BY_ID = { 'ch-a': CH_A, 'ch-b': CH_B };
-    const element = (cursorTime: number | null) => (
+    const element = (pointerTime: number | null) => (
       <RowStack
         rows={ROWS}
         channelsById={CHANNELS_BY_ID}
         rowsData={DATA}
         expandedId={null}
-        cursorTime={cursorTime}
+        pointerTime={pointerTime}
         sourceRowId="r1"
         busy={false}
         dropActive={false}
+        dropHover={false}
         hoverRowId={null}
         onCursor={() => {}}
         onToggleExpand={() => {}}
@@ -368,7 +433,7 @@ describe('legend alignment (CR-1-3)', () => {
           buckets: 11,
         },
       },
-      cursorTime: 20_000,
+      pointerTime: 20_000,
       sourceRowId: 'r9',
     });
     const items = [...document.querySelectorAll('[data-row-id="r9"] li')];
@@ -384,7 +449,7 @@ describe('legend alignment (CR-1-3)', () => {
       rowsData: {
         r9: { series: [a[0]], status: 'ok', error: null, buckets: 11 },
       },
-      cursorTime: 20_000,
+      pointerTime: 20_000,
       sourceRowId: 'r9',
     });
     const items = [...document.querySelectorAll('[data-row-id="r9"] li')];

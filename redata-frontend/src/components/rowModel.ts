@@ -179,12 +179,18 @@ export function reorderRows(
 }
 
 /**
- * The value readout at a shared cursor time (row-plot D4/D6, Fork F): for
- * every series, the value of the bucket nearest the cursor on the stack's
- * union axis — the same snap the plot's hairline uses (the nearest row
- * holding a value in ANY channel, ties to the left), so the legend and the
- * crosshair always describe the same drawn point. A bucket with no sample
- * is null; an axis with no data reports a null x and all-null values.
+ * The value readout at a cursor time (row-plot D4/D6, Fork F; the dual-cursor
+ * amendment): for every series, the value of the row's LATEST data point at
+ * or before the cursor time — a floor over the row's data rows (the buckets
+ * holding a value in ANY channel), never a nearest snap. A pointer between
+ * two data points therefore lands on the earlier one: the second cursor asks
+ * "what was this channel doing at time T", and the answer is the last sample
+ * the row actually holds at or before T, not the closer of the two neighbours.
+ *
+ * The floor targets data rows, not every axis bucket: a cursor before the
+ * row's first data point reports a null x (the row's secondary cursor hides,
+ * the legend reads em dash), and a cursor past the last point clamps to it.
+ * A bucket with no sample for a given channel is null for that channel.
  */
 export function valuesAtCursorTime(
   series: SeriesResult[],
@@ -211,16 +217,24 @@ export function valuesAtCursorTime(
   }
   if (dataRows.length === 0) return { x: null, values: empty };
 
+  // A cursor before the first data row has nothing to floor onto: null x
+  // (the row's secondary cursor hides) and all-null values.
+  if (tMs < axis[dataRows[0]]) return { x: null, values: empty };
+
+  // The latest data row at or before the cursor (a cursor past the last row
+  // clamps to it). Binary search over the sorted row indices.
   let lo = 0;
   let hi = dataRows.length - 1;
-  while (hi - lo > 1) {
+  let floor = 0;
+  while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    if (axis[dataRows[mid]] < tMs) lo = mid;
-    else hi = mid;
+    if (axis[dataRows[mid]] <= tMs) {
+      floor = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
   }
-  const idx =
-    tMs - axis[dataRows[lo]] <= axis[dataRows[hi]] - tMs
-      ? dataRows[lo]
-      : dataRows[hi];
+  const idx = dataRows[floor];
   return { x: axis[idx], values: columns.map((col) => col[idx] ?? null) };
 }
