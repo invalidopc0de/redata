@@ -1,0 +1,748 @@
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import {
+  createRun,
+  deleteRunById,
+  expectNoViolations,
+  gql,
+  rowWithLegend,
+  scopeRuns,
+  uniqueName,
+  uploadAndWaitComplete,
+  watchConsoleErrors,
+} from './helpers';
+
+// Covers the row-plot slice's row-stack journeys (docs/test-plan.md,
+// REQ-ts.row-*): the NEW DOM's behaviors, as opposed to the translation
+// round's coverage of the old surfaces on the new DOM.
+//   row-create  — a tree drag onto EMPTY plot space starts a row (the Enter
+//                 keyboard path is pinned by timeseries.spec.ts).
+//   row-merge   — a tree drag onto an existing row merges into it (row count
+//                 unchanged, the legend gains the channel, the mid-gesture
+//                 drop highlight); a plotted channel MOVES on redrop (D1's
+//                 exactly-one-row).
+//   row-cursor  — one shared cursor (D4): hovering a row's plot reads every
+//                 row's legend (the em dashes give way to values at the
+//                 cursor); leaving clears it. One shared lens (D3): a
+//                 triggered zoom re-queries every row at the shared range and
+//                 the stack's time axis follows.
+//   row-expand  — focus mode (D6): the expanded row fills the plot area, the
+//                 others collapse to header strips; restore returns the
+//                 stack; axe in focus mode.
+//   row-arrange — amendment A1: dragging a row's legend above another
+//                 reorders the stack (insertion line by drop half).
+//   row-query   — D7 request capture: K rows issue K `series` queries at the
+//                 shared range, each carrying that row's channels — never one
+//                 query with the flat set — and the fan-out rides the
+//                 existing operation (no new GraphQL surface).
+//
+// Two assertions live below the DOM line and are NOT claimed here: the
+// crosshair's native lines are uPlot-canvas-drawn (the snapped HAIRLINE is a
+// DOM sibling the stack places — that part IS asserted), and the per-row
+// visual lens follow (setXWindow -> setScale) is a canvas scale write whose
+// DOM-observable proxies are the stack's time-axis strip and the fan-out
+// queries (both asserted); the broadcast mechanics are pinned at the unit
+// level (Explore.test.tsx, TimeseriesPlot.test.tsx). The 20-channel cap
+// rejection is unit-only (rowModel.test.ts): the committed fixtures carry 2
+// channels (telemetry) and 4 (the multistream pair) — no 21+ fixture exists,
+// and fabricating one is out of scope.
+//
+// Driven by the committed telemetry fixture (timestamp + thrust [lbf] + ego,
+// 600 rows at 1s intervals — see timeseries.spec.ts). Prerequisite: a running
+// reData instance with timeseries configured.
+
+test.describe.configure({ timeout: 180_000 });
+
+interface SeriesInput {
+  channelIds: string[];
+  from: string;
+  to: string;
+  buckets?: number;
+}
+
+test.describe('row stack (row-plot)', () => {
+  // Two runs with the same fixture ingested: run A drives the journeys, run
+  // B supplies a second same-label channel for the move-on-redrop leg.
+  let runA: { id: string; name: string };
+  let runB: { id: string; name: string };
+  const baseURL = process.env.REDATA_E2E_BASE_URL ?? 'http://localhost:8080';
+
+  test.beforeAll(async ({ playwright }) => {
+    const api = await playwright.request.newContext({ baseURL });
+    try {
+      const nameA = uniqueName('e2e row A');
+      const nameB = uniqueName('e2e row B');
+      const idA = await createRun(api, nameA);
+      const idB = await createRun(api, nameB);
+      await uploadAndWaitComplete(api, idA);
+      await uploadAndWaitComplete(api, idB);
+      runA = { id: idA, name: nameA };
+      runB = { id: idB, name: nameB };
+    } finally {
+      await api.dispose();
+    }
+  });
+
+  test.afterAll(async ({ playwright }) => {
+    const api = await playwright.request.newContext({ baseURL });
+    try {
+      if (runA) await deleteRunById(api, runA.id);
+      if (runB) await deleteRunById(api, runB.id);
+      // Note: the runs' Iceberg data is orphaned by the run deletion (no
+      // GC in this slice) — acceptable for a dev lakehouse.
+    } finally {
+      await api.dispose();
+    }
+  });
+
+  /** /explore with both fixture runs in scope. */
+  async function gotoExplore(page: Page) {
+    await page.goto('/explore');
+    await expect(
+      page.getByRole('tree', { name: 'Runs and telemetry channels' }),
+    ).toBeVisible();
+    await scopeRuns(page, [runA.name, runB.name]);
+  }
+
+  async function expandRun(page: Page, target: { id: string; name: string }) {
+    await page
+      .getByRole('tree', { name: 'Runs and telemetry channels' })
+      .getByRole('treeitem', { name: target.name })
+      .getByRole('button', { name: `Expand ${target.name}` })
+      .click();
+  }
+
+  /** The keyboard add path — setup for the journeys under test. */
+  async function addChannelByKey(page: Page, runId: string, nameRegex: RegExp) {
+    await page
+      .locator(`#group-run-${runId}`)
+      .getByRole('treeitem', { name: nameRegex })
+      .focus();
+    await page.keyboard.press('Enter');
+  }
+
+  /** The legend's value column: one span per channel, '—' until a cursor. */
+  function legendValues(row: Locator): Locator {
+    return row.locator('li > span:last-child');
+  }
+
+  /**
+   * The snapped crosshair hairline — the DOM sibling uPlot's canvas leaves
+   * for the stack to place (the native crosshair LINES are disabled; the
+   * hairline tracks the snapped bucket). Hidden until a cursor exists.
+   */
+  function hairline(row: Locator): Locator {
+    return row.locator('div.w-px[aria-hidden="true"]');
+  }
+
+  /** The stack's shared time-axis labels (D5 — rendered once, at the bottom). */
+  async function axisLabels(page: Page): Promise<string> {
+    return (
+      await page
+        .locator('[data-testid="stack-time-axis"] span')
+        .allTextContents()
+    ).join('|');
+  }
+
+  /** Waits for the axis to speak a different lens, then returns its labels. */
+  async function waitForAxisChange(page: Page, previous: string) {
+    await expect
+      .poll(async () => (await axisLabels(page)) !== previous, {
+        timeout: 15_000,
+      })
+      .toBe(true);
+    return axisLabels(page);
+  }
+
+  /** Captures every series query's input as it goes out. */
+  function captureSeries(page: Page): SeriesInput[] {
+    const seriesInputs: SeriesInput[] = [];
+    page.on('request', (req) => {
+      const body = req.postData();
+      if (!body?.includes('series(input')) return;
+      try {
+        const input = JSON.parse(body).variables?.input;
+        if (input) seriesInputs.push(input);
+      } catch {
+        // unexpected body shape — the assertions below fail loudly
+      }
+    });
+    return seriesInputs;
+  }
+
+  // --- row-create + row-merge + D1's exactly-one-row (the drag path) -------
+
+  test('drag: empty space starts a row, a row merges, a plotted channel moves on redrop', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page);
+    const plot = page.getByRole('region', { name: 'Plot' });
+    const status = page.getByRole('status');
+    await expandRun(page, runA);
+
+    // The channel ids for the merge's query-shape assertion.
+    const { runChannels } = await gql<{
+      runChannels: { id: string; name: string }[];
+    }>(
+      page.request,
+      'query($runId: ID!) { runChannels(runId: $runId) { id name } }',
+      { runId: runA.id },
+    );
+    const thrustId = runChannels.find((c) => c.name === 'thrust')!.id;
+    const egoId = runChannels.find((c) => c.name === 'ego')!.id;
+    const seriesInputs = captureSeries(page);
+
+    // --- row-create: a drag onto EMPTY plot space starts a row -------------
+    await expect(
+      plot.getByText('Drag a channel here, or focus one in the tree'),
+    ).toBeVisible();
+    const thrustItem = page
+      .locator(`#group-run-${runA.id}`)
+      .getByRole('treeitem', { name: /thrust \(lbf\)/ });
+    const thrustBox = await thrustItem.boundingBox();
+    const plotBox = await plot.boundingBox();
+    expect(thrustBox).not.toBeNull();
+    expect(plotBox).not.toBeNull();
+
+    await page.mouse.move(
+      thrustBox!.x + thrustBox!.width * 0.25,
+      thrustBox!.y + thrustBox!.height / 2,
+    );
+    await page.mouse.down();
+    // ≥4px: the drag arms and the plot panel lights up as the drop target.
+    await page.mouse.move(
+      thrustBox!.x + 20,
+      thrustBox!.y + thrustBox!.height / 2,
+      {
+        steps: 3,
+      },
+    );
+    await expect(plot).toHaveAttribute('data-dropping', /target|over/);
+    await page.mouse.move(
+      plotBox!.x + plotBox!.width / 2,
+      plotBox!.y + plotBox!.height / 2,
+      { steps: 8 },
+    );
+    await expect(plot).toHaveAttribute('data-dropping', 'over');
+    await page.mouse.up();
+
+    // The drop started a row: its chart mounts and the add announces.
+    const rowThrust = rowWithLegend(plot, 'thrust (lbf)');
+    await expect(rowThrust).toHaveCount(1);
+    await expect(rowThrust.locator('canvas').first()).toBeVisible();
+    await expect(status).toContainText('Added thrust to plot');
+    await expect(
+      plot.getByText('Drag a channel here, or focus one in the tree'),
+    ).toHaveCount(0);
+
+    // --- row-merge: a drag onto the row merges into it ---------------------
+    const egoItem = page
+      .locator(`#group-run-${runA.id}`)
+      .getByRole('treeitem', { name: /^ego$/ });
+    const egoBox = await egoItem.boundingBox();
+    const rowBox = await rowThrust.boundingBox();
+    expect(egoBox).not.toBeNull();
+    expect(rowBox).not.toBeNull();
+    const mark = seriesInputs.length;
+
+    await page.mouse.move(
+      egoBox!.x + egoBox!.width * 0.25,
+      egoBox!.y + egoBox!.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(egoBox!.x + 20, egoBox!.y + egoBox!.height / 2, {
+      steps: 3,
+    });
+    await page.mouse.move(
+      rowBox!.x + rowBox!.width / 2,
+      rowBox!.y + rowBox!.height / 2,
+      { steps: 8 },
+    );
+    // Mid-gesture: the row under the pointer is the drop target — the
+    // highlight RowPanel paints while a tree drag hovers it.
+    await expect(rowThrust).toHaveClass(/ring-link/);
+    await expect(plot).toHaveAttribute('data-dropping', 'over');
+    await page.mouse.up();
+
+    // The merge: the row count is unchanged, the legend gains the channel,
+    // and the row re-queries as ONE unit carrying both channels (D7: the row
+    // is the query unit, not the channel).
+    await expect(status).toContainText('Added ego to plot');
+    await expect(plot.locator('[data-row-id]')).toHaveCount(1);
+    await expect(rowThrust.locator('li')).toHaveCount(2);
+    await expect(rowThrust).toContainText('ego');
+    const mergeQueries = seriesInputs.slice(mark);
+    expect(mergeQueries).toHaveLength(1);
+    expect([...mergeQueries[0].channelIds].sort()).toEqual(
+      [thrustId, egoId].sort(),
+    );
+
+    // --- D1: a plotted channel MOVES on redrop ------------------------------
+    await expandRun(page, runB);
+    await addChannelByKey(page, runB.id, /thrust \(lbf\)/);
+    await expect(status).toContainText('Added thrust to plot');
+    await expect(plot.locator('[data-row-id]')).toHaveCount(2);
+
+    // Drag run A's thrust (already plotted, in the merged row) onto run B's
+    // thrust row: it leaves the merged row (which keeps ego) and joins the
+    // target — a channel lives in exactly one row, so no duplicate and no
+    // dead row behind it.
+    const movedBox = await thrustItem.boundingBox();
+    const targetRow = plot.locator('[data-row-id]').nth(1);
+    const targetBox = await targetRow.boundingBox();
+    expect(movedBox).not.toBeNull();
+    expect(targetBox).not.toBeNull();
+    await page.mouse.move(
+      movedBox!.x + movedBox!.width * 0.25,
+      movedBox!.y + movedBox!.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      movedBox!.x + 20,
+      movedBox!.y + movedBox!.height / 2,
+      {
+        steps: 3,
+      },
+    );
+    await page.mouse.move(
+      targetBox!.x + targetBox!.width / 2,
+      targetBox!.y + targetBox!.height / 2,
+      { steps: 8 },
+    );
+    await page.mouse.up();
+
+    await expect(plot.locator('[data-row-id]')).toHaveCount(2);
+    const egoRow = rowWithLegend(plot, 'ego');
+    await expect(egoRow).toHaveCount(1);
+    await expect(egoRow.locator('li')).toHaveCount(1);
+    await expect(egoRow).not.toContainText('thrust');
+    const thrustRow = rowWithLegend(plot, 'thrust (lbf)');
+    await expect(thrustRow).toHaveCount(1);
+    await expect(thrustRow.locator('li')).toHaveCount(2);
+    // The same-label pair disambiguates by run name (seriesLabels).
+    await expect(thrustRow).toContainText(runA.name);
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
+  // --- row-cursor: the shared cursor (D4) -----------------------------------
+
+  test('shared cursor: hovering one row reads every legend; leaving clears it', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page);
+    await expandRun(page, runA);
+    const plot = page.getByRole('region', { name: 'Plot' });
+
+    await addChannelByKey(page, runA.id, /thrust \(lbf\)/);
+    const rowThrust = rowWithLegend(plot, 'thrust (lbf)');
+    await expect(rowThrust).toHaveCount(1);
+    await addChannelByKey(page, runA.id, /^ego$/);
+    const rowEgo = rowWithLegend(plot, 'ego');
+    await expect(rowEgo).toHaveCount(1);
+    // Both rows' charts have landed — the legends can read.
+    await expect(rowThrust.locator('canvas').first()).toBeVisible();
+    await expect(rowEgo.locator('canvas').first()).toBeVisible();
+
+    const value1 = legendValues(rowThrust).first();
+    const value2 = legendValues(rowEgo).first();
+    // Before a cursor exists: em dashes, no hairlines.
+    await expect(value1).toHaveText('—');
+    await expect(value2).toHaveText('—');
+    await expect(hairline(rowThrust)).toBeHidden();
+    await expect(hairline(rowEgo)).toBeHidden();
+
+    // Hover row 1's plot: EVERY row's legend reads the value at the cursor
+    // (the broadcast), every row places its hairline, and the readout stamps
+    // the cursor time.
+    const box = await rowThrust.locator('canvas').first().boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    await expect(value1).not.toHaveText('—');
+    await expect(value1).toContainText(/\d/);
+    await expect(value2).not.toHaveText('—');
+    await expect(value2).toContainText(/\d/);
+    await expect(hairline(rowThrust)).toBeVisible();
+    await expect(hairline(rowEgo)).toBeVisible();
+    await expect(rowThrust.locator('div.mt-1')).toBeVisible();
+    await expect(rowEgo.locator('div.mt-1')).toBeVisible();
+
+    // Move off the plots: the cursor clears and the em dashes return.
+    const toolbarBox = await plot
+      .getByRole('button', { name: 'Reset zoom' })
+      .boundingBox();
+    expect(toolbarBox).not.toBeNull();
+    await page.mouse.move(
+      toolbarBox!.x + toolbarBox!.width / 2,
+      toolbarBox!.y + toolbarBox!.height / 2,
+    );
+    await expect(value1).toHaveText('—');
+    await expect(value2).toHaveText('—');
+    await expect(hairline(rowThrust)).toBeHidden();
+    await expect(hairline(rowEgo)).toBeHidden();
+
+    // The cursor's source FOLLOWS the pointer: hovering the OTHER row reads
+    // both legends again (D4 — whichever row the pointer hovers owns it).
+    const box2 = await rowEgo.locator('canvas').first().boundingBox();
+    expect(box2).not.toBeNull();
+    await page.mouse.move(
+      box2!.x + box2!.width / 2,
+      box2!.y + box2!.height / 2,
+    );
+    await expect(value1).not.toHaveText('—');
+    await expect(value2).not.toHaveText('—');
+    await expect(hairline(rowEgo)).toBeVisible();
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
+  // --- row-cursor's lens half + row-query's fan-out (D3/D7) ------------------
+
+  test('shared lens: a triggered zoom re-queries every row at the shared range; the axis follows', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page);
+    await expandRun(page, runA);
+    const plot = page.getByRole('region', { name: 'Plot' });
+    const status = page.getByRole('status');
+    const seriesInputs = captureSeries(page);
+
+    await addChannelByKey(page, runA.id, /thrust \(lbf\)/);
+    const rowThrust = rowWithLegend(plot, 'thrust (lbf)');
+    await expect(rowThrust).toHaveCount(1);
+    await addChannelByKey(page, runA.id, /^ego$/);
+    const rowEgo = rowWithLegend(plot, 'ego');
+    await expect(rowEgo).toHaveCount(1);
+    const canvas1 = rowThrust.locator('canvas').first();
+    const canvas2 = rowEgo.locator('canvas').first();
+    await expect(canvas1).toBeVisible();
+    await expect(canvas2).toBeVisible();
+
+    // The axis speaks the shared lens (D5) — it has labels once a range
+    // committed. (The first add queried row 1 alone; the second re-queried
+    // BOTH rows at the shared range — the row-query spec pins that shape.)
+    await expect
+      .poll(async () => (await axisLabels(page)) !== '', { timeout: 10_000 })
+      .toBe(true);
+    const t0 = await axisLabels(page);
+    const full = seriesInputs[0];
+
+    // Zoom row 1 IN (drag-select) — the window rides strictly inside the
+    // queried range. Whether the settle re-queries depends on the committed
+    // bucket count's density (the per-row deadband); either way the window
+    // is what the next step commits.
+    const box = await canvas1.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.move(
+      box!.x + box!.width * 0.3,
+      box!.y + box!.height * 0.5,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      box!.x + box!.width * 0.6,
+      box!.y + box!.height * 0.5,
+      { steps: 10 },
+    );
+    await page.mouse.up();
+
+    // "Reload at this range" commits the visible window explicitly: the
+    // fan-out re-queries EVERY row at it — one query per row, same range,
+    // each carrying only its row's channel (D7: the row is the query unit).
+    const reloadButton = plot.getByRole('button', {
+      name: 'Reload at this range',
+    });
+    // The drag's settle may have started a re-query of its own — the button
+    // disables while any row loads; clicking once the plot settles keeps the
+    // busy guard's "try again shortly" out of the journey.
+    await expect(reloadButton).toBeEnabled();
+    const mark = seriesInputs.length;
+    await reloadButton.click();
+    await expect(status).toContainText('Plot re-queried at the current range');
+    const reloadQueries = seriesInputs.slice(mark);
+    expect(reloadQueries).toHaveLength(2);
+    expect(reloadQueries[0].from).toBe(reloadQueries[1].from);
+    expect(reloadQueries[0].to).toBe(reloadQueries[1].to);
+    const zoomed = reloadQueries[0];
+    expect(Date.parse(zoomed.from)).toBeGreaterThan(Date.parse(full.from));
+    expect(Date.parse(zoomed.to)).toBeLessThan(Date.parse(full.to));
+    // Each query carries ONE row's channel — the two rows' channels as
+    // separate queries, not the flat set in one.
+    expect(reloadQueries[0].channelIds).toHaveLength(1);
+    expect(reloadQueries[1].channelIds).toHaveLength(1);
+    expect(reloadQueries[0].channelIds[0]).not.toBe(
+      reloadQueries[1].channelIds[0],
+    );
+    // The axis follows the committed lens.
+    const t1 = await waitForAxisChange(page, t0);
+
+    // Zoom row 1 back OUT past the committed window: the settle escapes the
+    // range — the lens broadcasts and the re-query fans out at the widened
+    // range, ONE query per row. Row 2's plot survives in place (the
+    // broadcast is a scale write, not a rebuild).
+    await canvas2.evaluate((el) => el.setAttribute('data-lens-follow', '1'));
+    const box2 = await canvas1.boundingBox();
+    expect(box2).not.toBeNull();
+    await page.mouse.move(
+      box2!.x + box2!.width * 0.5,
+      box2!.y + box2!.height * 0.5,
+    );
+    await page.mouse.wheel(0, 200);
+    await page.mouse.wheel(0, 200);
+    await page.mouse.wheel(0, 200);
+    await expect
+      .poll(() => seriesInputs.length, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(mark + 4);
+    await page.waitForTimeout(800);
+    expect(seriesInputs.length, 'one query per row per settle, no more').toBe(
+      mark + 4,
+    );
+    const widened = seriesInputs.slice(mark + 2);
+    expect(widened).toHaveLength(2);
+    expect(widened[0].from).toBe(widened[1].from);
+    expect(widened[0].to).toBe(widened[1].to);
+    expect(Date.parse(widened[0].from)).toBeLessThan(Date.parse(zoomed.from));
+    expect(Date.parse(widened[0].to)).toBeGreaterThan(Date.parse(zoomed.to));
+    // Row 2's chart was never rebuilt — the marker rode the broadcast.
+    await expect(canvas2).toHaveAttribute('data-lens-follow', '1');
+    // The axis follows the widened lens.
+    const t2 = await waitForAxisChange(page, t1);
+    expect(t2).not.toBe(t1);
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
+  // --- row-expand: focus mode (D6) -------------------------------------------
+
+  test('expand fills a row and collapses the others; restore returns the stack; axe in focus mode', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page);
+    await expandRun(page, runA);
+    const plot = page.getByRole('region', { name: 'Plot' });
+
+    await addChannelByKey(page, runA.id, /thrust \(lbf\)/);
+    const rowThrust = rowWithLegend(plot, 'thrust (lbf)');
+    await expect(rowThrust).toHaveCount(1);
+    await addChannelByKey(page, runA.id, /^ego$/);
+    const rowEgo = rowWithLegend(plot, 'ego');
+    await expect(rowEgo).toHaveCount(1);
+    await expect(rowThrust.locator('canvas').first()).toBeVisible();
+    await expect(rowEgo.locator('canvas').first()).toBeVisible();
+
+    // Expand row 1: it fills the plot area (the control now offers Restore,
+    // announced via aria-expanded); row 2 collapses to a header strip —
+    // name + expand control + remove, no chart.
+    await rowThrust
+      .getByRole('button', { name: 'Expand this row to full height' })
+      .click();
+    const restore = rowThrust.getByRole('button', {
+      name: 'Restore the row stack',
+    });
+    await expect(restore).toBeVisible();
+    await expect(restore).toHaveAttribute('aria-expanded', 'true');
+    await expect(rowThrust.locator('canvas').first()).toBeVisible();
+    await expect(
+      rowEgo.getByRole('button', { name: 'Expand ego to full height' }),
+    ).toBeVisible();
+    await expect(rowEgo.locator('canvas')).toHaveCount(0);
+    await expect(
+      rowEgo.getByRole('button', { name: 'Remove this row from the plot' }),
+    ).toBeVisible();
+
+    // The design's a11y gate for focus mode.
+    await expectNoViolations(page, 'explore focus mode');
+
+    // Restore: the stack returns — both rows chart again, no strips left.
+    await restore.click();
+    await expect(
+      rowThrust.getByRole('button', {
+        name: 'Expand this row to full height',
+      }),
+    ).toBeVisible();
+    await expect(rowEgo.locator('canvas').first()).toBeVisible();
+    await expect(
+      plot.getByRole('button', { name: 'Expand ego to full height' }),
+    ).toHaveCount(0);
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
+  // --- row-arrange: drag reorder (amendment A1) -------------------------------
+
+  test('dragging a row legend above another reorders the stack', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page);
+    await expandRun(page, runA);
+    const plot = page.getByRole('region', { name: 'Plot' });
+
+    await addChannelByKey(page, runA.id, /thrust \(lbf\)/);
+    const rowThrust = rowWithLegend(plot, 'thrust (lbf)');
+    await expect(rowThrust).toHaveCount(1);
+    await addChannelByKey(page, runA.id, /^ego$/);
+    const rowEgo = rowWithLegend(plot, 'ego');
+    await expect(rowEgo).toHaveCount(1);
+    await expect(rowThrust.locator('canvas').first()).toBeVisible();
+    await expect(rowEgo.locator('canvas').first()).toBeVisible();
+
+    const idsBefore = await plot
+      .locator('[data-row-id]')
+      .evaluateAll((els) => els.map((el) => el.dataset.rowId));
+    expect(idsBefore).toHaveLength(2);
+    const [idThrust, idEgo] = idsBefore;
+
+    // The legend column is the reorder drag surface: press it clear of the
+    // row's buttons, move past the 4px threshold, and hover the target's
+    // UPPER half (the insertion line shows the drop half).
+    const handle = rowEgo.locator('[data-reorder-handle]');
+    await expect(handle).toHaveAttribute('data-reorder-handle', 'true');
+    const handleBox = await handle.boundingBox();
+    const row1Box = await rowThrust.boundingBox();
+    expect(handleBox).not.toBeNull();
+    expect(row1Box).not.toBeNull();
+
+    await page.mouse.move(
+      handleBox!.x + 30,
+      handleBox!.y + handleBox!.height * 0.6,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      handleBox!.x + 50,
+      handleBox!.y + handleBox!.height * 0.6 - 20,
+      { steps: 3 },
+    );
+    // The dragged row dims while the gesture lives.
+    await expect(rowEgo).toHaveClass(/opacity-50/);
+    await page.mouse.move(
+      row1Box!.x + 60,
+      row1Box!.y + row1Box!.height * 0.25,
+      { steps: 8 },
+    );
+    await expect(rowThrust.locator('[data-insert-edge="top"]')).toBeVisible();
+    await page.mouse.up();
+
+    // The order swapped — and the plots moved intact (keyed DOM move, no
+    // rebuild): both rows keep their canvases, the legends follow.
+    const idsAfter = await plot
+      .locator('[data-row-id]')
+      .evaluateAll((els) => els.map((el) => el.dataset.rowId));
+    expect(idsAfter).toEqual([idEgo, idThrust]);
+    await expect(rowEgo.locator('canvas').first()).toBeVisible();
+    await expect(rowThrust.locator('canvas').first()).toBeVisible();
+    expect((await rowEgo.textContent()) ?? '').toContain('ego');
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
+  // --- row-query: the per-row query shape (D7) ---------------------------------
+
+  test('two rows query as one series request each — per-row shape, no flat-set query', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+
+    // Capture every GraphQL operation name plus every series input — the
+    // fan-out must ride the EXISTING series operation, one query per row.
+    const seriesInputs: SeriesInput[] = [];
+    const opNames = new Set<string>();
+    page.on('request', (req) => {
+      const body = req.postData();
+      if (!body) return;
+      let parsed: {
+        operationName?: string;
+        query?: string;
+        variables?: { input?: SeriesInput };
+      };
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        return;
+      }
+      const name =
+        parsed.operationName ??
+        parsed.query?.match(/(?:query|mutation)\s+(\w+)/)?.[1] ??
+        '';
+      if (name) opNames.add(name);
+      if (body.includes('series(input') && parsed.variables?.input) {
+        seriesInputs.push(parsed.variables.input);
+      }
+    });
+
+    await gotoExplore(page);
+    await expandRun(page, runA);
+    const plot = page.getByRole('region', { name: 'Plot' });
+    const status = page.getByRole('status');
+
+    const { runChannels } = await gql<{
+      runChannels: { id: string; name: string }[];
+    }>(
+      page.request,
+      'query($runId: ID!) { runChannels(runId: $runId) { id name } }',
+      { runId: runA.id },
+    );
+    const thrustId = runChannels.find((c) => c.name === 'thrust')!.id;
+    const egoId = runChannels.find((c) => c.name === 'ego')!.id;
+
+    await addChannelByKey(page, runA.id, /thrust \(lbf\)/);
+    await expect(rowWithLegend(plot, 'thrust (lbf)')).toHaveCount(1);
+    await expect(status).toContainText('Added thrust to plot');
+    await addChannelByKey(page, runA.id, /^ego$/);
+    await expect(rowWithLegend(plot, 'ego')).toHaveCount(1);
+    await expect(status).toContainText('Added ego to plot');
+
+    // The first add queried row 1 alone; the second add re-queried BOTH rows
+    // — one query each, at the shared range.
+    expect(seriesInputs.length).toBeGreaterThanOrEqual(3);
+    const lastTwo = seriesInputs.slice(-2);
+    expect(lastTwo[0].from).toBe(lastTwo[1].from);
+    expect(lastTwo[0].to).toBe(lastTwo[1].to);
+    const channelSets = lastTwo.map((q) => [...q.channelIds].sort());
+    expect(channelSets).toContainEqual([thrustId]);
+    expect(channelSets).toContainEqual([egoId]);
+    // No query ever carried the flat set — the row is the query unit.
+    for (const q of seriesInputs) {
+      const hasBoth =
+        q.channelIds.includes(thrustId) && q.channelIds.includes(egoId);
+      expect(hasBoth, 'no query carries the flat set').toBe(false);
+    }
+    // The row stack adds no new GraphQL operation: the tree's own reads and
+    // the existing series query are the whole surface.
+    const allowed = new Set([
+      'Runs',
+      'Run',
+      'RunStreams',
+      'RunChannels',
+      'Series',
+    ]);
+    for (const name of opNames) {
+      expect(allowed.has(name), `unexpected GraphQL operation: ${name}`).toBe(
+        true,
+      );
+    }
+    expect(opNames.has('Series')).toBe(true);
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+});
