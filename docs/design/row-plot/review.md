@@ -990,21 +990,20 @@ tree header redesign (item 9)
 Mark: the plot toolbar, the inspector title, and the tree's header
 should all be the SAME height — their borders don't line up across the
 three panes today (the tree header's height is driven by the filter
-input's box). The redesign he asks for:
+input's box). The redesign he asks for (revised in the same round — the
+search-button toggle is withdrawn once he noticed the input's built-in
+clear):
 
 - One header height across the three panes — measure the toolbar's and
   match all three, so the borders align horizontally.
 - The tree header becomes a titled bar — "Run Data" (Mark's suggestion,
   renameable in one word) — with the Add-run control up there (today's
   "+").
-- The channel filter moves BELOW the header: a small search button
-  reveals the filter input; while a filter is active the button becomes
-  a clear (×). Carried at risk: the input keeps its current semantics
-  (narrows the tree, never fetches, a matched boundary shows its loaded
-  subtree); it moves from an always-visible control to an on-demand one
-  — hidden, it leaves the tab order and the search button takes its
-  place; the guide's filter wording and the tree e2e's filter
-  interactions follow the rename.
+- The channel filter moves BELOW the title, always visible — no toggle.
+  The input keeps `type="search"`, whose native clear (×) is the clear
+  affordance. The filter keeps its semantics: narrows the tree, never
+  fetches, a matched boundary shows its loaded subtree; the focus-restoration
+  ref (Explore focuses it after a run removal, CR-5-2) stays wired.
 - The inspector title keeps its label, height-aligned.
 
 Queued with items 6-8 for the dispatch after the item 1/5 rework; one
