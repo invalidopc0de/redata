@@ -315,17 +315,20 @@ Mark's live test-drive, second round (register: `review.md`):
    The server's `snapshotCitations` field stays in the schema,
    currently unconsumed, reserved for a future review-document
    provenance surface (its only consumer was this block).
-2. **The run tree renders flat** — a live defect, not a preference:
-   the discovery pane showed systems, system-less runs, and Recent
-   contents as one undifferentiated list (every treeitem at one
-   indent with an expand caret, aria-level flat at 1 — measured live
-   against the running build), while the model is groups -> systems
-   -> day groups -> runs with Recent as a separate smart list. The
-   fix: per-tier indent via the scaffold's indent wrapper, aria-level
-   tracking the true tier, leaves (runs) without carets, the Recent
-   smart list kept separate from the system tree, and system-less
-   runs (register disposition 5) kept out of the tree's top level.
-   Unit and e2e pin the nesting.
+2. **The run tree rendered a collapsed visual indent** — a live defect,
+   not a preference: day headers, a system's runs, and the Recent
+   contents all shared one 16px indent because day sections had no
+   indent group of their own, so the pane read as one undifferentiated
+   list against the groups -> systems -> day groups -> runs model.
+   (The orchestrator's live probe additionally read flat aria-levels
+   and carets on every row — both artifacts of probing the wrong node:
+   the indent wrapper sits inside the treeitem, and the run's cube icon
+   is an svg like the caret. The implementer's diagnosis at HEAD found
+   levels, carets, and Recent separation correct, and the indent the
+   real defect; the register records the corrected diagnosis.) The fix:
+   each day's runs nest in the day's own TreeGroup, so group depth =
+   level - 1 at every tier; the indent token step is unchanged (measured
+   against ChannelTree's shipped tier). Unit and e2e pin the nesting.
 
 ## PDR checklist
 
