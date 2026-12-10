@@ -378,3 +378,48 @@ this session has avoided all night):
 
 Out of scope for v1: favoriting groups or runs; server-side favorites
 (per-user identity waits on the auth slice).
+
+### Round-3 landing (morning 2026-12-11): favorite systems
+
+`afb4127` implements the recorded design as written:
+
+- Star toggle as a sibling button inside the treeitem (never nested in
+  the expand button), tabIndex -1, aria-pressed, "Favorite/Unfavorite
+  <name>", propagation stopped.
+- Favorites section first in the tree (above Recent), absent when
+  nothing is favorited; default collapsed with STARRING OPENING it, so
+  the system appears at the top immediately.
+- The mirror carries the namespaced-key discipline through the WHOLE
+  subtree: `fav-system:<id>` beside `system:<id>`, and the mirror's run
+  leaves `fav-run:<id>` beside `run:<id>` — RunRow's mirror flag
+  generalized to an `ns` parameter threaded through SystemRuns and
+  DaySections (the CR-3 lesson applied beyond the system row).
+- Focus walk: the section pushes first (DOM order), parentKey chains
+  run -> fav-system -> favorites, so ArrowLeft/Right and the roving
+  tabindex stay 1:1 and focusNode resolves one element per key.
+- Selection: selectionKey gained a third fallback (run: wins, then
+  recent-run:, then fav-run:) so the Tab stop lands on the copy the
+  walk shows; system selection is systemId-based — both copies share
+  the drill-in highlight and the star's pressed state, and either
+  copy's click selects the same system.
+- Persistence: localStorage `redata.favoriteSystems.v1`, in star order,
+  with the saved-views tolerance.
+- Favorites look up in the CURRENT forest: a drill-in prune hides
+  out-of-branch favorites, and filtering hides favorites the filter
+  drops — the matched-systems rule every system row follows.
+
+Honest test adjustments: the CR-4 "no dead caret" test asserted no
+buttons at all in a row — the star is now a legitimate one, so the
+assertion scoped to caret labels; the selection-equivalence test needed
+filtering mode because selectedSystem forces expansion into SystemRuns
+(the urql provider is absent in the harness).
+
+Noted, not invented: the star has no keyboard path in v1 — the same
+trade-off as the channel tree's remove button; the design was silent.
+
+Gates: tsc, unit 479/479 (467 baseline + 8 RunTree + 4 persistence),
+lint at baseline; full e2e after docker rebuild: **69/69** (68 baseline
++ the favorites journey, confirmed running by name). Demo run
+pf07-flight-v5 survived the rebuild; the enum pin still discovers it.
+Orchestrator independent re-runs at record time: fast gates 479/479,
+tsc, lint at baseline; full e2e in flight at record time.
