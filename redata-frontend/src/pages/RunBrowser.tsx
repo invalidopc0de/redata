@@ -166,6 +166,10 @@ function RunBrowser() {
   const applyView = (view: SavedView) => {
     const params = viewParams(view);
     params.set('view', view.name);
+    // The selection is not part of a view — clearView carries it across the
+    // same way — so applying a view keeps the run the user has selected
+    // instead of replacing the whole param set and dropping it.
+    if (state.run) params.set('run', state.run);
     setSearchParams(params, { replace: true });
   };
   // Clearing the active chip drops its filters (the selection rides along —

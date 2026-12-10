@@ -105,6 +105,53 @@ test.describe('US-runb.find — find a recent run fast', () => {
     expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
   });
 
+  // Search-input race (review round 1): the box is controlled off the URL
+  // and setSearchParams lands a render later, so machine-speed typing used
+  // to drop characters — the input snapped back to the stale q mid-string
+  // (deterministic at 0ms inter-key, converging at >=30ms). The box now
+  // mirrors its value locally and pulls from the URL only for an external
+  // change. Pinned: a delay-0 pressSequentially lands the FULL string in
+  // the box and the address, and filters the tree to it.
+  test('search keeps every character at machine-typing speed', async ({
+    page,
+  }) => {
+    const errors = watchConsoleErrors(page);
+    const tag = uniqueName('race');
+    const seeds: Seed[] = [];
+    try {
+      seeds.push(
+        await seedRun(page, `${tag} alpha`, { vehicle: 'V42' }, `${tag} pad`),
+      );
+      seeds.push(
+        await seedRun(page, `${tag} beta`, { vehicle: 'V43' }, `${tag} pad`),
+      );
+      await page.goto('/');
+      const search = page.getByRole('searchbox', { name: SEARCH });
+      const query = `${tag} alpha`;
+
+      // delay 0: every keypress in its own tick, no settle between them —
+      // the speed that used to drop characters.
+      await search.pressSequentially(query, { delay: 0 });
+
+      // The box shows the full string, not a snapped-back prefix…
+      await expect(search).toHaveValue(query);
+      // …and the address carries the committed q (the source of truth).
+      await expect
+        .poll(() => new URL(page.url()).searchParams.get('q'))
+        .toBe(query);
+      // The tree filtered to the match — the whole query, not a lost tail.
+      await expect(
+        page.getByRole('treeitem', { name: `${tag} alpha` }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('treeitem', { name: `${tag} beta` }),
+      ).toHaveCount(0);
+    } finally {
+      await cleanup(page, seeds);
+    }
+    expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+  });
+
   test('date quick-ranges scope the fetch', async ({ page }) => {
     const errors = watchConsoleErrors(page);
     const tag = uniqueName('range');
@@ -343,6 +390,36 @@ test.describe('US-runb.saved-views + the URL contract', () => {
       await expect(
         page.getByRole('group', { name: 'Active filters' }),
       ).toHaveCount(0);
+    } finally {
+      await cleanup(page, seeds);
+    }
+    expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+  });
+
+  // UR-1-4 (review round 1 regression): applying a saved view replaced the
+  // whole param set and silently dropped the selected run, while clearing
+  // the same chip preserved it — two directions of one control disagreeing.
+  // The run now rides through applyView.
+  test('applying a view keeps the selected run', async ({ page }) => {
+    const errors = watchConsoleErrors(page);
+    const tag = uniqueName('viewrun');
+    const seeds: Seed[] = [];
+    try {
+      const seed = await seedRun(page, `${tag} run`, { program: 'HITL' });
+      seeds.push(seed);
+      await page.goto('/');
+      // Select the run so the address carries run=.
+      await page.getByRole('button', { name: 'Expand Recent runs' }).click();
+      await page.getByRole('treeitem', { name: `${tag} run` }).click();
+      await expect(page).toHaveURL(new RegExp(`run=${seed.runId}`));
+
+      // Apply a preset whose filter the run does NOT match. Applying it
+      // must still keep the selection — the run param rides along.
+      await page.getByRole('button', { name: 'Vehicle V42' }).click();
+      await expect(page).toHaveURL(new RegExp(`run=${seed.runId}`));
+      await expect(
+        page.getByRole('heading', { name: `${tag} run`, level: 2 }),
+      ).toBeVisible();
     } finally {
       await cleanup(page, seeds);
     }
