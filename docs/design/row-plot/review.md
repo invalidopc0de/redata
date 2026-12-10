@@ -1493,6 +1493,23 @@ and it contradicts itself. The punch list for the docs pass:
    or location) — redata_systems has no kind column; HITL and flight
    systems also browse differently (many short runs vs rare campaign
    runs).
+
+   **Shape APPROVED (Mark, 2026-12-09, after the live mockup):** "OH
+   This is beautiful - yes, let's do this." The mockup is the
+   direction-round starting point: two-pane shell — left: search →
+   saved-view chips → date quick-ranges → property facets with
+   cross-filtered counts → recent-runs smart list → kind-grouped
+   systems tree with per-system lazy loads; right: RunInfo lifted whole
+   plus a "Found via" provenance block whose association links APPLY the
+   shared-property filter (layer 4 in one click). The search-first
+   ordering (recents + facets above the tree; the tree-dominant
+   alternative was flagged and passed over) is approved as drawn.
+   Remaining for the direction round: the layer-1 query surface
+   (server-side systemId/range/name/property filters + cursor
+   pagination), the saved-view model (URLs first, server-side later),
+   the systems-kind data-model question, narrow-screen behavior, and the
+   honest scale story (Postgres holds 1000s of runs trivially — no
+   Elasticsearch-class infrastructure).
 3. **Resolve the two `TODO` use cases** (HITL, Flight Data Recording):
    draft honest short paragraphs from the campaign context or fold the
    section down — a README with TODO bodies reads abandoned. Mark's call
