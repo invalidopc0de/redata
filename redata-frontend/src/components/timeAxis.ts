@@ -167,6 +167,25 @@ export function timeAxisSplits(minMs: number, maxMs: number, spacePx: number): n
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 /**
+ * The UTC-shift idiom the tick labels render through: a Date whose LOCAL
+ * getters read as UTC — the same shift uPlot's tzDate applies. The label
+ * formatter reads local getters, so the splits and the labels agree on
+ * the shift (tick POSITIONS are UTC-aligned too).
+ */
+export function utcShiftedDate(ts: number): Date {
+  const d = new Date(ts);
+  return new Date(
+    d.getUTCFullYear(),
+    d.getUTCMonth(),
+    d.getUTCDate(),
+    d.getUTCHours(),
+    d.getUTCMinutes(),
+    d.getUTCSeconds(),
+    d.getUTCMilliseconds(),
+  );
+}
+
+/**
  * Snap a position difference back to its ladder value: consecutive
  * epoch-ms positions carry float ulp noise (~2.4e-4 ms at 2026
  * magnitudes), and the fraction digits must come from the clean

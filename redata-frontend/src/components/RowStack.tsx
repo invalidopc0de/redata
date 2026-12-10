@@ -3,9 +3,10 @@ import {
   MagnifyingGlassPlusIcon,
   XIcon,
 } from '@phosphor-icons/react';
-import { seriesLabels, type PlotChannel } from '@/api/timeseries';
-import { timeAxisSplits, timeAxisValues } from './timeAxis';
+import { fullRunBounds, seriesLabels, type PlotChannel } from '@/api/timeseries';
+import { timeAxisSplits, timeAxisValues, utcShiftedDate } from './timeAxis';
 import RowPanel from './RowPanel';
+import RunNavigator from './RunNavigator';
 import {
   Y_AXIS_WIDTH,
   type TimeseriesPlotHandle,
@@ -77,23 +78,7 @@ function StackTimeAxis({
   // not the strip's, which includes the legend chrome.
   const trackWidth = Math.max(0, width - inset);
   const splits = trackWidth > 0 ? timeAxisSplits(min, max, trackWidth) : [];
-  const labels =
-    splits.length > 0
-      ? timeAxisValues(splits, (ts) => {
-          // The UTC-shift idiom the axis tests use: a Date whose LOCAL
-          // getters read as UTC — the same shift uPlot's tzDate applies.
-          const d = new Date(ts);
-          return new Date(
-            d.getUTCFullYear(),
-            d.getUTCMonth(),
-            d.getUTCDate(),
-            d.getUTCHours(),
-            d.getUTCMinutes(),
-            d.getUTCSeconds(),
-            d.getUTCMilliseconds(),
-          );
-        })
-      : [];
+  const labels = splits.length > 0 ? timeAxisValues(splits, utcShiftedDate) : [];
 
   return (
     <div
@@ -194,6 +179,17 @@ interface RowStackProps {
    * hides the axis (an empty stack has no lens to speak for).
    */
   axisRange?: [number, number] | null;
+  /**
+   * The run navigator's per-event window write during a brush gesture
+   * (CDR item 14): the interim broadcast — every row takes the window
+   * live, so the stack follows during the drag (item 13's mechanism).
+   */
+  onNavigatorInterim: (range: [number, number]) => void;
+  /**
+   * The run navigator's settled window (CDR item 14): the shared zoom
+   * path commits it — broadcast + lens + the triggering-set re-query.
+   */
+  onNavigatorCommit: (range: [number, number]) => void;
   onCursor: (rowId: string, t: number | null) => void;
   onToggleExpand: (rowId: string) => void;
   onRemoveRow: (rowId: string) => void;
@@ -237,6 +233,8 @@ function RowStack({
   initialDateWindow,
   newRowWindows,
   axisRange,
+  onNavigatorInterim,
+  onNavigatorCommit,
   onCursor,
   onToggleExpand,
   onRemoveRow,
@@ -320,6 +318,20 @@ function RowStack({
   // value and can never disagree about whether focus mode is on.
   const expandedRow =
     expandedId !== null ? rows.find((r) => r.id === expandedId) ?? null : null;
+
+  // The navigator's full range (CDR item 14): the union of the plotted
+  // channels' bounds — the same source fullRunBounds anchors the zoom
+  // clamps and "Zoom to Fit" on, so the navigator, the axis, and the
+  // rows' lenses all speak one range. Null when no channel carries
+  // bounds (nothing to navigate).
+  const fullRun = useMemo(() => {
+    const flat = rows.flatMap((r) =>
+      r.channelIds
+        .map((id) => channelsById[id])
+        .filter((c): c is PlotChannel => c !== undefined),
+    );
+    return fullRunBounds(flat);
+  }, [rows, channelsById]);
 
   // The legend column is the row's drag surface (the tree's idiom: press
   // anywhere, 4px threshold; the row's buttons opt out). Focus mode has no
@@ -549,6 +561,19 @@ function RowStack({
           below the scroll column (stack mode) or the strips (focus mode).
           Its tick scale insets to the rows' plot area (item 15). */}
       <StackTimeAxis range={axisRange ?? null} inset={plotInset} />
+      {/* The run navigator (CDR item 14) sits below the axis strip: the
+          full-run range with the current window as a brush. Hidden on an
+          empty stack (no plotted range to navigate) and before a window
+          exists (the axis strip hides with it). */}
+      {rows.length > 0 && fullRun !== null && axisRange ? (
+        <RunNavigator
+          fullRange={fullRun}
+          viewWindow={axisRange}
+          inset={plotInset}
+          onInterim={onNavigatorInterim}
+          onCommit={onNavigatorCommit}
+        />
+      ) : null}
     </div>
   );
 }

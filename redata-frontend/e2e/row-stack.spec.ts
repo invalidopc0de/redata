@@ -1208,4 +1208,103 @@ test.describe('row stack (row-plot)', () => {
       `console errors: ${consoleErrors.join(' | ')}`,
     ).toEqual([]);
   });
+
+  // --- CDR item 14: the run navigator -----------------------------------------
+
+  test('the run navigator brush pans the window; the commit rides the shared path and the stack follows', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page);
+    await expandRun(page, runA);
+    const plot = page.getByRole('region', { name: 'Plot' });
+
+    // Hidden on an empty stack: no plotted range to navigate.
+    await expect(page.getByTestId('run-navigator')).toHaveCount(0);
+
+    const seriesInputs = captureSeries(page);
+    await addChannelByKey(page, runA.id, /thrust \(lbf\)/);
+    await expect(rowWithLegend(plot, 'thrust (lbf)')).toHaveCount(1);
+    await addChannelByKey(page, runA.id, /^ego$/);
+    await expect(rowWithLegend(plot, 'ego')).toHaveCount(1);
+    await expect
+      .poll(async () => (await axisLabels(page)) !== '', { timeout: 10_000 })
+      .toBe(true);
+
+    const track = page.getByTestId('run-navigator-track');
+    const brush = page.getByTestId('run-navigator-brush');
+    await expect(page.getByTestId('run-navigator')).toBeVisible();
+
+    // The unzoomed brush spans the full track (the window IS the full run).
+    const trackBox = await track.boundingBox();
+    expect(trackBox).not.toBeNull();
+    const brushBox0 = await brush.boundingBox();
+    expect(brushBox0!.width).toBeGreaterThan(trackBox!.width - 8);
+
+    // Zoom In (the shared path — the lens commits synchronously): the
+    // brush narrows to the middle half of the run.
+    await plot.getByRole('button', { name: 'Zoom In' }).click();
+    await expect
+      .poll(
+        async () => (await brush.boundingBox())!.width < trackBox!.width - 20,
+        { timeout: 5_000 },
+      )
+      .toBe(true);
+
+    // Wait for the query count to go QUIET before marking: the zoom's
+    // re-query (the 1 Hz fixture's first deep zoom escapes the pixel-capped
+    // buckets) must not race the pan below.
+    let quiet = seriesInputs.length;
+    for (let i = 0; i < 8; i++) {
+      await page.waitForTimeout(400);
+      if (seriesInputs.length === quiet) break;
+      quiet = seriesInputs.length;
+    }
+
+    const t0 = await axisLabels(page);
+    const mark = seriesInputs.length;
+    // The zoom's committed range: the pan's escape reference.
+    const zoomedFrom = seriesInputs[mark - 1].from;
+    const brushBefore = await brush.boundingBox();
+
+    // Drag the brush body RIGHT: the window pans EARLIER (the "grab the
+    // paper" metaphor the middle-drag pan shares). The window's span equals
+    // the committed range's, so the pan escapes at the near edge — the
+    // commit rides the shared path's escape re-query.
+    const brushBox = await brush.boundingBox();
+    await page.mouse.move(
+      brushBox!.x + brushBox!.width / 2,
+      brushBox!.y + brushBox!.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      brushBox!.x + brushBox!.width / 2 + 60,
+      brushBox!.y + brushBox!.height / 2,
+      { steps: 8 },
+    );
+    await page.mouse.up();
+
+    // The commit lands the panned lens: the axis strip speaks it.
+    await waitForAxisChange(page, t0);
+    // The brush moved with the window (drag right → earlier → left).
+    const brushAfter = await brush.boundingBox();
+    expect(brushAfter!.x).toBeLessThan(brushBefore!.x - 20);
+
+    // The escape re-query fans out: one query per row at the panned range,
+    // earlier than the zoom's committed range.
+    await expect
+      .poll(() => seriesInputs.length, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(mark + 2);
+    await page.waitForTimeout(800);
+    const panned = seriesInputs.slice(mark);
+    expect(panned.length).toBeGreaterThanOrEqual(2);
+    expect(panned[0].from).toBe(panned[1].from);
+    expect(panned[0].to).toBe(panned[1].to);
+    expect(Date.parse(panned[0].from)).toBeLessThan(Date.parse(zoomedFrom));
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
 });

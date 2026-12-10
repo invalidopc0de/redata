@@ -368,6 +368,26 @@ const statusRegion = () => screen.getByRole('status');
 const plotPane = () => screen.getByRole('region', { name: 'Plot' });
 
 /**
+ * Drive the strip observers' ResizeObserver with a width so the shared
+ * axis renders the lens's labels. The drivable resize fires EMPTY entries
+ * (O7), which leaves an entries-reading observer at width 0 and label-less;
+ * the axis strip and the run navigator are the lens's consumers, so their
+ * labels/brush are the observable for "the lens state". The plot observers
+ * ignore the entry (they read clientWidth), so firing them all is safe.
+ */
+const driveStrip = (width = 800) =>
+  act(() => {
+    for (const observer of observers) {
+      observer.callback(
+        [{ contentRect: { width } } as unknown as ResizeObserverEntry],
+        observer,
+      );
+    }
+  });
+const stripLabels = () =>
+  screen.getByTestId('stack-time-axis').textContent ?? '';
+
+/**
  * The add paths that survive the tree's trailing-widget removal (A2):
  * focus the channel's tree row and press Enter — the keyboard activate()
  * path (US-ts.plot). The inspector's button is the other single-channel
@@ -1953,27 +1973,92 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
   });
 });
 
-describe('Explore add-matches-zoom (CDR item 7)', () => {
-  /**
-   * Drive the shared axis strip's ResizeObserver with a width so it renders
-   * the lens's labels. The drivable resize fires EMPTY entries (O7), which
-   * leaves the strip at width 0 and label-less; the strip is the lens's
-   * only consumer, so its labels are the observable for "the lens state".
-   * The plot observers ignore the entry (they read clientWidth), so firing
-   * them all is safe.
-   */
-  const driveStrip = () =>
-    act(() => {
-      for (const observer of observers) {
-        observer.callback(
-          [{ contentRect: { width: 800 } } as unknown as ResizeObserverEntry],
-          observer,
-        );
-      }
-    });
-  const stripLabels = () =>
-    screen.getByTestId('stack-time-axis').textContent ?? '';
+describe('the run navigator (CDR item 14)', () => {
+  it('a brush drag writes the window to every row live, and the commit rides the shared zoom path', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(3));
 
+    const egoPlot = currentPlotFor(rowFor('ego'));
+    const brush = () => screen.getByTestId('run-navigator-brush');
+    const pointerInit = (clientX: number) => ({
+      button: 0,
+      pointerId: 1,
+      clientX,
+      clientY: 10,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    // The navigator's track (the same drive the axis strip uses). The
+    // unzoomed brush rests at the queried range — the full run.
+    driveStrip();
+    await waitFor(() => expect(stripLabels()).not.toBe(''));
+
+    // Zoom In (the shared path — the lens commits synchronously): the
+    // window is the middle half of the run. THRUST's ~100ms interval can
+    // carry the finer buckets (the deadband trips); EGO's 1 Hz saturates
+    // (it holds) — the re-query fans out over the triggering row alone,
+    // and the commit narrows the queried range to match.
+    await user.click(
+      within(plotPane()).getByRole('button', { name: 'Zoom In' }),
+    );
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(4));
+    // Beat for the landing: the in-place swap and the range commit ride
+    // the mock's immediately-resolved promise — the snapshot control
+    // re-enables when the busy window closes.
+    await waitFor(() => expect(snapshotButton()).toBeEnabled());
+
+    const zoomedCall = mocks.fetchSeries.mock.calls[3] as unknown as [
+      unknown,
+      { from: string; to: string },
+      number,
+    ];
+    const zoomedFrom = Date.parse(zoomedCall[1].from);
+    const labelsBefore = stripLabels();
+    const egoScalesBefore = egoPlot.setScaleCalls;
+
+    // Drag the brush body right by 100px: the window pans EARLIER (the
+    // "grab the paper" metaphor the wheel and the middle-drag share). The
+    // interim rides the event itself — every row takes the window before
+    // any commit (the navigator is no row, so no row is skipped).
+    fireEvent.pointerDown(brush(), pointerInit(300));
+    fireEvent.pointerMove(window, pointerInit(400));
+    expect(egoPlot.setScaleCalls).toBeGreaterThan(egoScalesBefore);
+    // The drag itself burns no query — the re-query stays at the commit.
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(4);
+
+    // The release commits through the shared path: the panned window
+    // ESCAPES the (narrowed) queried range — the escape re-query fans out
+    // over every row at the panned range.
+    fireEvent.pointerUp(window, pointerInit(400));
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(6));
+    const panned = mocks.fetchSeries.mock.calls.slice(4) as unknown as [
+      unknown,
+      { from: string; to: string },
+      number,
+    ][];
+    expect(panned).toHaveLength(2);
+    expect(panned[0][1].from).toBe(panned[1][1].from);
+    expect(panned[0][1].to).toBe(panned[1][1].to);
+    expect(Date.parse(panned[0][1].from)).toBeLessThan(zoomedFrom);
+    // The broadcast landed the panned window on the rows (the commit's
+    // visual half — every row, no skip).
+    expect(
+      Math.abs(egoPlot.scales.x.min - Date.parse(panned[0][1].from)),
+    ).toBeLessThanOrEqual(2);
+    // The axis strip speaks the committed lens — the brush's catch-up
+    // rides the same lens state (item 13's precedent).
+    await waitFor(() => expect(stripLabels()).not.toBe(labelsBefore));
+  });
+});
+
+describe('Explore add-matches-zoom (CDR item 7)', () => {
   it('a row added onto a zoomed stack opens at the settled lens window, and the lens survives the add', async () => {
     const user = userEvent.setup();
     renderExplore();
