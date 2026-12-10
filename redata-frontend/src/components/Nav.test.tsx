@@ -1,8 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import Nav from './Nav';
+
+// The New Run action (in the nav) queries the systems list and mutates the
+// createRun document; the urql hooks are stubbed here — the dialog's flow
+// itself is pinned by the browser e2e's lifecycle journey.
+vi.mock('urql', () => ({
+  useQuery: () => [{ data: { systems: [] }, fetching: false }, vi.fn()],
+  useMutation: () => [null, vi.fn()],
+}));
 
 function harness() {
   render(
@@ -23,6 +31,16 @@ describe('Nav', () => {
     // (REDATA_DOCS_DIR) — a full navigation, not a client route, so a
     // plain anchor with the mount's trailing slash.
     expect(screen.getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs/');
+  });
+
+  it('closes the right cluster with the New Run action', () => {
+    harness();
+    // Creating a run is reachable from every page: the action sits at the
+    // cluster's end, where the theme toggle (when it lands) follows.
+    const docs = screen.getByRole('link', { name: 'Docs' });
+    const button = screen.getByRole('button', { name: 'New Run' });
+    const siblings = [...docs.parentElement!.children];
+    expect(siblings.indexOf(button)).toBe(siblings.indexOf(docs) + 1);
   });
 });
 

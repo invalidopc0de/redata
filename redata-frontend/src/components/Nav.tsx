@@ -1,4 +1,5 @@
 import { Link } from 'react-router';
+import { NewRunAction } from './NewRunAction';
 import ShortcutGuide from './ShortcutGuide';
 
 // Dense app bar: brand + primary navigation, left-justified across the full
@@ -9,6 +10,8 @@ import ShortcutGuide from './ShortcutGuide';
 // separate app the server mounts at /docs (REDATA_DOCS_DIR), not a
 // client-side route — a full navigation is correct. The shortcuts quick
 // guide (CDR item 11) sits immediately before it, right-justified with it.
+// The New Run action closes the right cluster: creating a run is reachable
+// from every page, and the theme toggle (when it lands) sits after it.
 function Nav() {
   return (
     <header className="border-b bg-card">
@@ -61,6 +64,7 @@ function Nav() {
         >
           Docs
         </a>
+        <NewRunAction />
       </div>
     </header>
   );
