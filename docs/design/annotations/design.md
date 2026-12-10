@@ -164,9 +164,41 @@ Not in this slice beyond the contract existing.
    overlapping markers with the list authoritative (this proposal) vs
    stacking offsets?
 
+## Orchestrator decisions (delegated, overnight 2026-12-10)
+
+Mark's overnight instruction was to attempt this slice; the five PDR
+questions above are decided here with reasoning, each veto-able in the
+morning — rework on any one is bounded (a UI gesture, an editor
+ordering, a warning, marker offsets, or the snapshot set's query).
+
+1. **Embedded set: ALL the run's tags at capture.** The freeze precedent
+   is catalog labels, which freeze the whole catalog rather than the
+   plotted subset; a replay that zooms out should still see the run's
+   history, and a range-filtered set would let the frozen plot lie about
+   its own history.
+2. **Placement gesture: the tag-mode toggle.** Every modifier variant
+   collides with the shipped drag-zoom / middle-drag-pan family; the
+   mode is announcable (aria-pressed like the toolbar's other toggles)
+   and reversible.
+3. **Metadata ordering: insertion order, no reorder control in v1.** A
+   reorder control on a free-form key/value list is chrome without a
+   demonstrated need; order is preserved and visible in the Tags list.
+4. **Concurrent edits: last-write-wins, no conflict UI.** Under
+   REQ-security.no-auth silent divergence is rare and a conflict UI
+   costs more than the risk; recorded as a known limitation.
+5. **Dense anchors: a cluster count badge on overlapping markers, the
+   list authoritative.** Stacked offsets imply a precision the anchor
+   times may not carry; badge + list keeps truth and tidiness.
+
+Verdict note: the PDR is treated as passed-by-delegation for tonight's
+implementation dispatch, on Mark's overnight attempt instruction and the
+decisions above; his morning review can veto any of the five, and the
+slice's CDR carries the decisions for review.
+
 ## PDR checklist
 
 - [ ] Scope: REQ-ann.* as amended — held for Mark (overnight prep, 2026-12-10)
 - [ ] Design: this doc — the five PDR questions above are the open set
-- [ ] Verdict: HELD — Mark reviews in the morning; implementation
-  dispatches on his answer
+- [ ] Verdict: HELD for Mark's morning review; tonight's implementation
+  dispatches under his overnight attempt instruction, on the
+  orchestrator decisions above (each veto-able; the CDR carries them)

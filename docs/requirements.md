@@ -210,6 +210,12 @@ expectations.
   read path; and what enum/log/bus row types (the row-plot row-kind
   discriminator) and annotation key/values need from storage. Until that
   discussion lands, the frontend treats every channel as a float.
+  Discussion prepped 2026-12-10 (overnight): `docs/design/channel-types/
+  proposal.md` — recommends Option 2 (record the Iceberg column type in
+  the catalog at registration, expose it additively, float64 read path
+  and wire retained; boolean/enum ingest acceptance and non-numeric
+  bucket semantics as a decoupled follow-up). PDR pending with one
+  scope lever: what a bucket MEANS for a non-numeric channel.
 - Special log handling (parsing/indexing/search) and video: deferred until
   raw-file artifacts (REQ-artifact.manage) exist; until then raw files are
   the carrier for both.
