@@ -1200,13 +1200,13 @@ Design (carried at risk, flagged for veto):
 - **The brush tracks the lens live** during gestures — it is the
   "where am I" indicator; its liveness ties into item 13's strip-liveness
   call (if that lands as live state, the brush is live for free).
-- **Placement (the flagged decision):** the navigator sits BELOW the
-  existing shared time-axis strip (which keeps the lens tick ladder —
-  the rows carry no x-axis text, so the bottom labels are the only axis
-  chrome). Cost: ~30px of vertical space the rows give up. The
-  alternative — the navigator REPLACING the lens-tick strip (full-range
-  ticks + brush + edge labels only) — is leaner but loses the zoom-depth
-  tick ladder; Mark's call at the reworked CDR.
+- **Placement: RESOLVED — Option A (Mark, 2026-12-09, after seeing both
+  drawn in a live mockup):** the navigator sits BELOW the existing
+  shared time-axis strip (which keeps the lens tick ladder — the rows
+  carry no x-axis text, so the bottom labels are the only axis chrome).
+  Cost: ~30px of vertical space the rows give up. (Option B — the
+  navigator replacing the lens-tick strip — was the leaner alternative;
+  Mark chose A once he saw the ladder's value drawn.)
 - **Empty stack: the navigator hides** (no plotted range to navigate).
   Seeded snapshots/deep links work the same (the union of the seeded
   channels).
