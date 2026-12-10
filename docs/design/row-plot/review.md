@@ -817,6 +817,9 @@ operations). Recorded per the workflow's skip-with-note rule.
 
 ## Documentation review (technical-writer, 2026-12-09)
 
+(The pass's product gaps carry TW-G prefixes: round 1 already spent the
+bare G1-G4 ids, and register ids stay unambiguous.)
+
 The DoD's user-facing-docs pass ran over the docs site after the guide
 rewrite. The reviewer verified every Plot-section claim against the shipped
 code (add paths, merge/move, reorder, focus mode, shared cursor + lens,
@@ -829,18 +832,18 @@ anywhere. Findings and dispositions:
 | --- | --- |
 | TW-1 (must-fix) | FIXED: the quickstart's first plot step names the shipped add paths (drag / Enter / inspector) — the removed + button is gone. |
 | TW-2 | FIXED: the tree's keyboard list gains Delete/Backspace (run removal — the × is mouse-only in the tab order) and Escape (clears multi-selection); the run-removal section names the keyboard path. |
-| TW-3 | FIXED (doc half): the guide names the 20-channel row cap. The requirement half — "rejected with a visible reason" vs the shipped sr-only announce — is G1, below. |
-| TW-4 | FIXED (doc half): the guide notes the capture carries every plotted channel in row order, capped at 20. The guard question is G2, below. |
+| TW-3 | FIXED (doc half): the guide names the 20-channel row cap. The requirement half — "rejected with a visible reason" vs the shipped sr-only announce — is TW-G1, below. |
+| TW-4 | FIXED (doc half): the guide notes the capture carries every plotted channel in row order, capped at 20. The guard question is TW-G2, below. |
 | TW-5 | FIXED: "Multi-select channels" (the Plot section's "row" means stack rows everywhere else). |
 | TW-6 | FIXED: Enter/Space toggles "a run, a stream boundary, or a group". |
 | TW-7 | FIXED: queries.md's series entry reads "one request per plot row". |
 | TW-8 | FIXED: the schema.md comment re-wrapped. |
 | TW-9 | FIXED: docs/index.md's Explore line names row-stack plotting + focus mode. |
-| G3 (coverage alignment) | RESOLVED by the in-flight coverage dispatch: merge-onto-row, reorder, focus mode, shared-cursor hover, tree-drag create, and per-row request capture are landing as Playwright specs — the reviewer's snapshot predated the dispatch. |
+| TW-G3 (coverage alignment) | RESOLVED by the in-flight coverage dispatch: merge-onto-row, reorder, focus mode, shared-cursor hover, tree-drag create, and per-row request capture are landing as Playwright specs — the reviewer's snapshot predated the dispatch. |
 
 ### Open product decisions for the CDR (from the docs pass)
 
-- **G1 — the cap rejection is announce-only, but the requirement says "visible".**
+- **TW-G1 — the cap rejection is announce-only, but the requirement says "visible".**
   REQ-ts.row-merge and US-ts.row-merge require an overflow add to be
   "rejected with a visible reason naming the cap"; the shipped rejection
   announces through the sr-only status region (Explore's single role=status
@@ -851,7 +854,7 @@ anywhere. Findings and dispositions:
   (a) — it satisfies the requirement as approved and fixes the
   see-nothing-happens UX; it is a design addition, so it waits for Mark's
   call.
-- **G2 — capture past the 20-channel cap is unguarded.** A stack taller
+- **TW-G2 — capture past the 20-channel cap is unguarded.** A stack taller
   than 20 channels total (20/row, unbounded rows) captures unguarded and
   fails server-side, surfaced through the same sr-only channel. Options:
   disable/guard the Snapshot button past the cap (a disabled state naming
