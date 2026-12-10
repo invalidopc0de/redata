@@ -1731,3 +1731,33 @@ At-risk dispositions (orchestrator — all ACCEPTED):
 Phase 7 verification: the live visual pass on the burst runs (confirmed
 present: rf-1msps-burst, rf-1gsps-burst-ns, pf07-*) → cdr.md freezes →
 statuses flip.
+
+### Phase-7 live visual pass (2026-12-10) — closes the CDR evidence
+
+One-off Playwright run against the rebuilt stack on the kept burst runs
+(rf-1msps-burst, pf07-dropout-v3); screenshots ephemeral in the session
+temp dir, findings frozen into `cdr.md`.
+
+- **G-2 named checks — PASS.** Gridlines under the size-0 axis: the
+  dropout gap window (08:19:52.652 → 08:20:18.049 UTC, captured from the
+  row's own series request and strictly inside the 08:19:50 → 08:20:21
+  null) renders with both gridline families, no trace, and the default
+  y-scale. Stack-axis alignment post-settle: axis labels sit on their
+  gridlines from the plot area's left edge (item 15's inset) in both
+  sessions.
+- **CR-1-5 / O2 watch — closed.** Cursor handoff between rows leaves the
+  correct roles settled (source row primary, other row secondary); no
+  persistent artifact.
+- **CR-1-9 watch — closed, deferral resolved.** Zero long tasks during a
+  40-step hover sweep over the 1 Msps burst row; hover is not hot, so
+  the readout-memo split is NOT needed.
+- **Dual cursor confirmed at the legends.** One cursor position reads
+  per-row floored µs stamps (02.367483 / 02.367123) — the floor
+  semantics visible in the legend values, not only the hairlines.
+- **Console: zero errors** across both sessions.
+- **Visual finding (not a blocker):** the run navigator's edge chips
+  collide/overlap at very small brush widths (the garbled bracket in the
+  deep-zoom shots) — fast-follow candidate for chip collision avoidance.
+- **Harness note:** the canvas-fraction → time mapping carries a small
+  offset (the gap-zoom loop measures and corrects it); e2e drag-zoom
+  assertions are relative and unaffected.
