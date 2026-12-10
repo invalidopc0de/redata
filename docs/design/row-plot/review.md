@@ -1462,9 +1462,13 @@ and it contradicts itself. The punch list for the docs pass:
    ChannelTree patterns reuse directly; created_at DESC is indexed).
    Scale question for its direction round: today's ≤500-run cap with
    client-side filtering vs server-side filtering/pagination as
-   campaigns grow. Unscheduled — it goes through the normal direction
-   round (stories → PDR) when Mark schedules it. Keep the phase ordering
-   and the REQ-ID citations.
+   campaigns grow. **SCHEDULED by Mark (2026-12-09): after the
+   annotations slice** — its direction round (stories → PDR) may run
+   parallel to annotations' implementation phase (docs-only, no file
+   conflicts), keeping momentum without breaking the PDR gate. The
+   README roadmap entry should carry the scheduled status, the approved
+   mockup, and the SystemGroup model. Keep the phase ordering and the
+   REQ-ID citations.
 
    **Mark's scale framing (chat, 2026-12-09):** "how do you make runs
    discoverable in a company that might have 50+ systems (test racks,
