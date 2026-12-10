@@ -187,10 +187,13 @@ def test_run_channels_parses() -> None:
     assert router.bodies[-1]["variables"] == {"runId": RUN_A["id"]}
 
 
-def test_run_channels_value_type_absent_on_old_server() -> None:
-    # valueType is additive on the wire: a server predating the field
-    # omits the key (and an unrecorded channel's null parses the same
-    # way) — the client degrades to None, "not recorded".
+def test_run_channels_value_type_missing_key_parses_as_none() -> None:
+    # The parse tolerates a payload without the valueType key (the
+    # parse_series framing): the bundled query selects the field —
+    # clients and the server ship together, and a server predating it
+    # rejects the selection set at validation rather than degrading —
+    # so a missing key is defense, not a path. An unrecorded channel's
+    # null parses the same way.
     channel = {
         "id": "44444444-4444-4444-4444-444444444444",
         "name": "thrust",

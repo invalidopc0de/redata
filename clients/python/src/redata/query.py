@@ -161,8 +161,11 @@ def parse_run_channel(payload: dict) -> RunChannel:
         stream=parse_stream(payload["stream"]),
         unit=payload.get("unit"),
         source_column=payload["sourceColumn"],
-        # Additive field: a server predating it omits the key, which
-        # parses as None ("not recorded").
+        # Additive on the wire: the bundled query selects it (clients and
+        # the server ship together — a server predating the field rejects
+        # the selection set at validation, it does not degrade), and the
+        # parse tolerates a payload without the key, leaving it None
+        # ("not recorded") — the parse_series framing.
         value_type=payload.get("valueType"),
         row_count=payload.get("rowCount"),
         ts_min=parse_time(payload.get("tsMin")),

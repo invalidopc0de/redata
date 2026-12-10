@@ -28,10 +28,11 @@ export interface PlotChannel {
   sourceColumn: string;
   /**
    * The channel's Iceberg/Trino column type (channel-types Option 2) —
-   * "integer"/"bigint"/"double"/"real"/"decimal(p,s)"/"boolean".
-   * Optional: catalog rows carry it (null = "not recorded", legacy
-   * channels), while a snapshot's frozen rows predate the field and
-   * simply never carried it.
+   * "tinyint"/"smallint"/"integer"/"bigint"/"real"/"double"/"boolean"/
+   * "decimal(p, s)" (decimals carry the space, as the ingest path
+   * renders them). Optional: catalog rows carry it (null = "not
+   * recorded", legacy channels), while a snapshot's frozen rows
+   * predate the field and simply never carried it.
    */
   valueType?: string | null;
   rowCount: number | null;

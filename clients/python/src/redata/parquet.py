@@ -80,11 +80,17 @@ def _numeric_array(values: Sequence[Any], channel: str) -> pa.Array:
     maps it and the read path's cast handles it), all-integral (bool-free)
     → int64, otherwise float64; None becomes a parquet null. numpy
     integer/float scalars count as int/float (telemetry code runs on
-    numpy; np.int64 is not an `int` subclass). A column is boolean or
-    numeric, never mixed — the mixed case stays a rejection. Type
-    stability across a session's chunks is the caller's responsibility —
-    the server fixes a run's column types at its first upload and fails
-    loud on drift (design D5)."""
+    numpy; np.int64 is not an `int` subclass — the numbers ABCs cover
+    it). numpy BOOLEANS do not count: np.bool_ is neither a Python bool
+    nor registered with a numbers ABC, and the client has no numpy
+    dependency — so this path's boolean columns must hold Python bools
+    (convert at the source, e.g. tolist()). The DataFrame path converts
+    for you (it hands series.tolist() here), so boolean columns work
+    there regardless. A column is boolean or numeric, never mixed — the
+    mixed case stays a rejection. Type stability across a session's
+    chunks is the caller's responsibility — the server fixes a run's
+    column types at its first upload and fails loud on drift (design
+    D5)."""
     non_null = [v for v in values if v is not None]
     n = len(values)
     if not non_null:
@@ -94,9 +100,12 @@ def _numeric_array(values: Sequence[Any], channel: str) -> pa.Array:
     for v in non_null:
         if isinstance(v, bool) or not isinstance(v, numbers.Real):
             raise ValueError(
-                f"channel {channel!r}: value {v!r} is not numeric — telemetry "
-                "channels are numbers or booleans (a column is one or the "
-                "other, never mixed)"
+                f"channel {channel!r}: value {v!r} ({type(v).__name__}) — "
+                "telemetry channels are numbers or booleans (a column is "
+                "one or the other, never mixed). numpy numerics (np.int64, "
+                "np.float64) pass; np.bool_ does NOT — the client has no "
+                "numpy dependency, so convert boolean columns at the "
+                "source (tolist() yields Python bools)."
             )
     if all(isinstance(v, numbers.Integral) for v in non_null):
         return pa.array(list(values), type=pa.int64())

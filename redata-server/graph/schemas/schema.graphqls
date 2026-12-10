@@ -44,6 +44,14 @@ type Stream {
   createdAt: String!
 }
 
+# A run's declared property. reData is config-agnostic (REQ-arch): which
+# properties exist is the source's business, and the server stores them
+# verbatim. One convention is documented here because consumers need a
+# format: `enum_map` — the code-to-label map for a run's enum-coded
+# channels — is a property named enum_map whose value is a JSON object
+# mapping stringified integer codes to labels ({"0": "PAD_HOLD",
+# "1": "IGNITION", ...}), declared by the source at ingest (the demo
+# run's veh.state mode is the reference).
 type RunProperty {
   id: ID!
   run: Run!
@@ -65,11 +73,13 @@ type RunChannel {
   unit: String
   sourceColumn: String!
   # The Iceberg/Trino column type the channel was registered with
-  # (channel-types Option 2): "integer"/"bigint"/"double"/"real"/
-  # "decimal(p,s)"/"boolean". Null means "not recorded" — channels
-  # registered before the column existed — and readers fall back to float
-  # formatting (the same "null means not computed or unsupported" honesty
-  # the stats fields use). The coarse display kind is derived read-side.
+  # (channel-types Option 2): "tinyint"/"smallint"/"integer"/"bigint"/
+  # "real"/"double"/"boolean"/"decimal(p, s)" — decimals carry the
+  # space, exactly as the ingest path renders them. Null means "not
+  # recorded" — channels registered before the column existed — and
+  # readers fall back to float formatting (the same "null means not
+  # computed or unsupported" honesty the stats fields use). The coarse
+  # display kind is derived read-side.
   valueType: String
   rowCount: Int64
   tsMin: String

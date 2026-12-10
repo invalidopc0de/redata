@@ -194,7 +194,7 @@ def test_build_chunk_accepts_numpy_scalars() -> None:
     data = build_chunk([T0], ["v"], {"v": [np.float64(1.5)]})
     assert read(data).schema.field("v").type == pa.float64()
 
-    with pytest.raises(ValueError, match="not numeric"):
+    with pytest.raises(ValueError, match="numbers or booleans"):
         build_chunk([T0], ["v"], {"v": [np.array([1.0])]})
 
 
@@ -214,6 +214,22 @@ def test_build_chunk_bool_channel_and_bad_lengths() -> None:
         build_chunk([T0, T0.replace(second=1)], ["v"], {"v": [1]})
     with pytest.raises(ValueError, match="msg_ids"):
         build_chunk([T0], ["v"], {"v": [1]}, msg_ids=["1", "2"])
+
+
+def test_build_chunk_numpy_bool_column_rejected_with_a_precise_message() -> None:
+    # np.bool_ is neither a Python bool nor registered with a numbers
+    # ABC, and the client has no numpy dependency: the raw path rejects
+    # the column, and the message names the pitfall and the conversion
+    # (CR-1-2). The DataFrame path converts (it hands series.tolist()
+    # to the raw path), so boolean columns work there regardless.
+    import numpy as np
+
+    with pytest.raises(ValueError, match="np.bool_"):
+        build_chunk(
+            [T0, T0.replace(second=1)],
+            ["flag"],
+            {"flag": [np.bool_(True), np.bool_(False)]},
+        )
 
 
 # -- dataframe_to_chunk ------------------------------------------------------------

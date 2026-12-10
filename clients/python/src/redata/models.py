@@ -96,10 +96,12 @@ class RunChannel:
     server-side in this slice.)
 
     `value_type` is the channel's Iceberg/Trino column type (the
-    channel-types slice): "integer"/"bigint"/"double"/"real"/
-    "decimal(p,s)"/"boolean". None means "not recorded" — channels
-    registered before the server recorded types, or a server predating
-    the field."""
+    channel-types slice): "tinyint"/"smallint"/"integer"/"bigint"/
+    "real"/"double"/"boolean"/"decimal(p, s)" — decimals carry the
+    space, exactly as the ingest path renders them (the enumeration is
+    what the server records today; a future type could join). None
+    means "not recorded": channels registered before the server
+    recorded types (the catalog holds NULL)."""
 
     id: str
     name: str
