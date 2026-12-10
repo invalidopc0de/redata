@@ -87,10 +87,6 @@ type GroupStore interface {
 	// ListGroups returns all groups ordered by name, each with its subtree
 	// systemCount/runCount rollups.
 	ListGroups(ctx context.Context) ([]SystemGroup, error)
-	// SubtreeSystemIDs returns the ids of every system in the group's
-	// subtree (the group's own systems plus those of its descendant
-	// groups). An unknown group yields an empty list, not an error.
-	SubtreeSystemIDs(ctx context.Context, groupID uuid.UUID) ([]uuid.UUID, error)
 }
 
 // RunFilter narrows a run listing (run-browser D2). Every field is
