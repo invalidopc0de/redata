@@ -663,7 +663,16 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         layoutIdsRef.current !== null &&
         layoutIdsRef.current.length === channels.length &&
         layoutIdsRef.current.every((id, i) => id === channels[i].id);
-      if (sameLayout && initialDateWindow == null) {
+      // A commit whose grid has no rows (the query returned no series — a
+      // window with no samples, a merged channel with none) must NOT swap
+      // into the live plot: setData would blank the trace AND re-pin the
+      // stale window, so a later commit whose data misses that pinned window
+      // stays blank — the dead lane that survives Refresh and Zoom to Fit.
+      // Such a commit falls through to recreation below, a full redraw from
+      // the committed series on a clean instance with no window to inherit;
+      // the next commit that carries data then re-ranges over it.
+      const hasRows = data[0].length > 0;
+      if (sameLayout && initialDateWindow == null && hasRows) {
         // IN-PLACE SWAP: a re-query with the same channel layout replaces
         // the data under the LIVE plot instead of destroying and recreating
         // it — canvas, cursor, listeners, and axes persist, and the landing

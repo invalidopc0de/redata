@@ -45,6 +45,42 @@ const NO_TIME_BYTES = fs.readFileSync(
 /** The fixture's UTC time range, as the UI renders it. */
 const TS_RANGE_TEXT = '00:00:00 → 00:09:59 UTC';
 
+/**
+ * Lit-pixel count of the row whose legend carries `label` — the trace's
+ * pixel footprint. Reads the row's uPlot canvas and counts pixels right of
+ * the y-axis band whose alpha-weighted luminance clears the gridline floor
+ * (gridlines sit at ~25; a drawn trace and its dots are far above). A dead
+ * lane — grid and y-axis but no trace — reads near zero, so this is the
+ * regression probe for "the row still draws its data".
+ */
+async function rowTraceLitPixels(page: Page, label: string): Promise<number> {
+  return page.evaluate((text) => {
+    const row = [...document.querySelectorAll('[data-row-id]')].find((el) =>
+      (el.textContent ?? '').includes(text),
+    );
+    const canvas = row?.querySelector('canvas');
+    if (!canvas) return 0;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return 0;
+    const { width: w, height: h } = canvas;
+    const img = ctx.getImageData(0, 0, w, h).data;
+    const dpr = window.devicePixelRatio || 1;
+    const x0 = Math.floor(70 * dpr);
+    let lit = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = x0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const a = img[i + 3] / 255;
+        if (a === 0) continue;
+        const lum =
+          (0.2126 * img[i] + 0.7152 * img[i + 1] + 0.0722 * img[i + 2]) * a;
+        if (lum > 50) lit++;
+      }
+    }
+    return lit;
+  }, label);
+}
+
 // --- RunInfo Telemetry -------------------------------------------------------
 
 test.describe('RunInfo telemetry', () => {
@@ -804,6 +840,87 @@ test.describe('explore', () => {
     await page.mouse.up();
 
     await expect(rowWithLegend(plot, 'thrust (lbf)')).toHaveCount(1);
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
+  // UR-1-1 (review round 1 regression): a row that has been through a
+  // fold/restore cycle and a per-channel hide/show, then focused, must draw
+  // its trace — grid and y-axis alone is the dead lane this pins. The
+  // reviewer's scenario named a MERGED row; the fixture's two runs carry
+  // identical channel labels, so a merge target can't be addressed
+  // unambiguously through the tree, and the fold/restore + hide/show + focus
+  // surface is the same one. Pinned here on a single-channel row.
+  test('plot: focus after fold/restore + hide/show still draws the trace', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page, [runA.name]);
+    const tree = page.getByRole('tree', {
+      name: 'Runs and telemetry channels',
+    });
+    const plot = page.getByRole('region', { name: 'Plot' });
+    await tree
+      .getByRole('treeitem', { name: runA.name })
+      .getByRole('button', { name: `Expand ${runA.name}` })
+      .click();
+
+    // Two single-channel rows: thrust (the focus target) and ego (the
+    // fold/restore cycle). Each add settles before the next — the tree
+    // re-renders as a row lands, so a second Enter fired into that window
+    // would miss.
+    const thrustRow = rowWithLegend(plot, 'thrust (lbf)');
+    await tree.getByRole('treeitem', { name: /thrust \(lbf\)/ }).focus();
+    await page.keyboard.press('Enter');
+    await expect(thrustRow).toBeVisible();
+    const egoRow = rowWithLegend(plot, 'ego');
+    await tree.getByRole('treeitem', { name: /^ego$/ }).focus();
+    await page.keyboard.press('Enter');
+    await expect(egoRow).toBeVisible();
+
+    // Per-channel hide/show on the focus target — the recorded trigger.
+    // Hiding collapses the trace to its all-null column; showing commits the
+    // data back under the SAME channel layout, the in-place swap path.
+    await thrustRow
+      .getByRole('button', { name: /Hide .* from the plot$/ })
+      .click();
+    const showButton = thrustRow.getByRole('button', {
+      name: /Show .* in the plot$/,
+    });
+    await expect(showButton).toBeVisible();
+    await showButton.click();
+    await expect(
+      thrustRow.getByRole('button', { name: /Hide .* from the plot$/ }),
+    ).toBeVisible();
+
+    // Fold/restore cycle on the OTHER row.
+    await egoRow
+      .getByRole('button', { name: 'Collapse this row to a header strip' })
+      .click();
+    const restoreButton = egoRow.getByRole('button', {
+      name: /Restore .* to the stack$/,
+    });
+    await expect(restoreButton).toBeVisible();
+    await restoreButton.click();
+    await expect(egoRow).toBeVisible();
+
+    // Focus the thrust row: the layout change remounts its panel and the
+    // trace must come back with it.
+    await thrustRow
+      .getByRole('button', { name: 'Expand this row to full height' })
+      .click();
+
+    // The focused row draws its trace — lit pixels well clear of the dead-
+    // lane floor (a blank lane reads near zero; gridlines stay under the
+    // luminance threshold). Polled: the remount re-queries before it lands.
+    await expect
+      .poll(() => rowTraceLitPixels(page, 'thrust (lbf)'), {
+        timeout: 10_000,
+      })
+      .toBeGreaterThan(400);
+
     expect(
       consoleErrors,
       `console errors: ${consoleErrors.join(' | ')}`,
