@@ -17,9 +17,13 @@ HELD — Mark reviews in the morning.
    open: what a bucket MEANS for a non-numeric channel (the duty-cycle
    behavior answers it implicitly — Trino casts boolean to double and
    the series/stats SQL aggregates the cast — but it is not yet a
-   confirmed contract); the enum label map as a run property (convention
-   now; a contract the typed-read-path slice must consume); and whether
-   the typed read path becomes a program (the proposal defers it).
+   confirmed contract); and whether the typed read path becomes a
+   program (the proposal defers it). The enum label map's home was a
+   PDR question overnight and is now DECIDED by Mark (2026-12-11):
+   per-channel metadata, not a run property — implemented in `b287ac1`
+   (migration 00012, ingest-contract fallback after the parquet-go
+   verdict); what remains open is only that the typed-read-path slice
+   must consume the per-channel contract.
 2. Sign-off on the proposed requirements capture (REQ-channel-types.
    catalog-type / boolean-ingest / enum-codes, drafted as PROPOSED for
    gap G-1's routing) and its test-plan row.
@@ -28,7 +32,9 @@ HELD — Mark reviews in the morning.
    backfill skipped (NULL degrades to today's float formatting);
    boolean/enum acceptance pulled into the slice by Mark's
    demo-channel request (the proposal had it decoupled); enums stored
-   as int64 codes with the label map as a run property.
+   as int64 codes with the label map as per-channel metadata (Mark's
+   2026-12-11 direction supersedes the overnight enum_map run
+   property; the swap landed in `b287ac1`).
 4. LANDED: commit `734de37` — the client and docs fixes (parse_series
    framing, numpy-bool message, enumerations, demo rewrap, enum_map
    schema comment); see review.md's follow-up section.
@@ -47,6 +53,13 @@ HELD — Mark reviews in the morning.
   with bigint enum mode (8 codes, labels via enum_map), boolean
   valve_open (duty cycle proven through the live stack), boolean
   limit_switch, bigint clock_ns past 2^53; config_hash run property.
+- Morning swap (2026-12-11, `b287ac1`): the enum label map moves to
+  per-channel metadata — migration 00012, ingest.ChannelSpec.Metadata
+  riding a file-level redata.channel_metadata KV key (parquet-go
+  cannot expose per-column schema metadata; verdict in review.md),
+  additive GraphQL field, inspector rendering; demo re-run as
+  pf07-flight-v5 (PASS), the enum e2e runs against it; gates at the
+  swap: unit 464/464, final e2e 68/68.
 - Code review round 1 (subagent, pinned; re-ran every gate it could in
   a clean worktree): no blockers, no majors; zero typed-read creep and
   no varchar storage verified in code; three minors (two client-
