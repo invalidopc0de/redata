@@ -198,6 +198,29 @@ describe('RunNavigator (CDR item 14)', () => {
     ).toBeNull();
   });
 
+  it('re-attaches its observer when the range becomes usable', () => {
+    // The strip's div exists only while a usable range is set, so the
+    // observer (re)attaches on that transition (the StackTimeAxis idiom)
+    // — a degenerate range at mount must not strand the track without a
+    // width once the range widens.
+    const nav = (fullRange: [number, number]) => (
+      <RunNavigator
+        fullRange={fullRange}
+        viewWindow={[25_000, 75_000]}
+        inset={INSET}
+        onInterim={() => {}}
+        onCommit={() => {}}
+      />
+    );
+    const { rerender } = render(nav([5_000, 5_000]));
+    expect(
+      document.querySelector('[data-testid="run-navigator-brush"]'),
+    ).toBeNull();
+    rerender(nav(FULL));
+    driveStrip(STRIP_WIDTH);
+    expect(parseFloat(brush().style.left)).toBe(125);
+  });
+
   it('a brush-body drag pans: interim per event, commit at the release', () => {
     const { onInterim, onCommit } = renderNav();
     // Drag the body right by 60px: the window moves EARLIER (the "grab
