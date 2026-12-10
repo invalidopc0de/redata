@@ -867,3 +867,23 @@ The dygraphs→uPlot migration (717274f) left renderer references behind in
 docs/design/INDEX.md's timeseries-ingest and plot-resolution rows and in
 plot-resolution's design doc — historical drift from the migration spike,
 not the row slice; a dedicated docs pass should sweep it.
+
+## CDR feedback (Mark, 2026-12-09) — rework before the verdict
+
+Mark's CDR round raised five notes against the presented slice. Triage:
+two are defects in shipped behavior (fixed inside the slice), two are
+frontend scope changes (requirements amended, implemented in the rework),
+one is a server-side scope change (requirements amended, scheduled as a
+follow-on slice).
+
+| # | Note | Triage |
+| --- | --- | --- |
+| 1 | While dragging, show a placeholder where the new row will land — "hard to see right now"; the ring highlight over an existing row is fine | Scope change — REQ-ts.row-create + US amended (drop-target preview); frontend rework. |
+| 2 | Plot-area left edges misalign across rows (screenshot: a 1-channel row vs a 2-channel row — the y-axis width varies with the tick labels, so the rows' plot areas and gridlines don't line up vertically) | Defect — fix in the slice: a fixed y-axis width so every row's plot area starts at the same x; regression pin. |
+| 3 | Row configuration should be preserved as part of a snapshot | Server-side scope change — the snapshot payload gains an additive rows field (grouping + order); REQ-ts.row-create + US amended; scheduled as a follow-on slice (this slice's contract was "no server change"). Proposed to ride the annotations slice's payload revision (one schema change carrying tags + rows) — flagged for Mark. |
+| 4 | Zooming too far on one row (drag-select) stops the other rows from following | Defect — fix in the slice. Suspects to check first: the settle skip-while-busy is NOT queued (the lens broadcast rides the settle, so a gesture landing during an in-flight re-query never broadcasts and the others never catch up); the in-place swap's scale re-range over a widened query range; extreme windows vs the query-range widening. Reproduce first (e2e, two rows), then fix. |
+| 5 | Cursor model: (a) the cursor under the mouse always tracks the plot under the mouse, (b) a second cursor in a different color on the other plots, (c) always rounding down in time — "a powerful tool for looking what all the other channels were doing at a given point in time" | Scope change — REQ-ts.row-cursor + US amended (dual cursor: raw-pointer crosshair on the hovered row, floor-snapped second cursor on the others, per-row legend reads); frontend rework. |
+
+The CDR verdict is held until the rework lands and the CDR is
+re-presented. The four decision cards (verdict, TW-G1, TW-G2, deferral
+acceptance) predate this feedback and remain open.
