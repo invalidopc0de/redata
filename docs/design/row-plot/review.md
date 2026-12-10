@@ -1887,7 +1887,8 @@ register.
 Final gate: full e2e against the docker-rebuilt stack, **68/68** (66
 baseline + the enum-label pin + the gesture pin, 0 skipped).
 Orchestrator independent re-runs at record time: fast gates 467/467,
-tsc, lint at baseline; full e2e in flight at record time.
+tsc, lint at baseline; full e2e independently re-run at record time:
+68/68 passed.
 
 Watch item (noted in `49d928d`'s body, left alone): the
 snapshot-replay leak pin fails ONLY on the vite dev server —
