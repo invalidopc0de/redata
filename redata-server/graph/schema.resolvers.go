@@ -266,6 +266,131 @@ func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.P
 	return toModelPlotSnapshot(snap), nil
 }
 
+// CreateAnnotation is the resolver for the createAnnotation field: tag
+// creation (annotations design D2). REQ-ann.create's rejection set is
+// enforced here with the verbatim reason — empty name, unparseable time,
+// end before start, unknown run or channel — and nothing is stored on any
+// rejection. A channel association must belong to the tag's run: a
+// cross-run link would anchor the tag to a channel its run does not
+// carry, which reads as "channel not found" from the run's side.
+func (r *mutationResolver) CreateAnnotation(ctx context.Context, input model.AnnotationInput) (*model.Annotation, error) {
+	runID, err := parseID(input.RunID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return nil, errors.New("tag name must not be empty")
+	}
+	start, err := parseTime(input.Start, "start")
+	if err != nil {
+		return nil, err
+	}
+	var end *time.Time
+	if input.End != nil {
+		parsed, err := parseTime(*input.End, "end")
+		if err != nil {
+			return nil, err
+		}
+		if parsed.Before(start) {
+			return nil, errors.New("end must not be before start")
+		}
+		end = &parsed
+	}
+	if _, err := r.RunStore.GetRun(ctx, runID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("createAnnotation", err)
+	}
+	var channelID *uuid.UUID
+	if input.ChannelID != nil {
+		id, err := parseID(*input.ChannelID, "channelId")
+		if err != nil {
+			return nil, err
+		}
+		channel, err := r.ChannelStore.GetTsChannel(ctx, id)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, errors.New("channel not found")
+			}
+			return nil, internalError("createAnnotation", err)
+		}
+		if channel.RunID != runID {
+			return nil, errors.New("channel not found")
+		}
+		channelID = &id
+	}
+	annotation, err := r.AnnotationStore.CreateAnnotation(ctx, store.AnnotationCreate{
+		RunID:     runID,
+		ChannelID: channelID,
+		TStart:    start,
+		TEnd:      end,
+		Name:      name,
+		Metadata:  toStoreKeyValues(input.Metadata),
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// The pre-checks passed; a concurrent delete won the race.
+			return nil, errors.New("run or channel not found")
+		}
+		return nil, internalError("createAnnotation", err)
+	}
+	return toModelAnnotation(annotation), nil
+}
+
+// UpdateAnnotation is the resolver for the updateAnnotation field: name
+// and/or metadata change (annotations design D6). The given fields apply;
+// the absent ones keep their values. Last-write-wins with no conflict UI
+// (the orchestrator decision on the PDR's concurrency question).
+func (r *mutationResolver) UpdateAnnotation(ctx context.Context, id string, name *string, metadata []*model.KeyValueInput) (*model.Annotation, error) {
+	tagID, err := parseID(id, "id")
+	if err != nil {
+		return nil, err
+	}
+	var nameParam *string
+	if name != nil {
+		trimmed := strings.TrimSpace(*name)
+		if trimmed == "" {
+			return nil, errors.New("tag name must not be empty")
+		}
+		nameParam = &trimmed
+	}
+	var metadataParam *[]store.AnnotationKeyValue
+	if metadata != nil {
+		kvs := toStoreKeyValues(metadata)
+		metadataParam = &kvs
+	}
+	annotation, err := r.AnnotationStore.UpdateAnnotation(ctx, tagID, store.AnnotationUpdate{
+		Name:     nameParam,
+		Metadata: metadataParam,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("tag not found")
+		}
+		return nil, internalError("updateAnnotation", err)
+	}
+	return toModelAnnotation(annotation), nil
+}
+
+// DeleteAnnotation is the resolver for the deleteAnnotation field: the
+// deletion is permanent (the UI confirms it with the destructive idiom —
+// REQ-ann.manage).
+func (r *mutationResolver) DeleteAnnotation(ctx context.Context, id string) (bool, error) {
+	tagID, err := parseID(id, "id")
+	if err != nil {
+		return false, err
+	}
+	if err := r.AnnotationStore.DeleteAnnotation(ctx, tagID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("tag not found")
+		}
+		return false, internalError("deleteAnnotation", err)
+	}
+	return true, nil
+}
+
 // Systems is the resolver for the systems field.
 func (r *queryResolver) Systems(ctx context.Context) ([]*model.System, error) {
 	systems, err := r.SystemStore.ListSystems(ctx)
@@ -677,6 +802,32 @@ func (r *queryResolver) SnapshotCitations(ctx context.Context, runID string) (in
 		return 0, internalError("snapshotCitations", err)
 	}
 	return int32(count), nil
+}
+
+// Annotations is the resolver for the annotations field: the run's tags,
+// ordered by start then name (annotations design D2). An unknown run is a
+// "run not found" error — the loud-reference convention runChannels and
+// runStreams set — so the UI can tell "no tags" from "wrong id".
+func (r *queryResolver) Annotations(ctx context.Context, runID string) ([]*model.Annotation, error) {
+	id, err := parseID(runID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := r.RunStore.GetRun(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("annotations", err)
+	}
+	annotations, err := r.AnnotationStore.ListAnnotations(ctx, id)
+	if err != nil {
+		return nil, internalError("annotations", err)
+	}
+	models := make([]*model.Annotation, 0, len(annotations))
+	for _, annotation := range annotations {
+		models = append(models, toModelAnnotation(annotation))
+	}
+	return models, nil
 }
 
 // The RunChannel stats fields (timestamp-precision D9) share one path —

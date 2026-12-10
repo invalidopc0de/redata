@@ -453,6 +453,72 @@ type PlotSnapshotStore interface {
 	CountCitingRun(ctx context.Context, runID uuid.UUID) (int, error)
 }
 
+// AnnotationKeyValue is one metadata pair of a tag (annotations design
+// D1/D2): an open key set, ordered by the tag's insertion order. The
+// metadata JSONB column stores these as an array of {k, v} objects — the
+// array preserves insertion order, which a JSONB object would not.
+type AnnotationKeyValue struct {
+	Key   string
+	Value string
+}
+
+// Annotation is a run-scoped tag (annotations design D1): an anchor
+// (TStart at the storage time precision + optional TEnd — a span when the
+// end is set, a point when it is not), an optional channel association
+// (ChannelID nil is a run-level tag), a required non-empty Name, and
+// ordered key/value Metadata.
+type Annotation struct {
+	ID        uuid.UUID
+	RunID     uuid.UUID
+	ChannelID *uuid.UUID
+	TStart    time.Time
+	TEnd      *time.Time
+	Name      string
+	Metadata  []AnnotationKeyValue
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// AnnotationCreate is the input for CreateAnnotation. The resolver
+// validates the rejection set (REQ-ann.create) before the store write; the
+// store enforces the foreign keys and the non-empty-name check.
+type AnnotationCreate struct {
+	RunID     uuid.UUID
+	ChannelID *uuid.UUID
+	TStart    time.Time
+	TEnd      *time.Time
+	Name      string
+	Metadata  []AnnotationKeyValue
+}
+
+// AnnotationUpdate carries the fields UpdateAnnotation sets. Name and
+// Metadata are applied when non-nil (nil keeps the current value); an
+// update with both nil only stamps UpdatedAt.
+type AnnotationUpdate struct {
+	Name     *string
+	Metadata *[]AnnotationKeyValue
+}
+
+// AnnotationStore persists tags (annotations design D1/D2).
+type AnnotationStore interface {
+	// CreateAnnotation inserts a tag. ErrNotFound if the run (or the
+	// referenced channel) does not exist — the resolver checks both
+	// beforehand to surface the verbatim rejection reason, so a not-found
+	// here means a concurrent delete raced the check.
+	CreateAnnotation(ctx context.Context, in AnnotationCreate) (Annotation, error)
+	// UpdateAnnotation changes a tag's name and/or metadata (nil fields
+	// keep their current values) and stamps UpdatedAt. ErrNotFound if
+	// missing.
+	UpdateAnnotation(ctx context.Context, id uuid.UUID, up AnnotationUpdate) (Annotation, error)
+	// DeleteAnnotation removes a tag. ErrNotFound if missing.
+	DeleteAnnotation(ctx context.Context, id uuid.UUID) error
+	// ListAnnotations returns a run's tags ordered by start, then name
+	// (the annotations query's contract). An unknown run yields an empty
+	// list, not an error (the resolver checks the run's existence to keep
+	// the loud-reference convention).
+	ListAnnotations(ctx context.Context, runID uuid.UUID) ([]Annotation, error)
+}
+
 // Compile-time checks that the PostgreSQL store satisfies the interfaces.
 var (
 	_ SystemStore       = (*Postgres)(nil)
@@ -462,4 +528,5 @@ var (
 	_ TsChannelStore    = (*Postgres)(nil)
 	_ IngestStore       = (*Postgres)(nil)
 	_ PlotSnapshotStore = (*Postgres)(nil)
+	_ AnnotationStore   = (*Postgres)(nil)
 )
