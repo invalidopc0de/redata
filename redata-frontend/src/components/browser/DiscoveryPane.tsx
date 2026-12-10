@@ -45,6 +45,11 @@ interface DiscoveryPaneProps {
   fetchedRuns: MatchableRun[];
   /** A search or property filter is active (the tree's filtering mode). */
   filtering: boolean;
+  /** Drill-in scope (D4's group/system params). */
+  selectedGroup: string;
+  selectedSystem: string;
+  onSelectGroup: (groupId: string) => void;
+  onSelectSystem: (systemId: string) => void;
   fromIso?: string;
   toIso?: string;
   now: Date;
@@ -104,6 +109,10 @@ export function DiscoveryPane({
   recent,
   fetchedRuns,
   filtering,
+  selectedGroup,
+  selectedSystem,
+  onSelectGroup,
+  onSelectSystem,
   fromIso,
   toIso,
   now,
@@ -383,6 +392,10 @@ export function DiscoveryPane({
         runsBySystem={runsBySystem}
         recent={recent}
         filtering={filtering}
+        selectedGroup={selectedGroup}
+        selectedSystem={selectedSystem}
+        onSelectGroup={onSelectGroup}
+        onSelectSystem={onSelectSystem}
         fromIso={fromIso}
         toIso={toIso}
         now={now}

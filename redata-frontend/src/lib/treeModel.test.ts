@@ -3,6 +3,7 @@ import {
   assembleGroups,
   groupRunsByDay,
   recentRuns,
+  scopeForest,
   type FlatGroup,
   type FlatSystem,
 } from './treeModel';
@@ -122,5 +123,85 @@ describe('recentRuns', () => {
   it('fewer than the limit returns everything', () => {
     const runs = [run('r1', '2026-12-01T00:00:00Z')];
     expect(recentRuns(runs, 5)).toHaveLength(1);
+  });
+});
+
+describe('scopeForest (drill-in)', () => {
+  // launch
+  //   ├─ pad-a
+  //   │    └─ s1
+  //   └─ (direct) s2
+  // bench
+  //   └─ s3
+  // (ungrouped) s4
+  const groups = [
+    g('launch', 'Launch Sites', null, 2, 5),
+    g('pad-a', 'Pad A', 'launch', 1, 3),
+    g('bench', 'Bench', null, 1, 0),
+  ];
+  const systems = [
+    s('s1', 'sys-1', 'pad-a'),
+    s('s2', 'sys-2', 'launch'),
+    s('s3', 'sys-3', 'bench'),
+    s('s4', 'sys-4', null),
+  ];
+  const counts = new Map<string, number>();
+  const build = () => assembleGroups(groups, systems, counts);
+
+  it('no scope returns the forest unchanged', () => {
+    const { roots, ungrouped } = build();
+    const scoped = scopeForest(roots, ungrouped, '', '');
+    expect(scoped.roots).toHaveLength(2);
+    expect(scoped.ungrouped).toHaveLength(1);
+  });
+
+  it('a group scope shows that group subtree alone', () => {
+    const { roots, ungrouped } = build();
+    const scoped = scopeForest(roots, ungrouped, 'pad-a', '');
+    expect(scoped.roots).toHaveLength(1);
+    expect(scoped.roots[0].groupId).toBe('pad-a');
+    expect(scoped.ungrouped).toEqual([]);
+  });
+
+  it('a system scope prunes to the path leading to it', () => {
+    const { roots, ungrouped } = build();
+    const scoped = scopeForest(roots, ungrouped, '', 's1');
+    // Only the launch → pad-a → s1 path survives; s2 (launch's other
+    // system) and the bench/ungrouped branches drop.
+    expect(scoped.roots).toHaveLength(1);
+    expect(scoped.roots[0].groupId).toBe('launch');
+    expect(scoped.roots[0].systems).toEqual([]);
+    expect(scoped.roots[0].children).toHaveLength(1);
+    expect(scoped.roots[0].children[0].groupId).toBe('pad-a');
+    expect(scoped.roots[0].children[0].systems.map((x) => x.systemId)).toEqual([
+      's1',
+    ]);
+    expect(scoped.ungrouped).toEqual([]);
+  });
+
+  it('a system scope on a directly-assigned system keeps its group', () => {
+    const { roots, ungrouped } = build();
+    const scoped = scopeForest(roots, ungrouped, '', 's2');
+    expect(scoped.roots).toHaveLength(1);
+    expect(scoped.roots[0].groupId).toBe('launch');
+    expect(scoped.roots[0].systems.map((x) => x.systemId)).toEqual(['s2']);
+    expect(scoped.roots[0].children).toEqual([]);
+  });
+
+  it('an ungrouped system scope shows just that system', () => {
+    const { roots, ungrouped } = build();
+    const scoped = scopeForest(roots, ungrouped, '', 's4');
+    expect(scoped.roots).toEqual([]);
+    expect(scoped.ungrouped.map((x) => x.systemId)).toEqual(['s4']);
+  });
+
+  it('a scope matching nothing yields an empty forest', () => {
+    const { roots, ungrouped } = build();
+    const scoped = scopeForest(roots, ungrouped, 'nope', '');
+    expect(scoped.roots).toEqual([]);
+    expect(scoped.ungrouped).toEqual([]);
+    const sysScoped = scopeForest(roots, ungrouped, '', 'nope');
+    expect(sysScoped.roots).toEqual([]);
+    expect(sysScoped.ungrouped).toEqual([]);
   });
 });

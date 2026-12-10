@@ -55,6 +55,12 @@ export interface RunTreeProps {
   recent: MatchableRun[];
   /** True when a search or property filter is active. */
   filtering: boolean;
+  /** The drilled-in scope (D4's group/system params): clicking a group or
+   * system row sets it, scoping the tree to that branch. */
+  selectedGroup: string;
+  selectedSystem: string;
+  onSelectGroup: (groupId: string) => void;
+  onSelectSystem: (systemId: string) => void;
   /** Inclusive created bounds for the lazy per-system fetches. */
   fromIso?: string;
   toIso?: string;
@@ -298,6 +304,11 @@ interface RowCtx {
   toIso?: string;
   setActiveKey: (key: string) => void;
   onSystemRunsLoaded: (systemId: string, runs: MatchableRun[]) => void;
+  /** Drill-in scope (D4's group/system params). */
+  selectedGroup: string;
+  selectedSystem: string;
+  onSelectGroup: (groupId: string) => void;
+  onSelectSystem: (systemId: string) => void;
 }
 
 /** One system row + its expanded children (the lazy fetch or the filtered
@@ -314,6 +325,7 @@ function SystemRow({
   const key = `system:${system.systemId}`;
   const open = ctx.isOpen(key);
   const groupId = `tree-group-${system.systemId}`;
+  const selected = ctx.selectedSystem === system.systemId;
   return (
     <Fragment>
       <div
@@ -336,9 +348,15 @@ function SystemRow({
           ) {
             return;
           }
+          // Drill-in (D4): the row scopes the browser to this system AND
+          // toggles its expansion.
+          ctx.onSelectSystem(system.systemId);
           ctx.onToggleExpand(key);
         }}
-        className="cursor-default px-1 py-0.5 text-[11px]"
+        className={cn(
+          'cursor-default px-1 py-0.5 text-[11px]',
+          selected && 'bg-accent font-medium',
+        )}
       >
         <div className="flex items-center gap-1">
           <Caret
@@ -399,6 +417,7 @@ function GroupRow({
   const expandable = node.children.length > 0 || node.systems.length > 0;
   const open = expandable && ctx.isOpen(key);
   const groupId = `tree-group-${node.groupId}`;
+  const selected = ctx.selectedGroup === node.groupId;
   return (
     <Fragment>
       <div
@@ -421,9 +440,15 @@ function GroupRow({
           ) {
             return;
           }
+          // Drill-in (D4): the row scopes the browser to this group AND
+          // toggles its expansion.
+          ctx.onSelectGroup(node.groupId);
           if (expandable) ctx.onToggleExpand(key);
         }}
-        className="cursor-default px-1 py-0.5 text-[11px]"
+        className={cn(
+          'cursor-default px-1 py-0.5 text-[11px]',
+          selected && 'bg-accent font-medium',
+        )}
       >
         <div className="flex items-center gap-1">
           {expandable ? (
@@ -472,6 +497,10 @@ export function RunTree({
   runsBySystem,
   recent,
   filtering,
+  selectedGroup,
+  selectedSystem,
+  onSelectGroup,
+  onSelectSystem,
   fromIso,
   toIso,
   now,
@@ -517,10 +546,18 @@ export function RunTree({
     return node.children.some(groupVisible);
   };
 
+  // The drilled-in scope (D4's group/system params): the pruned forest is
+  // one branch, so force-expand it — the selected system's runs show.
+  const scoped = Boolean(selectedGroup || selectedSystem);
   // Filtering force-expands every visible node (matched paths must show
-  // their runs); browsing follows the user's expansion state.
-  const isOpen = (key: string): boolean =>
-    filtering ? true : (expanded[key] ?? false);
+  // their runs); browsing follows the user's expansion state. The recent
+  // list is exempt: it is a shortcut mirror of the tree, so force-expanding
+  // it alongside the matched paths would render each run twice. It stays
+  // user-controlled (collapsed by default).
+  const isOpen = (key: string): boolean => {
+    if (key === 'recent') return expanded[key] ?? false;
+    return filtering || scoped ? true : (expanded[key] ?? false);
+  };
 
   // Focusable nodes in DOM order (the roving tabindex's walk).
   const focusable = useMemo<FocusEntry[]>(() => {
@@ -704,6 +741,10 @@ export function RunTree({
     toIso,
     setActiveKey,
     onSystemRunsLoaded: handleSystemRunsLoaded,
+    selectedGroup,
+    selectedSystem,
+    onSelectGroup,
+    onSelectSystem,
   };
 
   const recentOpen = isOpen('recent');
