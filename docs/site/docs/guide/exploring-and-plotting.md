@@ -10,11 +10,13 @@ as a shareable snapshot.
 
 ## Scope: the tree lists only your runs
 
-Explore starts **empty** — the tree shows the runs you scoped this session:
+Explore starts **empty** — the tree, under its **Run Data** header (the
+filter sits directly below the title, always visible), shows the runs you
+scoped this session:
 
-- Choose **Add run to explore** (the **+** button) to open the run selector:
-  filter by run or system name, tick runs, and **Add N runs** commits the
-  batch. Runs already in scope stay visible as "Added".
+- Choose **Add run to explore** (the tree header's control) to open the run
+  selector: filter by run or system name, tick runs, and **Add N runs**
+  commits the batch. Runs already in scope stay visible as "Added".
 - Deep-link a single run with `/explore?run=<runId>` — the run lands scoped,
   expanded, and un-plotted. The RunInfo **Explore channels** jump uses it.
 - Scope is session state: it lives in the page (plus the `?run=` seed), not
@@ -67,9 +69,24 @@ starts a row."
 - **Drag a legend to reorder** its row — an insertion line shows where it
   lands. Rows keep a minimum height, and a stack taller than the pane
   **scrolls as a list**.
-- **Focus mode**: the magnifier in a legend expands that row to full height;
-  the others collapse to header strips. The magnifier on the expanded row
-  restores the stack.
+- **Row controls** sit at the legend's right, ordered like a window's —
+  fold, focus, close:
+  - **Fold** collapses just that row to a header strip; the other rows keep
+    sharing the plot area. The strip carries a restore control, stays
+    drag-reorderable, and a channel dropped onto it **restores** the row.
+    The manual fold survives focus cycles on its own — collapsing a row,
+    focusing another, and exiting focus brings the folded row back as a
+    strip.
+  - **Focus** (the full-screen glyph) expands that row to full height; the
+    others collapse to header strips. The restore glyph on the expanded row
+    brings the stack back.
+  - **×** removes the row (above).
+- **Per-channel toggles**: each legend entry folds individually — the trace
+  leaves the plot and the row's y-axis **refits to the visible channels**,
+  so collapsing the big signals lets the small ones fill the row. While any
+  are folded the header counts "N of M channels" with an expand-all
+  control. A folded channel stays in the row's query (expanding is instant)
+  and in captures.
 
 ### The shared cursor and lens
 
@@ -78,23 +95,32 @@ starts a row."
   band's centerline — with an em dash until the cursor arrives. The legend's
   footer carries the cursor's timestamp: full UTC at microsecond precision
   (six fractional digits, omitted at whole-second depth).
-- **Zoom any row** — scroll or drag-select — and the whole stack follows:
-  one shared lens, with the **time axis rendered once at the bottom of the
-  stack**. Rows keep their gridlines but give up their own axis; the stack
-  axis is the only time chrome.
-- A settled gesture **re-queries the visible window** at the plot's pixel
-  resolution — bucket width drops to microseconds, so zooming below a second
-  keeps resolving — but only the rows that can resolve the finer window
-  re-query: a 1 Hz channel stays at one-second resolution at any zoom depth,
-  because finer buckets would come back empty, and a row whose density cap
-  is already saturated burns no query. The previous series stays on screen
-  until the new one lands, which replaces it in place — the detail fills in
-  rather than the chart redrawing. Sub-threshold notches don't burn a query
+- **Move the window**: the **wheel pans** along time at a constant span
+  (middle-drag pans too); **Ctrl/Cmd+wheel zooms at the cursor**;
+  **drag-select** (or Ctrl/Cmd+drag) zooms to a range. The whole stack
+  follows **live during the gesture** — the other rows move per event, not
+  at the end. The wheel's commit waits for a short quiet pause; a
+  drag-select or middle-drag **release settles at once** — a deliberate
+  gesture never waits on a debounce.
+- A committed window **re-queries at the plot's pixel resolution** — bucket
+  width drops to microseconds, so zooming below a second keeps resolving —
+  but only the rows that can resolve the finer window re-query: a 1 Hz
+  channel stays at one-second resolution at any zoom depth, because finer
+  buckets would come back empty, and a row whose density cap is already
+  saturated burns no query. The previous series stays on screen until the
+  new one lands, which replaces it in place — the detail fills in rather
+  than the chart redrawing. Sub-threshold notches don't burn a query
   either. Zooming out past the displayed data widens the query
   automatically, so a deep zoom-in never traps you; zooming all the way out
-  returns to the full run. **Reload at this range** re-queries the visible
-  window on demand (the explicit override); **Reset zoom** returns to the
-  full-run overview — the union of the plotted channels' time bounds.
+  returns to the full run. **Refresh** re-queries the visible window on
+  demand (the explicit override); **Zoom to Fit** returns to the full-run
+  overview — the union of the plotted channels' time bounds.
+- **The toolbar** carries the view controls on the left — **Zoom In**,
+  **Zoom Out**, **Zoom to Fit**, **Refresh** — with **Snapshot** on the
+  right. Keyboard: **f/F** fit, **i/I/+** zoom in ×2, **o/O/-** zoom out
+  ×2, **c/C** zoom at the cursor — the same shared actions the gestures
+  ride. The **?** button beside Docs (or the **?** key) opens the quick
+  guide with the full gesture map.
 
 ### What the series look like
 
@@ -113,9 +139,15 @@ starts a row."
   1-2-5 ladder from whole years, through `YYYY-MM` months and `MM-DD`
   days, down to clock-face seconds — and below a millisecond the labels
   carry microsecond fractions (`22:13:15.47916`), so the axis keeps
-  reading true at any depth the data reaches. Wheel zoom clamps its
-  visible span at 10 ms; **drag-select** goes deeper than that, down to
-  the microsecond storage floor.
+  reading true at any depth the data reaches. Ctrl/Cmd+wheel zoom clamps
+  its visible span at 10 ms; **drag-select** goes deeper than that, down
+  to the microsecond storage floor.
+- The axis **belongs to the data region**: rendered once at the bottom of
+  the stack, its labels sit under the plot area — not the legend chrome —
+  so every label lands on its gridline. Below it, the **run navigator**
+  spans the full run: the brush **is** the current window (drag its body
+  to pan, its handles to zoom, click the track to jump), with the
+  window's edge times as chips. It hides on an empty stack.
 
 ### The rest of the pane
 
@@ -140,13 +172,14 @@ listing exactly what the plot loses — every channel by name and unit:
 
 ## Snapshots — share exactly what you saw
 
-**Snapshot** (in the plot region) captures the current plot's definition —
-channels and labels as captured, the queried range, the bucket count in use
-(live plots derive it from the plot's pixel width, and a snapshot replays
-that frozen count verbatim), and the zoom window as timestamps — as an
-immutable, short-code snapshot stored server-side. The capture carries every
-plotted channel in row order — at most 20, the series query's cap; a taller
-stack fails the capture. The lakehouse is never touched at capture.
+**Snapshot** (the toolbar's right side) captures the current plot's
+definition — channels and labels as captured, the queried range, the
+bucket count in use (live plots derive it from the plot's pixel width, and
+a snapshot replays that frozen count verbatim), and the zoom window as
+timestamps — as an immutable, short-code snapshot stored server-side. The
+capture carries every plotted channel in row order — at most 20, the series
+query's cap; a taller stack fails the capture. The lakehouse is never
+touched at capture.
 
 - The capture popover offers **Copy link**: `/explore/snapshot/<code>`.
 - The recipient opens the same plot as an **exploration baseline**: they
@@ -164,4 +197,6 @@ stack fails the capture. The lakehouse is never touched at capture.
 
 The page is keyboard-first (visible focus; Enter/Esc in dialogs and forms)
 and passes axe WCAG 2.x AA scans across its main states — idle, tree open,
-channel selected, plotted, snapshot mode — as part of the e2e suite.
+channel selected, plotted, snapshot mode — as part of the e2e suite. The
+plot canvas and the run navigator are pointer/touch-driven this round; the
+tree, rows, controls, and shortcuts above carry the keyboard path.
