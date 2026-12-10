@@ -1222,3 +1222,39 @@ Design (carried at risk, flagged for veto):
 **Dependency:** the navigator dispatches into items 8/12/13's shared
 zoom/pan actions and their liveness — it cannot land before them. Queued
 for the dispatch AFTER the 6-13 batch; not part of it.
+
+### Test-drive feedback (Mark, 2026-12-09) — the time axis belongs to the
+data region (item 15)
+
+Mark (annotated screenshot): "the time axis and scrolling should only
+affect the data, not the channel header and units information aka we
+should probably move this area so that it lines up with the beginning
+of the plots."
+
+Confirmed in code: StackTimeAxis lays its tick scale across the FULL
+stack width, while a row's plot area begins after the legend column
+(w-48 = 192px) and the fixed y-axis band (Y_AXIS_WIDTH = 64px) — so the
+axis labels don't sit on the data's gridlines (the right edge agrees;
+everything left of it drifts up to 256px, labels landing under the
+legend chrome). The vertical half of the note is already correct: the
+strip renders OUTSIDE the rows' scroll container (fixed at the stack
+bottom, it doesn't scroll with the list), and the legend never moves
+during pan (it lives outside uPlot).
+
+The actionable fix:
+
+- The axis strip's tick scale insets to the plot area's x-range:
+  labels/ticks lay out within [legendWidth + yAxisWidth, stripWidth] so
+  every label sits on its gridline. The strip keeps its full-width
+  border for visual continuity; the chrome region (under the legend)
+  carries no ticks.
+- The inset is measured from the rendered rows (robust to a future
+  legend-width change) rather than re-deriving the constants — the
+  implementer's call.
+- The item-14 navigator gets the same treatment: its track spans the
+  plot area's x-range, not the stack's full width.
+- Focus mode: the expanded row's plot area carries the same inset
+  (legend + band are constant), so the alignment holds in both modes.
+
+Queued with item 14 for the dispatch after the 6-13 batch (the batch
+owns RowStack/StackTimeAxis right now).
