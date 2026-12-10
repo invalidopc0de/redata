@@ -926,3 +926,31 @@ Items 2 and 4 fixed and gated: 272 unit · app tsc clean · lint 0 errors
   reshaped): adding a channel while a settled zoom is active — existing
   rows keep the zoom (the swap preserves it), the new row opens at the
   queried extent, and the next gesture re-aligns the stack.
+
+### Second test-drive round (Mark, 2026-12-09) — two more defects
+
+- **Item 6 — scrollbar jitter at the exact overflow boundary.** Sized
+  exactly at the overflow threshold, the explore area oscillates between
+  needing scrollbars, fast. Leading mechanism: a classic (non-overlay)
+  scrollbar taking layout width when it appears; the width change reflows
+  the content (tree/inspector labels wrap), which flips the overflow
+  verdict, which toggles the scrollbar — the loop. Fix:
+  `scrollbar-gutter: stable` on the app's scrollers (the stack's scroller,
+  the tree, the inspector, the legend column) — the gutter is reserved
+  whether or not the bar shows, so the toggling can never move the
+  layout. Reproduce at the boundary to confirm the loop before fixing.
+  Predates the scrollbar theming (color-only; no layout effect).
+- **Item 7 — a row added onto a zoomed stack doesn't match the zoom.**
+  Dropping a channel onto rows that are zoomed in: the new row opens at
+  the queried extent while the others keep their settled window — the
+  defect-fix record's "known edge", promoted to a bug by Mark's use. Fix
+  direction: the new row's plot creation inherits the active lens window
+  — `initialDateWindow` currently rides only the seed path (Explore passes
+  `seededZoom`); the lens-aware value (`lensWindow ?? seededZoom`) reaches
+  the new row's creation and is inert for the already-created rows, whose
+  live windows the swap already preserves. The add fan-out's data range
+  (the union) is unchanged — the view is the lens, the data is the
+  committed range.
+
+Both fixes queue behind the item 1/5 rework (same files — serialized to
+keep the diffs reviewable) and ride the next stack rebuild.
