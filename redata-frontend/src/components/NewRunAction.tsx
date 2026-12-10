@@ -50,7 +50,10 @@ export function NewRunAction() {
   const [runSystemId, setRunSystemId] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [systemsState] = useQuery({ query: systemsQuery });
+  // The systems list fetches with the dialog's first opening, not on mount:
+  // the nav rides every page, and a query per page view is chrome cost the
+  // pages' query shapes don't ask for.
+  const [systemsState] = useQuery({ query: systemsQuery, pause: !open });
   const [, createRun] = useMutation(createRunDocument);
   const systems = systemsState.data?.systems ?? [];
 
