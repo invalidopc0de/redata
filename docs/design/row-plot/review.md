@@ -887,3 +887,42 @@ follow-on slice).
 The CDR verdict is held until the rework lands and the CDR is
 re-presented. The four decision cards (verdict, TW-G1, TW-G2, deferral
 acceptance) predate this feedback and remain open.
+
+### Defect fixes landed (2026-12-09, 9f244e8)
+
+Items 2 and 4 fixed and gated: 272 unit · app tsc clean · lint 0 errors
+(2 known warnings) · 40/40 e2e against the rebuilt stack.
+
+- **Item 2 root cause (corrects the triage's hypothesis):** uPlot's y
+  axis `size` is fixed (50px by default); the variable band is the axis
+  LABEL — `calcPlotRect` adds a 30px band when an axis carries a label,
+  and TimeseriesPlot set `label: units[0]` only when a row's channels
+  shared one unit. Live measurement pre-fix: the unit-carrying row's
+  plot area started at 80px, the unit-less row's at 50px — Mark's "the
+  units cause…" was literal. Fix: `Y_AXIS_WIDTH = 64` pinned on the y
+  axis, no label (the legend carries each channel's unit); labels past
+  ~6 significant digits clip at the canvas edge — alignment outranks
+  their legibility, documented at the constant.
+- **Item 4 root cause:** the triage's busy-skip suspect was real but
+  secondary; the deterministic primary was the broadcast gated behind
+  the triggering-set check — a settle that burned no query also
+  broadcast no lens (reproduced on the pre-fix stack: two saturated 1 Hz
+  rows, deep drags #2/#3 triggered nothing, the axis froze while row 1
+  kept zooming on its own scale). Fix: the visual half (broadcast +
+  shared axis + lens state) rides EVERY settle ahead of both gates; the
+  re-query keeps the deadband, the triggering set, and skip-not-queue.
+  Two coupled hardenings: a lens-broadcast generation counter keeps
+  range commits (add/reload/reset/zoom) from clearing a newer settle's
+  lens, and the in-place swap captures and restores the live x window
+  over the landing's re-range — "the landing changes data, never
+  viewport" (this also closes the CR-1-1 class: a genuine landing
+  mid-gesture no longer eats the zoom).
+- **Behavior changes for the CDR re-presentation:** non-triggering
+  settles now align the stack (previously silent); the rotated y-axis
+  unit label is gone (the legend keeps units); every row's band is 64px.
+  A settle skipped by busy leaves the stack visually aligned at the newer
+  window with the in-flight older data until the next gesture re-queries
+  — self-healing per the skip semantics. Known edge (pre-existing class,
+  reshaped): adding a channel while a settled zoom is active — existing
+  rows keep the zoom (the swap preserves it), the new row opens at the
+  queried extent, and the next gesture re-aligns the stack.
