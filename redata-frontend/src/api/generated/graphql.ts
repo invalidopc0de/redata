@@ -67,13 +67,6 @@ export type MetadataRunsQueryVariables = Exact<{
 
 export type MetadataRunsQuery = { runs: Array<{ id: string, name: string, createdAt: string, system: { id: string, name: string } | null, properties: Array<{ id: string, name: string, value: string }> }> };
 
-export type SnapshotCitationsQueryVariables = Exact<{
-  runId: string | number;
-}>;
-
-
-export type SnapshotCitationsQuery = { snapshotCitations: number };
-
 export type RunsQueryVariables = Exact<{
   limit?: number | null | undefined;
   offset?: number | null | undefined;

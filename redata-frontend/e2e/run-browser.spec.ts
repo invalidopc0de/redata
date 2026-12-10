@@ -132,15 +132,14 @@ test.describe('US-runb.find — find a recent run fast', () => {
     const tag = uniqueName('propview');
     const seeds: Seed[] = [];
     try {
-      // Two runs sharing vehicle=V42. The facet wall is gone (amendment
-      // A3), so the property pair enters through the detail pane's
-      // Found-via association — the shipped path that applies one.
-      const a = await seedRun(page, `${tag} a`, { vehicle: 'V42' });
-      const b = await seedRun(page, `${tag} b`, { vehicle: 'V42' });
-      seeds.push(a, b);
+      // Two runs carrying vehicle=V42. The facet wall and the detail
+      // pane's Found-via block are both gone (amendments A3/A4), so the
+      // property pair enters through the URL's prop param — the
+      // shareable contract saved views ride on.
+      seeds.push(await seedRun(page, `${tag} a`, { vehicle: 'V42' }));
+      seeds.push(await seedRun(page, `${tag} b`, { vehicle: 'V42' }));
 
-      await page.goto(`/run/${a.runId}`);
-      await page.getByRole('button', { name: 'View them' }).click();
+      await page.goto('/?prop=vehicle=V42');
       const bar = page.getByRole('group', { name: 'Active filters' });
       await expect(bar).toContainText('vehicle=V42');
 
@@ -230,16 +229,15 @@ test.describe('US-runb.tree — browse by system group', () => {
 });
 
 test.describe('US-runb.inspect — inspect a run in place', () => {
-  test('the detail pane carries the run, the Explore jump, and Found via', async ({
+  test('the detail pane carries the run and the Explore jump', async ({
     page,
   }) => {
     const errors = watchConsoleErrors(page);
     const tag = uniqueName('inspect');
     const seeds: Seed[] = [];
     try {
-      const a = await seedRun(page, `${tag} a`, { vehicle: 'V42' });
-      const b = await seedRun(page, `${tag} b`, { vehicle: 'V42' });
-      seeds.push(a, b);
+      const a = await seedRun(page, `${tag} a`, {});
+      seeds.push(a);
 
       await page.goto(`/run/${a.runId}`);
       await expect(
@@ -249,15 +247,6 @@ test.describe('US-runb.inspect — inspect a run in place', () => {
       await expect(
         page.getByRole('link', { name: /Explore channels/ }),
       ).toHaveAttribute('href', `/explore?run=${a.runId}`);
-      // Found via: the shared vehicle=V42 association with a View-them.
-      const foundVia = page.getByRole('heading', { name: 'Found via' });
-      await expect(foundVia).toBeVisible();
-      await expect(page.getByText('vehicle = V42')).toBeVisible();
-      await page.getByRole('button', { name: 'View them' }).click();
-      // View-them applies the association as a filter.
-      await expect(
-        page.getByRole('group', { name: 'Active filters' }),
-      ).toContainText('vehicle=V42');
     } finally {
       await cleanup(page, seeds);
     }

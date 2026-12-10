@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  associationsFor,
   matchesFilters,
   matchesProps,
   matchesQuery,
@@ -96,48 +95,5 @@ describe('matchesFilters', () => {
     expect(
       matchesFilters(v42, 'flight', [{ key: 'vehicle', value: 'V43' }]),
     ).toBe(false);
-  });
-});
-
-describe('associationsFor', () => {
-  it('finds runs sharing a property value, excluding the selected run', () => {
-    const selected = run('r1', 'a', { vehicle: 'V42' });
-    const sibling = run('r2', 'b', { vehicle: 'V42' });
-    const other = run('r3', 'c', { vehicle: 'V43' });
-    const result = associationsFor(selected, [selected, sibling, other]);
-    expect(result).toHaveLength(1);
-    expect(result[0].key).toBe('vehicle');
-    expect(result[0].value).toBe('V42');
-    expect(result[0].runs.map((r) => r.id)).toEqual(['r2']);
-  });
-
-  it('produces one row per shared pair', () => {
-    const selected = run('r1', 'a', { vehicle: 'V42', type: 'static' });
-    const sibling = run('r2', 'b', { vehicle: 'V42', type: 'static' });
-    const result = associationsFor(selected, [selected, sibling]);
-    expect(result.map((a) => `${a.key}=${a.value}`).sort()).toEqual([
-      'type=static',
-      'vehicle=V42',
-    ]);
-  });
-
-  it('a run with no shared properties has no associations', () => {
-    const selected = run('r1', 'a', { vehicle: 'V42' });
-    const lone = run('r2', 'b', {});
-    expect(associationsFor(selected, [selected, lone])).toEqual([]);
-  });
-
-  it('orders associated runs newest first', () => {
-    const selected = { ...run('r1', 'a', { vehicle: 'V42' }) };
-    const older: MatchableRun = {
-      ...run('r2', 'b', { vehicle: 'V42' }),
-      createdAt: '2026-12-01T00:00:00Z',
-    };
-    const newer: MatchableRun = {
-      ...run('r3', 'c', { vehicle: 'V42' }),
-      createdAt: '2026-12-09T00:00:00Z',
-    };
-    const result = associationsFor(selected, [selected, older, newer]);
-    expect(result[0].runs.map((r) => r.id)).toEqual(['r3', 'r2']);
   });
 });
