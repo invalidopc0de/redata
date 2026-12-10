@@ -1429,3 +1429,41 @@ Flags carried forward:
    finer (the old early-return replaced by the deadband).
 
 Items 14-20 dispatch next, against the batch's shared zoom/pan path.
+
+### README cleanup — queued for the docs pass (Mark, 2026-12-09)
+
+Mark on the README: "make sure the Readme gets updated and cleaned up as
+part of the next docs run. I noticed it's looking a little sad." It is —
+and it contradicts itself. The punch list for the docs pass:
+
+1. **Stale facts first** (the contradictions):
+   - "The Python client library ... is not written yet" (phase-2 prose) vs
+     the roadmap's own `[x] Python client v1` — the client shipped; fix the
+     prose.
+   - "Streams + time domains ... Unscheduled" — the stream-hierarchy slice
+     landed (redata_streams, qualified names); the roadmap item is done or
+     needs re-scoping to what remains (time domains).
+   - "Known direction gaps: annotations ..." — annotations is a scheduled
+     slice (REQ-ann.*, scope round answered 2026-12-09); move it to the
+     roadmap as scheduled, not a gap.
+   - The `/explore` description ("channel tree, plotting, series re-query")
+     predates the row stack — describe the current UI once the slice closes.
+2. **Roadmap truth-up**: row-plot `[x]` (at CDR pass), timestamp-precision
+   `[x]`, plot-resolution `[x]`, stream-hierarchy (as above), annotations
+   `[ ]` scheduled. Keep the phase ordering and the REQ-ID citations.
+3. **Resolve the two `TODO` use cases** (HITL, Flight Data Recording):
+   draft honest short paragraphs from the campaign context or fold the
+   section down — a README with TODO bodies reads abandoned. Mark's call
+   on content if the drafts miss.
+4. **Structure/craft**: ATX headings (`#`/`##`, consistent capitalization —
+   "Example Use Cases" breaks the pattern); single-space prose; the Style
+   section gains the repo's real conventions (gitlint fix/feat/chore/build/
+   docs titles, `master` + fast-forward-only merges, the comment policy);
+   the Development section clarifies docker compose (fast local path,
+   `deploy/`) vs skaffold/minikube (the k8s path) instead of leading with
+   minikube setup for everyone.
+5. **Brand**: the rename already swept the README (99287a6); the rewrite
+   keeps "re:Data" and may reference the wave-colon mark once.
+
+Rides the post-batch-2 docs pass (guide + test-plan updates + this), so
+the README describes the slice as shipped rather than as-in-flight.
