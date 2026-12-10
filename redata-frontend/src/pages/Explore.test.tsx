@@ -2058,6 +2058,68 @@ describe('the run navigator (CDR item 14)', () => {
   });
 });
 
+describe('per-row manual collapse (item 18)', () => {
+  it('the fold flag survives focus cycles — collapse a row, focus another, exit focus: the row returns as a strip', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(3));
+
+    /** The row's live plot, if it has one (a folded row renders a strip). */
+    const hasPlot = (row: HTMLElement) =>
+      [...mocks.graphs].some(
+        (g) => g.container != null && row.contains(g.container) && !g.destroyed,
+      );
+
+    // Fold the thrust row (the header's fold control): it becomes a
+    // header strip — the chart is gone, the strip carries the restore
+    // control. No query rides the fold (view state on the row).
+    await user.click(
+      within(rowFor('thrust (lbf)')).getByRole('button', {
+        name: 'Collapse this row to a header strip',
+      }),
+    );
+    await within(plotPane()).findByLabelText(
+      'Restore thrust (lbf) to the stack',
+    );
+    expect(hasPlot(rowFor('thrust (lbf)'))).toBe(false);
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(3);
+
+    // Focus the OTHER row: the folded row's strip carries the restore
+    // control and NO focus button (focusing a collapsed row means
+    // restoring it first — Mark's rule).
+    await user.click(
+      within(rowFor('ego')).getByRole('button', {
+        name: 'Expand this row to full height',
+      }),
+    );
+    await within(plotPane()).findByLabelText('Restore the row stack');
+    expect(
+      within(plotPane()).queryByLabelText('Expand thrust (lbf) to full height'),
+    ).toBeNull();
+    expect(
+      within(plotPane()).getByLabelText('Restore thrust (lbf) to the stack'),
+    ).toBeDefined();
+
+    // Exit focus: the manually collapsed row returns as a STRIP, not full
+    // height (rule 1 — the flag is independent of focus).
+    await user.click(
+      within(plotPane()).getByRole('button', {
+        name: 'Restore the row stack',
+      }),
+    );
+    await within(plotPane()).findByLabelText(
+      'Restore thrust (lbf) to the stack',
+    );
+    expect(hasPlot(rowFor('thrust (lbf)'))).toBe(false);
+    expect(hasPlot(rowFor('ego'))).toBe(true);
+  });
+});
+
 describe('per-channel collapse (item 17)', () => {
   it('hides view-side: no re-query, the count reads "N of M", and capture carries the whole row', async () => {
     const user = userEvent.setup();

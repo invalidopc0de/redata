@@ -90,12 +90,14 @@ const ROW_A: Row = {
   kind: 'numeric',
   channelIds: ['ch-a'],
   collapsedChannelIds: [],
+  folded: false,
 };
 const ROW_B: Row = {
   id: 'r2',
   kind: 'numeric',
   channelIds: ['ch-b'],
   collapsedChannelIds: [],
+  folded: false,
 };
 
 const DATA: Record<string, RowData> = {
@@ -134,6 +136,7 @@ const renderStack = (overrides: Partial<Parameters<typeof RowStack>[0]> = {}) =>
       onRetryRow={() => {}}
       onToggleChannel={() => {}}
       onExpandAllChannels={() => {}}
+      onToggleRowFold={() => {}}
       registerHandle={() => {}}
       onReorder={() => {}}
       onNavigatorInterim={() => {}}
@@ -172,6 +175,7 @@ const axisStackElement = (rowsData: Record<string, RowData>) => (
     onRetryRow={() => {}}
     onToggleChannel={() => {}}
     onExpandAllChannels={() => {}}
+    onToggleRowFold={() => {}}
     registerHandle={() => {}}
     onReorder={() => {}}
     onNavigatorInterim={() => {}}
@@ -432,6 +436,7 @@ describe('RowStack', () => {
         onRetryRow={() => {}}
         onToggleChannel={() => {}}
         onExpandAllChannels={() => {}}
+        onToggleRowFold={() => {}}
         registerHandle={() => {}}
         onReorder={() => {}}
         onNavigatorInterim={() => {}}
@@ -610,7 +615,7 @@ describe('legend alignment (CR-1-3)', () => {
     const b = seriesFor('ch-b', [0, 2, 5, 7, 9, 11, 13, 15, 17, 19, 21]);
     renderStack({
       rows: [
-        { id: 'r9', kind: 'numeric', channelIds: ['ch-a', 'ch-b'], collapsedChannelIds: [] },
+        { id: 'r9', kind: 'numeric', channelIds: ['ch-a', 'ch-b'], collapsedChannelIds: [], folded: false },
       ],
       rowsData: {
         r9: {
@@ -635,7 +640,7 @@ describe('legend alignment (CR-1-3)', () => {
     const a = seriesFor('ch-a', [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
     renderStack({
       rows: [
-        { id: 'r9', kind: 'numeric', channelIds: ['ch-a', 'ch-b'], collapsedChannelIds: [] },
+        { id: 'r9', kind: 'numeric', channelIds: ['ch-a', 'ch-b'], collapsedChannelIds: [], folded: false },
       ],
       rowsData: {
         r9: { series: [a[0]], status: 'ok', error: null, buckets: 11 },
@@ -659,6 +664,7 @@ describe('per-channel collapse (item 17)', () => {
     kind: 'numeric',
     channelIds: ['ch-a', 'ch-b'],
     collapsedChannelIds: ['ch-b'],
+    folded: false,
   };
   const DATA_2CH: Record<string, RowData> = {
     r9: {
@@ -706,6 +712,7 @@ describe('per-channel collapse (item 17)', () => {
           kind: 'numeric',
           channelIds: ['ch-a', 'ch-b'],
           collapsedChannelIds: [],
+          folded: false,
         },
       ],
     });
@@ -743,5 +750,143 @@ describe('per-channel collapse (item 17)', () => {
       within(row).getByRole('button', { name: 'Expand all channels' }),
     );
     expect(onExpandAllChannels).toHaveBeenCalledWith('r9');
+  });
+});
+
+describe('per-row manual collapse (item 18)', () => {
+  const FOLDED_ROW: Row = {
+    id: 'r1',
+    kind: 'numeric',
+    channelIds: ['ch-a'],
+    collapsedChannelIds: [],
+    folded: true,
+  };
+
+  /** Stub a row's geometry: the reorder hit-test reads getBoundingClientRect. */
+  const stubRect = (el: Element, top: number, height: number) => {
+    el.getBoundingClientRect = () =>
+      ({
+        top,
+        bottom: top + height,
+        left: 0,
+        right: 400,
+        width: 400,
+        height,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+  };
+
+  it('folds the row to a header strip — restore + ×, no focus button, no chart', () => {
+    renderStack({ rows: [FOLDED_ROW, ROW_B] });
+    const strip = document.querySelector<HTMLElement>('[data-row-id="r1"]')!;
+    // The strip names the row (the focus strips' look)…
+    expect(strip.textContent).toContain('alpha (lbf)');
+    // …carries the restore control and the ×…
+    within(strip).getByLabelText('Restore alpha (lbf) to the stack');
+    within(strip).getByLabelText('Remove this row from the plot');
+    // …and NO focus button: focusing a collapsed row means restoring it
+    // first (Mark's rule — the strip's restore is its own unfold glyph).
+    expect(
+      within(strip).queryByLabelText('Expand alpha (lbf) to full height'),
+    ).toBeNull();
+    // The folded row gives up its chart; the remaining row keeps its share.
+    expect(screen.getAllByTestId('plot-stub')).toHaveLength(1);
+  });
+
+  it('the fold flag SURVIVES focus cycles — independent of focus mode', () => {
+    const element = (expandedId: string | null) => (
+      <RowStack
+        rows={[FOLDED_ROW, ROW_B]}
+        channelsById={CHANNELS_BY_ID}
+        rowsData={DATA}
+        expandedId={expandedId}
+        pointerTime={20_000}
+        sourceRowId="r1"
+        busy={false}
+        dropActive={false}
+        dropHover={false}
+        hoverRowId={null}
+        onCursor={() => {}}
+        onToggleExpand={() => {}}
+        onRemoveRow={() => {}}
+        onZoomSettle={() => {}}
+        onZoomInterim={() => {}}
+        onRetryRow={() => {}}
+        onToggleChannel={() => {}}
+        onExpandAllChannels={() => {}}
+        onToggleRowFold={() => {}}
+        registerHandle={() => {}}
+        onReorder={() => {}}
+        onNavigatorInterim={() => {}}
+        onNavigatorCommit={() => {}}
+      />
+    );
+    // Focus ANOTHER row: the folded row renders as a strip carrying the
+    // restore control (no focus button — rule 2).
+    const { rerender } = render(element('r2'));
+    const foldedStrip = document.querySelector<HTMLElement>(
+      '[data-row-id="r1"]',
+    )!;
+    within(foldedStrip).getByLabelText('Restore alpha (lbf) to the stack');
+    expect(
+      within(foldedStrip).queryByLabelText('Expand alpha (lbf) to full height'),
+    ).toBeNull();
+    // Exit focus: the manually collapsed row returns as a STRIP, not
+    // full height (rule 1 — the flag is independent of focus).
+    rerender(element(null));
+    expect(screen.getAllByTestId('plot-stub')).toHaveLength(1);
+    expect(
+      screen.getByLabelText('Restore alpha (lbf) to the stack'),
+    ).toBeDefined();
+  });
+
+  it('focus mode keeps the focus control on a NON-folded row’s strip', () => {
+    renderStack({ expandedId: 'r1' });
+    const strip = document.querySelector<HTMLElement>('[data-row-id="r2"]')!;
+    within(strip).getByLabelText('Expand beta to full height');
+    expect(
+      within(strip).queryByLabelText('Restore beta to the stack'),
+    ).toBeNull();
+  });
+
+  it('the folded strip is the row’s drag surface for reordering', () => {
+    // Rule 4: strips remain drag-reorderable — the strip IS the handle
+    // (the existing gesture accepts strips: the hit-test reads
+    // [data-row-id], which the strip carries).
+    const onReorder = vi.fn();
+    renderStack({ rows: [FOLDED_ROW, ROW_B], onReorder });
+    const strip = document.querySelector<HTMLElement>('[data-row-id="r1"]')!;
+    const other = document.querySelector<HTMLElement>('[data-row-id="r2"]')!;
+    expect(strip.getAttribute('data-reorder-handle')).toBe('true');
+    stubRect(strip, 0, 36);
+    stubRect(other, 36, 180);
+
+    fireEvent.pointerDown(strip, {
+      button: 0,
+      pointerId: 1,
+      clientX: 10,
+      clientY: 10,
+      bubbles: true,
+      cancelable: true,
+    });
+    // Past the threshold and over r2's LOWER half: the drop reorders
+    // below it — the strip dragged like any row.
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 10, clientY: 150 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 10, clientY: 150 });
+    expect(onReorder).toHaveBeenCalledWith('r1', 'r2', true);
+  });
+
+  it('the header’s fold control dispatches with the row', () => {
+    const onToggleRowFold = vi.fn();
+    renderStack({ onToggleRowFold });
+    const r1 = document.querySelector<HTMLElement>('[data-row-id="r1"]')!;
+    fireEvent.click(
+      within(r1).getByRole('button', {
+        name: 'Collapse this row to a header strip',
+      }),
+    );
+    expect(onToggleRowFold).toHaveBeenCalledWith('r1');
   });
 });

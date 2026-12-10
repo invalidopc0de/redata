@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import {
+  CaretDoubleDownIcon,
   CaretDoubleUpIcon,
   CaretDownIcon,
   CaretRightIcon,
@@ -67,6 +68,12 @@ interface RowPanelProps {
   onToggleChannel: (rowId: string, channelId: string) => void;
   /** Unfold every collapsed channel of the row (the header's control). */
   onExpandAllChannels: (rowId: string) => void;
+  /**
+   * Per-row manual collapse (item 18): fold JUST this row to a header
+   * strip — distinct from focus mode, and the flag survives focus
+   * cycles. Folding the focused row exits focus with it.
+   */
+  onToggleRowFold: (rowId: string) => void;
   /** The legend column starts a reorder drag (stack mode only). */
   reorderDraggable: boolean;
   /** This row is the one being dragged (dimmed while the drag lives). */
@@ -102,6 +109,7 @@ function RowPanel({
   onRetryRow,
   onToggleChannel,
   onExpandAllChannels,
+  onToggleRowFold,
   reorderDraggable,
   reorderDragging,
   insertEdge,
@@ -207,11 +215,18 @@ function RowPanel({
                 6px inside it. Both controls move together; their spacing
                 is preserved. */}
               <span className="flex -mr-1.5">
-                {/* The fold slot (item 18's control lands here — the
-                    Windows-window order [fold][focus][close]): the spacer
-                    reserves its footprint so filling the slot does not
-                    reshuffle the focus and close buttons. */}
-                <span aria-hidden="true" className="w-6 shrink-0" />
+                {/* The fold slot (item 18): the manual collapse — folds
+                    JUST this row to a header strip, without entering focus
+                    mode. The Windows-window order [fold][focus][close]. */}
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Collapse this row to a header strip"
+                  disabled={busy}
+                  onClick={() => onToggleRowFold(row.id)}
+                >
+                  <CaretDoubleDownIcon aria-hidden="true" className="size-3" />
+                </Button>
                 <Button
                   variant="ghost"
                   size="icon-sm"

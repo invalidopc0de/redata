@@ -1088,8 +1088,35 @@ function Explore() {
   );
 
   // Focus mode: one row at a time; the same id collapses back to the stack.
-  const toggleRowExpand = useCallback((rowId: string) => {
-    setExpandedId((prev) => (prev === rowId ? null : rowId));
+  const toggleRowExpand = useCallback(
+    (rowId: string) => {
+      // Focusing a collapsed row means restoring it first (item 18): the
+      // manual-collapse flag survives focus cycles, so focus never
+      // engages with a folded row — the control restores instead. (The
+      // UI cannot reach this: a folded strip carries no focus button —
+      // but the state machine stays total.)
+      const target = rows.find((r) => r.id === rowId);
+      if (target?.folded) {
+        setRows((prev) =>
+          prev.map((r) => (r.id === rowId ? { ...r, folded: false } : r)),
+        );
+        return;
+      }
+      setExpandedId((prev) => (prev === rowId ? null : rowId));
+    },
+    [rows],
+  );
+
+  // Per-row manual collapse (item 18): fold JUST this row to a header
+  // strip — the flag lives on the row (session-only, like the rows) and
+  // SURVIVES focus cycles. Folding the focused row exits focus with it:
+  // a strip is not a focus-mode panel, and the maximize/minimize pair
+  // never disagree about the row's state.
+  const toggleRowFold = useCallback((rowId: string) => {
+    setRows((prev) =>
+      prev.map((r) => (r.id === rowId ? { ...r, folded: !r.folded } : r)),
+    );
+    setExpandedId((prev) => (prev === rowId ? null : prev));
   }, []);
 
   // Per-channel collapse (item 17): view state on the row — the row's
@@ -2194,6 +2221,7 @@ function Explore() {
               onRetryRow={retryRow}
               onToggleChannel={toggleChannelCollapse}
               onExpandAllChannels={expandAllChannels}
+              onToggleRowFold={toggleRowFold}
               registerHandle={registerHandle}
               onReorder={handleReorder}
             />
