@@ -167,6 +167,43 @@ export function timeAxisSplits(minMs: number, maxMs: number, spacePx: number): n
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 /**
+ * The navigator's ruler ladder: the walk's splits with the range's ends
+ * pinned. A walk stops at the last whole increment below max, and a ruler
+ * that stops short reads as a truncated range — the ends always carry a
+ * tick. An interior tick crowding a pinned edge label drops out (the edge
+ * wins); the walk's own spacing keeps the next tick clear. The thinning
+ * estimates labels at the increment's worst-case width, so it is
+ * conservative and the rendered labels (recomputed after thinning, with
+ * the clock-face context the kept set implies) never collide.
+ */
+export function timeAxisLadder(
+  minMs: number,
+  maxMs: number,
+  spacePx: number,
+): number[] {
+  if (!(maxMs > minMs) || !(spacePx > 0)) return [];
+  const splits = timeAxisSplits(minMs, maxMs, spacePx);
+  const incr =
+    splits.length > 1 ? quantizeIncr(splits[1] - splits[0]) : AXIS_FLOOR_MS;
+  const minGap = labelChars(incr) * CHAR_PX + LABEL_GAP_PX;
+  const pxOf = (ts: number) => ((ts - minMs) / (maxMs - minMs)) * spacePx;
+  const out = [...splits];
+  const hasLo = out.length > 0 && out[0] === minMs;
+  const hasHi = out.length > 0 && out[out.length - 1] === maxMs;
+  if (!hasLo) out.unshift(minMs);
+  if (!hasHi) out.push(maxMs);
+  if (!hasLo && out.length > 2 && pxOf(out[1]) < minGap) out.splice(1, 1);
+  if (
+    !hasHi &&
+    out.length > 2 &&
+    spacePx - pxOf(out[out.length - 2]) < minGap
+  ) {
+    out.splice(out.length - 2, 1);
+  }
+  return out;
+}
+
+/**
  * The UTC-shift idiom the tick labels render through: a Date whose LOCAL
  * getters read as UTC — the same shift uPlot's tzDate applies. The label
  * formatter reads local getters, so the splits and the labels agree on

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   fractionDigits,
+  timeAxisLadder,
   timeAxisSplits,
   timeAxisValues,
   timeIncrFor,
@@ -188,5 +189,49 @@ describe('timeAxisValues', () => {
 
   it('falls back to full µs digits for a lone split', () => {
     expect(timeAxisValues([base + 215.3], utc)).toEqual(['22:13:15.215300']);
+  });
+});
+
+describe('timeAxisLadder', () => {
+  it('pins both ends of the range: the walk alone stops short', () => {
+    // The 15s walk over [0, 100s] ends at 90s — the ruler must reach the
+    // 100s end as well.
+    expect(timeAxisLadder(0, 100_000, 500)).toEqual([
+      0, 15_000, 30_000, 45_000, 60_000, 75_000, 100_000,
+    ]);
+  });
+
+  it('drops the interior tick crowding a pinned end', () => {
+    // The 90s tick sits 50px from the 100s end — under one label spacing
+    // (61.6px at this increment), so the edge wins and the tick drops.
+    const ladder = timeAxisLadder(0, 100_000, 500);
+    expect(ladder).not.toContain(90_000);
+    // The next tick in stays clear (the walk's spacing is ≥ the same gap).
+    expect(ladder).toContain(75_000);
+  });
+
+  it('reaches the exact end of a sub-second-deep run', () => {
+    // The register's repro shape: a one-second run whose walk stops at
+    // :02.8 against a 02.999999 end.
+    const ladder = timeAxisLadder(2000, 2999.999, 500);
+    expect(ladder[0]).toBe(2000);
+    expect(ladder[ladder.length - 1]).toBe(2999.999);
+    expect(ladder).toContain(2800);
+  });
+
+  it('leaves a walk that already lands on both ends alone', () => {
+    expect(timeAxisLadder(0, 90_000, 500)).toEqual([
+      0, 15_000, 30_000, 45_000, 60_000, 75_000, 90_000,
+    ]);
+  });
+
+  it('returns nothing for a degenerate range or space', () => {
+    expect(timeAxisLadder(5000, 5000, 100)).toEqual([]);
+    expect(timeAxisLadder(0, 100_000, 0)).toEqual([]);
+  });
+
+  it('labels consistently with the splits it keeps', () => {
+    const ladder = timeAxisLadder(0, 100_000, 500);
+    expect(timeAxisValues(ladder, utc)).toHaveLength(ladder.length);
   });
 });
