@@ -1379,3 +1379,53 @@ disappears, so no retune is expected.
 
 Queued with items 14-19 for the dispatch after the 6-13 batch (the
 batch owns TimeseriesPlot.tsx's gesture code right now).
+
+### Rework batch landed (items 6-13, 2026-12-09)
+
+The 6-13 batch completed on `feature/row-plot`, one commit per item:
+6 `da322eb` (scrollbar-gutter: stable on the four named scrollers — the
+jitter loop is dead by construction), 7 `ccaf851` (added-row lens
+inheritance via the per-row open-window hint map; the lens SURVIVES the
+add, gen-guarded), 9 `7fb6eca` ("Run Data" tree header; one 24px+py-1.5
+header height across toolbar/inspector/tree), 8 `3842211` (toolbar zoom
+group left + Refresh, Snapshot right; ONE shared path — `src/lib/zoom.ts`
+math + `applyZoomWindow`), 13 `5388a70` (rAF-throttled per-event interim
+broadcast; re-query stays at settle), 12 `1528f72` (wheel = pan at
+constant span; Ctrl/Cmd+wheel = the unchanged zoom; middle-drag = pan on
+raw pixel deltas), 10 `2fdb803` (f/F i/I/+ o/O/- c/C into item 8's shared
+actions, with the input/dialog guards), 11 `5ec32dc` ("?" button beside
+Docs + the `?` key → non-modal popover mirroring the FINAL gesture map).
+
+Gates at landing, independently re-verified by the orchestrator: 313
+unit · app tsc clean · lint 0 errors (2 known ui/ warnings) · e2e 43/43
+on the rebuilt stack (the agent's post-rebuild run; the full independent
+e2e re-verification rides the items 14-20 pass).
+
+Flags carried forward:
+
+1. **A stray `ZOOM_SETTLE_MS` 500→100 working-tree edit was reverted**
+   mid-batch (not the batch agent's). It was the informal exploration of
+   what item 20 formalizes; a blanket 100ms is the wrong shape per that
+   principle (wheel keeps the 500ms debounce; deliberate actions settle
+   immediately), so the revert stands and does not preempt item 20.
+2. **Latent pre-existing race in the shared-lens e2e**: a drag's settle
+   can fire after the Refresh click but before its commit — a settle
+   reading the stale bucket count fires a redundant fan-out. The
+   middle-drag journey waits for query quiescence to avoid it; the
+   shared-lens journey passes by timing luck and deserves the same wait
+   if it ever flakes.
+3. Middle-drag e2e nuance: the canvas bbox is wider than uPlot's
+   plot-area rect (y-axis gutter), so a 50%-canvas drag pans ~54.6% of
+   span — clamped at the run start, escape guaranteed; direction pinned
+   end-to-end.
+4. Item 12's at-risk decisions survived test-drive: wheel-down = later
+   in time; Ctrl/Cmd+wheel zoom kept.
+5. Item 13's strip-liveness call (batch agent's, register had left it
+   open): rows follow live, the axis strip catches up at settle — lens
+   stays React state (per-event writes would re-render the stack per
+   wheel event, the churn CR-1-1 closed; the cursor is the direct-write
+   precedent).
+6. Item 8 behavior change: the seeded coarse-bucket case now re-queries
+   finer (the old early-return replaced by the deadband).
+
+Items 14-20 dispatch next, against the batch's shared zoom/pan path.
