@@ -14,7 +14,7 @@ function Nav() {
     <header className="border-b bg-card">
       <div className="flex h-11 w-full items-center gap-4 px-4">
         <Link to="/" className="font-bold tracking-tight">
-          reData
+          re:Data
         </Link>
         <nav aria-label="Main" className="flex gap-1">
           <Link
