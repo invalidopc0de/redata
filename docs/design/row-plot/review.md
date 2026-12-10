@@ -1676,7 +1676,9 @@ re-run), and the open cards. Mark's answers (UI block):
   (cross-run legend ambiguity). **Not selected:** G2 (keyboard reorder —
   disposition asked: in-slice, fast-follow after all, or open finding)
   and CR-1-9 (readout memo — resolves on the live pass: measure hover,
-  split the memo if hot).
+  split the memo if hot). **Follow-up card, Mark 2026-12-10:** G2 =
+  **open finding, no plan** — the WCAG 2.5.7 keyboard-reorder gap is
+  recorded and unscheduled; revisit if accessibility pressure builds.
 - **Item 3: own follow-on slice** — row-config-in-snapshots gets its own
   small server slice, independent of annotations. The annotations payload
   revision carries tags only; the annotations design must NOT assume the
