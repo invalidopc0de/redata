@@ -2038,10 +2038,10 @@ describe('the run navigator (CDR item 14)', () => {
     const labelsBefore = stripLabels();
     const egoScalesBefore = egoPlot.setScaleCalls;
 
-    // Drag the brush body right by 100px: the window pans EARLIER (the
-    // "grab the paper" metaphor the wheel and the middle-drag share). The
-    // interim rides the event itself — every row takes the window before
-    // any commit (the navigator is no row, so no row is skipped).
+    // Drag the brush body right by 100px: the window pans LATER (the bar
+    // moves WITH the pointer). The interim rides the event itself — every
+    // row takes the window before any commit (the navigator is no row, so
+    // no row is skipped).
     fireEvent.pointerDown(brush(), pointerInit(300));
     fireEvent.pointerMove(window, pointerInit(400));
     expect(egoPlot.setScaleCalls).toBeGreaterThan(egoScalesBefore);
@@ -2061,7 +2061,7 @@ describe('the run navigator (CDR item 14)', () => {
     expect(panned).toHaveLength(2);
     expect(panned[0][1].from).toBe(panned[1][1].from);
     expect(panned[0][1].to).toBe(panned[1][1].to);
-    expect(Date.parse(panned[0][1].from)).toBeLessThan(zoomedFrom);
+    expect(Date.parse(panned[0][1].from)).toBeGreaterThan(zoomedFrom);
     // The broadcast landed the panned window on the rows (the commit's
     // visual half — every row, no skip).
     expect(

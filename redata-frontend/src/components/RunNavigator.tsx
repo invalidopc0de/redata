@@ -180,9 +180,10 @@ function RunNavigator({
     const move = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== pointerId) return;
       const dx = moveEvent.clientX - startClientX;
-      // Drag right = EARLIER in time — the "grab the paper" metaphor the
-      // middle-drag pan and the wheel share.
-      const dt = (-dx / trackWidth) * fullSpan;
+      // Drag right = LATER in time — the bar moves WITH the pointer
+      // (direct control). Deliberately unlike the row content's
+      // grab-the-paper pan, which keeps the viewport metaphor.
+      const dt = (dx / trackWidth) * fullSpan;
       let next: [number, number];
       if (mode === 'pan') {
         next = pannedWindow(startWin, dt, full);
