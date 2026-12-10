@@ -1258,3 +1258,19 @@ The actionable fix:
 
 Queued with item 14 for the dispatch after the 6-13 batch (the batch
 owns RowStack/StackTimeAxis right now).
+
+### Test-drive feedback (Mark, 2026-12-09) — the row header × alignment
+(item 16, fixed inline)
+
+Mark: "is there a reason that the close button isn't aligned to the
+right side of the row header?" — no functional reason: the control
+cluster IS right-aligned as boxes (`justify-between`), but the `icon-sm`
+buttons center their 12px glyphs in 24px boxes, so the × glyph lands 6px
+inside the column's padding edge while the legend value text aligns
+flush to it — an optical misalignment, visible at Mark's zoom level.
+
+Fixed inline by the orchestrator (RowPanel sat outside the batch's
+working set): `-mr-1.5` on the control span cancels the centering inset,
+landing the × glyph's right edge on the value text's right edge; both
+controls move together and their spacing is preserved. The why lives at
+the span. Rides the next stack rebuild.
