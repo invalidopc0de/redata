@@ -13,8 +13,8 @@ import { brandClasses, DocsLink } from '@/components/shell/top-bar';
 // separate app the server mounts at /docs (REDATA_DOCS_DIR), not a
 // client-side route — a full navigation is correct. The shortcuts quick
 // guide (CDR item 11) sits in the right cluster, right after the Docs link.
-// The New Run action closes the right cluster: creating a run is reachable
-// from every page, and the theme toggle (when it lands) sits after it.
+// The New Run action closes the left group, immediately after the
+// Explore link: creating a run is reachable from every page.
 function Nav() {
   // The tab title and the bar's active link say where you are: /explore
   // (and the snapshot share that renders it) reads Explore, every other
@@ -55,11 +55,11 @@ function Nav() {
         { label: 'Runs', to: '/', end: true },
         { label: 'Explore', to: '/explore' },
       ]}
+      actions={<NewRunAction />}
       right={
         <>
           <DocsLink href="/docs/" />
           <ShortcutGuide />
-          <NewRunAction />
         </>
       }
     />

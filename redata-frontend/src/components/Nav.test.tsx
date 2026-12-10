@@ -66,14 +66,13 @@ describe('Nav', () => {
     expect(document.title).toBe('Explore — re:Data');
   });
 
-  it('closes the right cluster with the New Run action', () => {
+  it('closes the left group, immediately after the Explore link', () => {
     harness();
     // Creating a run is reachable from every page: the action sits at the
-    // cluster's end, where the theme toggle (when it lands) follows.
-    const docs = screen.getByRole('link', { name: 'Docs' });
+    // left group's end, right after the Explore link.
+    const explore = screen.getByRole('link', { name: 'Explore' });
     const button = screen.getByRole('button', { name: 'New Run' });
-    const siblings = [...docs.parentElement!.children];
-    expect(siblings.indexOf(button)).toBe(siblings.indexOf(docs) + 1);
+    expect(explore.nextElementSibling).toBe(button);
   });
 });
 
