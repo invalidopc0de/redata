@@ -133,3 +133,17 @@ codegen unchanged). Gates: client pytest 80/80, tsc clean, lint at
 baseline; the round's full e2e 65/65 after rebuild with the demo loaded.
 
 Orchestrator independent re-run at landing: 65/65 passed.
+
+### Morning direction, 2026-12-11: enum maps are per-channel
+
+Mark: enums should not be stored in the run properties — they are a
+property of the source system's encoding, so the label map belongs to
+the CHANNEL. The v1 slice shipped it as the `enum_map` run property on
+the demo run; the swap lands in the round-2 follow-up dispatch: a
+migration adds a metadata column to the channel table, discovery reads
+per-column Parquet schema metadata where the Go parquet library exposes
+it (fallback: extend the ingest contract's channel spec), the demo
+attaches the map per channel and drops the run property, the inspector
+renders it, and REQ-channel-types.enum-codes is amended. The run
+property mechanism stays for genuinely run-level values (config_hash
+stays one).

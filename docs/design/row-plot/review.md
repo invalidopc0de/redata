@@ -1835,3 +1835,14 @@ round — same files (RowPanel, RunNavigator), so they wait for it:
    a "collapse" label; a collapsed strip shows double-down with an
    "expand" label — today the glyph and label stay double-down in both
    states, which reads backwards relative to where the row collapses.
+
+Added after that record, same morning: (a) enum label maps move from
+the run property to PER-CHANNEL metadata — the channel-types slice
+owns the swap (migration adds a metadata column to the channel table;
+discovery reads per-column Parquet schema metadata where the Go
+library exposes it, the ingest contract as fallback; the demo attaches
+the map per channel and drops the run property; the inspector shows
+it) — and (b) a Cmd/Ctrl+drag zoom selection must IGNORE the
+annotation overlays: markers, bands, and cluster badges do not capture
+the gesture (a click without movement still opens the popover), with a
+unit or e2e pin. Both queue with the round-2 follow-up dispatch.
