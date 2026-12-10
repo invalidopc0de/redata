@@ -43,6 +43,18 @@ interface PlotStub {
    * recreation builds a new stub into the same element). */
   container?: HTMLElement;
   destroyed: boolean;
+  /** The hook surface the component attaches at creation — the setCursor
+   * hook is the dual-cursor path's real entry point: tests write `cursor`
+   * and fire the hook exactly as uPlot's cursor plugin would. */
+  opts: {
+    hooks?: { setCursor?: ((u: PlotStub) => void)[] };
+  };
+  /** uPlot's cursor state (the plugin's own fields). */
+  cursor: { idx: number | null; left: number | undefined };
+  /** The stub's px↔data-x mapping through the LIVE window — the
+   * dual-cursor pin parks the pointer through it (the hook reads the same
+   * mapping back, so the parked time is exact whatever the plot width). */
+  posToVal(pos: number, key: 'x'): number;
 }
 
 const mocks = vi.hoisted(() => ({
@@ -110,12 +122,23 @@ vi.mock('uplot', () => ({
     setScaleCalls = 0;
     destroyed = false;
     container?: HTMLElement;
+    opts: {
+      scales?: { x?: { min?: number; max?: number } };
+      hooks?: { setCursor?: ((u: PlotStub) => void)[] };
+    };
+    // The cursor plugin's state — tests write it to park the pointer, then
+    // fire the setCursor hook (the dual-cursor pin).
+    cursor = { idx: null as number | null, left: undefined as number | undefined };
 
     constructor(
-      opts: { scales?: { x?: { min?: number; max?: number } } },
+      opts: {
+        scales?: { x?: { min?: number; max?: number } };
+        hooks?: { setCursor?: ((u: PlotStub) => void)[] };
+      },
       data: (number | null)[][],
       container: HTMLElement,
     ) {
+      this.opts = opts;
       this.container = container;
       // The window the plot was CREATED with: the seeded window when the
       // creation carried one (initialDateWindow rides scales.x), else the
@@ -2069,6 +2092,152 @@ describe('Explore zoom actions (CDR item 8)', () => {
     await user.click(screen.getByRole('button', { name: 'Zoom to Fit' }));
     expect(plot.scales.x.min).toBeCloseTo(full.min, -1);
     expect(plot.scales.x.max).toBeCloseTo(full.max, -1);
+  });
+});
+
+describe('Explore hotkeys (CDR item 10)', () => {
+  // The QuestaSim/Surfer zoom toolbar mapped onto the app's shared zoom
+  // actions (item 8's one path): f/F fit, i/I/+ in ×2, o/O/- out ×2, c/C
+  // cursor-centred in. The journeys run on the EGO row on purpose: its 1 Hz
+  // data saturates at the first query, so the deadband never triggers — no
+  // re-query, no commit, and the synchronous scale reads stay clean across
+  // a sequence of keypresses (a commit would re-range the window under the
+  // journey). The guards are pinned too: the register's at-risk firing
+  // scope — not in a text input, no dialog open, bare keys only.
+
+  const setupEgo = async (user: ReturnType<typeof userEvent.setup>) => {
+    renderExplore();
+    await expandRunA(user);
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
+    resizeTo(900);
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(1));
+    return currentPlotFor(rowFor('ego'));
+  };
+
+  it('i / + zoom in ×2 and o / - zoom out ×2, window-centred', async () => {
+    const user = userEvent.setup();
+    const plot = await setupEgo(user);
+    const before = { ...plot.scales.x };
+    const span = before.max - before.min;
+
+    await user.keyboard('i');
+    expect(plot.scales.x.max - plot.scales.x.min).toBeCloseTo(span / 2, 0);
+    expect((plot.scales.x.min + plot.scales.x.max) / 2).toBeCloseTo(
+      (before.min + before.max) / 2,
+      0,
+    );
+    await user.keyboard('+');
+    expect(plot.scales.x.max - plot.scales.x.min).toBeCloseTo(span / 4, 0);
+    await user.keyboard('o');
+    expect(plot.scales.x.max - plot.scales.x.min).toBeCloseTo(span / 2, 0);
+    await user.keyboard('-');
+    expect(plot.scales.x.max - plot.scales.x.min).toBeCloseTo(span, 0);
+    // The saturating row never triggers: the journey burnt no query.
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(1);
+  });
+
+  it('f fits the window back to the full-run overview', async () => {
+    const user = userEvent.setup();
+    const plot = await setupEgo(user);
+    const before = { ...plot.scales.x };
+
+    await user.keyboard('i');
+    expect(plot.scales.x.max - plot.scales.x.min).toBeLessThan(
+      before.max - before.min,
+    );
+    await user.keyboard('f');
+    expect(plot.scales.x.min).toBeCloseTo(before.min, 0);
+    expect(plot.scales.x.max).toBeCloseTo(before.max, 0);
+  });
+
+  it('c zooms in ×2 centred on the live cursor time', async () => {
+    const user = userEvent.setup();
+    const plot = await setupEgo(user);
+    const before = { ...plot.scales.x };
+    const span = before.max - before.min;
+
+    // Park the pointer at 10% of the plot width and fire the real setCursor
+    // hook — the dual-cursor path lands the raw time on pointerTime.
+    const target = plot.posToVal(90, 'x');
+    plot.cursor.idx = 0;
+    plot.cursor.left = 90;
+    act(() => {
+      plot.opts.hooks!.setCursor![0](plot);
+    });
+
+    await user.keyboard('c');
+    const after = plot.scales.x;
+    expect(after.max - after.min).toBeCloseTo(span / 2, 0);
+    // The cursor time HOLDS its 10% fractional position — window-centred
+    // would put it at 50%.
+    expect((target - after.min) / (after.max - after.min)).toBeCloseTo(
+      0.1,
+      2,
+    );
+  });
+
+  it('c with no cursor falls back to window-centred', async () => {
+    const user = userEvent.setup();
+    const plot = await setupEgo(user);
+    const before = { ...plot.scales.x };
+
+    await user.keyboard('c');
+    const after = plot.scales.x;
+    expect(after.max - after.min).toBeCloseTo(
+      (before.max - before.min) / 2,
+      0,
+    );
+    expect((after.min + after.max) / 2).toBeCloseTo(
+      (before.min + before.max) / 2,
+      0,
+    );
+  });
+
+  it('a hotkey typed in the tree filter does not fire', async () => {
+    const user = userEvent.setup();
+    const plot = await setupEgo(user);
+
+    await user.keyboard('i');
+    const zoomed = { ...plot.scales.x };
+    // The filter is a text input: typing there is typing, not a shortcut.
+    await user.click(screen.getByLabelText('Filter runs and channels'));
+    await user.keyboard('f');
+    expect(plot.scales.x).toEqual(zoomed);
+  });
+
+  it('an open dialog blocks the hotkeys', async () => {
+    const user = userEvent.setup();
+    const plot = await setupEgo(user);
+
+    await user.keyboard('i');
+    const zoomed = { ...plot.scales.x };
+    // The guard reads the DOM contract (Radix renders this role on every
+    // app dialog and popover) — a bare dialog node pins it without
+    // orchestrating one.
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.tabIndex = -1;
+    document.body.append(dialog);
+    try {
+      dialog.focus();
+      await user.keyboard('f');
+      expect(plot.scales.x).toEqual(zoomed);
+    } finally {
+      dialog.remove();
+    }
+  });
+
+  it('modifier combinations belong to the browser, not the hotkeys', async () => {
+    const user = userEvent.setup();
+    const plot = await setupEgo(user);
+
+    await user.keyboard('i');
+    const zoomed = { ...plot.scales.x };
+    // Ctrl+F finds; it does not fit. (fireEvent carries the modifier
+    // explicitly — the keyboard API's combo syntax is its own rabbit hole.)
+    fireEvent.keyDown(document.body, { key: 'f', ctrlKey: true });
+    expect(plot.scales.x).toEqual(zoomed);
   });
 });
 
