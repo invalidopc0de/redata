@@ -235,6 +235,20 @@ describe('RowStack', () => {
     expect(screen.getAllByTestId('plot-stub')).toHaveLength(1);
   });
 
+  it('orders the row header controls Windows-style — fold slot, focus, close (item 19)', () => {
+    renderStack();
+    const r1 = document.querySelector<HTMLElement>('[data-row-id="r1"]')!;
+    const focus = within(r1).getByLabelText('Expand this row to full height');
+    const close = within(r1).getByLabelText('Remove this row from the plot');
+    // The focus button precedes the close in DOM order (the fold slot the
+    // spacer reserves precedes both — item 18 fills it). The × stays
+    // close-only: no glyph does double duty (Mark's rule).
+    expect(
+      focus.compareDocumentPosition(close) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it('lights the stack and the row under a dragged channel', () => {
     renderStack({ dropActive: true, hoverRowId: 'r2' });
     const stack = document.querySelector('[data-dropping]');

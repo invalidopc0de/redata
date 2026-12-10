@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  MagnifyingGlassPlusIcon,
-  XIcon,
-} from '@phosphor-icons/react';
+import { CornersOutIcon, XIcon } from '@phosphor-icons/react';
 import { fullRunBounds, seriesLabels, type PlotChannel } from '@/api/timeseries';
 import { timeAxisSplits, timeAxisValues, utcShiftedDate } from './timeAxis';
 import RowPanel from './RowPanel';
@@ -505,7 +502,9 @@ function RowStack({
                     aria-label={`Expand ${labels[0] ?? row.id} to full height`}
                     onClick={() => onToggleExpand(row.id)}
                   >
-                    <MagnifyingGlassPlusIcon
+                    {/* The full-screen glyph language (item 19): focusing
+                        a strip is a maximize. */}
+                    <CornersOutIcon
                       aria-hidden="true"
                       data-icon="inline-start"
                     />

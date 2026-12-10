@@ -1,9 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import {
-  MagnifyingGlassMinusIcon,
-  MagnifyingGlassPlusIcon,
-  XIcon,
-} from '@phosphor-icons/react';
+import { CornersInIcon, CornersOutIcon, XIcon } from '@phosphor-icons/react';
 import {
   formatEpochMsUtc,
   seriesLabels,
@@ -168,6 +164,11 @@ function RowPanel({
                 6px inside it. Both controls move together; their spacing
                 is preserved. */}
             <span className="flex -mr-1.5">
+              {/* The fold slot (item 18's control lands here — the
+                  Windows-window order [fold][focus][close]): the spacer
+                  reserves its footprint so filling the slot does not
+                  reshuffle the focus and close buttons. */}
+              <span aria-hidden="true" className="w-6 shrink-0" />
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -180,9 +181,9 @@ function RowPanel({
                 onClick={() => onToggleExpand(row.id)}
               >
                 {expanded ? (
-                  <MagnifyingGlassMinusIcon aria-hidden="true" className="size-3" />
+                  <CornersInIcon aria-hidden="true" className="size-3" />
                 ) : (
-                  <MagnifyingGlassPlusIcon aria-hidden="true" className="size-3" />
+                  <CornersOutIcon aria-hidden="true" className="size-3" />
                 )}
               </Button>
               <Button
