@@ -147,3 +147,24 @@ attaches the map per channel and drops the run property, the inspector
 renders it, and REQ-channel-types.enum-codes is amended. The run
 property mechanism stays for genuinely run-level values (config_hash
 stays one).
+
+### The per-channel swap lands (morning 2026-12-11, `b287ac1`)
+
+- Migration 00012 adds a `metadata` jsonb column (not null default
+  '{}') to the channel table.
+- Parquet verdict (verified against parquet-go v0.33.0): the library
+  cannot expose per-column schema metadata — the format's
+  SchemaElement has no key-value field and the library has no
+  accessor; only file-level KV exists. FALLBACK PATH taken:
+  `ingest.ChannelSpec.Metadata` rides a file-level
+  `redata.channel_metadata` KV key (source column to metadata object),
+  distributed by column at discovery, tolerant of malformed/absent
+  declarations.
+- The GraphQL channel type gains the additive `metadata` field
+  (wire exposes `RunChannel.metadata`, codegen'd); the inspector
+  renders it.
+- Demo re-run as pf07-flight-v5, RESULT: PASS including the new
+  per-channel enum check; the enum e2e runs against it (verified
+  running, not skipped). The demo drops the enum_map run property;
+  config_hash remains a run property — the mechanism stays for
+  genuinely run-level values.

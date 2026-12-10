@@ -1869,3 +1869,30 @@ Gates per commit: tsc, vitest 450 to 461, lint at baseline. Final full
 e2e after docker rebuild: **66/66** (65 baseline + the preset-hide pin).
 Orchestrator independent re-runs at landing: fast gates (461/461, tsc,
 lint); full e2e independently re-run at record time: 66/66 passed.
+
+### Round-2 follow-up (morning 2026-12-11)
+
+The four queued items plus one e2e fixup:
+
+| Commit | Item |
+|--------|------|
+| `21a3d16` | the Begin:End pill moves out of the track into the left gutter: static, right-aligned to the track's left edge, overflowing left as needed, pointer-events-none, strip root drops overflow-hidden; the track keeps its alignment with the rows' data region |
+| `cfdfe95` | the fold glyphs swap by state: an expanded row shows double-up with the collapse-to-strip label; a collapsed strip shows double-down with the expand-from-strip label |
+| `49d928d` | annotation overlays never capture gestures or focus (Mark's generalized rule): decorations are non-focusable role="img", pointer-events-none at all times — the plot's gestures live on a sibling subtree, so anything clickable on the overlay would kill them; the surviving click resolves at the DOCUMENT level — a 4px movement gate, then target-path (jsdom idiom) or geometry path (hit radius / band span; cluster badges stay list-only); the popover (role="dialog") takes focus on open. Fixed a latent race at the source: uPlot's cursor drag ended at any pointerup, so a plain click settled the lens and the edge-snap close killed the freshly-opened popover — a press that stayed within the threshold is not a drag release and no longer settles |
+| `530edab` | e2e fixup: the fold journey tracks the strip's expand label (item 2's rename moved the unit labels but the full suite had not run since) |
+
+The enum-metadata item (`b287ac1`) is recorded in the channel-types
+register.
+
+Final gate: full e2e against the docker-rebuilt stack, **68/68** (66
+baseline + the enum-label pin + the gesture pin, 0 skipped).
+Orchestrator independent re-runs at record time: fast gates 467/467,
+tsc, lint at baseline; full e2e in flight at record time.
+
+Watch item (noted in `49d928d`'s body, left alone): the
+snapshot-replay leak pin fails ONLY on the vite dev server —
+StrictMode's double effect re-runs the tag feed's revision-refetch
+effect (its dep is the refetch identity) and urql executes a paused
+refetch; production React does not double-instantiate, so the :8080
+gate passes. The latent effect bug predates this slice; a
+follow-up candidate.
