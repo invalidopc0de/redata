@@ -36,8 +36,11 @@ Each scoped run expands into its **qualified-path hierarchy**:
   never fetches — what hasn't loaded stays lazy.
 - The tree is **one tab stop** (roving focus): arrows move between rows,
   ArrowRight expands or moves into a row's children, ArrowLeft collapses or
-  moves to the parent, Home/End jump to the first/last row, and Enter/Space
-  toggles a group or adds a channel to the plot.
+  moves to the parent, Home/End jump to the first/last row, Enter/Space
+  toggles a run, a stream boundary, or a group — or adds a channel to the
+  plot — **Delete/Backspace** removes the focused run (the keyboard parity
+  for its ×, which is mouse-only in the tab order), and **Escape** clears a
+  multi-selection.
 
 ## Plot — a stack of rows
 
@@ -52,10 +55,11 @@ starts a row."
 
 - **Drag a channel** from the tree onto the plot: a drop on empty space
   starts a row; a drop **on an existing row merges into it** (the row rings
-  while you hover it). A plotted channel dragged from the tree **moves** —
-  a channel lives in exactly one row. Multi-select rows (ctrl/cmd-click to
-  toggle, shift-click to extend) and drag them as one batch; the whole row
-  is the drag surface.
+  while you hover it). A row holds at most 20 channels (the series query's
+  cap); an overflow drop leaves the row untouched. A plotted channel dragged
+  from the tree **moves** — a channel lives in exactly one row.
+  Multi-select channels (ctrl/cmd-click to toggle, shift-click to extend)
+  and drag them as one batch; the whole row is the drag surface.
 - **Enter on a focused channel row**, or the inspector's **Add to plot**,
   starts the channel's own row.
 - Each legend's **×** removes the row with its channels; a single channel
@@ -124,8 +128,9 @@ starts a row."
 
 ## Removing a run — and what it costs
 
-The **×** on a run row (**Remove ⟨name⟩ from explore**) drops the run from
-the tree. If any of its channels are plotted, a confirm dialog opens first,
+The **×** on a run row (**Remove ⟨name⟩ from explore**) — or **Delete /
+Backspace** with the run focused — drops the run from the tree. If any of
+its channels are plotted, a confirm dialog opens first,
 listing exactly what the plot loses — every channel by name and unit:
 
 > **Confirming drops the run AND its plotted channels** in one step; the
@@ -139,8 +144,9 @@ listing exactly what the plot loses — every channel by name and unit:
 channels and labels as captured, the queried range, the bucket count in use
 (live plots derive it from the plot's pixel width, and a snapshot replays
 that frozen count verbatim), and the zoom window as timestamps — as an
-immutable, short-code snapshot stored server-side. The lakehouse is never
-touched at capture.
+immutable, short-code snapshot stored server-side. The capture carries every
+plotted channel in row order — at most 20, the series query's cap; a taller
+stack fails the capture. The lakehouse is never touched at capture.
 
 - The capture popover offers **Copy link**: `/explore/snapshot/<code>`.
 - The recipient opens the same plot as an **exploration baseline**: they

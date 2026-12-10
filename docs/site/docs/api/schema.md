@@ -150,10 +150,9 @@ type Series {
 }
 
 # Frozen catalog rows - labels/units/run identity as captured. The view
-# labels its row legends from these (renames after capture don't leak
-# in); the series
-# DATA is not stored and is re-queried on open via the existing `series`
-# query, so no frozen series wire type is needed.
+# labels its row legends from these (renames after capture don't leak in);
+# the series DATA is not stored and is re-queried on open via the existing
+# `series` query, so no frozen series wire type is needed.
 type PlotSnapshotChannel {
   id: ID!
   name: String!
