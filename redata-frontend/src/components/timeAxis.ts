@@ -296,3 +296,63 @@ export function timeAxisValues(splits: number[], dateOf: (ts: number) => Date): 
   }
   return out;
 }
+
+// UR-1-3: the real glyph width of an axis label, measured — the tick spacing
+// runs on an estimate (CHAR_PX), and this is the truth the gap is validated
+// against. A module-level context keeps the canvas off the render path; a
+// null context (no DOM) falls back to a monospace per-character estimate.
+let labelMeasureCtx: CanvasRenderingContext2D | null | undefined;
+function measureLabelPx(text: string): number {
+  if (labelMeasureCtx === undefined) {
+    labelMeasureCtx =
+      typeof document === 'undefined'
+        ? null
+        : document.createElement('canvas').getContext('2d');
+  }
+  if (!labelMeasureCtx) return text.length * 7;
+  labelMeasureCtx.font = '12px ui-monospace, SFMono-Regular, Menlo, monospace';
+  return labelMeasureCtx.measureText(text).width;
+}
+
+/**
+ * The label indices to render: greedy left-to-right, dropping any label
+ * that would touch the previous kept one (measured widths + a gap). The
+ * first and last ticks stay — the range's ends are pinned; if the last
+ * would touch the previous kept label, that one gives way instead.
+ *
+ * Shared by the stack's axis strip and the navigator's ruler: both anchor
+ * labels the same way (the first hangs right of its tick, the last hangs
+ * left, middles center), so both validate the ladder's spacing estimate
+ * against the rendered glyphs — where the estimate undershoots, fused
+ * ticks read as one word.
+ */
+export function thinTickLabels(
+  count: number,
+  labels: string[],
+  posOf: (i: number) => number,
+): number[] {
+  if (count <= 2) return Array.from({ length: count }, (_, i) => i);
+  const GAP = 6;
+  const box = (i: number): [number, number] => {
+    const pos = posOf(i);
+    const w = measureLabelPx(labels[i]);
+    if (i === 0) return [pos, pos + w];
+    if (i === count - 1) return [pos - w, pos];
+    return [pos - w / 2, pos + w / 2];
+  };
+  const keep: number[] = [0];
+  let lastRight = box(0)[1];
+  for (let i = 1; i < count - 1; i++) {
+    const [left, right] = box(i);
+    if (left >= lastRight + GAP) {
+      keep.push(i);
+      lastRight = right;
+    }
+  }
+  const [lastLeft] = box(count - 1);
+  if (keep.length > 1 && lastLeft < box(keep[keep.length - 1])[1] + GAP) {
+    keep.pop();
+  }
+  keep.push(count - 1);
+  return keep;
+}

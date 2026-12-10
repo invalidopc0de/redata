@@ -197,6 +197,28 @@ describe('RunNavigator (CDR item 14)', () => {
     expect(stamp?.textContent).toBe('00:00:25.000 -> 00:01:15.000');
   });
 
+  it('thins the ruler where the estimate’s gap undershoots the glyphs (UR-1-3)', () => {
+    // A 70-second run at 500px of track: 10s ticks. The pinned start
+    // "13:58:50" hangs right of its tick and the minute-rolling walk tick
+    // "13:59:00" centres 71.4px later — the ladder's estimated gap
+    // (61.6px) clears them, the measured 8-character faces do not (each
+    // runs ~56px). The measured pass drops the walk tick; the ends stay.
+    const start = Date.UTC(2026, 11, 10, 13, 58, 50);
+    const end = Date.UTC(2026, 11, 10, 14, 0, 0);
+    renderNav({
+      fullRange: [start, end],
+      viewWindow: [start + 10_000, start + 40_000],
+    });
+    const texts = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-testid="run-navigator"] > span',
+      ),
+    ].map((el) => el.textContent);
+    expect(texts[0]).toBe('13:58:50');
+    expect(texts).not.toContain('13:59:00');
+    expect(texts[texts.length - 1]).toBe('14:00:00');
+  });
+
   it('renders nothing without a usable full range', () => {
     renderNav({ fullRange: [5_000, 5_000] });
     expect(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   fractionDigits,
+  thinTickLabels,
   timeAxisLadder,
   timeAxisSplits,
   timeAxisValues,
@@ -235,5 +236,46 @@ describe('timeAxisLadder', () => {
   it('labels consistently with the splits it keeps', () => {
     const ladder = timeAxisLadder(0, 100_000, 500);
     expect(timeAxisValues(ladder, utc)).toHaveLength(ladder.length);
+  });
+});
+
+describe('thinTickLabels', () => {
+  // The no-DOM fallback measures a label at 7px per character, so the
+  // boxes below are exact (an 8-character face is 56px wide). The margins
+  // are wide enough that the real measured widths (ui-monospace at 12px)
+  // thin to the same set.
+
+  it('drops a label that would touch the previous kept one', () => {
+    // The pinned first label hangs right of its tick: [0, 56]. The second
+    // (also a full face) centres at 70 → [42, 98] — it touches. The
+    // tick-to-tick gap clears the ladder's estimate; the glyphs do not.
+    const labels = [
+      'AAAAAAAA',
+      'BBBBBBBB',
+      'BB',
+      'BB',
+      'BB',
+      'BBBBBBBB',
+    ];
+    const posOf = (i: number) => [0, 70, 140, 210, 280, 400][i];
+    expect(thinTickLabels(labels.length, labels, posOf)).toEqual([
+      0, 2, 3, 4, 5,
+    ]);
+  });
+
+  it('the last label makes the previous kept one give way', () => {
+    // The last hangs left of its tick: [94, 150]. The middle "BB" at 100
+    // ([93, 107]) touches it — the middle gives way, the ends stay.
+    const labels = ['AAAAAAAA', 'BB', 'BBBBBBBB'];
+    const posOf = (i: number) => [0, 100, 150][i];
+    expect(thinTickLabels(labels.length, labels, posOf)).toEqual([0, 2]);
+  });
+
+  it('passes one or two labels through untouched', () => {
+    expect(thinTickLabels(0, [], () => 0)).toEqual([]);
+    expect(thinTickLabels(1, ['A'], () => 0)).toEqual([0]);
+    expect(thinTickLabels(2, ['AAAAAAAA', 'BBBBBBBB'], () => 0)).toEqual([
+      0, 1,
+    ]);
   });
 });

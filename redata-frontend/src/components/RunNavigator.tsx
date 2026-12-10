@@ -7,7 +7,12 @@ import {
   resizedWindow,
   timeToPx,
 } from '@/lib/brush';
-import { timeAxisLadder, timeAxisValues, utcShiftedDate } from './timeAxis';
+import {
+  thinTickLabels,
+  timeAxisLadder,
+  timeAxisValues,
+  utcShiftedDate,
+} from './timeAxis';
 
 /**
  * The run navigator (CDR item 14, Mark's e-charts dataZoom-slider ask):
@@ -144,6 +149,15 @@ function RunNavigator({
   const ticks = trackWidth > 0 ? timeAxisLadder(min, max, trackWidth) : [];
   const tickLabels =
     ticks.length > 0 ? timeAxisValues(ticks, utcShiftedDate) : [];
+  // UR-1-3's measured-gap thinning, shared with the axis strip: the
+  // ladder's estimate thins the ENDS against a worst-case width, but a
+  // pinned end and its neighbouring tick can still sit closer than the
+  // real glyphs (the first label hangs right of its tick, the last hangs
+  // left — deep zoom fuses them into one word). This pass measures what
+  // actually renders and drops any label that would touch its neighbour;
+  // the ends stay pinned.
+  const posOf = (i: number) => inset + timeToPx(ticks[i], trackWidth, full);
+  const keep = thinTickLabels(ticks.length, tickLabels, posOf);
   const brush = brushGeometry(viewWindow, trackWidth, full);
 
   /**
@@ -257,14 +271,17 @@ function RunNavigator({
       {/* The full-run ruler BELOW the track: the ladder with the range's
           ends pinned, inset to the plot area's x-range like the axis
           strip's (item 15) minus the right gutter — every label sits over
-          its position on the track, and the end labels name the range's
-          actual ends. */}
-      {ticks.map((t, i) => (
+          its position on the track, the end labels name the range's
+          actual ends, and the measured thinning (UR-1-3) keeps no two
+          labels touching. */}
+      {keep.map((i) => (
         <span
-          key={t}
+          key={ticks[i]}
           className="absolute bottom-0.5 whitespace-nowrap font-mono tabular-nums"
           style={{
-            left: `${inset + timeToPx(t, trackWidth, full)}px`,
+            // The same anchor the thinning measured against — the label
+            // cannot drift off the box that kept it.
+            left: `${posOf(i)}px`,
             transform:
               i === 0
                 ? 'translateX(0)'
