@@ -75,9 +75,11 @@ test.describe('annotations (tags)', () => {
     return row;
   }
 
-  /** The row's tag-mode toggle (aria-pressed like any toolbar toggle). */
-  function tagModeButton(row: Locator): Locator {
-    return row.getByRole('button', { name: 'Tag mode' });
+  /** The toolbar's Annotate toggle: the tag-mode MODE is global — one
+   *  aria-pressed switch in the toolbar; the placement gestures stay on
+   *  the row canvases. */
+  function tagModeButton(page: Page): Locator {
+    return page.getByRole('button', { name: 'Annotate' });
   }
 
   /** The placement form's dialog. */
@@ -99,7 +101,7 @@ test.describe('annotations (tags)', () => {
 
     // The mode toggle: aria-pressed, and while on the plot's click/drag
     // are the placement gestures (the overlay captures).
-    const toggle = tagModeButton(row);
+    const toggle = tagModeButton(page);
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
@@ -192,7 +194,7 @@ test.describe('annotations (tags)', () => {
     // navigator's jump semantics — REQ-ann.view's "bring into view").
     // The position spreads from the other journeys' placements (one
     // run's tag set is shared across the file).
-    await tagModeButton(row).click();
+    await tagModeButton(page).click();
     const box = await canvas.boundingBox();
     expect(box).not.toBeNull();
     await page.mouse.click(
@@ -205,7 +207,7 @@ test.describe('annotations (tags)', () => {
     await expect(dialog).toBeHidden();
     const marker = markerNamed(row, 'early');
     await expect(marker).toHaveCount(1);
-    await tagModeButton(row).click(); // mode off for the rest
+    await tagModeButton(page).click(); // mode off for the rest
 
     // The inspector's Tags section: select the run in the tree.
     await page
@@ -274,7 +276,7 @@ test.describe('annotations (tags)', () => {
     // window's left edge, select it, and the navigator's brush pins to the
     // track's left edge — the unclamped jump would centre the tag and
     // leave the brush off-track.
-    await tagModeButton(row).click();
+    await tagModeButton(page).click();
     await page.mouse.click(
       layerBox!.x + layerBox!.width * 0.02,
       layerBox!.y + layerBox!.height * 0.5,
@@ -284,7 +286,7 @@ test.describe('annotations (tags)', () => {
     await expect(dialog).toBeHidden();
     const edgeMarker = markerNamed(row, 'edge');
     await expect(edgeMarker).toHaveCount(1);
-    await tagModeButton(row).click(); // mode off
+    await tagModeButton(page).click(); // mode off
 
     const edgeEntry = list.locator('li', { hasText: 'edge' });
     await expect(edgeEntry).toBeVisible();
@@ -363,7 +365,7 @@ test.describe('annotations (tags)', () => {
     // spread from the other journeys' placements (one run's tag set is
     // shared across the file — same-instant points cluster into one
     // badge).
-    await tagModeButton(row).click();
+    await tagModeButton(page).click();
     await page.mouse.click(
       box!.x + box!.width * 0.8,
       box!.y + box!.height * 0.5,
@@ -385,7 +387,7 @@ test.describe('annotations (tags)', () => {
     await dialog.getByRole('button', { name: 'Place tag' }).click();
     await expect(dialog).toBeHidden();
     await expect(markerNamed(row, 'runlevel')).toHaveCount(1);
-    await tagModeButton(row).click(); // mode off
+    await tagModeButton(page).click(); // mode off
 
     // The per-channel toggle hides the channel — and its linked tags go
     // with it (D5). The run-level tag stays.
@@ -418,7 +420,7 @@ test.describe('annotations (tags)', () => {
     // spread from the other journeys' placements (one run's tag set is
     // shared across the file — same-instant points cluster into one
     // badge).
-    await tagModeButton(row).click();
+    await tagModeButton(page).click();
     await page.mouse.click(
       box!.x + box!.width * 0.45,
       box!.y + box!.height * 0.5,
@@ -428,7 +430,7 @@ test.describe('annotations (tags)', () => {
     await dialog.getByRole('button', { name: 'Place tag' }).click();
     await expect(dialog).toBeHidden();
     await expect(markerNamed(row, 'before')).toHaveCount(1);
-    await tagModeButton(row).click(); // mode off
+    await tagModeButton(page).click(); // mode off
 
     // One-click capture: the link arrives via the clipboard (the
     // plot-link suite's idiom).
@@ -447,7 +449,7 @@ test.describe('annotations (tags)', () => {
 
     // Tag AFTER the capture: the live session shows it (the feeds refetch
     // on the mutation's revision bump).
-    await tagModeButton(row).click();
+    await tagModeButton(page).click();
     await page.mouse.click(
       box!.x + box!.width * 0.9,
       box!.y + box!.height * 0.5,
@@ -458,7 +460,7 @@ test.describe('annotations (tags)', () => {
     await expect(dialog).toBeHidden();
     await expect(markerNamed(row, 'before')).toHaveCount(1);
     await expect(markerNamed(row, 'after')).toHaveCount(1);
-    await tagModeButton(row).click(); // mode off
+    await tagModeButton(page).click(); // mode off
 
     // The replay: a seeded session renders the frozen set and NEVER
     // queries the live table (REQ-ann.snapshot). The request capture
@@ -501,10 +503,8 @@ test.describe('annotations (tags)', () => {
     await expect(
       page.getByRole('button', { name: /^Delete tag / }),
     ).toHaveCount(0);
-    // And no tag-mode toggle: placement is off in replay.
-    await expect(
-      seededRow.getByRole('button', { name: 'Tag mode' }),
-    ).toHaveCount(0);
+    // And no Annotate toggle: placement is off in replay.
+    await expect(tagModeButton(page)).toHaveCount(0);
 
     // The seeded session never queried the live tag table. Settle window:
     // a leaked query would have gone out with the seed's render.
@@ -530,7 +530,7 @@ test.describe('annotations (tags)', () => {
     // Place a tag to delete — layer-relative, so the anchor lands at a
     // known fraction of the window. The position spreads from the other
     // journeys' placements (one run's tag set is shared across the file).
-    await tagModeButton(row).click();
+    await tagModeButton(page).click();
     await page.mouse.click(
       layerBox!.x + layerBox!.width * 0.65,
       layerBox!.y + layerBox!.height * 0.5,
@@ -540,7 +540,7 @@ test.describe('annotations (tags)', () => {
     await dialog.getByRole('button', { name: 'Place tag' }).click();
     await expect(dialog).toBeHidden();
     await expect(markerNamed(row, 'doomed')).toHaveCount(1);
-    await tagModeButton(row).click(); // mode off
+    await tagModeButton(page).click(); // mode off
 
     // The inspector's list is the management surface (D6): select the run,
     // then Delete on the entry.
@@ -583,7 +583,7 @@ test.describe('annotations (tags)', () => {
     // Place a tag, then leave tag mode: off-mode, the markers stay
     // clickable — a click selects and opens the popover (D4). The position
     // spreads from the other journeys' placements.
-    await tagModeButton(row).click();
+    await tagModeButton(page).click();
     await page.mouse.click(
       layerBox!.x + layerBox!.width * 0.2,
       layerBox!.y + layerBox!.height * 0.5,
@@ -593,7 +593,7 @@ test.describe('annotations (tags)', () => {
     await dialog.getByRole('button', { name: 'Place tag' }).click();
     await expect(dialog).toBeHidden();
     await expect(markerNamed(row, 'popper')).toHaveCount(1);
-    await tagModeButton(row).click(); // mode off
+    await tagModeButton(page).click(); // mode off
 
     // The marker click: select + the popover at the anchor.
     await markerNamed(row, 'popper').click();

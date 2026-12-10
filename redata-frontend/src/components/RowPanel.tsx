@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import {
   CaretDoubleDownIcon,
   CaretDoubleUpIcon,
@@ -6,7 +6,6 @@ import {
   CornersOutIcon,
   EyeIcon,
   EyeSlashIcon,
-  FlagIcon,
   XIcon,
 } from '@phosphor-icons/react';
 import {
@@ -96,9 +95,15 @@ interface RowPanelProps {
   tagWindow: [number, number] | null;
   /** The tag selected on the plot (marker click or list selection). */
   selectedTagId: string | null;
-  /** False in snapshot replay: the frozen set renders, but the tag-mode
-   *  toggle and placement stay off (REQ-ann.snapshot's freeze). */
+  /** False in snapshot replay: the frozen set renders, but placement
+   *  stays off (REQ-ann.snapshot's freeze). */
   canTag: boolean;
+  /** The annotate MODE (design D4), owned by the page's toolbar toggle:
+   *  while on, this row's plot click places a point tag and a drag
+   *  places a span; off-mode, the shipped gesture family is untouched
+   *  (the overlay stops capturing). One mode for the whole stack — the
+   *  gestures stay per-row. */
+  tagMode: boolean;
   /** A placement gesture resolved (click = point, drag = span): the
    *  parent opens the form with the anchor and this row's context. */
   onPlaceTag: (rowId: string, anchor: { startMs: number; endMs: number | null }) => void;
@@ -142,18 +147,17 @@ function RowPanel({
   tagWindow,
   selectedTagId,
   canTag,
+  tagMode,
   onPlaceTag,
   onSelectTag,
   onEditTag,
   onDeleteTag,
 }: RowPanelProps) {
   const labels = useMemo(() => seriesLabels(channels), [channels]);
-  // Tag placement mode (design D4: a MODE, not a modifier): the row's
-  // own toggle — while on, the plot's click places a point tag and a drag
-  // places a span; off-mode, the shipped gesture family is untouched (the
-  // overlay stops capturing). Row-local view state, like the collapsed
-  // set: no re-query, no stack broadcast.
-  const [tagMode, setTagMode] = useState(false);
+  // Tag placement mode (design D4: a MODE, not a modifier) lives in the
+  // page's toolbar toggle — one mode for the whole stack; this row only
+  // hosts the placement gestures (the TagOverlay below captures them
+  // while the mode is on). No re-query, no stack broadcast.
   // Per-channel collapse (item 17): the row holds the collapsed set; the
   // count reads "N/M" while any are collapsed (UR-1-6: the full "N of M
   // channels" truncated exactly when the count mattered), and the plot
@@ -262,36 +266,6 @@ function RowPanel({
                 6px inside it. Both controls move together; their spacing
                 is preserved. */}
               <span className="flex -mr-1.5">
-                {/* The tag-mode toggle (annotations design D4): a MODE,
-                    not a modifier — aria-pressed like any toolbar toggle,
-                    reversible, and the plot's gesture family stays
-                    untouched while it is off. Hidden in replay: the
-                    frozen set renders, placement does not. */}
-                {canTag && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-pressed={tagMode}
-                    aria-label="Tag mode"
-                    title={
-                      tagMode
-                        ? 'Tag mode on: click places a point tag, drag places a span'
-                        : 'Turn on tag mode: click places a point tag, drag places a span'
-                    }
-                    className={
-                      tagMode
-                        ? 'bg-accent text-accent-foreground hover:bg-accent/80'
-                        : undefined
-                    }
-                    onClick={() => setTagMode((prev) => !prev)}
-                  >
-                    <FlagIcon
-                      aria-hidden="true"
-                      weight={tagMode ? 'fill' : 'regular'}
-                      className="size-3"
-                    />
-                  </Button>
-                )}
                 {/* The fold slot (item 18): the manual collapse — folds
                     JUST this row to a header strip, without entering focus
                     mode. The Windows-window order [fold][focus][close]. */}

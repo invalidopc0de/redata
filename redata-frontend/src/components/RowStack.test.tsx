@@ -144,6 +144,7 @@ const renderStack = (overrides: Partial<Parameters<typeof RowStack>[0]> = {}) =>
       tagsByRun={{}}
       selectedTagId={null}
       canTag={true}
+      tagMode={false}
       onPlaceTag={() => {}}
       onSelectTag={() => {}}
       onEditTag={() => {}}
@@ -190,6 +191,7 @@ const axisStackElement = (rowsData: Record<string, RowData>) => (
     tagsByRun={{}}
     selectedTagId={null}
     canTag={true}
+    tagMode={false}
     onPlaceTag={() => {}}
     onSelectTag={() => {}}
     onEditTag={() => {}}
@@ -458,6 +460,7 @@ describe('RowStack', () => {
         tagsByRun={{}}
         selectedTagId={null}
         canTag={true}
+        tagMode={false}
         onPlaceTag={() => {}}
         onSelectTag={() => {}}
         onEditTag={() => {}}
@@ -845,6 +848,7 @@ describe('per-row manual collapse (item 18)', () => {
         tagsByRun={{}}
         selectedTagId={null}
         canTag={true}
+        tagMode={false}
         onPlaceTag={() => {}}
         onSelectTag={() => {}}
         onEditTag={() => {}}
