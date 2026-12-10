@@ -1186,9 +1186,10 @@ describe('Explore snapshot mode', () => {
       ),
     );
     // The mutation carried the seeded session's flat definition — the
-    // channel list in row order, the frozen range, and the bucket count
-    // derived from the FLAT set (unzoomed, so no zoom fields: the seeded
-    // session never zoomed on its own).
+    // channel list in row order and the frozen range, with the bucket
+    // count the seeded row actually queried (the stored 300 — a re-capture
+    // of an untouched session keeps the cited resolution; unzoomed, so no
+    // zoom fields: the seeded session never zoomed on its own).
     expect(mocks.clientMutation).toHaveBeenCalledWith(
       { kind: 'createSnapshot' },
       {
@@ -1196,7 +1197,7 @@ describe('Explore snapshot mode', () => {
           channelIds: ['ch-thrust', 'ch-ego'],
           from: '2026-12-01T00:00:00Z',
           to: '2026-12-01T00:09:59Z',
-          buckets: 1200,
+          buckets: 300,
         },
       },
     );
