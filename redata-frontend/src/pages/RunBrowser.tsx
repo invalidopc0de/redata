@@ -47,9 +47,11 @@ import {
   parseBrowserState,
   rangeFrom,
   serializeBrowserState,
+  toggleProp,
   type BrowserState,
 } from '@/lib/browserState';
 import { matchesFilters, type MatchableRun, type PropPair } from '@/lib/runMatch';
+import { viewParams, type SavedView } from '@/lib/savedViews';
 import {
   assembleGroups,
   countRunsBySystemIn,
@@ -168,6 +170,22 @@ function RunBrowser() {
       system: '',
     });
 
+  // --- Saved views (D6): the URL is the source of truth; a view is a
+  // named param set. Applying writes the view's params + its name; the
+  // active chip clears; saving stores the current params under a name.
+  const applyView = (view: SavedView) => {
+    const params = viewParams(view);
+    params.set('view', view.name);
+    setSearchParams(params, { replace: true });
+  };
+  // Clearing the active chip drops its filters (the selection rides along —
+  // it is not part of a view).
+  const clearView = () =>
+    update({ q: '', range: 'all', props: [], group: '', system: '', view: '' });
+  const saveViewWithName = (name: string) => update({ view: name });
+  const togglePropFilter = (prop: PropPair) =>
+    update({ props: toggleProp(state.props, prop) });
+
   // --- New Run (the create affordance rides with the browser) -----------
   const [newRunOpen, setNewRunOpen] = useState(false);
   useInertBackground(newRunOpen);
@@ -234,6 +252,7 @@ function RunBrowser() {
             ungrouped={ungrouped}
             runsBySystem={runsBySystem}
             recent={recent}
+            fetchedRuns={fetchedRuns}
             filtering={filtering}
             fromIso={fromIso}
             now={now}
@@ -241,6 +260,10 @@ function RunBrowser() {
             fetchedCount={fetchedRuns.length}
             loading={metadataState.fetching && !metadataState.data}
             error={metadataState.error?.message}
+            onApplyView={applyView}
+            onClearView={clearView}
+            onSaveView={saveViewWithName}
+            onToggleProp={togglePropFilter}
           />
         </aside>
         <section
