@@ -15,6 +15,7 @@ const CHANNEL: TreeChannel = {
   stream: { id: 'stream-1', label: '' },
   unit: 'lbf',
   sourceColumn: 'thrust [lbf]',
+  valueType: 'double',
   rowCount: 600,
   tsMin: '2026-12-01T00:00:00Z',
   tsMax: '2026-12-01T00:09:59Z',
@@ -90,6 +91,21 @@ describe('ExploreInspector (channel view)', () => {
     expect(screen.getByText('00:00:00 → 00:09:59 UTC')).toBeInTheDocument();
     const link = screen.getByRole('link', { name: 'Static Fire #7' });
     expect(link).toHaveAttribute('href', '/run/run-1');
+  });
+
+  it('shows the channel’s recorded Iceberg type', () => {
+    harness();
+    expect(screen.getByText('Type')).toBeInTheDocument();
+    expect(screen.getByText('double')).toBeInTheDocument();
+  });
+
+  it('shows a dash for a channel whose type was never recorded', () => {
+    harness({
+      selection: { kind: 'channel', channel: { ...CHANNEL, valueType: null } },
+    });
+    // The fixture's row count renders, so the dash is the Type row's:
+    // "not recorded" (legacy channels) degrades to the float-era display.
+    expect(screen.getByText('—')).toBeInTheDocument();
   });
 
   it('offers Add to plot for an unplotted channel', async () => {

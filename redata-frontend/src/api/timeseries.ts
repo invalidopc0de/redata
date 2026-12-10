@@ -26,6 +26,14 @@ export interface PlotChannel {
   name: string;
   unit: string | null;
   sourceColumn: string;
+  /**
+   * The channel's Iceberg/Trino column type (channel-types Option 2) —
+   * "integer"/"bigint"/"double"/"real"/"decimal(p,s)"/"boolean".
+   * Optional: catalog rows carry it (null = "not recorded", legacy
+   * channels), while a snapshot's frozen rows predate the field and
+   * simply never carried it.
+   */
+  valueType?: string | null;
   rowCount: number | null;
   tsMin: string | null;
   tsMax: string | null;
