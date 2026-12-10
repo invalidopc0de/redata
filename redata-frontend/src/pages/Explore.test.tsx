@@ -1364,6 +1364,7 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     for (let i = 0; i < 5; i++) {
       container.dispatchEvent(
         new WheelEvent('wheel', {
+          ctrlKey: true,
           deltaY: -100,
           deltaMode: 0,
           clientX: 450,
@@ -1433,6 +1434,7 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     for (let i = 0; i < 5; i++) {
       container.dispatchEvent(
         new WheelEvent('wheel', {
+          ctrlKey: true,
           deltaY: -100,
           deltaMode: 0,
           clientX: 450,
@@ -1504,6 +1506,7 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     const container = egoPlot.container!;
     container.dispatchEvent(
       new WheelEvent('wheel', {
+        ctrlKey: true,
         deltaY: -2,
         deltaMode: 0,
         clientX: 450,
@@ -1547,6 +1550,7 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     const container = thrustPlot.container!;
     container.dispatchEvent(
       new WheelEvent('wheel', {
+        ctrlKey: true,
         deltaY: -2,
         deltaMode: 0,
         clientX: 450,
@@ -1612,6 +1616,7 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     const notch = () => {
       container.dispatchEvent(
         new WheelEvent('wheel', {
+          ctrlKey: true,
           deltaY: -100,
           deltaMode: 0,
           clientX: 450,
@@ -1665,6 +1670,7 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     const container = mocks.containers[mocks.containers.length - 1];
     container.dispatchEvent(
       new WheelEvent('wheel', {
+        ctrlKey: true,
         deltaY: -2,
         deltaMode: 0,
         clientX: 450,
@@ -1703,6 +1709,7 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     for (let i = 0; i < 5; i++) {
       container.dispatchEvent(
         new WheelEvent('wheel', {
+          ctrlKey: true,
           deltaY: -100,
           deltaMode: 0,
           clientX: 450,
@@ -1732,6 +1739,7 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     for (let i = 0; i < 5; i++) {
       container.dispatchEvent(
         new WheelEvent('wheel', {
+          ctrlKey: true,
           deltaY: -100,
           deltaMode: 0,
           clientX: 450,
@@ -1759,6 +1767,7 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     for (let i = 0; i < 2; i++) {
       latest.dispatchEvent(
         new WheelEvent('wheel', {
+          ctrlKey: true,
           deltaY: 200,
           deltaMode: 0,
           clientX: 450,
@@ -1783,6 +1792,141 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     expect(Date.parse(widened[1].to)).toBeGreaterThan(
       Date.parse(committed[1].to),
     );
+  });
+
+  it('a pan past the committed range escapes and re-queries at the settle (CDR item 12)', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(1));
+
+    // Zoom in first (Ctrl+wheel) so the window has room to pan — the
+    // overview is pinned at both edges — and let the settle commit the
+    // narrow window as the queried range.
+    const container = mocks.containers[mocks.containers.length - 1];
+    for (let i = 0; i < 5; i++) {
+      container.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: -100,
+          deltaMode: 0,
+          clientX: 450,
+          clientY: 100,
+          ctrlKey: true,
+          cancelable: true,
+          bubbles: true,
+        }),
+      );
+    }
+    await waitFor(
+      () => expect(mocks.fetchSeries).toHaveBeenCalledTimes(2),
+      { timeout: 3000 },
+    );
+    const committed = mocks.fetchSeries.mock.calls[1] as unknown as [
+      unknown,
+      { from: string; to: string },
+      number,
+    ];
+
+    // The commit REBUILDS the plot; beat, then PAN the fresh window LATER
+    // past the committed range's end. A pan keeps its span, so this is the
+    // escape half of the re-query contract riding a pan: the settled window
+    // leaves the queried range and the settle re-queries at it.
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const latest = mocks.containers[mocks.containers.length - 1];
+    for (let i = 0; i < 2; i++) {
+      latest.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: 200,
+          deltaMode: 0,
+          clientX: 450,
+          clientY: 100,
+          cancelable: true,
+          bubbles: true,
+        }),
+      );
+    }
+    await waitFor(
+      () => expect(mocks.fetchSeries).toHaveBeenCalledTimes(3),
+      { timeout: 3000 },
+    );
+    const panned = mocks.fetchSeries.mock.calls[2] as unknown as [
+      unknown,
+      { from: string; to: string },
+      number,
+    ];
+    // The window shifted LATER (wheel-down = later in time): both edges
+    // past the committed range's — the escape, not a widening.
+    expect(Date.parse(panned[1].from)).toBeGreaterThan(
+      Date.parse(committed[1].from),
+    );
+    expect(Date.parse(panned[1].to)).toBeGreaterThan(
+      Date.parse(committed[1].to),
+    );
+  });
+
+  it('a pan on one row carries the window to the others live (CDR item 12)', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(3));
+
+    // Zoom in first so the window has room to pan; the settle re-queries
+    // the thrust row and rebuilds its plot, so re-capture the handles
+    // afterwards (the ego row survives in place — the broadcast is a scale
+    // write, not a rebuild).
+    const thrustContainer = currentPlotFor(rowFor('thrust (lbf)')).container!;
+    for (let i = 0; i < 5; i++) {
+      thrustContainer.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: -100,
+          deltaMode: 0,
+          clientX: 450,
+          clientY: 100,
+          ctrlKey: true,
+          cancelable: true,
+          bubbles: true,
+        }),
+      );
+    }
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(4), {
+      timeout: 3000,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const thrustPlot = currentPlotFor(rowFor('thrust (lbf)'));
+    const egoPlot = currentPlotFor(rowFor('ego'));
+    const baseline = egoPlot.setScaleCalls;
+
+    // One PLAIN-wheel notch on the thrust row: a pan (no modifier). The
+    // interim report rides the event itself — the ego row takes the shifted
+    // window before the half-second settle could fire. The waitFor window
+    // (400ms) is shorter than the settle's debounce, so resolving on it
+    // proves the broadcast was the pan's interim, not a settle.
+    thrustPlot.container!.dispatchEvent(
+      new WheelEvent('wheel', {
+        deltaY: 100,
+        deltaMode: 0,
+        clientX: 450,
+        clientY: 100,
+        cancelable: true,
+        bubbles: true,
+      }),
+    );
+    await waitFor(
+      () => expect(egoPlot.setScaleCalls).toBeGreaterThan(baseline),
+      { timeout: 400 },
+    );
+    // Both rows carry the same shifted window, and the pan burnt no query
+    // (the query count is unchanged within the window).
+    expect(
+      Math.abs(egoPlot.scales.x.min - thrustPlot.scales.x.min),
+    ).toBeLessThanOrEqual(2);
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(4);
   });
 });
 
@@ -1834,6 +1978,7 @@ describe('Explore add-matches-zoom (CDR item 7)', () => {
     for (let i = 0; i < 10; i++) {
       container.dispatchEvent(
         new WheelEvent('wheel', {
+          ctrlKey: true,
           deltaY: -100,
           deltaMode: 0,
           clientX: 450,

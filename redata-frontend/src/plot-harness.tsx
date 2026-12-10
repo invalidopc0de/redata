@@ -113,8 +113,8 @@ function Harness() {
         TimeseriesPlot — dev harness
       </h1>
       <p className="mb-3 text-xs text-muted-foreground">
-        hover for the readout · wheel = zoom · drag = zoom rect · buttons
-        drive the handle
+        hover for the readout · wheel = pan · middle-drag = pan · ctrl+wheel =
+        zoom · drag = zoom rect · buttons drive the handle
       </p>
       <div className="mb-3 flex gap-2 text-xs">
         <button

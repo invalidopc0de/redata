@@ -628,9 +628,12 @@ test.describe('row stack (row-plot)', () => {
       box2!.x + box2!.width * 0.5,
       box2!.y + box2!.height * 0.5,
     );
+    // Zoom-out rides Ctrl+wheel (CDR item 12: the plain wheel pans).
+    await page.keyboard.down('Control');
     await page.mouse.wheel(0, 200);
     await page.mouse.wheel(0, 200);
     await page.mouse.wheel(0, 200);
+    await page.keyboard.up('Control');
     await expect
       .poll(() => seriesInputs.length, { timeout: 15_000 })
       .toBeGreaterThanOrEqual(mark + 4);
@@ -649,6 +652,141 @@ test.describe('row stack (row-plot)', () => {
     // The axis follows the widened lens.
     const t2 = await waitForAxisChange(page, t1);
     expect(t2).not.toBe(t1);
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
+  // CDR item 12: middle-drag pans a row along time. The pan rides the
+  // existing lens machinery (live interim broadcast + the settle's escape
+  // re-query); this journey pins the gesture end-to-end against the REAL
+  // uPlot — jsdom's stub cannot show that button 1 coexists with uPlot's
+  // own drag-zoom (filtBtn0) and cursor tracking.
+
+  test('middle-drag pans a row; the stack follows and a pan past the committed range re-queries', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page);
+    await expandRun(page, runA);
+    const plot = page.getByRole('region', { name: 'Plot' });
+    const seriesInputs = captureSeries(page);
+
+    await addChannelByKey(page, runA.id, /thrust \(lbf\)/);
+    const rowThrust = rowWithLegend(plot, 'thrust (lbf)');
+    await expect(rowThrust).toHaveCount(1);
+    await addChannelByKey(page, runA.id, /^ego$/);
+    const rowEgo = rowWithLegend(plot, 'ego');
+    await expect(rowEgo).toHaveCount(1);
+    const canvas1 = rowThrust.locator('canvas').first();
+    const canvas2 = rowEgo.locator('canvas').first();
+    await expect(canvas1).toBeVisible();
+    await expect(canvas2).toBeVisible();
+    await expect
+      .poll(async () => (await axisLabels(page)) !== '', { timeout: 10_000 })
+      .toBe(true);
+
+    // Zoom row 1 IN (drag-select): the settle (half a second) reports the
+    // window upward — whether it re-queries depends on the committed
+    // bucket count's density, so the journey waits for the query count to
+    // go QUIET before marking: the drag's settle must not race the
+    // "Refresh" commit below (a settle reading the stale bucket count
+    // fires a redundant fan-out of its own).
+    const box = await canvas1.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.move(
+      box!.x + box!.width * 0.3,
+      box!.y + box!.height * 0.5,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      box!.x + box!.width * 0.6,
+      box!.y + box!.height * 0.5,
+      { steps: 10 },
+    );
+    await page.mouse.up();
+    await page.waitForTimeout(600); // the settle's debounce (500ms)
+    let quiet = seriesInputs.length;
+    for (let i = 0; i < 8; i++) {
+      await page.waitForTimeout(400);
+      if (seriesInputs.length === quiet) break;
+      quiet = seriesInputs.length;
+    }
+
+    // "Refresh" commits the visible window explicitly — the state a pan
+    // escapes (the 1 Hz fixture's queries saturate near the sample
+    // interval, so panning the full-run overview is pinned at both edges;
+    // only a committed narrower range gives a pan somewhere to escape TO).
+    const reloadButton = plot.getByRole('button', {
+      name: 'Refresh',
+    });
+    await expect(reloadButton).toBeEnabled();
+    const mark = seriesInputs.length;
+    await reloadButton.click();
+    await expect
+      .poll(() => seriesInputs.length, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(mark + 2);
+    const committed = seriesInputs[mark];
+    expect(Date.parse(committed.from)).toBeGreaterThan(
+      Date.parse(seriesInputs[0].from),
+    );
+    // Beat for the commit's in-place swap, so the pan starts from the
+    // committed window.
+    await page.waitForTimeout(400);
+
+    // The marker rides any broadcast; it must survive the whole journey —
+    // the pan's live follow AND the escape's commit are scale writes /
+    // in-place swaps, never a rebuild.
+    await canvas2.evaluate((el) => el.setAttribute('data-lens-follow', '1'));
+    const t0 = await axisLabels(page);
+
+    // Middle-drag RIGHT on row 1 (grab the paper): the window pans EARLIER
+    // by the drag distance (canvas px mapped through the plot area — the
+    // y-axis gutter makes it overshoot half the width slightly, which the
+    // run-start clamp absorbs). The window leaves the committed range's
+    // start: an escape.
+    const box2 = await canvas1.boundingBox();
+    expect(box2).not.toBeNull();
+    await page.mouse.move(
+      box2!.x + box2!.width * 0.3,
+      box2!.y + box2!.height * 0.5,
+    );
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(
+      box2!.x + box2!.width * 0.8,
+      box2!.y + box2!.height * 0.5,
+      { steps: 10 },
+    );
+    await page.mouse.up({ button: 'middle' });
+
+    // The escape re-query fans out: one query per row at the panned range.
+    await expect
+      .poll(() => seriesInputs.length, { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(mark + 4);
+    await page.waitForTimeout(800);
+    expect(seriesInputs.length, 'one query per row per settle, no more').toBe(
+      mark + 4,
+    );
+    const panned = seriesInputs.slice(mark + 2);
+    expect(panned).toHaveLength(2);
+    expect(panned[0].from).toBe(panned[1].from);
+    expect(panned[0].to).toBe(panned[1].to);
+    // The window shifted EARLIER — drag-right is earlier in time, and both
+    // edges land before the committed range's: the pan's direction, pinned
+    // end-to-end (the unit suite pins the rate and the clamps).
+    expect(Date.parse(panned[0].from)).toBeLessThan(
+      Date.parse(committed.from),
+    );
+    expect(Date.parse(panned[0].to)).toBeLessThan(
+      Date.parse(committed.to),
+    );
+    // Row 2's chart was never rebuilt — the marker rode the live follow.
+    await expect(canvas2).toHaveAttribute('data-lens-follow', '1');
+    // The axis follows the panned lens.
+    const t1 = await waitForAxisChange(page, t0);
+    expect(t1).not.toBe(t0);
 
     expect(
       consoleErrors,
