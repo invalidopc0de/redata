@@ -91,10 +91,11 @@ Second round, same day (design amendment A4): the "Found via"
 provenance block removed from the detail pane (the server's
 `snapshotCitations` stays, unconsumed, reserved for a future
 review-document provenance surface); and the run tree's flat-list
-defect diagnosed live — systems, system-less runs, and Recent contents
-rendered as one undifferentiated list (single indent, carets on every
-row, aria-level flat at 1) against the groups -> systems -> day groups
--> runs model. Both land in the same follow-up round.
+defect diagnosed live — and corrected during the round: the real defect
+was a collapsed visual indent (day sections had no indent group of their
+own), not flat aria-levels or misapplied carets; the orchestrator's probe
+read both wrong by probing the wrong node. Design amendment A4 carries
+the corrected diagnosis. Both items land in the follow-up round below.
 
 Third item, same day (Mark: "why not put new run in the navbar?"): the
 "+ New Run" entry point moves from the browser's left pane to the
@@ -134,14 +135,48 @@ pinned its absence) and caret class order changed (identical computed
 CSS). Placeholder rows ("no channels"/Loading) stay per-surface, not
 focusable scaffold rows.
 
+### Follow-up round (commits 6-10 + fix), overnight 2026-12-10/11
+
+| Commit | Scope |
+|--------|-------|
+| `8f65810` | 6 — facet wall out (A3 rewiring; the module deletions had been swept into the orchestrator's `2aabbc0` via the shared index — not rewritten) |
+| `f7e7f0c` | 7 — navigator visual batch (A3): ladder with pinned ends, track between the two tick rows, static Begin:End pill, highlight, gutter, eye toggle |
+| `35853ec` | 8 — Found via out (A4); the Go surface untouched, snapshotCitations reserved |
+| `1711d1a` | 9 — tree tiers: per-day TreeGroup nesting fixes the collapsed indent; axe nameExtraIds fix for the count chip |
+| `47da304` | 10 — New Run to the navbar right cluster (no theme toggle exists yet; the pin records that it follows) |
+| `53fda93` | fix — the systems query pauses until the dialog's first opening (caught by the row-stack series-shape journey) |
+
+Gates per commit: unit 392-400, app tsc clean, lint at the 2-warning
+baseline; targeted e2e per commit. Final full e2e after docker rebuild:
+**55/55** (first attempt 54/55, closed by `53fda93`). Orchestrator's
+independent re-runs: fast gates at round landing (400/400, tsc, lint);
+full e2e in flight at record time.
+
+Judgment calls recorded (implementer-flagged, orchestrator accepted):
+
+1. The brush moved with the track at primary-at-opacity (`bg-primary/25`
+   track, `bg-primary/70` brush): the dark theme has accent == muted ==
+   the near-invisible grey, and primary-at-opacity is the app's
+   interactive-fill idiom; the relative brightness still reads.
+2. The axe `label-content-name-mismatch` fix: the chip id joins
+   `aria-labelledby` through a new scaffold `nameExtraIds` passthrough
+   with an sr-only "runs" unit, plus a leading space inside the chip
+   (visually identical, closes the concatenated-text gap). Pre-existing
+   defect, proven on the commit-5 build — not introduced by the round.
+3. "Just before the theme toggle" landed as the nav's current right end
+   — no toggle exists (dark is hardcoded in index.html); the Nav comment
+   and unit pin record that it follows when it lands.
+4. The systems query pauses until the dialog's first opening — strictly
+   better than a per-page-view chrome query.
+
 ## Open
 
-- **Pre-review follow-up round dispatched 2026-12-10** (commits 6-7 in
-  this slice): amendment A3's scope cuts (facet wall + page heading,
-  facet e2e journeys translated) and the row-plot navigator visual
-  batch (static-left Begin:End stamp, track highlight, track between
-  the two tick rows, edge ticks, resizer clearance, per-channel eye).
-- Orchestrator's independent gate re-runs: fast gates done at commit 5
-  (403/403, tsc, lint); full e2e at the follow-up round's landing —
-  the shipping shape.
-- Then, per workflow: independent code review, then CDR.
+- Orchestrator's independent full e2e at the round's landing: in flight.
+- Independent code review (workflow gate) and the UI review Mark asked
+  for: next, against the shipping shape.
+- Implementation dispatches queued behind the reviews: the annotations
+  slice (design + delegated PDR decisions recorded) and the
+  channel-types v1 slice (proposal + Mark's demo-channel list: enum
+  state machine, boolean valves, boolean limit switches, int64
+  timestamps, int64 config-hash).
+- Then: CDR with the verdict held for Mark.
