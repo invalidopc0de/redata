@@ -16,7 +16,25 @@ function Nav() {
     <RouterTopBar
       brand={
         <Link to="/" className={brandClasses}>
-          re:Data
+          <svg
+            viewBox="0 0 40 32"
+            className="h-5 w-auto shrink-0"
+            fill="none"
+            aria-hidden="true"
+          >
+            <circle cx="5" cy="12" r="2.4" fill="currentColor" />
+            <circle cx="5" cy="20" r="2.4" fill="currentColor" />
+            <path
+              d="M11 16 L14.2 16 L16.8 8.5 L19.4 23.5 L21.9 13 L24.3 16.5 L26.9 6.5 L29.6 16 L35 16"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span>
+            <span className="text-chart-2">re:</span>Data
+          </span>
         </Link>
       }
       navItems={[
