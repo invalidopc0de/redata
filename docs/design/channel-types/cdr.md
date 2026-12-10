@@ -1,0 +1,63 @@
+# Channel types (v1) — Critical Design Review
+
+Date: packet drafted overnight 2026-12-11; VERDICT HELD for Mark
+Participants: Mark Saunders (approver, morning), main session
+(orchestrator), coder subagent (slice + demo), research subagent
+(proposal), review subagent (code review round 1)
+Design reviewed: proposal.md (Option 2 as recommended); register:
+review.md
+
+## Verdict
+
+HELD — Mark reviews in the morning.
+
+## Held conditions and morning decisions
+
+1. The CDR verdict itself, and the PDR questions the proposal leaves
+   open: what a bucket MEANS for a non-numeric channel (the duty-cycle
+   behavior answers it implicitly — Trino casts boolean to double and
+   the series/stats SQL aggregates the cast — but it is not yet a
+   confirmed contract); the enum label map as a run property (convention
+   now; a contract the typed-read-path slice must consume); and whether
+   the typed read path becomes a program (the proposal defers it).
+2. Sign-off on the proposed requirements capture (REQ-channel-types.
+   catalog-type / boolean-ingest / enum-codes, drafted as PROPOSED for
+   gap G-1's routing) and its test-plan row.
+3. Accept the recorded judgment calls: valueType absent from the
+   snapshot payload (replay's inspector shows "—"); the catalog
+   backfill skipped (NULL degrades to today's float formatting);
+   boolean/enum acceptance pulled into the slice by Mark's
+   demo-channel request (the proposal had it decoupled); enums stored
+   as int64 codes with the label map as a run property.
+4. The follow-up client fixes landing (CR-1-1 comment/test framing,
+   CR-1-2 numpy-bool rejection message + documented limitation, CR-1-4
+   value-set enumerations, CR-1-5 docstring wrap, G-2 schema comment
+   for the enum_map convention).
+
+## Verification evidence
+
+- Landing: commits 4d017fb (catalog type + boolean ingest), c6f4f0d
+  (demo), 4d5de0a (inspector type + e2e). Gates: Go build/vet/unit/
+  integration/graph, client pytest 79/79, unit 423/423, tsc, lint
+  baseline, e2e +1; the round's full e2e 60/60 after rebuild,
+  independently re-run by the orchestrator.
+- Live Trino verification against the deployed 484: CAST(boolean AS
+  double) works; avg lands on doubles (duty cycle) with no read-path
+  change; int64 rounds past 2^53 exactly as documented.
+- Demo run pf07-flight-v4: 52 channels, 3.67M rows; veh.state stream
+  with bigint enum mode (8 codes, labels via enum_map), boolean
+  valve_open (duty cycle proven through the live stack), boolean
+  limit_switch, bigint clock_ns past 2^53; config_hash run property.
+- Code review round 1 (subagent, pinned; re-ran every gate it could in
+  a clean worktree): no blockers, no majors; zero typed-read creep and
+  no varchar storage verified in code; three minors (two client-
+  accuracy, one register accuracy — fixed in the register) and three
+  nits dispositioned.
+
+## Scope notes for the reviewer
+
+The slice has no approved REQ yet (the capture is proposed, above); the
+proposal was the contract and the code conforms to it. channel-types.
+spec.ts skips without a loaded demo run — a bare-stack run verifies
+nothing here beyond unit tests (recorded for CDR, gap G-3 of that
+review).
