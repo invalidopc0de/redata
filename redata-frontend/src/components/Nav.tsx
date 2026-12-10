@@ -1,4 +1,6 @@
-import { Link } from 'react-router';
+import { useEffect } from 'react';
+import { Link, useLocation } from 'react-router';
+import { cn } from 'cn';
 import { NewRunAction } from './NewRunAction';
 import ShortcutGuide from './ShortcutGuide';
 
@@ -13,6 +15,18 @@ import ShortcutGuide from './ShortcutGuide';
 // The New Run action closes the right cluster: creating a run is reachable
 // from every page, and the theme toggle (when it lands) sits after it.
 function Nav() {
+  // The tab title and the bar's active link say where you are: /explore
+  // (and the snapshot share that renders it) reads Explore, every other
+  // route — the runs surface and the redirects that land on it — reads Runs.
+  const { pathname } = useLocation();
+  useEffect(() => {
+    document.title = pathname.startsWith('/explore')
+      ? 'Explore — re:Data'
+      : 'Runs — re:Data';
+  }, [pathname]);
+  const runsActive = pathname === '/';
+  const exploreActive = pathname.startsWith('/explore');
+
   return (
     <header className="border-b bg-card">
       <div className="flex h-11 w-full items-center gap-4 px-4">
@@ -46,13 +60,21 @@ function Nav() {
         <nav aria-label="Main" className="flex gap-1">
           <Link
             to="/"
-            className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-current={runsActive ? 'page' : undefined}
+            className={cn(
+              'rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground',
+              runsActive && 'bg-muted font-medium text-foreground',
+            )}
           >
             Runs
           </Link>
           <Link
             to="/explore"
-            className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-current={exploreActive ? 'page' : undefined}
+            className={cn(
+              'rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground',
+              exploreActive && 'bg-muted font-medium text-foreground',
+            )}
           >
             Explore
           </Link>
