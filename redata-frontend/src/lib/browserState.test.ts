@@ -5,7 +5,6 @@ import {
   parseBrowserState,
   rangeFrom,
   serializeBrowserState,
-  toggleProp,
   type BrowserState,
 } from './browserState';
 
@@ -85,22 +84,5 @@ describe('rangeFrom', () => {
   it('subtracts the window for 7d and 30d', () => {
     expect(rangeFrom('7d', now)).toBe('2026-12-03T12:00:00.000Z');
     expect(rangeFrom('30d', now)).toBe('2026-11-10T12:00:00.000Z');
-  });
-});
-
-describe('toggleProp', () => {
-  const prop = { key: 'vehicle', value: 'V42' };
-
-  it('adds when absent', () => {
-    expect(toggleProp([], prop)).toEqual([prop]);
-  });
-
-  it('removes when present (same key AND value)', () => {
-    expect(toggleProp([prop], prop)).toEqual([]);
-  });
-
-  it('keeps other keys untouched', () => {
-    const other = { key: 'test-type', value: 'static' };
-    expect(toggleProp([other], prop)).toEqual([other, prop]);
   });
 });

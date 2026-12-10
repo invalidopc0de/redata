@@ -108,15 +108,3 @@ export function rangeFrom(range: DateRange, now: Date): string | undefined {
   const days = range === '7d' ? 7 : 30;
   return new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
 }
-
-/** Toggle a prop selection: adding when absent, removing when present
- * (the facet chip's click semantics). */
-export function toggleProp(props: PropFilter[], prop: PropFilter): PropFilter[] {
-  const exists = props.some(
-    (p) => p.key === prop.key && p.value === prop.value,
-  );
-  if (exists) {
-    return props.filter((p) => !(p.key === prop.key && p.value === prop.value));
-  }
-  return [...props, prop];
-}

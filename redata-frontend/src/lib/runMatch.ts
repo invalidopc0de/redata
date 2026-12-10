@@ -1,7 +1,7 @@
 // Shared run-matching predicates (run-browser D3): the search/property
 // filter math over the bounded fetched metadata set. Pure and side-effect
-// free so the cross-filter and association logic is unit-testable without
-// mounting React. The facet-count module (facets.ts) builds on these.
+// free so the matching and association logic is unit-testable without
+// mounting React.
 
 /** The run fields the browser's matching reads — a metadata-query row fits
  * as-is (name, createdAt, system, properties). */

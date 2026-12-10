@@ -47,7 +47,6 @@ import {
   parseBrowserState,
   rangeFrom,
   serializeBrowserState,
-  toggleProp,
   type BrowserState,
 } from '@/lib/browserState';
 import { matchesFilters, type MatchableRun, type PropPair } from '@/lib/runMatch';
@@ -78,7 +77,7 @@ function useMediaQuery(query: string): boolean {
 /**
  * The run browser (run-browser D4): the two-pane shell that replaces the
  * flat runs list + the standalone details page. Left: the discovery pane
- * (search, saved views, date ranges, filters, facets, the group tree).
+ * (search, saved views, date ranges, filters, the group tree).
  * Right: the selected run's details. The URL is the source of truth for
  * every piece of state (D4): filter tweaks replaceState, selection pushes,
  * so the address bar stays shareable and refresh-safe.
@@ -204,8 +203,6 @@ function RunBrowser() {
   const clearView = () =>
     update({ q: '', range: 'all', props: [], group: '', system: '', view: '' });
   const saveViewWithName = (name: string) => update({ view: name });
-  const togglePropFilter = (prop: PropPair) =>
-    update({ props: toggleProp(state.props, prop) });
 
   // --- New Run (the create affordance rides with the browser) -----------
   const [newRunOpen, setNewRunOpen] = useState(false);
@@ -248,7 +245,10 @@ function RunBrowser() {
     <div className="flex h-dvh flex-col">
       <Nav />
       <header className="flex shrink-0 items-center justify-between gap-4 border-b px-4 py-2">
-        <h1 className="text-sm font-semibold tracking-tight">Runs</h1>
+        {/* The page name rides sr-only, the Explore idiom: the nav tab
+            already carries it visibly, and a second visible title would
+            duplicate it. */}
+        <h1 className="sr-only">Runs</h1>
         <Button size="sm" onClick={() => setNewRunOpen(true)}>
           <PlusIcon aria-hidden="true" data-icon="inline-start" />
           New Run
@@ -273,7 +273,6 @@ function RunBrowser() {
             ungrouped={scoped.ungrouped}
             runsBySystem={runsBySystem}
             recent={recent}
-            fetchedRuns={fetchedRuns}
             filtering={filtering}
             selectedGroup={state.group}
             selectedSystem={state.system}
@@ -288,7 +287,6 @@ function RunBrowser() {
             onApplyView={applyView}
             onClearView={clearView}
             onSaveView={saveViewWithName}
-            onToggleProp={togglePropFilter}
           />
         </aside>
         <section
