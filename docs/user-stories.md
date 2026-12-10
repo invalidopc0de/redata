@@ -400,9 +400,9 @@ navigating away from the plot.
 ### US-ts.plot: Plot channels by drag — and by keyboard
 
 As a test engineer, I want to add a channel's series to the plot by an
-**explicit** action (drag, `+`, the inspector button, or Enter), with a
-keyboard-equivalent path, so that plotting is fast with a mouse, works
-without one, and never fires by accident while I'm browsing.
+**explicit** action (drag, Enter on a focused channel, or the inspector
+button), with a keyboard-equivalent path, so that plotting is fast with a
+mouse, works without one, and never fires by accident while I'm browsing.
 
 - **Priority:** 1 (must ship)
 - **Screen(s):** Explore — tree nodes / inspector → plot panel.
@@ -413,28 +413,30 @@ without one, and never fires by accident while I'm browsing.
   - Given a **pointer drag** from a channel's grip (role=button, accessible
     name "Drag {name} to plot"), when the pointer moves ≥4px, then the cursor
     is grabbing and the plot panel highlights as a drop target; released over
-    the panel, the channel's series is fetched (`series` query; range defaults
-    to the channel's tsMin..tsMax, buckets default 1200) and plotted;
+    the panel, a drop on empty space starts a row and a drop on an existing
+    row merges into it (REQ-ts.row-create / REQ-ts.row-merge), and the
+    channel's series is fetched (`series` query; range defaults to the
+    plotted set's bounds, buckets default 1200 before the first measurement);
     released elsewhere, nothing changes.
-  - Given the channel node's **`+`** button, or the inspector's **"Add to
-    plot"** button, when activated, then the same series is added.
+  - Given the inspector's **"Add to plot"** button, when activated, then the
+    same series is added — in its own row.
   - Given a **keyboard** user with a channel node focused, then Enter/Space
-    adds its series (the keyboard shortcut for `+`) — **parity is a hard
-    requirement** (design decision D9). Every add path is reachable and
-    operable without a mouse.
+    adds its series — **parity is a hard requirement** (design decision D9).
+    Every add path is reachable and operable without a mouse.
   - Given channels from **different runs**, when both are added, then both
     series plot together (the query accepts channel ids across runs).
   - Given an add succeeds or fails, then a polite live region announces it
-    ("Added thrust to plot" / the error message); a failed `series` query
-    renders an alert-role callout and plots nothing.
+    ("Added thrust to plot" / the error message); a failed add commits no
+    row and leaves the stack unchanged.
   - Given a range with no samples, then the plot shows its no-data state
     rather than a blank canvas with no explanation.
   - Given the window is resized, then the plot reflows to the new viewport
     (canvas and axes redraw at the container's size) at any zoom level —
     round-6 defect fix (Mark, 2026-12-06: "the plot view isn't responsive
     to window resizes").
-- **States:** plot empty ("Drag a channel here, or select one and press +") /
-  loading (spinner over panel) / error (callout) / success (canvas).
+- **States:** stack empty ("Drag a channel here, or focus one in the tree
+  and press Enter — each drop starts a row.") / loading (per-row spinners) /
+  error (per-row callout with retry) / success (the row stack).
 - **Entry/exit:** tree/inspector actions; exits stay on Explore.
 - **Derived requirements:** REQ-ts.plot-query, REQ-ts.explore-page
 - **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`)
