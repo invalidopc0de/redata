@@ -1416,6 +1416,23 @@ function Explore() {
         zoom && Number.isFinite(zoom[0]) && Number.isFinite(zoom[1])
           ? plotQueryRange(zoom[0], zoom[1])
           : null;
+      // One bucket count for the whole snapshot: when every loaded row
+      // committed the SAME count — the single-query and seeded-session
+      // cases — that is what the session actually queried, so the
+      // definition cites it (a re-capture of an untouched seeded session
+      // keeps the stored resolution). Diverging per-row density caps leave
+      // no single truth: derive the flat set's count instead —
+      // deterministic from the channel list and the range.
+      const committed = [
+        ...new Set(
+          rows.flatMap((r) => {
+            const d = rowsData[r.id];
+            return d && d.series !== null && d.buckets > 0
+              ? [d.buckets]
+              : [];
+          }),
+        ),
+      ];
       const input = {
         // The flat plotted set in row order — the snapshot contract is one
         // channel list, one range, one bucket count (D8: replay seeds one
@@ -1423,14 +1440,14 @@ function Explore() {
         channelIds: flattenRows(rows),
         from: queriedRange.from,
         to: queriedRange.to,
-        // The stored count derives from the FLAT set: deterministic from
-        // the channel list and the range, the same grid a replay of the
-        // definition re-derives.
-        buckets: densityCappedBuckets(
-          flatChannels,
-          queriedRange,
-          measuredPlotWidth() ?? DEFAULT_BUCKETS,
-        ),
+        buckets:
+          committed.length === 1
+            ? committed[0]
+            : densityCappedBuckets(
+                flatChannels,
+                queriedRange,
+                measuredPlotWidth() ?? DEFAULT_BUCKETS,
+              ),
         ...(zr ? { zoomFrom: zr.from, zoomTo: zr.to } : {}),
       };
       const result = await client
