@@ -1,0 +1,164 @@
+import { useState, type FormEvent } from 'react';
+import { PlusIcon, WarningOctagonIcon } from '@phosphor-icons/react';
+import { useMutation, useQuery } from 'urql';
+import { useInertBackground } from '@/a11y/useInertBackground';
+import { createRunDocument, systemsQuery } from '@/api/operations';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  Field,
+  FieldGroup,
+  FieldLabel,
+  FieldDescription,
+} from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Spinner } from '@/components/ui/spinner';
+
+/**
+ * The New Run action (run-browser D11's create affordance, promoted to
+ * the nav): creating a run is reachable from every page — the run browser
+ * is no longer its only entry point. The dialog, its native-validation
+ * flow, and its draft-kept-on-error lifecycle are the browser's original,
+ * moved whole.
+ *
+ * A created run dispatches `redata:run-created` on the window: the run
+ * browser listens and refreshes its bounded metadata fetch, so the tree
+ * and the Recent list show the new run without a reload (the action lives
+ * in the nav; the fetch belongs to the page — the event is the decoupled
+ * bridge between them).
+ */
+export function NewRunAction() {
+  const [open, setOpen] = useState(false);
+  useInertBackground(open);
+  const [runName, setRunName] = useState('');
+  const [runSystemId, setRunSystemId] = useState('');
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [systemsState] = useQuery({ query: systemsQuery });
+  const [, createRun] = useMutation(createRunDocument);
+  const systems = systemsState.data?.systems ?? [];
+
+  // Native constraint validation gates submission (required name): the
+  // browser blocks the submit, shows its bubble, and focuses the first
+  // invalid field — so the button stays enabled.
+  const submitNewRun = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setCreateError(null);
+    setSubmitting(true);
+    const result = await createRun({
+      input: { name: runName.trim(), systemId: runSystemId || undefined },
+    });
+    setSubmitting(false);
+    if (result.error) {
+      setCreateError(result.error.message);
+      return;
+    }
+    setOpen(false);
+    setRunName('');
+    setRunSystemId('');
+    window.dispatchEvent(new Event('redata:run-created'));
+  };
+
+  return (
+    <>
+      <Button size="sm" onClick={() => setOpen(true)}>
+        <PlusIcon aria-hidden="true" data-icon="inline-start" />
+        New Run
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        {/* Draft is preserved on error/dismiss; outside clicks never close
+            the form; Esc still does. */}
+        <DialogContent
+          className="sm:max-w-md"
+          onInteractOutside={(e) => e.preventDefault()}
+        >
+          <DialogHeader>
+            <DialogTitle asChild>
+              <h2 className="font-heading text-sm font-medium">New Run</h2>
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={submitNewRun}>
+            <FieldGroup className="gap-3">
+              <Field>
+                <FieldLabel htmlFor="new-run-name">Name</FieldLabel>
+                <Input
+                  id="new-run-name"
+                  name="name"
+                  required
+                  placeholder="static fire #1"
+                  value={runName}
+                  onChange={(e) => setRunName(e.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="new-run-system">System</FieldLabel>
+                <FieldDescription id="new-run-system-hint">
+                  Optional. Immutable after creation.
+                </FieldDescription>
+                <Select
+                  value={runSystemId || 'none'}
+                  onValueChange={(v) => setRunSystemId(v === 'none' ? '' : v)}
+                >
+                  <SelectTrigger
+                    id="new-run-system"
+                    aria-describedby="new-run-system-hint"
+                    className="w-full"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="none">No system</SelectItem>
+                      {systems.map((system) => (
+                        <SelectItem key={system.id} value={system.id}>
+                          {system.name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+              {createError && (
+                <Alert variant="destructive">
+                  <WarningOctagonIcon aria-hidden="true" />
+                  <AlertDescription>{createError}</AlertDescription>
+                </Alert>
+              )}
+            </FieldGroup>
+            <DialogFooter className="mt-3">
+              <DialogClose asChild>
+                <Button type="button" variant="outline">
+                  Cancel
+                </Button>
+              </DialogClose>
+              <Button type="submit" disabled={submitting}>
+                {submitting ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <PlusIcon aria-hidden="true" data-icon="inline-start" />
+                )}
+                Create
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

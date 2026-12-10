@@ -1,48 +1,17 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import {
-  ArrowLeftIcon,
-  PlusIcon,
-  WarningOctagonIcon,
-} from '@phosphor-icons/react';
-import { useMutation, useQuery } from 'urql';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeftIcon } from '@phosphor-icons/react';
+import { useQuery } from 'urql';
 import { useSearchParams } from 'react-router';
 import Nav from '../components/Nav';
-import { useInertBackground } from '../a11y/useInertBackground';
 import { DiscoveryPane } from '../components/browser/DiscoveryPane';
 import { RunDetailPane } from '../components/browser/RunDetailPane';
 import {
-  createRunDocument,
   groupsQuery,
   METADATA_FETCH_LIMIT,
   metadataRunsQuery,
   systemsQuery,
 } from '../api/operations';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import {
-  Field,
-  FieldGroup,
-  FieldLabel,
-  FieldDescription,
-} from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Spinner } from '@/components/ui/spinner';
 import {
   parseBrowserState,
   rangeFrom,
@@ -204,35 +173,18 @@ function RunBrowser() {
     update({ q: '', range: 'all', props: [], group: '', system: '', view: '' });
   const saveViewWithName = (name: string) => update({ view: name });
 
-  // --- New Run (the create affordance rides with the browser) -----------
-  const [newRunOpen, setNewRunOpen] = useState(false);
-  useInertBackground(newRunOpen);
-  const [runName, setRunName] = useState('');
-  const [runSystemId, setRunSystemId] = useState('');
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [, createRun] = useMutation(createRunDocument);
-
-  // Native constraint validation gates submission (required name): the
-  // browser blocks the submit, shows its bubble, and focuses the first
-  // invalid field — so the button stays enabled.
-  const submitNewRun = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setCreateError(null);
-    setSubmitting(true);
-    const result = await createRun({
-      input: { name: runName.trim(), systemId: runSystemId || undefined },
-    });
-    setSubmitting(false);
-    if (result.error) {
-      setCreateError(result.error.message);
-      return;
-    }
-    setNewRunOpen(false);
-    setRunName('');
-    setRunSystemId('');
-    void refetchMetadata();
-  };
+  // The New Run action lives in the nav (creating a run is reachable from
+  // every page); a created run refreshes this page's bounded fetch so the
+  // tree and the Recent list show it without a reload.
+  useEffect(() => {
+    const onRunCreated = () => {
+      void refetchMetadata();
+    };
+    window.addEventListener('redata:run-created', onRunCreated);
+    return () => {
+      window.removeEventListener('redata:run-created', onRunCreated);
+    };
+  }, [refetchMetadata]);
 
   // Narrow screens (D4): the list and the details never share the screen —
   // a selection opens the details full-width with a back control.
@@ -244,16 +196,11 @@ function RunBrowser() {
   return (
     <div className="flex h-dvh flex-col">
       <Nav />
-      <header className="flex shrink-0 items-center justify-between gap-4 border-b px-4 py-2">
-        {/* The page name rides sr-only, the Explore idiom: the nav tab
-            already carries it visibly, and a second visible title would
-            duplicate it. */}
-        <h1 className="sr-only">Runs</h1>
-        <Button size="sm" onClick={() => setNewRunOpen(true)}>
-          <PlusIcon aria-hidden="true" data-icon="inline-start" />
-          New Run
-        </Button>
-      </header>
+      {/* The page name rides sr-only, the Explore idiom: the nav tab
+          already carries it visibly, and a second visible title would
+          duplicate it. The New Run action lives in the nav — creating a
+          run is reachable from every page. */}
+      <h1 className="sr-only">Runs</h1>
       <main className="flex min-h-0 flex-1">
         <aside
           className={cn(
@@ -317,85 +264,6 @@ function RunBrowser() {
           />
         </section>
       </main>
-
-      <Dialog open={newRunOpen} onOpenChange={setNewRunOpen}>
-        {/* Draft is preserved on error/dismiss; outside clicks never close
-            the form; Esc still does. */}
-        <DialogContent
-          className="sm:max-w-md"
-          onInteractOutside={(e) => e.preventDefault()}
-        >
-          <DialogHeader>
-            <DialogTitle asChild>
-              <h2 className="font-heading text-sm font-medium">New Run</h2>
-            </DialogTitle>
-          </DialogHeader>
-          <form onSubmit={submitNewRun}>
-            <FieldGroup className="gap-3">
-              <Field>
-                <FieldLabel htmlFor="new-run-name">Name</FieldLabel>
-                <Input
-                  id="new-run-name"
-                  name="name"
-                  required
-                  placeholder="static fire #1"
-                  value={runName}
-                  onChange={(e) => setRunName(e.target.value)}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="new-run-system">System</FieldLabel>
-                <FieldDescription id="new-run-system-hint">
-                  Optional. Immutable after creation.
-                </FieldDescription>
-                <Select
-                  value={runSystemId || 'none'}
-                  onValueChange={(v) => setRunSystemId(v === 'none' ? '' : v)}
-                >
-                  <SelectTrigger
-                    id="new-run-system"
-                    aria-describedby="new-run-system-hint"
-                    className="w-full"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value="none">No system</SelectItem>
-                      {systems.map((system) => (
-                        <SelectItem key={system.id} value={system.id}>
-                          {system.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </Field>
-              {createError && (
-                <Alert variant="destructive">
-                  <WarningOctagonIcon aria-hidden="true" />
-                  <AlertDescription>{createError}</AlertDescription>
-                </Alert>
-              )}
-            </FieldGroup>
-            <DialogFooter className="mt-3">
-              <DialogClose asChild>
-                <Button type="button" variant="outline">
-                  Cancel
-                </Button>
-              </DialogClose>
-              <Button type="submit" disabled={submitting}>
-                {submitting ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <PlusIcon aria-hidden="true" data-icon="inline-start" />
-                )}
-                Create
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
