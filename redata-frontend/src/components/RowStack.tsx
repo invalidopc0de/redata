@@ -438,7 +438,7 @@ function RowStack({
       ) : (
         <div
           ref={stackRef}
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-stable"
         >
           {rows.length === 0 && !showDropPlaceholder ? (
             // The stack's empty state: the drop hint. While a drag is over

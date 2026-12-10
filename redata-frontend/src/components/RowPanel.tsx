@@ -146,7 +146,7 @@ function RowPanel({
               ? (event) => onReorderPointerDown(row.id, event)
               : undefined
           }
-          className={`flex w-48 shrink-0 flex-col overflow-y-auto border-r px-2 py-1.5${
+          className={`flex w-48 shrink-0 flex-col overflow-y-auto scrollbar-gutter-stable border-r px-2 py-1.5${
             reorderDraggable ? ' cursor-grab select-none active:cursor-grabbing' : ''
           }`}
         >
