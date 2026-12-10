@@ -70,7 +70,7 @@ export function ExploreInspector({
           <CaretRightIcon aria-hidden="true" />
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-stable p-3">
         {selection === null ? (
           <p className="text-sm text-muted-foreground">
             Select a run or channel to inspect.

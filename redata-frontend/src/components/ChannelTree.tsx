@@ -700,7 +700,7 @@ export function ChannelTree({
           so they clip with everything else. */}
       <div
         ref={treeRef}
-        className="relative min-h-0 flex-1 overflow-y-auto p-1"
+        className="relative min-h-0 flex-1 overflow-y-auto scrollbar-gutter-stable p-1"
       >
         {/* The empty states render OUTSIDE the role="tree" element: a tree
             whose only children are plain text violates ARIA's
