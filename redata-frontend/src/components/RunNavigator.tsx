@@ -86,9 +86,16 @@ function RunNavigator({
   const stampEndRef = useRef<HTMLSpanElement>(null);
   const [width, setWidth] = useState(0);
 
+  const [min, max] = fullRange;
+  const fullSpan = max - min;
+
   // The strip's width rides a ResizeObserver on itself — the same idiom
   // as the shared axis above (entries-carrying fires; the suites drive it
-  // with synthetic entries, the drivable resize fires empty ones).
+  // with synthetic entries, the drivable resize fires empty ones). The
+  // strip's div exists only while a usable range is set, so the observer
+  // (re)attaches on that transition: attaching once at mount would run
+  // against no element and leave the track without a width.
+  const hasStrip = fullSpan > 0;
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
@@ -101,10 +108,8 @@ function RunNavigator({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [hasStrip]);
 
-  const [min, max] = fullRange;
-  const fullSpan = max - min;
   const trackWidth = Math.max(0, width - inset);
 
   if (!(fullSpan > 0)) return null;
