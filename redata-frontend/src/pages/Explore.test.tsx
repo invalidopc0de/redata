@@ -2753,6 +2753,26 @@ describe('Explore seed window busy rules (CR-2-2)', () => {
   });
 });
 
+// A snapshot over twenty frozen channels — exactly at the row cap. The seed
+// lands it as ONE row: the TW-G1 capped-drop target and the TW-G2 "enabled at
+// exactly 20" boundary.
+const capChannels = Array.from({ length: 20 }, (_, i) => ({
+  id: `ch-cap-${i}`,
+  name: `cap${i}`,
+  unit: null,
+  sourceColumn: `cap${i}`,
+  rowCount: 600,
+  tsMin: '2026-12-01T00:00:00Z',
+  tsMax: '2026-12-01T00:09:59Z',
+  runId: RUN_A.id,
+  runName: RUN_A.name,
+}));
+const SNAP_CAP20: Snapshot = {
+  ...FROZEN,
+  code: 'cap20',
+  channels: capChannels,
+};
+
 //
 // TW-G1: the plot-notice surface.
 //
@@ -2765,21 +2785,6 @@ describe('Explore seed window busy rules (CR-2-2)', () => {
 // next query start or removal clears it).
 
 describe('Explore plot-notice surface (TW-G1)', () => {
-  // A snapshot over twenty frozen channels: the seed lands it as ONE row, at
-  // the row cap — the target for the capped drop below.
-  const capChannels = Array.from({ length: 20 }, (_, i) => ({
-    id: `ch-cap-${i}`,
-    name: `cap${i}`,
-    unit: null,
-    sourceColumn: `cap${i}`,
-    rowCount: 600,
-    tsMin: '2026-12-01T00:00:00Z',
-    tsMax: '2026-12-01T00:09:59Z',
-    runId: RUN_A.id,
-    runName: RUN_A.name,
-  }));
-  const SNAP_CAP20: Snapshot = { ...FROZEN, code: 'cap20', channels: capChannels };
-
   /** Stub an element's geometry: the drop hit-test reads getBoundingClientRect
    *  (jsdom reports zeros, so a drop could never land ON a row). */
   const stubRect = (el: Element) => {
@@ -2909,6 +2914,51 @@ describe('Explore plot-notice surface (TW-G1)', () => {
     await waitFor(() =>
       expect(within(plotPane()).queryByRole('alert')).toBeNull(),
     );
+  });
+});
+
+//
+// TW-G2: the Snapshot cap guard.
+//
+// A capture carries the WHOLE flat plotted set, but the server rejects a
+// snapshot over the 20-channel cap (the series query's cap — the row cap
+// mirrors it). Rows are capped individually and unbounded in count, so the
+// flat set can pass the cap; the Snapshot control guards it instead of
+// letting the capture fail at query time — disabled with the reason named,
+// enabled at exactly 20, re-enabled when the set shrinks. No 21+ channel
+// fixture exists for e2e (the cap rejection is unit-only by precedent), so
+// this unit pin is the gate.
+
+describe('Explore snapshot cap guard (TW-G2)', () => {
+  it('disables past the cap with the reason named, enables at 20, and re-enables on shrink', async () => {
+    const user = userEvent.setup();
+    mocks.snapshotByCode = { cap20: { snapshot: SNAP_CAP20 } };
+    renderExplore('/explore/snapshot/cap20');
+    // The seed lands twenty channels — exactly at the cap: Snapshot ENABLED
+    // (the boundary), carrying no guard reason.
+    await expectPlotted('cap0');
+    await waitFor(() => expect(snapshotButton()).toBeEnabled());
+    expect(snapshotButton()).not.toHaveAttribute('title');
+
+    // A twenty-first channel (the tree's thrust) pushes the flat set past the
+    // cap: Snapshot DISABLED with the reason named.
+    await user.click(
+      await screen.findByRole('button', { name: `Expand ${RUN_A.name}` }),
+    );
+    await screen.findByRole('treeitem', { name: 'thrust (lbf)' });
+    await addChannelViaTree(user, 'thrust (lbf)');
+    await expectPlotted('thrust (lbf)');
+    await waitFor(() => expect(snapshotButton()).toBeDisabled());
+    expect(snapshotButton()).toHaveAttribute(
+      'title',
+      'A snapshot holds at most 20 channels',
+    );
+
+    // Removing the twenty-first channel shrinks the set back to twenty:
+    // Snapshot RE-ENABLES (the guard tracks the live flat set).
+    await removeRowFor(user, 'thrust (lbf)');
+    await waitFor(() => expect(snapshotButton()).toBeEnabled());
+    expect(snapshotButton()).not.toHaveAttribute('title');
   });
 });
 
