@@ -42,6 +42,12 @@ interface RowPanelProps {
   onRemoveRow: (rowId: string) => void;
   onZoomSettle: (rowId: string, range: [number, number]) => void;
   /**
+   * Live visual sync (CDR item 13): this row's per-event window report — the
+   * stack broadcasts it to the OTHER rows immediately, so the stack moves
+   * together during the gesture. The re-query stays at the settle.
+   */
+  onZoomInterim: (rowId: string, range: [number, number]) => void;
+  /**
    * Handle registry (React 19 ref-callback contract): must return void, is
    * called with null on detach, and the parent stores handles in a ref —
    * never state (an inline ref + state registry would loop).
@@ -79,6 +85,7 @@ function RowPanel({
   onToggleExpand,
   onRemoveRow,
   onZoomSettle,
+  onZoomInterim,
   registerHandle,
   onRetryRow,
   reorderDraggable,
@@ -248,6 +255,7 @@ function RowPanel({
               externalCursorTime={isCursorSource ? null : pointerTime}
               isCursorSource={isCursorSource}
               onZoomSettle={(range) => onZoomSettle(row.id, range)}
+              onZoomInterim={(range) => onZoomInterim(row.id, range)}
             />
           )}
         </div>

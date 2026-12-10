@@ -1427,6 +1427,26 @@ function Explore() {
     [applyZoomWindow, measuredPlotWidth],
   );
 
+  // Live visual sync (CDR item 13): a wheel notch (or a drag-select release)
+  // on one row carries its window upward per event; the visual half rides
+  // immediately — the window lands on every OTHER row through the same direct
+  // setXWindow write the settle's broadcast uses, so the stack moves together
+  // DURING the gesture instead of lagging until the settle. No React state
+  // per event (the no-state-per-move idiom, and the cursor precedent): the
+  // lens state — and with it the axis strip — catches up at the settle, and
+  // the settle's broadcast remains the idempotent catch-up for the rows. The
+  // RE-QUERY half stays at the settle, unchanged.
+  const handleZoomInterim = useCallback(
+    (rowId: string, range: [number, number]) => {
+      if (rows.length === 0) return;
+      for (const [id, handle] of rowHandlesRef.current) {
+        if (id === rowId) continue;
+        handle?.setXWindow(range[0], range[1]);
+      }
+    },
+    [rows],
+  );
+
   // The stack's current visible window (epoch ms) — after the lens
   // broadcast every row shares it, so the first registered row speaks for
   // the stack (the reloadAtRange idiom). Null before any plot exists.
@@ -2039,6 +2059,7 @@ function Explore() {
               onToggleExpand={toggleRowExpand}
               onRemoveRow={removeRow}
               onZoomSettle={handleZoomSettle}
+              onZoomInterim={handleZoomInterim}
               onRetryRow={retryRow}
               registerHandle={registerHandle}
               onReorder={handleReorder}

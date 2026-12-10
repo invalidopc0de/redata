@@ -1458,10 +1458,13 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
       Date.parse(prev[1].from),
     );
     // The visual lens is shared even where the data lens is not
-    // re-queried: the ego row's plot took the settled window through the
-    // broadcast (setXWindow -> setScale). The triggering row's own wheel
-    // had already moved its scale, so its counter is not the assertion.
-    expect(egoPlot.setScaleCalls).toBe(1);
+    // re-queried: the ego row's plot took the window through the
+    // broadcasts (setXWindow -> setScale). Item 13's live sync makes this
+    // TWO: the interim report during the gesture — the five synchronous
+    // notches coalesce into ONE rAF-throttled broadcast — AND the settle's
+    // idempotent catch-up. The triggering row's own wheel had already moved
+    // its scale, so its counter is not the assertion.
+    expect(egoPlot.setScaleCalls).toBe(2);
     expect(
       Math.abs(egoPlot.scales.x.min - Date.parse(fourth[1].from)),
     ).toBeLessThanOrEqual(2);
@@ -1520,6 +1523,51 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     // …and the thrust row took exactly it through the broadcast, even
     // though the settle triggered no re-query.
     expect(thrustPlot.scales.x).toEqual(egoPlot.scales.x);
+  });
+
+  it('an interim wheel event broadcasts the window to the other rows before any settle fires (CDR item 13)', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(3));
+
+    const thrustPlot = currentPlotFor(rowFor('thrust (lbf)'));
+    const egoPlot = currentPlotFor(rowFor('ego'));
+    const baseline = egoPlot.setScaleCalls;
+
+    // One small notch on the thrust row — inside the deadband, so the settle
+    // triggers no re-query. The INTERIM report rides the event itself: the
+    // ego row takes the window before the half-second settle could fire. The
+    // waitFor window (400ms) is shorter than the settle's 500ms debounce, so
+    // resolving on it proves the broadcast was the interim, not the settle.
+    const container = thrustPlot.container!;
+    container.dispatchEvent(
+      new WheelEvent('wheel', {
+        deltaY: -2,
+        deltaMode: 0,
+        clientX: 450,
+        clientY: 100,
+        cancelable: true,
+        bubbles: true,
+      }),
+    );
+    await waitFor(
+      () => expect(egoPlot.setScaleCalls).toBeGreaterThan(baseline),
+      { timeout: 400 },
+    );
+    // The live broadcast landed the notched window on the ego row directly —
+    // no settle, no re-query (the query count is unchanged).
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(3);
+    expect(
+      Math.abs(egoPlot.scales.x.min - thrustPlot.scales.x.min),
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs(egoPlot.scales.x.max - thrustPlot.scales.x.max),
+    ).toBeLessThanOrEqual(2);
   });
 
   it('a settle during an in-flight re-query still broadcasts its lens, and the landing keeps the newer window', async () => {

@@ -189,6 +189,17 @@ interface TimeseriesPlotProps {
    */
   onZoomSettle?: (range: [number, number]) => void;
   /**
+   * Live visual sync (CDR item 13): the visible window (epoch ms) reported
+   * per gesture event — a wheel notch or a drag-select release — alongside
+   * the settle report. The stack broadcasts it to the other rows immediately
+   * (direct setXWindow writes), so the whole stack moves together DURING the
+   * gesture instead of waiting for the settle debounce. rAF-throttled at the
+   * source (a burst within one frame coalesces to one report). The RE-QUERY
+   * stays at the settle; without this prop the plot keeps its self-contained
+   * lens.
+   */
+  onZoomInterim?: (range: [number, number]) => void;
+  /**
    * Row mode (row-plot D4; the dual-cursor amendment): report the RAW
    * pointer time (epoch ms) whenever the hovered bucket changes, and null
    * when the pointer leaves the plot — the stack broadcasts it to the other
@@ -246,6 +257,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       series,
       initialDateWindow,
       onZoomSettle,
+      onZoomInterim,
       onCursor,
       externalCursorTime,
       isCursorSource = false,
@@ -275,6 +287,11 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
     // over this ref instead.
     const onZoomSettleRef = useRef(onZoomSettle);
     onZoomSettleRef.current = onZoomSettle;
+    // The latest interim reporter, read by the wheel/pointer handlers: like
+    // the settle callback, the creation effect must not depend on the prop's
+    // identity (the parent's handler changes with its own state).
+    const onZoomInterimRef = useRef(onZoomInterim);
+    onZoomInterimRef.current = onZoomInterim;
     // The latest cursor reporter, read by the setCursor hook: like the
     // settle callback, the creation effect must not depend on the prop's
     // identity (the stack's handler changes with its own state).
@@ -983,7 +1000,42 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
           if (settled) onZoomSettleRef.current?.(settled);
         }, ZOOM_SETTLE_MS);
       };
-      const onPointerUp = () => scheduleSettle();
+      // Live visual sync (CDR item 13): the window rides upward per gesture
+      // event so the stack moves together DURING the gesture, not just at the
+      // settle. rAF-throttled: a burst of events within one frame coalesces
+      // into ONE report carrying the latest window (the source row's own
+      // redraw is per-event; the broadcast to the other rows rides the
+      // frame). jsdom lacks requestAnimationFrame — the setTimeout fallback
+      // keeps the idiom identical and testable.
+      let interimHandle: number | undefined;
+      let interimPending = false;
+      const cancelInterim = () => {
+        if (interimHandle === undefined) return;
+        window.cancelAnimationFrame(interimHandle);
+        window.clearTimeout(interimHandle);
+        interimHandle = undefined;
+        interimPending = false;
+      };
+      const reportInterim = () => {
+        if (!onZoomInterimRef.current || interimPending) return;
+        interimPending = true;
+        const schedule =
+          typeof window.requestAnimationFrame === 'function'
+            ? (cb: () => void) => window.requestAnimationFrame(cb)
+            : (cb: () => void) => window.setTimeout(cb, 16);
+        interimHandle = schedule(() => {
+          interimPending = false;
+          interimHandle = undefined;
+          const interim = xWindow(uplotRef.current);
+          if (interim) onZoomInterimRef.current?.(interim);
+        });
+      };
+      const onPointerUp = () => {
+        scheduleSettle();
+        // A drag-select release carries the window upward at once (the wheel
+        // notches ride reportInterim inside onWheel).
+        reportInterim();
+      };
       const onWheel = (event: WheelEvent) => {
         const u = uplotRef.current;
         if (!u || u !== graph) return;
@@ -1016,6 +1068,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         if (span >= clampHi - clampLo) {
           u.setScale('x', { min: clampLo, max: clampHi });
           scheduleSettle();
+          reportInterim();
           return;
         }
         // Keep the anchor at the cursor's FRACTIONAL position in the plot
@@ -1042,6 +1095,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         }
         u.setScale('x', { min: from, max: to });
         scheduleSettle();
+        reportInterim();
       };
       container.addEventListener('wheel', onWheel, { passive: false });
       // The drag-zoom is uPlot's own native cursor drag, which the component
@@ -1059,6 +1113,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         container.removeEventListener('pointerup', onPointerUp);
         container.removeEventListener('pointercancel', onPointerUp);
         window.clearTimeout(settleTimer);
+        cancelInterim();
         observer.disconnect();
       };
       layoutIdsRef.current = channels.map((c) => c.id);
