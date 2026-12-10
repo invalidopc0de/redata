@@ -1008,3 +1008,51 @@ clear):
 
 Queued with items 6-8 for the dispatch after the item 1/5 rework; one
 rebuild carries everything.
+
+### Product direction (Mark, 2026-12-09) — QuestaSim/Surfer-style shortcuts
+and gestures (item 10)
+
+Mark wants the wave-viewer shortcuts/interactions he knows from
+QuestaSim — "but only if they make sense in our context ... don't add
+keyboard shortcuts for interactions we don't have." The set was pulled
+from the reference he linked (QuestaSim GUI Reference v2024.2: the Zoom
+Toolbar table 3-27 — Zoom In `i`/`I`/`+` ×2, Zoom Out `o`/`O`/`-` ×2,
+Zoom Full `f`/`F`, Zoom Cursor `c`/`C` ×2 centered on the active cursor;
+the Mouse Modes table 3-12 — Edit Mode: "drag the left mouse button to
+select a range and drag the middle mouse button to zoom").
+
+**Mapped onto what the app HAS (adopted):**
+
+| Shortcut / gesture | QuestaSim origin | The app interaction it rides |
+| --- | --- | --- |
+| `f` / `F` | Zoom Full (`f`/`F`) | Zoom to Fit (item 8 — the renamed Reset zoom) |
+| `i` / `I` / `+` | Zoom In ×2 (`i`/`I`/`+`) | Zoom In (item 8), window-centred |
+| `o` / `O` / `-` | Zoom Out ×2 (`o`/`O`/`-`) | Zoom Out (item 8), window-centred |
+| `c` / `C` | Zoom Cursor ×2 (`c`/`C`) | Zoom In centred on the CURSOR time (the dual cursor, item 5); falls back to window-centred when no cursor exists |
+| Cmd+drag (Mac) / Ctrl+drag | Edit Mode's middle-drag zoom | Zoom to the dragged range; plain drag stays range-select. The lens/settle path carries it (item 8's shared path — no parallel zoom logic) |
+| middle-button drag | the actual Edit Mode mechanism | Same binding as Cmd/Ctrl+drag (QuestaSim-faithful; trackpad users have Cmd+drag) |
+
+**Deliberately NOT adopted (no app interaction — Mark's constraint):**
+Ctrl+c/v/x/z/y (no text editing, no undo), Ctrl+f (no find dialog),
+Ctrl+w (browser-reserved; the app's add paths are drag/Enter/inspector),
+bookmarks, Expanded-Time modes, Two Cursor Mode, Zoom between Cursors
+(needs two persistent cursors — the app has one pointer time), Zoom
+Other Window, and the persistent mouse-MODES concept (the app uses
+modifier gestures, not mode switching).
+
+**Carried at risk (flagged for veto):**
+- Firing scope: shortcuts fire when focus is NOT in a text input and no
+  modal dialog is open — including tree/inspector focus. All adopted
+  shortcuts are non-destructive view ops (Zoom to Fit undoes any of
+  them); the tree's own keys (arrows/Enter/Delete/Escape) are untouched.
+- The ×2 factor is the reference's own ("Zooms in by a factor of 2x"),
+  matching item 8's at-risk choice; clamps ride over (10 ms floor,
+  zoom-out-all-the-way = full-run overview).
+- PAN is NOT adopted — the app has no pan gesture, so per the constraint
+  it gets no shortcut; middle-drag-pan is flagged as a natural companion
+  if Mark wants the interaction itself (QuestaSim's Zoom/Pan modes).
+- Hotkeys dispatch into item 8's shared zoom actions (one module: the
+  toolbar buttons and the keys call the same code).
+
+Queued with items 6-9 for the dispatch after the item 1/5 rework; one
+rebuild carries everything.
