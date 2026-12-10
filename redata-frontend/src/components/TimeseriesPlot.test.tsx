@@ -1003,7 +1003,7 @@ describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
     }
   });
 
-  it('a drag-select release settles IMMEDIATELY — and clears a pending wheel timer (item 20)', () => {
+  it('a drag-select release settles on the next frame — past the mouseup commit — and clears a pending wheel timer (item 20)', () => {
     vi.useFakeTimers();
     try {
       const reports: [number, number][] = [];
@@ -1019,13 +1019,21 @@ describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
       // A wheel notch arms the debounce…
       zoomWheel(-200);
       const { min, max } = mocks.graphs[0].scales.x;
-      // …but the drag-select release is a deliberate act: the window is
-      // FINAL at pointer-up, so the report fires synchronously — and the
-      // pending wheel timer is cleared (no second report when it would
-      // have fired).
+      // …but the drag-select release is a deliberate act: the 500ms quiet
+      // period is gone. The report does NOT fire inside the pointerup
+      // handler — uPlot commits the selection's scale in a document-level
+      // mouseup the browser fires AFTER the pointerup, so a synchronous
+      // read would report the pre-drag window (the deadband would reject
+      // the unchanged lens). The read rides the next frame (the
+      // reportInterim idiom, the timeout fallback under fake timers):
+      // the committed window goes up.
       container.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+      expect(reports).toHaveLength(0);
+      vi.advanceTimersByTime(16);
       expect(reports).toHaveLength(1);
       expect(reports[0]).toEqual([min, max]);
+      // The pending wheel timer was cleared at once — no second report
+      // when it would have fired.
       vi.advanceTimersByTime(600);
       expect(reports).toHaveLength(1);
     } finally {

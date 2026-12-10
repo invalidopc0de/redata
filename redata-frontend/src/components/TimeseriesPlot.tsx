@@ -1047,13 +1047,49 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
        * clear any pending wheel timer. The parent's applyZoomWindow carries
        * the guards — the busy gate, the deadband, the two-trigger query
        * gates, the generation guard — so an immediate report is the same
-       * code path minus the timer.
+       * code path minus the timer. For the gestures whose window is FINAL
+       * at pointer-up (the middle-drag pan: our own per-move setScale
+       * commits it); the drag-select release reads a frame out instead
+       * (settleAfterCommit below).
        */
       const settleNow = () => {
         if (!onZoomSettleRef.current) return;
         window.clearTimeout(settleTimer);
         settleTimer = undefined;
         reportSettled();
+      };
+      /**
+       * The drag-select release's immediate settle (item 20). "Immediate"
+       * means the 500ms quiet period is gone — but the READ must still
+       * land after uPlot commits the drag: uPlot applies the selection's
+       * scale in a document-level mouseup handler, and the browser fires
+       * that AFTER the pointerup this settles from, so a synchronous read
+       * would report the PRE-drag window (the deadband would reject the
+       * unchanged lens). The report rides one frame — the reportInterim
+       * idiom, rAF with a timeout fallback: past the commit, still instant
+       * to the user. The pending wheel timer clears at once; the gesture
+       * is deliberate.
+       */
+      let settleFrame: number | undefined;
+      const cancelSettleFrame = () => {
+        if (settleFrame === undefined) return;
+        window.cancelAnimationFrame(settleFrame);
+        window.clearTimeout(settleFrame);
+        settleFrame = undefined;
+      };
+      const settleAfterCommit = () => {
+        if (!onZoomSettleRef.current) return;
+        window.clearTimeout(settleTimer);
+        settleTimer = undefined;
+        cancelSettleFrame();
+        const schedule =
+          typeof window.requestAnimationFrame === 'function'
+            ? (cb: () => void) => window.requestAnimationFrame(cb)
+            : (cb: () => void) => window.setTimeout(cb, 16);
+        settleFrame = schedule(() => {
+          settleFrame = undefined;
+          reportSettled();
+        });
       };
       // Live visual sync (CDR item 13): the window rides upward per gesture
       // event so the stack moves together DURING the gesture, not just at the
@@ -1093,10 +1129,12 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         // so the re-query could fan out twice.
         if (event.type === 'pointerup' && panBtn !== null) return;
         // Item 20: the drag-select release is a deliberate act — the
-        // window is FINAL at pointer-up. Settle immediately (and clear
-        // any pending wheel timer) instead of waiting out the debounce;
-        // the wheel keeps the debounce (the accumulating gesture).
-        settleNow();
+        // window is final at pointer-up, so the settle skips the quiet
+        // period. The READ rides the next frame (settleAfterCommit):
+        // uPlot commits the selection in a document-level mouseup the
+        // browser fires after this pointerup. The wheel keeps the
+        // debounce (the accumulating gesture).
+        settleAfterCommit();
         // A drag-select release carries the window upward at once (the wheel
         // notches ride reportInterim inside onWheel).
         reportInterim();
@@ -1294,6 +1332,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
         container.removeEventListener('pointermove', onPanMove);
         container.removeEventListener('pointerup', onPanUp);
         window.clearTimeout(settleTimer);
+        cancelSettleFrame();
         cancelInterim();
         observer.disconnect();
       };
