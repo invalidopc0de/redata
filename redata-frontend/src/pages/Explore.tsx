@@ -16,6 +16,7 @@ import {
   runStreamsQuery,
   createPlotSnapshotDocument,
   plotSnapshotQuery,
+  annotationsQuery,
 } from '@/api/operations';
 import { client } from '@/api/client';
 import {
@@ -32,6 +33,7 @@ import {
   type Range,
   type Snapshot,
 } from '@/api/timeseries';
+import type { Tag } from '@/api/tags';
 import Nav from '@/components/Nav';
 import {
   ChannelTree,
@@ -43,6 +45,8 @@ import {
 import { nodeKey, type TreeNodeRef } from '@/lib/treeKeys';
 import { CapturePopover } from '@/components/CapturePopover';
 import { ExploreInspector, InspectorRail } from '@/components/ExploreInspector';
+import { TagFormDialog } from '@/components/TagFormDialog';
+import { TagDeleteDialog } from '@/components/TagDeleteDialog';
 import {
   RunSelectorDialog,
   type RunDetails,
@@ -119,6 +123,133 @@ function pruneRowsData(
     if (prev[row.id]) kept[row.id] = prev[row.id];
   }
   return kept;
+}
+
+/**
+ * Content equality for the feeds' report-up dedupe: the same tags in the
+ * same order (the server's order is canonical — start, then name). A
+ * repeated report with an unchanged list must be a no-op, or the feed's
+ * effect would loop on a fresh array identity.
+ */
+function sameTagList(a: Tag[], b: Tag[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.id !== y.id ||
+      x.name !== y.name ||
+      x.start !== y.start ||
+      x.end !== y.end ||
+      x.channelId !== y.channelId ||
+      x.updatedAt !== y.updatedAt ||
+      x.metadata.length !== y.metadata.length ||
+      x.metadata.some(
+        (kv, j) => kv.key !== y.metadata[j].key || kv.value !== y.metadata[j].value,
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The edit form's picker channels (design D6): the row that carries the
+ * tag's channel first, else a row of the tag's run. The tag's own channel
+ * joins the list when no offered row carries it — the link is immutable
+ * after placement (the update mutation carries name and metadata only,
+ * D2), so the form shows the picker disabled and the current link must
+ * stay visible even when no plotted row knows it.
+ */
+function tagChannelsForEdit(
+  tag: Tag,
+  rows: Row[],
+  channelsById: Record<string, PlotChannel>,
+): { id: string; name: string }[] {
+  const rowChannels = (row: Row): PlotChannel[] =>
+    row.channelIds
+      .map((id) => channelsById[id])
+      .filter((c): c is PlotChannel => c !== undefined);
+  let fallback: PlotChannel[] = [];
+  for (const row of rows) {
+    const chans = rowChannels(row);
+    if (
+      tag.channelId !== null &&
+      chans.some((c) => c.id === tag.channelId)
+    ) {
+      return withTagChannel(tag, chans, channelsById);
+    }
+    if (fallback.length === 0 && chans.some((c) => c.runId === tag.runId)) {
+      fallback = chans;
+    }
+  }
+  return withTagChannel(tag, fallback, channelsById);
+}
+
+function withTagChannel(
+  tag: Tag,
+  chans: PlotChannel[],
+  channelsById: Record<string, PlotChannel>,
+): { id: string; name: string }[] {
+  const out = chans.map((c) => ({ id: c.id, name: c.name }));
+  if (tag.channelId !== null && !out.some((c) => c.id === tag.channelId)) {
+    const known = channelsById[tag.channelId];
+    out.push({ id: tag.channelId, name: known?.name ?? tag.channelId });
+  }
+  return out;
+}
+
+/**
+ * One run's tag feed (annotations design D2): a single annotations
+ * subscription reported up to Explore's tags-by-run map. The app runs
+ * without a cache exchange (the client's comment is the reason), so every
+ * surface that needs a run's tags shares THIS subscription instead of
+ * opening its own — Explore renders one feed per run that needs tags
+ * (the plotted runs plus the inspected run), and mutations refresh them
+ * through the revision counter (the refreshSignal idiom). Paused in
+ * snapshot replay: the frozen set replaces the live table entirely
+ * (REQ-ann.snapshot — a seeded session NEVER queries live tags).
+ */
+function RunTagFeed({
+  runId,
+  paused,
+  revision,
+  onTags,
+}: {
+  runId: string;
+  paused: boolean;
+  revision: number;
+  onTags: (runId: string, tags: Tag[]) => void;
+}) {
+  const [state, refetch] = useQuery({
+    query: annotationsQuery,
+    variables: { runId },
+    pause: paused,
+  });
+  const tags = state.data?.annotations ?? null;
+
+  // The report-up: the parent's setter dedupes by content, so a repeated
+  // report with an unchanged list is a no-op — no state churn, no loop.
+  const onTagsRef = useRef(onTags);
+  onTagsRef.current = onTags;
+  useEffect(() => {
+    if (tags !== null) onTagsRef.current(runId, tags);
+  }, [runId, tags]);
+
+  // The mount's own fetch covers the first paint; the revision bumps
+  // (a save or delete landed) refetch every feed.
+  const firstRef = useRef(true);
+  useEffect(() => {
+    if (firstRef.current) {
+      firstRef.current = false;
+      return;
+    }
+    void refetch();
+  }, [revision, refetch]);
+
+  return null;
 }
 
 /**
@@ -366,6 +497,37 @@ function Explore() {
   // announcements stay (visible AND announced). Lifecycle matches
   // seedError's: the next query start or removal clears it.
   const [plotNotice, setPlotNotice] = useState<string | null>(null);
+  // --- Tags (the annotations slice) -------------------------------------
+  // The live tag sets by run, fed by one RunTagFeed subscription per run
+  // that needs them (plotted runs + the inspected run). The app runs
+  // without a cache exchange, so the feeds are the single source: the
+  // marker overlays and the inspector's Tags section both render from
+  // here, and mutations refresh them through tagsRevision.
+  const [tagsByRun, setTagsByRun] = useState<Record<string, Tag[]>>({});
+  // The snapshot's frozen tag set (annotations design D3): non-null only
+  // in a seeded session, where it REPLACES the live table — the feeds
+  // pause and every surface renders the frozen set. Null in a live
+  // session. Seeded in the same batch as the seed's rows; cleared when
+  // the plot rolls back or the session leaves snapshot mode.
+  const [frozenTags, setFrozenTags] = useState<Tag[] | null>(null);
+  // Bumped after a successful tag mutation: every feed refetches (the
+  // refreshSignal idiom — no cache exchange means no automatic refresh).
+  const [tagsRevision, setTagsRevision] = useState(0);
+  // The tag selected on the plot (a marker click): the inspector's list
+  // scrolls to its entry. Set by the marker path only — the list path
+  // selects AND jumps (onJumpToTag below).
+  const [selectedTagId, setSelectedTagId] = useState<string | null>(null);
+  // The placement/edit form's open state (design D4/D6): null closed;
+  // the payload carries the mode (editing null = create), the anchor the
+  // gesture resolved, the run, and the channels the picker offers.
+  const [tagForm, setTagForm] = useState<{
+    editing: Tag | null;
+    anchor: { startMs: number; endMs: number | null } | null;
+    runId: string;
+    channels: { id: string; name: string }[];
+  } | null>(null);
+  // The tag whose deletion is pending (the destructive confirm — D6).
+  const [deleteTag, setDeleteTag] = useState<Tag | null>(null);
   // Per-row plot handles, keyed by row id. A REF, never state: the registry
   // churns on every attach/detach (a re-query's recreation swaps handles)
   // and nothing renders from it — the lens broadcast, the width read, and
@@ -680,6 +842,10 @@ function Explore() {
     setPointerTime(null);
     setSourceRowId(null);
     setPlotNotice(null);
+    // The rollback lands on a clean, fully usable LIVE Explore: the
+    // frozen tag set and any tag selection go with the rolled-back plot.
+    setFrozenTags(null);
+    setSelectedTagId(null);
   }, []);
 
   // Seed a snapshot-seeded session: one imperative lookup per code visit,
@@ -709,8 +875,12 @@ function Explore() {
       // never hijacks the bare session's plot. A seed that already
       // committed keeps its state — plot state is ephemeral by design —
       // and outcomes are stored per code, so a revisit re-applies or
-      // re-seeds.
+      // re-seeds. The frozen tag set does NOT keep: the bare session is a
+      // live Explore (new rows' runs need live tags, and the seeded rows'
+      // runs would otherwise strand on a frozen set no feed can refresh);
+      // a revisit re-seeds it from the stored outcome.
       snapshotFetchRef.current = null;
+      setFrozenTags(null);
       // CR-5-1: settle STRANDED 'loading' rows at bare entry. The
       // double-navigation interleave — an op in flight on bare → navigate
       // to a code (the generation bumps) → back to bare before the lookup
@@ -769,6 +939,12 @@ function Explore() {
       registerChannels(channels);
       setRows([row]);
       setRowsData({});
+      // The frozen tag set seeds in the SAME batch as the channels
+      // (annotations design D3 / REQ-ann.snapshot): the seeded session
+      // renders the frozen set and NEVER queries the live table — the
+      // feeds pause while frozenTags is set, so post-capture changes
+      // cannot leak.
+      setFrozenTags(snap.tags);
       // Same batch as the rows (CR-4-1): the seed IS a scope entry.
       scopePlottedRuns(channels);
       setQueriedRange(range);
@@ -2081,6 +2257,140 @@ function Explore() {
     return [from / 1000, to / 1000];
   }, [lensWindow, queriedRange]);
 
+  // --- Tag wiring (annotations design D4/D5) ---------------------------------
+
+  // The active tag map: the frozen set (grouped by run) in a seeded
+  // session, the live feeds otherwise. One derivation both the overlays
+  // and the inspector read — the replay applies the same visibility rules
+  // to the frozen set (D5), so the two paths share every downstream
+  // surface.
+  const activeTagsByRun = useMemo(() => {
+    if (frozenTags === null) return tagsByRun;
+    const map: Record<string, Tag[]> = {};
+    for (const tag of frozenTags) {
+      (map[tag.runId] ??= []).push(tag);
+    }
+    return map;
+  }, [frozenTags, tagsByRun]);
+
+  // The run the inspector shows tags for: the selected run, or the
+  // selected channel's run (design D4: the Tags section speaks for the
+  // selected run's run).
+  const inspectorRunId =
+    selection?.kind === 'run'
+      ? selection.id
+      : selection?.kind === 'channel'
+        ? selection.channel.runId
+        : null;
+
+  // The feed set: every plotted run plus the inspected run (the
+  // inspector shows tags for a run that may not be plotted). One
+  // subscription per run, shared by every surface that needs it.
+  const feedRunIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of rows) {
+      for (const id of row.channelIds) {
+        const channel = channelsById[id];
+        if (channel) ids.add(channel.runId);
+      }
+    }
+    if (inspectorRunId !== null) ids.add(inspectorRunId);
+    return [...ids];
+  }, [rows, channelsById, inspectorRunId]);
+
+  // The feeds' report-up sink (content-deduped — see sameTagList).
+  const handleFeedTags = useCallback((runId: string, tags: Tag[]) => {
+    setTagsByRun((prev) => {
+      const existing = prev[runId];
+      if (existing !== undefined && sameTagList(existing, tags)) return prev;
+      return { ...prev, [runId]: tags };
+    });
+  }, []);
+
+  const bumpTagsRevision = useCallback(() => {
+    setTagsRevision((prev) => prev + 1);
+  }, []);
+
+  // A placement gesture resolved (design D4): the form opens with the
+  // gesture's anchor, the row's run, and the row's channels for the
+  // picker. A row is single-run in practice; a multi-run row anchors on
+  // its first channel's run (the tag is run-scoped — the anchor's row
+  // carries the run it belongs to).
+  const handlePlaceTag = useCallback(
+    (rowId: string, anchor: { startMs: number; endMs: number | null }) => {
+      const row = rows.find((r) => r.id === rowId);
+      if (!row) return;
+      const chans = row.channelIds
+        .map((id) => channelsById[id])
+        .filter((c): c is PlotChannel => c !== undefined);
+      const runId = chans[0]?.runId;
+      if (runId === undefined) return;
+      setTagForm({
+        editing: null,
+        anchor,
+        runId,
+        channels: chans.map((c) => ({ id: c.id, name: c.name })),
+      });
+    },
+    [rows, channelsById],
+  );
+
+  // The marker path: select only (the marker is visible by definition —
+  // no jump; the popover rides the overlay).
+  const handleSelectTag = useCallback((tag: Tag) => {
+    setSelectedTagId(tag.id);
+  }, []);
+
+  // The list path (design D4 / REQ-ann.view): select AND bring the anchor
+  // into view — the shared lens jumps to a window centred on the anchor at
+  // the current span (the navigator's jump semantics), riding the ONE
+  // shared zoom path.
+  const handleJumpToTag = useCallback(
+    (tag: Tag) => {
+      setSelectedTagId(tag.id);
+      const anchorUs = parseEpochUs(tag.start);
+      if (anchorUs === null || axisRange === null) return;
+      const anchor = anchorUs / 1000;
+      const span = axisRange[1] - axisRange[0];
+      applyZoomWindow(anchor - span / 2, anchor + span / 2, {
+        width: measuredPlotWidth(),
+      });
+    },
+    [axisRange, applyZoomWindow, measuredPlotWidth],
+  );
+
+  // Edit (design D6): the same form, prefilled; the picker shows the
+  // link disabled (immutable after placement — D2's update surface).
+  const handleEditTag = useCallback(
+    (tag: Tag) => {
+      setTagForm({
+        editing: tag,
+        anchor: null,
+        runId: tag.runId,
+        channels: tagChannelsForEdit(tag, rows, channelsById),
+      });
+    },
+    [rows, channelsById],
+  );
+
+  const handleDeleteTag = useCallback((tag: Tag) => {
+    setDeleteTag(tag);
+  }, []);
+
+  const handleTagFormSaved = useCallback(() => {
+    setTagForm(null);
+    bumpTagsRevision();
+  }, [bumpTagsRevision]);
+
+  const handleTagDeleted = useCallback(() => {
+    const deleted = deleteTag;
+    setDeleteTag(null);
+    if (deleted !== null) {
+      setSelectedTagId((selected) => (selected === deleted.id ? null : selected));
+    }
+    bumpTagsRevision();
+  }, [deleteTag, bumpTagsRevision]);
+
   return (
     <div className="flex h-dvh flex-col">
       <Nav />
@@ -2328,6 +2638,13 @@ function Explore() {
               onToggleRowFold={toggleRowFold}
               registerHandle={registerHandle}
               onReorder={handleReorder}
+              tagsByRun={activeTagsByRun}
+              selectedTagId={selectedTagId}
+              canTag={frozenTags === null}
+              onPlaceTag={handlePlaceTag}
+              onSelectTag={handleSelectTag}
+              onEditTag={handleEditTag}
+              onDeleteTag={handleDeleteTag}
             />
           </figure>
         </section>
@@ -2350,6 +2667,12 @@ function Explore() {
           onAddToPlot={addChannel}
           onRemoveFromPlot={removeChannel}
           onToggleCollapsed={() => setInspectorOpen(false)}
+          tags={inspectorRunId !== null ? activeTagsByRun[inspectorRunId] ?? [] : []}
+          selectedTagId={selectedTagId}
+          onJumpToTag={handleJumpToTag}
+          onEditTag={handleEditTag}
+          onDeleteTag={handleDeleteTag}
+          tagsReadOnly={frozenTags !== null}
         />
         {!inspectorOpen && (
           <InspectorRail onOpen={() => setInspectorOpen(true)} />
@@ -2376,6 +2699,47 @@ function Explore() {
             return missing.length === 0 ? prev : [...prev, ...missing];
           })
         }
+      />
+
+      {/* The tag feeds (annotations design D2): one annotations
+          subscription per run that needs tags — the plotted runs plus the
+          inspected run. Paused in replay: the frozen set replaces the
+          live table entirely (REQ-ann.snapshot — a seeded session never
+          queries live tags). */}
+      {feedRunIds.map((runId) => (
+        <RunTagFeed
+          key={runId}
+          runId={runId}
+          paused={frozenTags !== null}
+          revision={tagsRevision}
+          onTags={handleFeedTags}
+        />
+      ))}
+
+      {/* The placement/edit form (design D4/D6): one dialog for both
+          modes — the payload carries the mode, the gesture's anchor, and
+          the picker's channels. The server's rejections surface in the
+          form's error line AND the plot-notice idiom announces them. */}
+      <TagFormDialog
+        open={tagForm !== null}
+        onOpenChange={(open) => {
+          if (!open) setTagForm(null);
+        }}
+        editing={tagForm?.editing ?? null}
+        anchor={tagForm?.anchor ?? null}
+        runId={tagForm?.runId ?? ''}
+        channels={tagForm?.channels ?? []}
+        onSaved={handleTagFormSaved}
+        onNotice={announcePlotNotice}
+      />
+
+      {/* The deletion confirmation (design D6 / REQ-ann.manage): the
+          destructive idiom, permanent. */}
+      <TagDeleteDialog
+        tag={deleteTag}
+        onClose={() => setDeleteTag(null)}
+        onDeleted={handleTagDeleted}
+        onNotice={announcePlotNotice}
       />
 
       {/* The confirm that drops the run's plotted channels (Mark,

@@ -2,11 +2,25 @@
 type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
 /** Internal type. DO NOT USE DIRECTLY. */
 export type Incremental<T> = T | { [P in keyof T]?: P extends ' $fragmentName' | '__typename' ? T[P] : never };
+export type AnnotationInput = {
+  channelId?: string | number | null | undefined;
+  end?: string | null | undefined;
+  metadata?: Array<KeyValueInput> | null | undefined;
+  name: string;
+  runId: string | number;
+  start: string;
+};
+
 export type IngestJobStatus =
   | 'COMPLETE'
   | 'FAILED'
   | 'INGESTING'
   | 'RECEIVED';
+
+export type KeyValueInput = {
+  key: string;
+  value: string;
+};
 
 export type NewRun = {
   name: string;
@@ -158,7 +172,7 @@ export type PlotSnapshotQueryVariables = Exact<{
 }>;
 
 
-export type PlotSnapshotQuery = { plotSnapshot: { code: string, createdAt: string, from: string, to: string, buckets: number, zoomFrom: string | null, zoomTo: string | null, channels: Array<{ id: string, name: string, unit: string | null, sourceColumn: string, rowCount: number | null, tsMin: string | null, tsMax: string | null, runId: string, runName: string }> } | null };
+export type PlotSnapshotQuery = { plotSnapshot: { code: string, createdAt: string, from: string, to: string, buckets: number, zoomFrom: string | null, zoomTo: string | null, channels: Array<{ id: string, name: string, unit: string | null, sourceColumn: string, rowCount: number | null, tsMin: string | null, tsMax: string | null, runId: string, runName: string }>, tags: Array<{ id: string, runId: string, channelId: string | null, start: string, end: string | null, name: string, createdAt: string, updatedAt: string, metadata: Array<{ key: string, value: string }> }> } | null };
 
 export type CreatePlotSnapshotMutationVariables = Exact<{
   input: PlotSnapshotInput;
@@ -166,3 +180,33 @@ export type CreatePlotSnapshotMutationVariables = Exact<{
 
 
 export type CreatePlotSnapshotMutation = { createPlotSnapshot: { code: string } };
+
+export type AnnotationsQueryVariables = Exact<{
+  runId: string | number;
+}>;
+
+
+export type AnnotationsQuery = { annotations: Array<{ id: string, runId: string, channelId: string | null, start: string, end: string | null, name: string, createdAt: string, updatedAt: string, metadata: Array<{ key: string, value: string }> }> };
+
+export type CreateAnnotationMutationVariables = Exact<{
+  input: AnnotationInput;
+}>;
+
+
+export type CreateAnnotationMutation = { createAnnotation: { id: string, runId: string, channelId: string | null, start: string, end: string | null, name: string, createdAt: string, updatedAt: string, metadata: Array<{ key: string, value: string }> } };
+
+export type UpdateAnnotationMutationVariables = Exact<{
+  id: string | number;
+  name?: string | null | undefined;
+  metadata?: Array<KeyValueInput> | KeyValueInput | null | undefined;
+}>;
+
+
+export type UpdateAnnotationMutation = { updateAnnotation: { id: string, runId: string, channelId: string | null, start: string, end: string | null, name: string, createdAt: string, updatedAt: string, metadata: Array<{ key: string, value: string }> } };
+
+export type DeleteAnnotationMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type DeleteAnnotationMutation = { deleteAnnotation: boolean };

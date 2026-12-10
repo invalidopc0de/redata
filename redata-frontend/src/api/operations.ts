@@ -4,10 +4,16 @@
 // documents, run `bun run codegen`.
 import { gql, type TypedDocumentNode } from '@urql/core';
 import type {
+  AnnotationsQuery,
+  AnnotationsQueryVariables,
+  CreateAnnotationMutation,
+  CreateAnnotationMutationVariables,
   CreatePlotSnapshotMutation,
   CreatePlotSnapshotMutationVariables,
   CreateRunMutation,
   CreateRunMutationVariables,
+  DeleteAnnotationMutation,
+  DeleteAnnotationMutationVariables,
   DeleteRunMutation,
   DeleteRunMutationVariables,
   DeleteRunPropertyMutation,
@@ -34,6 +40,8 @@ import type {
   SetRunPropertyMutationVariables,
   SystemsQuery,
   SystemsQueryVariables,
+  UpdateAnnotationMutation,
+  UpdateAnnotationMutationVariables,
   UpdateRunMutation,
   UpdateRunMutationVariables,
   UpdateRunPropertyMutation,
@@ -345,6 +353,20 @@ export const plotSnapshotQuery: TypedDocumentNode<
         runId
         runName
       }
+      tags {
+        id
+        runId
+        channelId
+        start
+        end
+        name
+        metadata {
+          key
+          value
+        }
+        createdAt
+        updatedAt
+      }
     }
   }
 `;
@@ -364,5 +386,94 @@ export const createPlotSnapshotDocument: TypedDocumentNode<
     createPlotSnapshot(input: $input) {
       code
     }
+  }
+`;
+
+// --- Annotations (the tag slice) -----------------------------------------------
+
+// Every tag operation selects the same shape: the anchor (a point when end
+// is null, a span when it is set), the optional channel association, and
+// the ordered metadata pairs. The anchor times are the server's six-digit
+// RFC3339 UTC strings — the app's epoch parser reads them unchanged.
+export const annotationsQuery: TypedDocumentNode<
+  AnnotationsQuery,
+  AnnotationsQueryVariables
+> = gql`
+  query Annotations($runId: ID!) {
+    annotations(runId: $runId) {
+      id
+      runId
+      channelId
+      start
+      end
+      name
+      metadata {
+        key
+        value
+      }
+      createdAt
+      updatedAt
+    }
+  }
+`;
+
+// Tag creation (REQ-ann.create): the server's rejections (empty name,
+// unparseable time, end before start, unknown run or channel) surface as
+// GraphQL errors with the verbatim reason — the placement form shows them
+// in its error line and announces them.
+export const createAnnotationDocument: TypedDocumentNode<
+  CreateAnnotationMutation,
+  CreateAnnotationMutationVariables
+> = gql`
+  mutation CreateAnnotation($input: AnnotationInput!) {
+    createAnnotation(input: $input) {
+      id
+      runId
+      channelId
+      start
+      end
+      name
+      metadata {
+        key
+        value
+      }
+      createdAt
+      updatedAt
+    }
+  }
+`;
+
+// Tag update: name and/or metadata (the given fields apply; the absent
+// ones keep their values — the server's field semantics).
+export const updateAnnotationDocument: TypedDocumentNode<
+  UpdateAnnotationMutation,
+  UpdateAnnotationMutationVariables
+> = gql`
+  mutation UpdateAnnotation($id: ID!, $name: String, $metadata: [KeyValueInput!]) {
+    updateAnnotation(id: $id, name: $name, metadata: $metadata) {
+      id
+      runId
+      channelId
+      start
+      end
+      name
+      metadata {
+        key
+        value
+      }
+      createdAt
+      updatedAt
+    }
+  }
+`;
+
+// Tag deletion: permanent (the UI confirms with the destructive idiom —
+// REQ-ann.manage).
+export const deleteAnnotationDocument: TypedDocumentNode<
+  DeleteAnnotationMutation,
+  DeleteAnnotationMutationVariables
+> = gql`
+  mutation DeleteAnnotation($id: ID!) {
+    deleteAnnotation(id: $id)
   }
 `;

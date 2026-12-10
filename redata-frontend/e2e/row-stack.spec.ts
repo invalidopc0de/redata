@@ -1206,14 +1206,18 @@ test.describe('row stack (row-plot)', () => {
         q.channelIds.includes(thrustId) && q.channelIds.includes(egoId);
       expect(hasBoth, 'no query carries the flat set').toBe(false);
     }
-    // The row stack adds no new GraphQL operation: the tree's own reads and
-    // the existing series query are the whole surface.
+    // The row stack adds no new GraphQL operation: the tree's own reads
+    // and the existing series query are the whole surface — plus the
+    // annotations slice's tag feeds (one Annotations query per plotted
+    // run, the markers' data source; the tag-mode toggle is off here, so
+    // it is the feeds alone).
     const allowed = new Set([
       'Runs',
       'Run',
       'RunStreams',
       'RunChannels',
       'Series',
+      'Annotations',
     ]);
     for (const name of opNames) {
       expect(allowed.has(name), `unexpected GraphQL operation: ${name}`).toBe(

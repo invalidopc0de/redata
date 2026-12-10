@@ -141,6 +141,13 @@ const renderStack = (overrides: Partial<Parameters<typeof RowStack>[0]> = {}) =>
       onReorder={() => {}}
       onNavigatorInterim={() => {}}
       onNavigatorCommit={() => {}}
+      tagsByRun={{}}
+      selectedTagId={null}
+      canTag={true}
+      onPlaceTag={() => {}}
+      onSelectTag={() => {}}
+      onEditTag={() => {}}
+      onDeleteTag={() => {}}
       {...overrides}
     />,
   );
@@ -180,6 +187,13 @@ const axisStackElement = (rowsData: Record<string, RowData>) => (
     onReorder={() => {}}
     onNavigatorInterim={() => {}}
     onNavigatorCommit={() => {}}
+    tagsByRun={{}}
+    selectedTagId={null}
+    canTag={true}
+    onPlaceTag={() => {}}
+    onSelectTag={() => {}}
+    onEditTag={() => {}}
+    onDeleteTag={() => {}}
   />
 );
 
@@ -441,6 +455,13 @@ describe('RowStack', () => {
         onReorder={() => {}}
         onNavigatorInterim={() => {}}
         onNavigatorCommit={() => {}}
+        tagsByRun={{}}
+        selectedTagId={null}
+        canTag={true}
+        onPlaceTag={() => {}}
+        onSelectTag={() => {}}
+        onEditTag={() => {}}
+        onDeleteTag={() => {}}
       />
     );
     plotChannelsSeen.seen.length = 0;
@@ -821,6 +842,13 @@ describe('per-row manual collapse (item 18)', () => {
         onReorder={() => {}}
         onNavigatorInterim={() => {}}
         onNavigatorCommit={() => {}}
+        tagsByRun={{}}
+        selectedTagId={null}
+        canTag={true}
+        onPlaceTag={() => {}}
+        onSelectTag={() => {}}
+        onEditTag={() => {}}
+        onDeleteTag={() => {}}
       />
     );
     // Focus ANOTHER row: the folded row renders as a strip carrying the

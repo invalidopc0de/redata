@@ -26,11 +26,20 @@ function harness(
   over: {
     selection?: Parameters<typeof ExploreInspector>[0]['selection'];
     plottedIds?: Set<string>;
+    tags?: Parameters<typeof ExploreInspector>[0]['tags'];
+    selectedTagId?: string | null;
+    onJumpToTag?: ReturnType<typeof vi.fn>;
+    onEditTag?: ReturnType<typeof vi.fn>;
+    onDeleteTag?: ReturnType<typeof vi.fn>;
+    tagsReadOnly?: boolean;
   } = {},
 ) {
   const onAddToPlot = vi.fn();
   const onRemoveFromPlot = vi.fn();
   const onToggleCollapsed = vi.fn();
+  const onJumpToTag = over.onJumpToTag ?? vi.fn();
+  const onEditTag = over.onEditTag ?? vi.fn();
+  const onDeleteTag = over.onDeleteTag ?? vi.fn();
   render(
     <MemoryRouter>
       <ExploreInspector
@@ -45,10 +54,23 @@ function harness(
         onAddToPlot={onAddToPlot}
         onRemoveFromPlot={onRemoveFromPlot}
         onToggleCollapsed={onToggleCollapsed}
+        tags={over.tags ?? []}
+        selectedTagId={over.selectedTagId ?? null}
+        onJumpToTag={onJumpToTag}
+        onEditTag={onEditTag}
+        onDeleteTag={onDeleteTag}
+        tagsReadOnly={over.tagsReadOnly ?? false}
       />
     </MemoryRouter>,
   );
-  return { onAddToPlot, onRemoveFromPlot, onToggleCollapsed };
+  return {
+    onAddToPlot,
+    onRemoveFromPlot,
+    onToggleCollapsed,
+    onJumpToTag,
+    onEditTag,
+    onDeleteTag,
+  };
 }
 
 describe('ExploreInspector (channel view)', () => {
