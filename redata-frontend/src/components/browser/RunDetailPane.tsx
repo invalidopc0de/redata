@@ -25,13 +25,15 @@ interface RunDetailPaneProps {
   onRunDeleted: () => void;
 }
 
-/** The group · system crumb for the selected run (D4's right pane top). */
+/** The group · system crumb for the selected run (D4's right pane top).
+ * A system-less run shows the dash placeholder — the "No system" fact
+ * lives in the run's own subheader, not duplicated here. */
 function crumbFor(
   run: { system?: { id: string; name: string } | null } | null | undefined,
   systems: FlatSystem[],
   groups: FlatGroup[],
 ): string {
-  if (!run?.system) return 'No system';
+  if (!run?.system) return '—';
   const system = systems.find((s) => s.id === run.system!.id);
   const parts: string[] = [];
   let groupId = system?.groupId ?? null;

@@ -1,0 +1,371 @@
+import { test, expect, type Page } from '@playwright/test';
+import { gql, uniqueName, watchConsoleErrors } from './helpers';
+
+// The run-browser journeys (docs/user-stories.md "Stories — run browser"):
+// US-runb.find, US-runb.tree, US-runb.inspect, US-runb.saved-views, plus the
+// URL/deep-link contract (REQ-runb.deeplink) and the failure states. The
+// group tree ships EMPTY (D5: the real topology is deploy data, and v1 has
+// no group mutation), so these journeys drive the reachable surface —
+// ungrouped systems, their runs, facets, saved views, and the detail pane.
+// Server-side subtree rollups are covered by the Go integration tests and
+// the client-side assembly by treeModel's unit tests.
+
+interface Seed {
+  runId: string;
+  systemId?: string;
+}
+
+/** Seed a system (reusing a stable name) and a run carrying properties. */
+async function seedRun(
+  page: Page,
+  name: string,
+  props: Record<string, string>,
+  systemName?: string,
+): Promise<Seed> {
+  let systemId: string | undefined;
+  if (systemName) {
+    const existing = await gql<{ systems: { id: string; name: string }[] }>(
+      page.request,
+      '{ systems { id name } }',
+    );
+    systemId =
+      existing.systems.find((s) => s.name === systemName)?.id ??
+      (
+        await gql<{ createSystem: { id: string } }>(
+          page.request,
+          'mutation($input: NewSystem!) { createSystem(input: $input) { id } }',
+          { input: { name: systemName } },
+        )
+      ).createSystem.id;
+  }
+  const created = await gql<{ createRun: { id: string } }>(
+    page.request,
+    'mutation($input: NewRun!) { createRun(input: $input) { id } }',
+    { input: { name, systemId } },
+  );
+  const runId = created.createRun.id;
+  for (const [key, value] of Object.entries(props)) {
+    await gql(
+      page.request,
+      'mutation($input: NewRunProperty!) { setRunProperty(input: $input) { id } }',
+      { input: { runId, name: key, value } },
+    );
+  }
+  return { runId, systemId };
+}
+
+async function cleanup(page: Page, seeds: Seed[]) {
+  for (const seed of seeds) {
+    await gql(page.request, 'mutation($id: ID!) { deleteRun(id: $id) }', {
+      id: seed.runId,
+    });
+  }
+}
+
+const SEARCH = 'Search runs, systems, and properties';
+
+test.describe('US-runb.find — find a recent run fast', () => {
+  test('search narrows the tree live across names, systems, and properties', async ({
+    page,
+  }) => {
+    const errors = watchConsoleErrors(page);
+    const tag = uniqueName('find');
+    const seeds: Seed[] = [];
+    try {
+      seeds.push(await seedRun(page, `${tag} alpha`, { vehicle: 'V42' }, `${tag} pad`));
+      seeds.push(await seedRun(page, `${tag} beta`, { vehicle: 'V43' }, `${tag} range`));
+
+      await page.goto('/');
+      const search = page.getByRole('searchbox', { name: SEARCH });
+
+      // By run name. The match shows under its (force-expanded) system;
+      // the non-match disappears from the tree.
+      await search.fill(tag + ' alpha');
+      await expect(page.getByRole('treeitem', { name: `${tag} alpha` })).toBeVisible();
+      await expect(page.getByRole('treeitem', { name: `${tag} beta` })).toHaveCount(0);
+
+      // By property value (V42 matches only alpha).
+      await search.fill('V42');
+      await expect(page.getByRole('treeitem', { name: `${tag} alpha` })).toBeVisible();
+      await expect(page.getByRole('treeitem', { name: `${tag} beta` })).toHaveCount(0);
+
+      // By system name.
+      await search.fill(tag + ' range');
+      await expect(page.getByRole('treeitem', { name: `${tag} beta` })).toBeVisible();
+      await expect(page.getByRole('treeitem', { name: `${tag} alpha` })).toHaveCount(0);
+
+      // No match → the empty state offers Clear filters.
+      await search.fill('zzz-nothing');
+      await expect(page.getByText('No matching runs.')).toBeVisible();
+      await page.getByRole('button', { name: 'Clear filters' }).click();
+      await expect(page.getByText('No matching runs.')).toHaveCount(0);
+    } finally {
+      await cleanup(page, seeds);
+    }
+    expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+  });
+
+  test('date quick-ranges scope the fetch', async ({ page }) => {
+    const errors = watchConsoleErrors(page);
+    const tag = uniqueName('range');
+    const seeds: Seed[] = [];
+    try {
+      seeds.push(await seedRun(page, `${tag} run`, {}));
+      await page.goto('/');
+      // A run created moments ago is inside every relative window.
+      await page.getByRole('button', { name: '7d' }).click();
+      await expect(page).toHaveURL(/range=7d/);
+      await page.getByRole('button', { name: 'Expand Recent runs' }).click();
+      await expect(page.getByRole('treeitem', { name: `${tag} run` })).toBeVisible();
+      await page.getByRole('button', { name: 'All', exact: true }).click();
+      await expect(page).not.toHaveURL(/range=/);
+    } finally {
+      await cleanup(page, seeds);
+    }
+    expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+  });
+
+  test('facet toggle applies a filter with cross-filtered counts', async ({
+    page,
+  }) => {
+    const errors = watchConsoleErrors(page);
+    const tag = uniqueName('facet');
+    const seeds: Seed[] = [];
+    try {
+      seeds.push(await seedRun(page, `${tag} a`, { vehicle: 'V42' }));
+      seeds.push(await seedRun(page, `${tag} b`, { vehicle: 'V42' }));
+      seeds.push(await seedRun(page, `${tag} c`, { vehicle: 'V43' }));
+
+      await page.goto('/');
+      const facets = page.getByRole('group', { name: 'Property facets' });
+      const v42 = facets.getByRole('button', { name: /^V42/ });
+      // Cross-filtered count: two runs carry V42.
+      await expect(v42).toContainText('2');
+
+      await v42.click();
+      await expect(v42).toHaveAttribute('aria-pressed', 'true');
+      await expect(
+        page.getByRole('group', { name: 'Active filters' }),
+      ).toContainText('vehicle=V42');
+      // The selected value's own key does not hide the others: V43 still
+      // shows its (cross-filtered) count.
+      await expect(facets.getByRole('button', { name: /^V43/ })).toContainText('1');
+
+      // Toggle off.
+      await v42.click();
+      await expect(
+        page.getByRole('group', { name: 'Active filters' }),
+      ).toHaveCount(0);
+    } finally {
+      await cleanup(page, seeds);
+    }
+    expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+  });
+});
+
+test.describe('US-runb.tree — browse by system group', () => {
+  test('a system expands to lazy-loaded runs grouped by day; selection syncs to the URL', async ({
+    page,
+  }) => {
+    const errors = watchConsoleErrors(page);
+    const tag = uniqueName('tree');
+    const seeds: Seed[] = [];
+    try {
+      const seed = await seedRun(page, `${tag} flight`, {}, `${tag} rack`);
+      seeds.push(seed);
+
+      await page.goto('/');
+      const system = page.getByRole('treeitem', { name: `${tag} rack` });
+      await expect(system).toBeVisible();
+      // Collapsed: the run is not yet in the DOM (lazy per-system load).
+      await expect(
+        page.getByRole('treeitem', { name: `${tag} flight` }),
+      ).toHaveCount(0);
+
+      // Expand → the runs lazy-load under the system.
+      await page.getByRole('button', { name: `Expand ${tag} rack` }).click();
+      await expect(page.getByRole('treeitem', { name: `${tag} flight` })).toBeVisible();
+
+      // Select → the detail pane fills and the URL carries the run.
+      await page.getByRole('treeitem', { name: `${tag} flight` }).click();
+      await expect(page).toHaveURL(new RegExp(`run=${seed.runId}`));
+      await expect(
+        page.getByRole('heading', { name: `${tag} flight`, level: 2 }),
+      ).toBeVisible();
+    } finally {
+      await cleanup(page, seeds);
+    }
+    expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+  });
+
+  test('the recent-runs smart list selects like a tree run', async ({ page }) => {
+    const errors = watchConsoleErrors(page);
+    const tag = uniqueName('recent');
+    const seeds: Seed[] = [];
+    try {
+      const seed = await seedRun(page, `${tag} newest`, {});
+      seeds.push(seed);
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Expand Recent runs' }).click();
+      await page.getByRole('treeitem', { name: `${tag} newest` }).click();
+      await expect(page).toHaveURL(new RegExp(`run=${seed.runId}`));
+      await expect(
+        page.getByRole('heading', { name: `${tag} newest`, level: 2 }),
+      ).toBeVisible();
+    } finally {
+      await cleanup(page, seeds);
+    }
+    expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+  });
+});
+
+test.describe('US-runb.inspect — inspect a run in place', () => {
+  test('the detail pane carries the run, the Explore jump, and Found via', async ({
+    page,
+  }) => {
+    const errors = watchConsoleErrors(page);
+    const tag = uniqueName('inspect');
+    const seeds: Seed[] = [];
+    try {
+      const a = await seedRun(page, `${tag} a`, { vehicle: 'V42' });
+      const b = await seedRun(page, `${tag} b`, { vehicle: 'V42' });
+      seeds.push(a, b);
+
+      await page.goto(`/run/${a.runId}`);
+      await expect(
+        page.getByRole('heading', { name: `${tag} a`, level: 2 }),
+      ).toBeVisible();
+      // The Explore jump rides with the run.
+      await expect(
+        page.getByRole('link', { name: /Explore channels/ }),
+      ).toHaveAttribute('href', `/explore?run=${a.runId}`);
+      // Found via: the shared vehicle=V42 association with a View-them.
+      const foundVia = page.getByRole('heading', { name: 'Found via' });
+      await expect(foundVia).toBeVisible();
+      await expect(page.getByText('vehicle = V42')).toBeVisible();
+      await page.getByRole('button', { name: 'View them' }).click();
+      // View-them applies the association as a filter.
+      await expect(
+        page.getByRole('group', { name: 'Active filters' }),
+      ).toContainText('vehicle=V42');
+    } finally {
+      await cleanup(page, seeds);
+    }
+    expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+  });
+
+  test('no selection invites one', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByText('Select a run to inspect it.')).toBeVisible();
+  });
+});
+
+test.describe('US-runb.saved-views + the URL contract', () => {
+  test('a saved view applies, clears, and survives a round trip', async ({
+    page,
+  }) => {
+    const errors = watchConsoleErrors(page);
+    const tag = uniqueName('views');
+    const seeds: Seed[] = [];
+    try {
+      seeds.push(await seedRun(page, `${tag} hitl`, { program: 'HITL' }));
+      await page.goto('/');
+
+      // Presets render alongside user-saved ones.
+      await expect(
+        page.getByRole('button', { name: 'HITL — this month' }),
+      ).toBeVisible();
+
+      // Set a filter, save it under a name.
+      await page.getByRole('searchbox', { name: SEARCH }).fill('HITL');
+      await page.getByRole('button', { name: 'Save view' }).click();
+      await page.getByLabel('View name').fill(`${tag} view`);
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      const chip = page.getByRole('button', { name: `${tag} view`, exact: true });
+      await expect(chip).toBeVisible();
+      await expect(chip).toHaveAttribute('aria-pressed', 'true');
+
+      // Clear the filter, then re-apply via the chip.
+      await page.getByRole('button', { name: 'Clear all' }).click();
+      await expect(page.getByRole('searchbox', { name: SEARCH })).toHaveValue('');
+      await chip.click();
+      await expect(page.getByRole('searchbox', { name: SEARCH })).toHaveValue('HITL');
+
+      // The URL is the source of truth: a round trip reconstructs it.
+      await page.reload();
+      await expect(page.getByRole('searchbox', { name: SEARCH })).toHaveValue('HITL');
+      await expect(chip).toHaveAttribute('aria-pressed', 'true');
+
+      // Clicking the active chip clears it.
+      await chip.click();
+      await expect(
+        page.getByRole('group', { name: 'Active filters' }),
+      ).toHaveCount(0);
+    } finally {
+      await cleanup(page, seeds);
+    }
+    expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+  });
+
+  test('filters and selection survive a refresh and are shareable', async ({
+    page,
+  }) => {
+    const errors = watchConsoleErrors(page);
+    const tag = uniqueName('url');
+    const seeds: Seed[] = [];
+    try {
+      const seed = await seedRun(page, `${tag} run`, { vehicle: 'V42' });
+      seeds.push(seed);
+      await page.goto('/');
+      await page.getByRole('searchbox', { name: SEARCH }).fill('V42');
+      await page.getByRole('button', { name: 'Expand Recent runs' }).click();
+      await page.getByRole('treeitem', { name: `${tag} run` }).click();
+      const url = page.url();
+      expect(url).toContain('q=V42');
+      expect(url).toContain(`run=${seed.runId}`);
+
+      // A refresh reconstructs both the filter and the selection.
+      await page.reload();
+      await expect(page.getByRole('searchbox', { name: SEARCH })).toHaveValue('V42');
+      await expect(
+        page.getByRole('heading', { name: `${tag} run`, level: 2 }),
+      ).toBeVisible();
+    } finally {
+      await cleanup(page, seeds);
+    }
+    expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+  });
+
+  test('/run/:id deep link lands with the run selected', async ({ page }) => {
+    const errors = watchConsoleErrors(page);
+    const tag = uniqueName('deep');
+    const seeds: Seed[] = [];
+    try {
+      const seed = await seedRun(page, `${tag} deep`, {});
+      seeds.push(seed);
+      await page.goto(`/run/${seed.runId}`);
+      await expect(page).toHaveURL(new RegExp(`\\?run=${seed.runId}`));
+      await expect(
+        page.getByRole('heading', { name: `${tag} deep`, level: 2 }),
+      ).toBeVisible();
+    } finally {
+      await cleanup(page, seeds);
+    }
+    expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+  });
+});
+
+test.describe('failure states', () => {
+  test('an API failure shows an alert callout, not a blank page', async ({
+    page,
+  }) => {
+    await page.route('**/query', (route) => route.abort());
+    await page.goto('/');
+    // The shell renders; the failed metadata fetch surfaces as an alert.
+    await expect(page.getByRole('heading', { name: 'Runs', level: 1 })).toBeVisible();
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(
+      page.getByRole('searchbox', { name: SEARCH }),
+    ).toBeVisible();
+  });
+});

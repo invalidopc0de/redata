@@ -89,7 +89,7 @@ function FacetKeySection({
         type="button"
         aria-expanded={!collapsed}
         onClick={onToggleCollapse}
-        className="flex w-full items-center gap-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground"
+        className="flex min-h-6 w-full items-center gap-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase hover:text-foreground"
       >
         {collapsed ? (
           <CaretRightIcon aria-hidden="true" className="size-3" />

@@ -56,6 +56,7 @@ import {
   assembleGroups,
   countRunsBySystemIn,
   recentRuns,
+  scopeForest,
   RECENT_LIMIT,
 } from '@/lib/treeModel';
 import { cn } from '@/lib/utils';
@@ -97,6 +98,19 @@ function RunBrowser() {
     setSearchParams(serializeBrowserState(next), { replace: !push });
   };
   const selectRun = (runId: string) => update({ run: runId }, true);
+
+  // Drill-in scope (D4's group/system params): selecting a group or system
+  // scopes the browser to that branch; selecting the active one again is a
+  // no-op (the removable chip / Clear all is the way out). Filter tweaks,
+  // so replaceState.
+  const selectGroup = (groupId: string) => {
+    if (state.group === groupId) return;
+    update({ group: groupId, system: '' });
+  };
+  const selectSystem = (systemId: string) => {
+    if (state.system === systemId) return;
+    update({ system: systemId, group: '' });
+  };
 
   const [groupsState] = useQuery({ query: groupsQuery });
   const [systemsState] = useQuery({ query: systemsQuery });
@@ -150,6 +164,12 @@ function RunBrowser() {
     () => assembleGroups(groups, systems, countRunsBySystemIn(filteredRuns)),
     [groups, systems, filteredRuns],
   );
+  // Drill-in scoping (D4's group/system params): the tree shows the
+  // selected branch alone.
+  const scoped = useMemo(
+    () => scopeForest(roots, ungrouped, state.group, state.system),
+    [roots, ungrouped, state.group, state.system],
+  );
   const recent = useMemo(
     () => recentRuns(filteredRuns, RECENT_LIMIT),
     [filteredRuns],
@@ -168,6 +188,7 @@ function RunBrowser() {
       props: [],
       group: '',
       system: '',
+      view: '',
     });
 
   // --- Saved views (D6): the URL is the source of truth; a view is a
@@ -248,12 +269,16 @@ function RunBrowser() {
             onSelectRun={selectRun}
             groupName={groupName}
             systemName={systemName}
-            roots={roots}
-            ungrouped={ungrouped}
+            roots={scoped.roots}
+            ungrouped={scoped.ungrouped}
             runsBySystem={runsBySystem}
             recent={recent}
             fetchedRuns={fetchedRuns}
             filtering={filtering}
+            selectedGroup={state.group}
+            selectedSystem={state.system}
+            onSelectGroup={selectGroup}
+            onSelectSystem={selectSystem}
             fromIso={fromIso}
             now={now}
             truncated={truncated}

@@ -198,3 +198,64 @@ export function recentRuns(runs: MatchableRun[], limit: number): MatchableRun[] 
 }
 
 export const RECENT_LIMIT = 5;
+
+/**
+ * Drill-in scoping (run-browser D4's group/system URL params): clicking a
+ * group or system in the tree scopes the browser to that branch — the
+ * file-browser "navigate into" model. With a system selected the forest
+ * prunes to the path leading to it; with a group selected the forest is
+ * that group's subtree alone. An empty scope returns the forest unchanged.
+ * A scope that matches nothing yields an empty forest (the active-filter
+ * bar's removable chip is the way back out).
+ */
+export function scopeForest(
+  roots: GroupNode[],
+  ungrouped: SystemNode[],
+  selectedGroupId: string,
+  selectedSystemId: string,
+): { roots: GroupNode[]; ungrouped: SystemNode[] } {
+  if (selectedSystemId) {
+    // Prune each root to the branch containing the system.
+    const pruned = roots
+      .map((root) => pruneRootToSystem(root, selectedSystemId))
+      .filter((n): n is GroupNode => n !== null);
+    const loose = ungrouped.find((s) => s.systemId === selectedSystemId);
+    if (pruned.length > 0) return { roots: pruned, ungrouped: [] };
+    if (loose) return { roots: [], ungrouped: [loose] };
+    return { roots: [], ungrouped: [] };
+  }
+  if (selectedGroupId) {
+    const find = (nodes: GroupNode[]): GroupNode | null => {
+      for (const node of nodes) {
+        if (node.groupId === selectedGroupId) return node;
+        const hit = find(node.children);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const group = find(roots);
+    return group ? { roots: [group], ungrouped: [] } : { roots: [], ungrouped: [] };
+  }
+  return { roots, ungrouped };
+}
+
+/** A deep copy of `node` pruned to the branch containing `systemId`
+ * (a directly-assigned system or one under a descendant group); null when
+ * the system is not in this branch. */
+function pruneRootToSystem(
+  node: GroupNode,
+  systemId: string,
+): GroupNode | null {
+  const hasDirect = node.systems.some((s) => s.systemId === systemId);
+  const childBranches = node.children
+    .map((child) => pruneRootToSystem(child, systemId))
+    .filter((n): n is GroupNode => n !== null);
+  if (!hasDirect && childBranches.length === 0) return null;
+  return {
+    ...node,
+    systems: hasDirect
+      ? node.systems.filter((s) => s.systemId === systemId)
+      : [],
+    children: childBranches,
+  };
+}
