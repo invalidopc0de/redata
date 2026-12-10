@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CaretDoubleUpIcon,
+  CaretDoubleDownIcon,
   CornersOutIcon,
   XIcon,
 } from '@phosphor-icons/react';
@@ -553,12 +553,13 @@ function RowStack({
             variant="ghost"
             size="sm"
             aria-expanded={false}
-            aria-label={`Restore ${name} to the stack`}
+            aria-label={`Expand ${name} from the strip`}
             onClick={() => onToggleRowFold(row.id)}
           >
-            {/* The diverge-chevron pair (item 19's language): unfold the
-                manual collapse. */}
-            <CaretDoubleUpIcon
+            {/* The fold control's mirror glyph: unfolding reads downward —
+                the row expands back out of the strip (the collapse it
+                reverses folds upward into it). */}
+            <CaretDoubleDownIcon
               aria-hidden="true"
               data-icon="inline-start"
             />

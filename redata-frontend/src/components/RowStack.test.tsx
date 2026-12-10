@@ -808,7 +808,7 @@ describe('per-row manual collapse (item 18)', () => {
     // The strip names the row (the focus strips' look)…
     expect(strip.textContent).toContain('alpha (lbf)');
     // …carries the restore control and the ×…
-    within(strip).getByLabelText('Restore alpha (lbf) to the stack');
+    within(strip).getByLabelText('Expand alpha (lbf) from the strip');
     within(strip).getByLabelText('Remove this row from the plot');
     // …and NO focus button: focusing a collapsed row means restoring it
     // first (Mark's rule — the strip's restore is its own unfold glyph).
@@ -861,7 +861,7 @@ describe('per-row manual collapse (item 18)', () => {
     const foldedStrip = document.querySelector<HTMLElement>(
       '[data-row-id="r1"]',
     )!;
-    within(foldedStrip).getByLabelText('Restore alpha (lbf) to the stack');
+    within(foldedStrip).getByLabelText('Expand alpha (lbf) from the strip');
     expect(
       within(foldedStrip).queryByLabelText('Expand alpha (lbf) to full height'),
     ).toBeNull();
@@ -870,7 +870,7 @@ describe('per-row manual collapse (item 18)', () => {
     rerender(element(null));
     expect(screen.getAllByTestId('plot-stub')).toHaveLength(1);
     expect(
-      screen.getByLabelText('Restore alpha (lbf) to the stack'),
+      screen.getByLabelText('Expand alpha (lbf) from the strip'),
     ).toBeDefined();
   });
 
@@ -879,7 +879,7 @@ describe('per-row manual collapse (item 18)', () => {
     const strip = document.querySelector<HTMLElement>('[data-row-id="r2"]')!;
     within(strip).getByLabelText('Expand beta to full height');
     expect(
-      within(strip).queryByLabelText('Restore beta to the stack'),
+      within(strip).queryByLabelText('Expand beta from the strip'),
     ).toBeNull();
   });
 
