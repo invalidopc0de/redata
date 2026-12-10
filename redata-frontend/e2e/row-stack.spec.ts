@@ -501,7 +501,7 @@ test.describe('row stack (row-plot)', () => {
     // Move off the plots: BOTH cursors clear on every row and the em dashes
     // return.
     const toolbarBox = await plot
-      .getByRole('button', { name: 'Reset zoom' })
+      .getByRole('button', { name: 'Zoom to Fit' })
       .boundingBox();
     expect(toolbarBox).not.toBeNull();
     await page.mouse.move(
@@ -587,11 +587,11 @@ test.describe('row stack (row-plot)', () => {
     );
     await page.mouse.up();
 
-    // "Reload at this range" commits the visible window explicitly: the
+    // "Refresh" commits the visible window explicitly: the
     // fan-out re-queries EVERY row at it — one query per row, same range,
     // each carrying only its row's channel (D7: the row is the query unit).
     const reloadButton = plot.getByRole('button', {
-      name: 'Reload at this range',
+      name: 'Refresh',
     });
     // The drag's settle may have started a re-query of its own — the button
     // disables while any row loads; clicking once the plot settles keeps the

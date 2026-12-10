@@ -64,7 +64,7 @@ const mocks = vi.hoisted(() => ({
     Record<string, { snapshot?: unknown; error?: Error }> | undefined,
   // The uPlot instances created during the test (the seed-zoom tests
   // assert the frozen window rode the seeded plot's creation, and the
-  // reset-zoom parity test that the reset path reaches the seeded plot).
+  // zoom-to-fit parity test that the reset path reaches the seeded plot).
   graphs: [] as PlotStub[],
   // The plot containers the graphs were created in — the drivable
   // ResizeObserver defines clientWidth on them (the pixel-width source).
@@ -1100,7 +1100,7 @@ describe('Explore snapshot mode', () => {
     ]);
   });
 
-  it('reset zoom reaches the seeded graph — the session then behaves like a normal Explore (D7 parity)', async () => {
+  it('Zoom to Fit reaches the seeded graph — the session then behaves like a normal Explore (D7 parity)', async () => {
     const user = userEvent.setup();
     mocks.snapshot = {
       ...FROZEN,
@@ -1121,13 +1121,13 @@ describe('Explore snapshot mode', () => {
     ]);
     expect(graph.setScaleCalls).toBe(0);
 
-    // …and Reset zoom is the ordinary reset on THAT plot: it sets the x
+    // …and Zoom to Fit is the ordinary reset on THAT plot: it sets the x
     // scale back to the data extent, which for the bucketed axis is the
     // queried range — the plot's own range — the same behavior the
     // capturing user has. The fake models the call and the wiring; the
     // window-is-the-extent parity itself is the handle's derivation,
     // pinned in the TimeseriesPlot suite.
-    await user.click(screen.getByRole('button', { name: 'Reset zoom' }));
+    await user.click(screen.getByRole('button', { name: 'Zoom to Fit' }));
     expect(graph.setScaleCalls).toBe(1);
     // Nothing else moved: no re-query, still the same code.
     expect(mocks.fetchSeries).toHaveBeenCalledTimes(seriesCalls);
@@ -1265,7 +1265,7 @@ describe('Explore pixel-derived bucket count (D1/D6)', () => {
     expect(mocks.fetchSeries.mock.calls[2][2]).toBe(599);
   });
 
-  it('"Reload at this range" re-queries at the pixel-derived count (D1/D7)', async () => {
+  it('"Refresh" re-queries at the pixel-derived count (D1/D7)', async () => {
     const user = userEvent.setup();
     renderExplore();
     await expandRunA(user);
@@ -1276,7 +1276,7 @@ describe('Explore pixel-derived bucket count (D1/D6)', () => {
     // slice: the zoom re-query now carries the measured width — a sub-second
     // window on it resolves below the old 1 s floor (D7).
     await user.click(
-      screen.getByRole('button', { name: 'Reload at this range' }),
+      screen.getByRole('button', { name: 'Refresh' }),
     );
     await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(2));
     expect(mocks.fetchSeries.mock.calls[1][2]).toBe(750);
@@ -1296,7 +1296,7 @@ describe('Explore pixel-derived bucket count (D1/D6)', () => {
     // recipient's measured width instead (the hybrid's live half).
     resizeTo(640);
     await user.click(
-      screen.getByRole('button', { name: 'Reload at this range' }),
+      screen.getByRole('button', { name: 'Refresh' }),
     );
     await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(2));
     expect(mocks.fetchSeries.mock.calls[1][2]).toBe(640);
@@ -1823,6 +1823,62 @@ describe('Explore add-matches-zoom (CDR item 7)', () => {
   });
 });
 
+describe('Explore zoom actions (CDR item 8)', () => {
+  // The toolbar buttons ride the ONE shared lens/settle path (the same
+  // broadcast + triggering-set re-query the settle rides) — these pins read
+  // the visual half (the synchronous setXWindow broadcast) and the re-query
+  // call; the window MATH itself is pinned in src/lib/zoom.test.ts.
+
+  it('Zoom In halves the window about its centre and re-queries through the shared path', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(1));
+    const plot = currentPlotFor(rowFor('thrust (lbf)'));
+    const before = { ...plot.scales.x };
+    const spanBefore = before.max - before.min;
+
+    await user.click(screen.getByRole('button', { name: 'Zoom In' }));
+
+    // The broadcast landed the halved window on the row synchronously
+    // (setXWindow -> setScale), window-centred.
+    const after = plot.scales.x;
+    expect(after.max - after.min).toBeCloseTo(spanBefore / 2, -1);
+    expect((after.min + after.max) / 2).toBeCloseTo(
+      (before.min + before.max) / 2,
+      -1,
+    );
+    // The shared path re-queried at the finer window (the deadband triggers
+    // — a halved window resolves finer than the committed count).
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(2));
+  });
+
+  it('Zoom to Fit snaps the window back to the full-run overview', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(1));
+    const plot = currentPlotFor(rowFor('thrust (lbf)'));
+    const full = { ...plot.scales.x };
+
+    // Zoom in first, so there is a zoom to fit away from…
+    await user.click(screen.getByRole('button', { name: 'Zoom In' }));
+    expect(plot.scales.x.max - plot.scales.x.min).toBeLessThan(
+      full.max - full.min,
+    );
+
+    // …and Zoom to Fit snaps the window back to the union of the channels'
+    // bounds — the full-run overview (the renamed "Reset zoom").
+    await user.click(screen.getByRole('button', { name: 'Zoom to Fit' }));
+    expect(plot.scales.x.min).toBeCloseTo(full.min, -1);
+    expect(plot.scales.x.max).toBeCloseTo(full.max, -1);
+  });
+});
+
 // --- Back/Forward between codes + the seed window (CR-2-1, CR-2-2) --------------
 
 const SNAP_ALPHA: Snapshot = {
@@ -2049,7 +2105,7 @@ describe('Explore seed window busy rules (CR-2-2)', () => {
     // The window: capture, reload, and the row's × are all disabled — a
     // plot operation here would be overwritten by the seed that lands.
     const reload = screen.getByRole('button', {
-      name: 'Reload at this range',
+      name: 'Refresh',
     });
     expect(reload).toBeDisabled();
     expect(snapshotButton()).toBeDisabled();
@@ -2396,7 +2452,7 @@ describe('Explore reloadAtRange rollback', () => {
     };
     mocks.fetchSeries.mockRejectedValue(new Error('boom'));
     await user.click(
-      screen.getByRole('button', { name: 'Reload at this range' }),
+      screen.getByRole('button', { name: 'Refresh' }),
     );
 
     // The failure surfaces…
@@ -2572,7 +2628,7 @@ describe('Explore seed-failure rollback unification (CR-3-5)', () => {
     // (same semantics as the re-apply path's rollback).
     expect(screen.getByText(/Drag a channel here/)).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: 'Reload at this range' }),
+      screen.getByRole('button', { name: 'Refresh' }),
     ).toBeDisabled();
   });
 });
@@ -2744,7 +2800,7 @@ describe('Explore bare-entry stranded settle (CR-5-1)', () => {
     // The busy window released: capture and reload are available again.
     expect(snapshotButton()).toBeEnabled();
     expect(
-      screen.getByRole('button', { name: 'Reload at this range' }),
+      screen.getByRole('button', { name: 'Refresh' }),
     ).toBeEnabled();
 
     // And the busy guard no longer swallows a new op: the re-add queries

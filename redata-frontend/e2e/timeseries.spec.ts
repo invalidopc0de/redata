@@ -550,7 +550,7 @@ test.describe('explore', () => {
     // The first query has landed — the plot is interactive (the reload
     // button enables only on a settled status).
     const reloadButton = plot.getByRole('button', {
-      name: 'Reload at this range',
+      name: 'Refresh',
     });
     await expect(reloadButton).toBeEnabled();
 
@@ -579,7 +579,7 @@ test.describe('explore', () => {
     await page.waitForTimeout(800);
     expect(seriesQueries.length).toBe(1);
 
-    // "Reload at this range" stays as the explicit override: it commits
+    // "Refresh" stays as the explicit override: it commits
     // the visible x-range — server-side re-downsample at the density cap
     // (REQ-ts.plot-query).
     //
@@ -623,11 +623,11 @@ test.describe('explore', () => {
     expect(Date.parse(widened.to)).toBeGreaterThan(Date.parse(zoomed.to));
     await expect(reloadButton).toBeEnabled(); // the escape re-query committed
 
-    // "Reset zoom" returns to the FULL-RUN overview (amendment A1): the
+    // "Zoom to Fit" returns to the FULL-RUN overview (amendment A1): the
     // query re-fetches at the union of the channels' bounds — for this
     // single-channel session, the first query's range.
     const BUCKET_TOLERANCE_MS = 2500;
-    await plot.getByRole('button', { name: 'Reset zoom' }).click();
+    await plot.getByRole('button', { name: 'Zoom to Fit' }).click();
     await expect
       .poll(() => seriesQueries.length, { timeout: 15_000 })
       .toBeGreaterThanOrEqual(4);

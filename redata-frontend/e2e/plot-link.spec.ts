@@ -444,7 +444,7 @@ test.describe('plot snapshots', () => {
     await verifyContext.close();
   });
 
-  test('zoomed capture: queried range + zoom window on the wire; recipient opens zoomed; Reset zoom returns to the full run', async ({
+  test('zoomed capture: queried range + zoom window on the wire; recipient opens zoomed; Zoom to Fit returns to the full run', async ({
     browser,
   }) => {
     // Mark, 2026-12-06 (zoom-viewport redesign): "the query range should
@@ -459,7 +459,7 @@ test.describe('plot snapshots', () => {
     // the window's pixel density unsupportable — the floor-aware deadband
     // holds the committed query (no re-query burns), and the drag window
     // stays strictly inside the queried range: exactly the state capture
-    // freezes as zoomFrom/zoomTo. And "Reset zoom" returns to the FULL-RUN
+    // freezes as zoomFrom/zoomTo. And "Zoom to Fit" returns to the FULL-RUN
     // overview (the union of the channels' bounds), not the queried range.
     const context = await browser.newContext();
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
@@ -498,7 +498,7 @@ test.describe('plot snapshots', () => {
 
     const plot = page.getByRole('region', { name: 'Plot' });
     const reloadButton = plot.getByRole('button', {
-      name: 'Reload at this range',
+      name: 'Refresh',
     });
     // The first query has landed and the plot is interactive: the reload
     // button enables only on a settled status — the same signal the
@@ -594,12 +594,12 @@ test.describe('plot snapshots', () => {
     expect(second(seeded.to)).toBe(second(queried.to));
     expect(seeded.buckets).toBe(frozen.buckets);
 
-    // …and opens ZOOMED to the frozen window: "Reload at this range"
+    // …and opens ZOOMED to the frozen window: "Refresh"
     // re-queries exactly what is on screen — the request must carry the
     // echoed window (the initial viewport is the zoom window, not the
     // plain queried range).
     await recipient
-      .getByRole('button', { name: 'Reload at this range' })
+      .getByRole('button', { name: 'Refresh' })
       .click();
     await expect
       .poll(() => seededInputs.length, { timeout: 15_000 })
@@ -621,9 +621,9 @@ test.describe('plot snapshots', () => {
     await expect(
       recipient
         .getByRole('region', { name: 'Plot' })
-        .getByRole('button', { name: 'Reload at this range' }),
+        .getByRole('button', { name: 'Refresh' }),
     ).toBeEnabled();
-    await recipient.getByRole('button', { name: 'Reset zoom' }).click();
+    await recipient.getByRole('button', { name: 'Zoom to Fit' }).click();
     await expect
       .poll(() => seededInputs.length, { timeout: 15_000 })
       .toBeGreaterThanOrEqual(3);
@@ -634,11 +634,11 @@ test.describe('plot snapshots', () => {
     const BUCKET_TOLERANCE_MS = 2500;
     expect(
       Math.abs(Date.parse(reset.from) - Date.parse(queried.from)),
-      'Reset zoom returns to the full-run overview (from edge)',
+      'Zoom to Fit returns to the full-run overview (from edge)',
     ).toBeLessThanOrEqual(BUCKET_TOLERANCE_MS);
     expect(
       Math.abs(Date.parse(reset.to) - Date.parse(queried.to)),
-      'Reset zoom returns to the full-run overview (to edge)',
+      'Zoom to Fit returns to the full-run overview (to edge)',
     ).toBeLessThanOrEqual(BUCKET_TOLERANCE_MS);
 
     expect(
