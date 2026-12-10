@@ -275,13 +275,16 @@ export function DiscoveryPane({
                   <span className="sr-only">modified</span>
                 )}
               </button>
+              {/* The removal ×: a 24px hit box (the caret's footprint —
+                  the WCAG 2.2 target-size floor the axe scans enforce)
+                  around the small glyph. */}
               {view.origin === 'saved' && (
                 <button
                   type="button"
                   aria-label={`Delete saved view ${view.name}`}
                   title={`Delete saved view ${view.name}`}
                   onClick={() => setSavedViews(deleteView(view.name))}
-                  className="ml-0.5 grid size-4 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
+                  className="ml-0.5 grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
                 >
                   <XIcon aria-hidden="true" className="size-3" />
                 </button>
@@ -292,7 +295,7 @@ export function DiscoveryPane({
                   aria-label={`Hide preset ${view.name}`}
                   title={`Hide preset ${view.name}`}
                   onClick={() => setHiddenPresets(hidePreset(view.name))}
-                  className="ml-0.5 grid size-4 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
+                  className="ml-0.5 grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
                 >
                   <XIcon aria-hidden="true" className="size-3" />
                 </button>
