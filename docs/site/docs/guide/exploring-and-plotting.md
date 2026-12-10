@@ -39,13 +39,61 @@ Each scoped run expands into its **qualified-path hierarchy**:
   moves to the parent, Home/End jump to the first/last row, and Enter/Space
   toggles a group or adds a channel to the plot.
 
-## Plot
+## Plot — a stack of rows
 
-- A channel's **+** button — or Enter on the row, or dragging the row onto
-  the plot — adds its series. Multi-select rows (ctrl/cmd-click to toggle,
-  shift-click to extend) and drag them as one batch; the whole row is the
-  drag surface.
-- Chips above the plot remove channels again (**Remove ⟨name⟩ from plot**).
+The center is a **stack of rows**, in the spirit of a waveform viewer: each
+row is a group of channels drawn on its **own auto-scaled axis**, headed by a
+legend. There is no overlay of every channel on one axis — group related
+channels into rows and compare them side by side. An empty stack reads
+"Drag a channel here, or focus one in the tree and press Enter — each drop
+starts a row."
+
+### Building and arranging rows
+
+- **Drag a channel** from the tree onto the plot: a drop on empty space
+  starts a row; a drop **on an existing row merges into it** (the row rings
+  while you hover it). A plotted channel dragged from the tree **moves** —
+  a channel lives in exactly one row. Multi-select rows (ctrl/cmd-click to
+  toggle, shift-click to extend) and drag them as one batch; the whole row
+  is the drag surface.
+- **Enter on a focused channel row**, or the inspector's **Add to plot**,
+  starts the channel's own row.
+- Each legend's **×** removes the row with its channels; a single channel
+  leaves through the inspector's **Remove from plot**.
+- **Drag a legend to reorder** its row — an insertion line shows where it
+  lands. Rows keep a minimum height, and a stack taller than the pane
+  **scrolls as a list**.
+- **Focus mode**: the magnifier in a legend expands that row to full height;
+  the others collapse to header strips. The magnifier on the expanded row
+  restores the stack.
+
+### The shared cursor and lens
+
+- **Hover any row**: every row draws the snapped crosshair, and each legend
+  shows its channels' values **at that time** — the bucket average, the
+  band's centerline — with an em dash until the cursor arrives. The legend's
+  footer carries the cursor's timestamp: full UTC at microsecond precision
+  (six fractional digits, omitted at whole-second depth).
+- **Zoom any row** — scroll or drag-select — and the whole stack follows:
+  one shared lens, with the **time axis rendered once at the bottom of the
+  stack**. Rows keep their gridlines but give up their own axis; the stack
+  axis is the only time chrome.
+- A settled gesture **re-queries the visible window** at the plot's pixel
+  resolution — bucket width drops to microseconds, so zooming below a second
+  keeps resolving — but only the rows that can resolve the finer window
+  re-query: a 1 Hz channel stays at one-second resolution at any zoom depth,
+  because finer buckets would come back empty, and a row whose density cap
+  is already saturated burns no query. The previous series stays on screen
+  until the new one lands, which replaces it in place — the detail fills in
+  rather than the chart redrawing. Sub-threshold notches don't burn a query
+  either. Zooming out past the displayed data widens the query
+  automatically, so a deep zoom-in never traps you; zooming all the way out
+  returns to the full run. **Reload at this range** re-queries the visible
+  window on demand (the explicit override); **Reset zoom** returns to the
+  full-run overview — the union of the plotted channels' time bounds.
+
+### What the series look like
+
 - Each series draws as a **min/avg/max band**: the shaded envelope is the
   bucket min–max spread and the line rides the bucket average, so a
   high-rate channel shows its true vibration amplitude at every zoom
@@ -57,20 +105,6 @@ Each scoped run expands into its **qualified-path hierarchy**:
   band frames it — deep zooms show true data points; dense buckets show
   band and centerline only. Missing data reads as a gap: band and line
   break where a bucket holds no samples.
-- **Scroll to zoom** or **drag-select a range**: a settled gesture
-  re-queries the visible window at the plot's pixel resolution — bucket
-  width drops to microseconds, so zooming below a second keeps resolving
-  — but never finer than the channel's sample interval: a 1 Hz channel
-  stays at one-second resolution at any zoom depth, because finer
-  buckets would come back empty. The previous series stays on screen
-  until the new one lands, which replaces it in place — the detail fills
-  in rather than the chart redrawing. Sub-threshold notches and zoom-ins
-  the data cannot resolve don't burn a query. Zooming out past the
-  displayed data widens the query automatically, so a deep zoom-in never
-  traps you; zooming all the way out returns to the full run.
-  **Reload at this range** re-queries the visible window on demand (the
-  explicit override); **Reset zoom** returns to the full-run overview —
-  the union of the plotted channels' time bounds.
 - The **time axis scales with zoom depth**: ticks and labels walk a
   1-2-5 ladder from whole years, through `YYYY-MM` months and `MM-DD`
   days, down to clock-face seconds — and below a millisecond the labels
@@ -78,13 +112,12 @@ Each scoped run expands into its **qualified-path hierarchy**:
   reading true at any depth the data reaches. Wheel zoom clamps its
   visible span at 10 ms; **drag-select** goes deeper than that, down to
   the microsecond storage floor.
-- Hovering shows the **snapped crosshair** with a full UTC timestamp at
-  microsecond precision (six fractional digits, omitted once the depth
-  is whole seconds); the readout's value is the bucket average — the
-  band's centerline.
+
+### The rest of the pane
+
 - The **inspector** (right pane) shows the selection's facts — a run's
   metadata, or the selected channel's sheet — and can add channels to the
-  plot.
+  plot or remove a plotted one.
 - Plot operations run one at a time: during an in-flight add/remove/seed,
   another operation announces "Plot is updating — try again shortly" instead
   of racing it.
@@ -111,8 +144,10 @@ touched at capture.
 
 - The capture popover offers **Copy link**: `/explore/snapshot/<code>`.
 - The recipient opens the same plot as an **exploration baseline**: they
-  explore freely (add, remove, zoom) and nothing writes back. Snapshots are
-  never edited; re-capture branches to a new code.
+  explore freely (add, remove, zoom) and nothing writes back. The captured
+  channels arrive as **one row** — the snapshot contract is one flat channel
+  list, captured in plot order — and the recipient re-rows it however they
+  like. Snapshots are never edited; re-capture branches to a new code.
 - Capture is **non-mutating and repeatable** — it never redraws your plot,
   and the zoom window rides along, so recipients open at the same times.
 - An unknown code shows a not-found notice ("Snapshot not found — exploring

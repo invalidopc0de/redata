@@ -461,9 +461,9 @@ query($input: SeriesInput!) {
 ## `plotSnapshot(code)`
 
 The frozen plot definition behind a short code — what `createPlotSnapshot`
-mints and Explore's snapshot mode seeds from. The view labels chips from
-the frozen catalog rows; the series **data** is not stored and is re-queried
-on open through the `series` query.
+mints and Explore's snapshot mode seeds from. The view labels its row
+legends from the frozen catalog rows; the series **data** is not stored and
+is re-queried on open through the `series` query.
 
 ```graphql
 query($code: String!) {
