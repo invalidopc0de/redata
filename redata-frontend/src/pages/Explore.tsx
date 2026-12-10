@@ -1213,11 +1213,10 @@ function Explore() {
       return;
     }
     const range: Range = plotQueryRange(visible[0], visible[1]);
-    const prevRange = queriedRange;
     // The range commit moves into the success path (the add/remove
-    // onCommit/onFailure pattern — plot-link's adjacent-wart fix): a failed
-    // zoom re-query must not advance the committed range over stale data.
-    // The shared commit runs only when every attempted row succeeded.
+    // onCommit pattern — plot-link's adjacent-wart fix): a failed zoom
+    // re-query must not advance the committed range over stale data. The
+    // shared commit runs only when every attempted row succeeded.
     // CR-3-2: the generation guard extends to the op paths (see
     // loadRowsForRange's isStale) — a reload superseded by a route
     // navigation is dropped silently (no range commit, no rollback, no
@@ -1235,9 +1234,8 @@ function Explore() {
         setSeededZoom(null);
         setLensWindow(null);
       },
-      onFailure: () => setQueriedRange(prevRange),
     });
-  }, [rows, queriedRange, busy, loadRowsForRange, announce]);
+  }, [rows, busy, loadRowsForRange, announce]);
 
   // Map-zoom (plot-resolution amendment A1): a row reports the settled
   // visible window after a zoom gesture goes quiet. The escape test is
@@ -1448,6 +1446,10 @@ function Explore() {
                 queriedRange,
                 measuredPlotWidth() ?? DEFAULT_BUCKETS,
               ),
+        // The flat derivation is the legacy snapshot rule: deterministic,
+        // but a slow row's replayed trace can gap where its own row
+        // rendered connected — the single-count contract (D8) leaves no
+        // better option this slice.
         ...(zr ? { zoomFrom: zr.from, zoomTo: zr.to } : {}),
       };
       const result = await client
@@ -1537,13 +1539,14 @@ function Explore() {
     );
   };
 
-  // The row under the pointer, hit-tested through the stack's
+  // The row under the pointer, hit-tested through the plot pane's
   // [data-row-id] surfaces — the same attribute RowStack's own reorder
-  // gesture reads. Stable: it reads only the live DOM.
+  // gesture reads. Scoped to the pane: a [data-row-id] surface outside it
+  // must never become a drop target. Stable: it reads only the live DOM.
   const hitRow = useCallback((x: number, y: number): string | null => {
-    for (const el of document.querySelectorAll<HTMLElement>(
+    for (const el of plotPanelRef.current?.querySelectorAll<HTMLElement>(
       '[data-row-id]',
-    )) {
+    ) ?? []) {
       const rect = el.getBoundingClientRect();
       if (
         rect.height > 0 &&

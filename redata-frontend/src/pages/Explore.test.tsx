@@ -32,10 +32,15 @@ interface PlotStub {
   /** The live x-scale window — tests write it to simulate a user zoom;
    * the handle's getters and the reset path read/move it. */
   scales: { x: { min: number; max: number } };
-  /** setScale() call count — the reset-parity test (the component's only
-   * setScale sources are resetZoom and the wheel handler, and no test
-   * wheels here). */
+  /** setScale() call count (x key). The component's sources: resetZoom,
+   * the wheel-zoom handler, and the stack's lens broadcast (setXWindow).
+   * The two-row broadcast test asserts it on the NON-triggering row,
+   * where the broadcast is the only source that can move it. */
   setScaleCalls: number;
+  /** The DOM container the plot was created in — rows own their
+   * container, so tests resolve a row's CURRENT plot through it (a
+   * recreation builds a new stub into the same element). */
+  container?: HTMLElement;
   destroyed: boolean;
 }
 
@@ -1362,6 +1367,86 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     expect(Date.parse(second[1].to)).toBeLessThan(Date.parse(first[1].to));
     // The re-query carries the pixel-derived count of the measured width.
     expect(second[2]).toBe(900);
+  });
+
+  it('a settled zoom on one row broadcasts the lens to the stack and re-queries only the triggering set', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+    resizeTo(900);
+    // The ego add creates the second row; the fan-out re-queries BOTH
+    // rows at the measured width (thrust takes 900, ego caps at its 1 Hz
+    // floor of 599).
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(3));
+
+    // Indexes lie: adding a row re-computes every row's channels memo,
+    // and the plot's build effect runs on channels identity — the thrust
+    // plot is RECREATED when the ego row joins (the stub's own contract:
+    // a new plot starts from its creation opts). Resolve each row's
+    // CURRENT plot through its container instead. The ego plot's scale
+    // has not moved — creation carries the window, and its fan-out data
+    // lands through the in-place swap's direct re-range.
+    const currentPlot = (row: HTMLElement): PlotStub => {
+      const match = [...mocks.graphs]
+        .reverse()
+        .find((g) => g.container != null && row.contains(g.container));
+      if (!match) throw new Error('no plot found for the row');
+      return match;
+    };
+    const thrustPlot = currentPlot(rowFor('thrust (lbf)'));
+    const egoPlot = currentPlot(rowFor('ego'));
+    expect(egoPlot.setScaleCalls).toBe(0);
+    const prev = mocks.fetchSeries.mock.calls[1] as unknown as [
+      unknown,
+      { from: string; to: string },
+      number,
+    ];
+
+    // Five notches on the THRUST row's plot: the window shrinks well
+    // outside the deadband and the settle debounce reports the lens
+    // upward — a gesture on any single row drives the whole stack.
+    const container = thrustPlot.container!;
+    for (let i = 0; i < 5; i++) {
+      container.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: -100,
+          deltaMode: 0,
+          clientX: 450,
+          clientY: 100,
+          cancelable: true,
+          bubbles: true,
+        }),
+      );
+    }
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(4), {
+      timeout: 3000,
+    });
+    // The triggering set: only the thrust row re-queried — the ego row's
+    // committed width IS its density floor (1 Hz data cannot resolve the
+    // finer window), so it burns no query.
+    const fourth = mocks.fetchSeries.mock.calls[3] as unknown as [
+      { id: string }[],
+      { from: string; to: string },
+      number,
+    ];
+    expect(fourth[0].map((c) => c.id)).toEqual(['ch-thrust']);
+    expect(Date.parse(fourth[1].from)).toBeGreaterThan(
+      Date.parse(prev[1].from),
+    );
+    // The visual lens is shared even where the data lens is not
+    // re-queried: the ego row's plot took the settled window through the
+    // broadcast (setXWindow -> setScale). The triggering row's own wheel
+    // had already moved its scale, so its counter is not the assertion.
+    expect(egoPlot.setScaleCalls).toBe(1);
+    expect(
+      Math.abs(egoPlot.scales.x.min - Date.parse(fourth[1].from)),
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs(egoPlot.scales.x.max - Date.parse(fourth[1].to)),
+    ).toBeLessThanOrEqual(2);
   });
 
   it('leaves the committed query alone for a sub-deadband notch', async () => {
