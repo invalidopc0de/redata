@@ -66,6 +66,7 @@ const row = (
   stream: { id: stream.id, label: stream.label },
   unit,
   sourceColumn: unit ? `${name} [${unit}]` : name,
+  valueType: 'double',
   rowCount: 600,
   tsMin: '2026-12-01T00:00:00Z',
   tsMax: '2026-12-01T00:09:59Z',

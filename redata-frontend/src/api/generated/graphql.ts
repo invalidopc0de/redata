@@ -144,7 +144,7 @@ export type RunChannelsQueryVariables = Exact<{
 }>;
 
 
-export type RunChannelsQuery = { runChannels: Array<{ id: string, name: string, qualifiedName: string, unit: string | null, sourceColumn: string, rowCount: number | null, tsMin: string | null, tsMax: string | null, stream: { id: string, label: string } }> };
+export type RunChannelsQuery = { runChannels: Array<{ id: string, name: string, qualifiedName: string, unit: string | null, sourceColumn: string, valueType: string | null, rowCount: number | null, tsMin: string | null, tsMax: string | null, stream: { id: string, label: string } }> };
 
 export type RunStreamsQueryVariables = Exact<{
   runId: string | number;

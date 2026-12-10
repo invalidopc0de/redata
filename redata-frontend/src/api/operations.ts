@@ -253,6 +253,7 @@ export const runChannelsQuery: TypedDocumentNode<
       }
       unit
       sourceColumn
+      valueType
       rowCount
       tsMin
       tsMax

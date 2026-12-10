@@ -313,6 +313,8 @@ function ChannelInspector({
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
         <dt className="text-muted-foreground">Source column</dt>
         <dd className="truncate">{channel.sourceColumn}</dd>
+        <dt className="text-muted-foreground">Type</dt>
+        <dd>{channel.valueType ?? '—'}</dd>
         <dt className="text-muted-foreground">Rows</dt>
         <dd>{channel.rowCount ?? '—'}</dd>
         <dt className="text-muted-foreground">Time range</dt>
