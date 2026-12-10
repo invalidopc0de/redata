@@ -11,6 +11,7 @@ import {
   reorderRows,
   rowOfChannel,
   valuesAtCursorTime,
+  type Row,
 } from './rowModel';
 
 /** A series fixture on a 1-second grid starting at epoch s0. */
@@ -79,12 +80,58 @@ describe('row model', () => {
   it('drops a row that loses its last channel', () => {
     const rows = [newRow(['a', 'b'], 'r1'), newRow(['c'], 'r2')];
     expect(removeChannelFromRows(rows, 'c')).toEqual([
-      { id: 'r1', kind: 'numeric', channelIds: ['a', 'b'] },
+      { id: 'r1', kind: 'numeric', channelIds: ['a', 'b'], collapsedChannelIds: [] },
     ]);
     expect(removeChannelFromRows(rows, 'a')).toEqual([
-      { id: 'r1', kind: 'numeric', channelIds: ['b'] },
-      { id: 'r2', kind: 'numeric', channelIds: ['c'] },
+      { id: 'r1', kind: 'numeric', channelIds: ['b'], collapsedChannelIds: [] },
+      { id: 'r2', kind: 'numeric', channelIds: ['c'], collapsedChannelIds: [] },
     ]);
+  });
+
+  it('starts a new row with nothing collapsed', () => {
+    expect(newRow(['a']).collapsedChannelIds).toEqual([]);
+  });
+
+  it('keeps the collapsed channel in the query — collapse is view state', () => {
+    // The collapsed set never touches channelIds: the row's query shape
+    // is unchanged (expanding is instant, no re-query), and the flat
+    // channel list — what capture carries — keeps the collapsed channel
+    // (a snapshot carries the whole row).
+    const row = { ...newRow(['a', 'b'], 'r1'), collapsedChannelIds: ['b'] };
+    expect(row.channelIds).toEqual(['a', 'b']);
+    expect(flattenRows([row])).toEqual(['a', 'b']);
+  });
+
+  it('a channel leaving a row leaves its collapsed flag behind', () => {
+    // The flag names a channel IN the row: a stale id would only rot.
+    const withFlag = (ids: string[], id: string, collapsed: string[]): Row => ({
+      ...newRow(ids, id),
+      collapsedChannelIds: collapsed,
+    });
+
+    // A move: the source row loses the flag with the channel; the target
+    // row's own flags are untouched (the merged channel arrives visible).
+    const moved = moveChannelToRow(
+      [withFlag(['a', 'b'], 'r1', ['b']), newRow(['c'], 'r2')],
+      'b',
+      'r2',
+    );
+    expect(moved.error).toBeNull();
+    expect(moved.rows[0].collapsedChannelIds).toEqual([]);
+    expect(moved.rows[1].collapsedChannelIds).toEqual([]);
+
+    // A merge: the same — the source branch prunes the flag.
+    const merged = mergeIntoRow(
+      [withFlag(['a', 'b'], 'r1', ['b']), newRow(['c'], 'r2')],
+      'r2',
+      'b',
+    );
+    expect(merged.error).toBeNull();
+    expect(merged.rows[0].collapsedChannelIds).toEqual([]);
+
+    // A plain removal: the flag goes with the channel.
+    const dropped = removeChannelFromRows([withFlag(['a', 'b'], 'r1', ['b'])], 'b');
+    expect(dropped[0].collapsedChannelIds).toEqual([]);
   });
 
   it('moves a channel onto a row, out to a fresh row, or nowhere', () => {
@@ -93,7 +140,7 @@ describe('row model', () => {
     // The emptied source row leaves with its last channel.
     expect(onto.rows.map((r) => r.channelIds)).toEqual([['b', 'a']]);
     expect(removeChannelFromRows(onto.rows, 'a')).toEqual([
-      { id: 'r2', kind: 'numeric', channelIds: ['b'] },
+      { id: 'r2', kind: 'numeric', channelIds: ['b'], collapsedChannelIds: [] },
     ]);
 
     const out = moveChannelToRow(rows, 'a', null);

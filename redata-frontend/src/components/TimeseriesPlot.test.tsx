@@ -80,6 +80,9 @@ interface GraphStub {
   data: (number | null)[][];
   /** The live x-scale window — the handle's zoom derivation reads it. */
   scales: { x: { min: number; max: number } };
+  /** The last y pin (setScale('y')) — the in-place swap's y refit is the
+   *  observable for the channel-hiding tests (item 17). */
+  yScale: { min: number; max: number } | null;
   /** Driven by the tests: the cursor plugin's snapped bucket (null = away).
    * `left` is the raw pointer offset in the plot area (CSS px) — the
    * primary hairline's raw-pointer source; the tests set it alongside idx. */
@@ -114,6 +117,7 @@ vi.mock('uplot', () => ({
     opts: GraphStub['opts'];
     data: (number | null)[][];
     scales: { x: { min: number; max: number } };
+    yScale: { min: number; max: number } | null = null;
     cursor = { idx: null as number | null, left: undefined as number | undefined };
     rect = { left: 0, top: 0, width: WIDTH, height: 100 };
     bbox = { left: 0, top: 0, width: WIDTH * 2, height: 200 };
@@ -147,8 +151,9 @@ vi.mock('uplot', () => ({
 
     setScale(key: 'x' | 'y', limits: { min: number; max: number }): void {
       // The component re-pins the y frame after an in-place swap; the stub
-      // tracks the x window only.
+      // tracks the x window (and its call count) and the last y pin.
       if (key === 'x') this.scales.x = { min: limits.min, max: limits.max };
+      else this.yScale = { min: limits.min, max: limits.max };
     }
 
     // The in-place swap: replace the data and re-range x over the new
@@ -774,6 +779,79 @@ describe('TimeseriesPlot in-place series swap (setData)', () => {
     );
     expect(mocks.graphs.length).toBe(1);
     expect(show()).toBe(true);
+  });
+});
+
+describe('TimeseriesPlot channel hiding (item 17)', () => {
+  // A second channel with a far-higher envelope: with both visible the
+  // y frame spans the union ([-10, 2010] + 10% pad); hiding ch-2 refits
+  // the frame to ch-1 alone ([-10, 110] + 10% pad). The hidden channel's
+  // series still rides the query (the x grid keeps its stamps) — the
+  // columns go all-null, which is the gap contract: no band, no line,
+  // no dots.
+  const TALL: SeriesResult[] = [
+    {
+      channel: { id: 'ch-2', name: 'ego', unit: null },
+      timestamps: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+      values: [1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000],
+      valuesMin: [990, 1090, 1190, 1290, 1390, 1490, 1590, 1690, 1790, 1890, 1990],
+      valuesMax: [1010, 1110, 1210, 1310, 1410, 1510, 1610, 1710, 1810, 1910, 2010],
+    },
+  ];
+  const BOTH = [CHANNEL, CHANNEL2];
+  const BOTH_SERIES = [...series(), ...TALL];
+  const nulls = new Array(11).fill(null);
+
+  it('hides a collapsed channel’s columns and refits the y frame to the visible channels', () => {
+    render(
+      <TimeseriesPlot
+        channels={BOTH}
+        series={BOTH_SERIES}
+        hiddenChannelIds={['ch-2']}
+      />,
+    );
+    const g = mocks.graphs[0];
+    // The hidden channel's three columns (min/max/avg) go all-null — the
+    // trace, band, and dots hide with them (the gap contract).
+    expect(g.data[4]).toEqual(nulls);
+    expect(g.data[5]).toEqual(nulls);
+    expect(g.data[6]).toEqual(nulls);
+    // The visible channel's columns still carry data.
+    expect(g.data[3]).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+    // The y frame fits the VISIBLE channel's extent (+ 10% pad) — not the
+    // union: a dimmed trace would keep the hidden channel's range hostage.
+    expect(g.opts.scales?.y?.min).toBeCloseTo(-22, 6);
+    expect(g.opts.scales?.y?.max).toBeCloseTo(122, 6);
+  });
+
+  it('a toggle swaps in place: the x window rides, the columns null, and the y frame refits', () => {
+    const { rerender } = render(
+      <TimeseriesPlot channels={BOTH} series={BOTH_SERIES} />,
+    );
+    // Both visible: the frame spans the union's extent (+ pad).
+    expect(mocks.graphs[0].opts.scales?.y?.min).toBeCloseTo(-212, 6);
+    expect(mocks.graphs[0].opts.scales?.y?.max).toBeCloseTo(2212, 6);
+
+    // Zoom in: the window has something to preserve across the toggle.
+    zoomWheel(-400);
+    const zoomed = { ...mocks.graphs[0].scales.x };
+
+    // Collapse ch-2: the same layout → the IN-PLACE swap (no recreation,
+    // the viewport survives) with the null columns and the refit frame.
+    rerender(
+      <TimeseriesPlot
+        channels={BOTH}
+        series={BOTH_SERIES}
+        hiddenChannelIds={['ch-2']}
+      />,
+    );
+    const g = mocks.graphs[0];
+    expect(mocks.graphs).toHaveLength(1);
+    expect(g.setDataCalls).toBe(1);
+    expect(g.scales.x).toEqual(zoomed);
+    expect(g.data[4]).toEqual(nulls);
+    expect(g.yScale?.min).toBeCloseTo(-22, 6);
+    expect(g.yScale?.max).toBeCloseTo(122, 6);
   });
 });
 
