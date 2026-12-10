@@ -1313,6 +1313,35 @@ types can be added later without reworking the stack or existing rows.
 - **Derived requirements:** REQ-ts.row-types
 - **Status:** approved (PDR passed 2026-12-09)
 
+### US-ts.row-view: Fold rows and channels to compare what matters
+
+As an engineer comparing many channels, I want to fold individual channels
+and whole rows out of the view without losing them, so that the signals I'm
+comparing fill the space and the ones I'm not stay one click away.
+
+- **Priority:** 2 (should ship)
+- **Screen(s):** Explore row stack (legends + row controls).
+- **Acceptance criteria:**
+  - Given a row with several channels, when a legend entry's toggle folds a
+    channel, then its trace leaves the plot, the row's y-axis refits to the
+    visible channels, the entry dims with its value hidden, and the header
+    counts "N of M channels" with an expand-all control.
+  - Given a folded channel, when the row is queried or captured, then the
+    channel stays in the query and in the capture — folding is view state.
+  - Given a row, when its fold control is pressed, then just that row
+    collapses to a header strip; the other rows absorb its share; the strip
+    restores, stays drag-reorderable, and a channel dropped onto it restores
+    the row.
+  - Given a manually folded row, when another row is focused and focus is
+    exited, then the folded row returns as a strip — the fold survives focus
+    cycles independently.
+  - The row's controls order fold, focus, close; the focus glyph is
+    full-screen-style; the × closes and nothing else.
+- **States:** expanded / folded (per channel and per row) / focus mode.
+- **Entry/exit:** row legends and controls; no dedicated surface.
+- **Derived requirements:** REQ-ts.row-view
+- **Status:** implemented (rework batch 2; CDR re-presentation pending)
+
 ## Stories — annotations (slice: annotations — proposed)
 
 Tags anchored at specific points in a run's timeline — each with a name and
