@@ -175,3 +175,48 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Scrollbar theming: the native scrollbar keeps its semantics, keyboard
+   handling, and AT integration — only its colors join the theme. Without
+   `color-scheme`, the UA renders its light-mode scrollbar (pale track)
+   over the dark app; the scheme declaration adapts browser-generated UI
+   (scrollbars, form-control defaults) to dark, and `scrollbar-color` —
+   inherited, so set once on the root — themes every scroller. The thumb
+   holds ≥3:1 against the dark background (WCAG 1.4.11; --muted-foreground
+   measures ≈5.9:1), which also covers the transparent track of overlay
+   scrollbars (macOS), and the track stays transparent so the scrollbar
+   sits quietly on the content. Width stays `auto`: a `thin` scrollbar's
+   thumb is too small a target for some users to operate. */
+:root {
+  color-scheme: dark;
+  --scrollbar-thumb: var(--muted-foreground);
+  --scrollbar-track: transparent;
+}
+
+html {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+/* High-contrast preference: a distinctly brighter thumb. */
+@media (prefers-contrast: more) {
+  :root {
+    --scrollbar-thumb: var(--foreground);
+  }
+}
+
+/* Legacy fallback for browsers without `scrollbar-color` (Safari before
+   26): the webkit pseudo-elements apply only where the standard property
+   is absent — a computed `scrollbar-color` disables them — so the block
+   is gated on the feature query. The custom properties cascade into it. */
+@supports not (scrollbar-color: auto) {
+  *::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+  }
+  *::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
