@@ -974,7 +974,36 @@ describe('TimeseriesPlot cursor snap (nearest drawn point)', () => {
 });
 
 describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
-  it('reports the settled window once per quiet gesture — wheel and pointerup', () => {
+  it('the wheel debounce coalesces a burst of notches into ONE report', () => {
+    vi.useFakeTimers();
+    try {
+      const reports: [number, number][] = [];
+      render(
+        <TimeseriesPlot
+          channels={[CHANNEL]}
+          series={series()}
+          onZoomSettle={(r) => reports.push(r)}
+        />,
+      );
+
+      // A flick of notches inside the debounce settles into ONE report —
+      // the wheel is the accumulating gesture the debounce guards (item
+      // 20): a mid-gesture pause must not fire a query.
+      zoomWheel(-200);
+      zoomWheel(-100);
+      expect(reports).toHaveLength(0);
+      vi.advanceTimersByTime(499);
+      expect(reports).toHaveLength(0);
+      vi.advanceTimersByTime(1);
+      expect(reports).toHaveLength(1);
+      const { min, max } = mocks.graphs[0].scales.x;
+      expect(reports[0]).toEqual([min, max]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a drag-select release settles IMMEDIATELY — and clears a pending wheel timer (item 20)', () => {
     vi.useFakeTimers();
     try {
       const reports: [number, number][] = [];
@@ -987,22 +1016,65 @@ describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
       );
       const container = mocks.containers[mocks.containers.length - 1];
 
-      // A flick of notches inside the debounce settles into ONE report.
+      // A wheel notch arms the debounce…
       zoomWheel(-200);
-      zoomWheel(-100);
-      expect(reports).toHaveLength(0);
-      vi.advanceTimersByTime(499);
-      expect(reports).toHaveLength(0);
-      vi.advanceTimersByTime(1);
+      const { min, max } = mocks.graphs[0].scales.x;
+      // …but the drag-select release is a deliberate act: the window is
+      // FINAL at pointer-up, so the report fires synchronously — and the
+      // pending wheel timer is cleared (no second report when it would
+      // have fired).
+      container.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+      expect(reports).toHaveLength(1);
+      expect(reports[0]).toEqual([min, max]);
+      vi.advanceTimersByTime(600);
+      expect(reports).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a middle-drag release settles IMMEDIATELY — one report, the drag-select path stays out (item 20)', () => {
+    vi.useFakeTimers();
+    try {
+      const reports: [number, number][] = [];
+      render(
+        <TimeseriesPlot
+          channels={[CHANNEL]}
+          series={series()}
+          onZoomSettle={(r) => reports.push(r)}
+        />,
+      );
+      const container = mocks.containers[mocks.containers.length - 1];
+      // Zoom in first so the pan has room to move; let the zoom's settle
+      // fire and clear the report list.
+      zoomWheel(-400);
+      vi.advanceTimersByTime(600);
+      reports.length = 0;
+
+      // The middle-drag: press, move, release. The release settles at
+      // once — and ONE report only: the container's pointerup does not
+      // also settle through the drag-select path (the pan owns it).
+      container.dispatchEvent(
+        new MouseEvent('pointerdown', { button: 1, bubbles: true }),
+      );
+      container.dispatchEvent(
+        new MouseEvent('pointermove', {
+          button: 1,
+          buttons: 4,
+          clientX: 100,
+          bubbles: true,
+        }),
+      );
+      container.dispatchEvent(
+        new MouseEvent('pointerup', { button: 1, bubbles: true }),
+      );
       expect(reports).toHaveLength(1);
       const { min, max } = mocks.graphs[0].scales.x;
       expect(reports[0]).toEqual([min, max]);
-
-      // The drag-zoom is uPlot's own: its end is a pointerup on the
-      // container, which settles the same way.
-      container.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
-      vi.advanceTimersByTime(500);
-      expect(reports).toHaveLength(2);
+      // The per-move safety net's timer (armed by the move) was cleared
+      // by the immediate settle — nothing fires later.
+      vi.advanceTimersByTime(600);
+      expect(reports).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }

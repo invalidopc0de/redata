@@ -1023,19 +1023,37 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // (~100px) moves ~15% of the window, the same coefficient the zoom's
       // exponential uses, so one gesture family feels consistent.
       const PAN_RATE = 0.0015;
-      // Map-zoom settle report (amendment A1): a wheel/pointer gesture — pan,
-      // zoom, or the native drag — ends when the pointer goes quiet; after a
-      // short debounce the settled visible window is reported upward so the
-      // parent can re-query at the resolution the window deserves. One
-      // report per gesture: every notch or drag move reschedules the timer.
+      // Map-zoom settle report (amendment A1): the settled visible window
+      // is reported upward so the parent can re-query at the resolution
+      // the window deserves. The DEBOUNCE guards the ACCUMULATING gestures
+      // (item 20): a wheel burst spans many notches with natural pauses,
+      // and a mid-gesture pause must not fire a query — every notch
+      // reschedules the timer, one report per gesture. A deliberate act
+      // (a drag-select or a pan RELEASE) has no such accumulation: the
+      // window is final at pointer-up, so those settle IMMEDIATELY
+      // (settleNow — the same code path minus the timer).
       let settleTimer: number | undefined;
+      const reportSettled = () => {
+        const settled = xWindow(uplotRef.current);
+        if (settled) onZoomSettleRef.current?.(settled);
+      };
       const scheduleSettle = () => {
         if (!onZoomSettleRef.current) return;
         window.clearTimeout(settleTimer);
-        settleTimer = window.setTimeout(() => {
-          const settled = xWindow(uplotRef.current);
-          if (settled) onZoomSettleRef.current?.(settled);
-        }, ZOOM_SETTLE_MS);
+        settleTimer = window.setTimeout(reportSettled, ZOOM_SETTLE_MS);
+      };
+      /**
+       * The immediate settle (item 20): fire the report synchronously and
+       * clear any pending wheel timer. The parent's applyZoomWindow carries
+       * the guards — the busy gate, the deadband, the two-trigger query
+       * gates, the generation guard — so an immediate report is the same
+       * code path minus the timer.
+       */
+      const settleNow = () => {
+        if (!onZoomSettleRef.current) return;
+        window.clearTimeout(settleTimer);
+        settleTimer = undefined;
+        reportSettled();
       };
       // Live visual sync (CDR item 13): the window rides upward per gesture
       // event so the stack moves together DURING the gesture, not just at the
@@ -1067,8 +1085,18 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
           if (interim) onZoomInterimRef.current?.(interim);
         });
       };
-      const onPointerUp = () => {
-        scheduleSettle();
+      const onPointerUp = (event: PointerEvent) => {
+        // The middle-drag pan settles through its own release (onPanUp):
+        // settling here too would report the same window twice within one
+        // pointerup, and the second report's busy gate reads the stale
+        // closure — the first report's load has not committed busy yet,
+        // so the re-query could fan out twice.
+        if (event.type === 'pointerup' && panBtn !== null) return;
+        // Item 20: the drag-select release is a deliberate act — the
+        // window is FINAL at pointer-up. Settle immediately (and clear
+        // any pending wheel timer) instead of waiting out the debounce;
+        // the wheel keeps the debounce (the accumulating gesture).
+        settleNow();
         // A drag-select release carries the window upward at once (the wheel
         // notches ride reportInterim inside onWheel).
         reportInterim();
@@ -1243,9 +1271,12 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       const onPanUp = (event: PointerEvent) => {
         if (panBtn === null || event.button !== panBtn) return;
         panBtn = null;
-        // A drag-release is a gesture end: the settle reports the pan's
-        // window upward (and the interim catch-up rides per-event).
-        scheduleSettle();
+        // Item 20: the pan's release is a deliberate act — the window is
+        // final at pointer-up; settle IMMEDIATELY. The per-move
+        // scheduleSettle stays as the safety net for the
+        // release-outside-the-container case (the buttons-mask check ends
+        // and settles the pan when the pointerup never lands here).
+        settleNow();
       };
       container.addEventListener('pointerdown', onPanDown);
       container.addEventListener('pointermove', onPanMove);
