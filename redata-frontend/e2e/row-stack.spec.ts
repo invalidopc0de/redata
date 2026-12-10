@@ -1264,6 +1264,17 @@ test.describe('row stack (row-plot)', () => {
     const brushBox0 = await brush.boundingBox();
     expect(brushBox0!.width).toBeGreaterThan(trackBox!.width - 8);
 
+    // The window stamp sits in the strip's left gutter, right-aligned to
+    // the track's left edge — never on top of the track.
+    const stampBox = await page
+      .getByTestId('run-navigator-stamp')
+      .boundingBox();
+    expect(stampBox).not.toBeNull();
+    expect(stampBox!.x + stampBox!.width).toBeLessThanOrEqual(
+      trackBox!.x + 0.5,
+    );
+    expect(stampBox!.x).toBeLessThan(trackBox!.x - 20);
+
     // Zoom In (the shared path — the lens commits synchronously): the
     // brush narrows to the middle half of the run.
     await plot.getByRole('button', { name: 'Zoom In' }).click();

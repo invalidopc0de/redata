@@ -167,9 +167,11 @@ describe('RunNavigator (CDR item 14)', () => {
     // The ticks: the ruler over the FULL run with its ends pinned, inset
     // to the plot area — the first label sits at the inset (the track's
     // left edge) and the last at the track's right edge minus the gutter.
+    // (The stamp is a direct span child too — the selector keeps to the
+    // ruler's labels.)
     const ticks = [
       ...document.querySelectorAll<HTMLElement>(
-        '[data-testid="run-navigator"] > span',
+        '[data-testid="run-navigator"] > span:not([data-testid="run-navigator-stamp"])',
       ),
     ];
     expect(ticks.length).toBeGreaterThan(0);
@@ -185,15 +187,17 @@ describe('RunNavigator (CDR item 14)', () => {
     // The brush rests at the window’s geometry.
     expect(parseFloat(brush().style.left)).toBe(125);
     expect(parseFloat(brush().style.width)).toBe(250);
-    // The window stamp: one stamp at the track's left edge — a child of
-    // the TRACK, not of the brush (its position is static), reading the
-    // window's bounds as Begin:End time-only stamps.
-    const stamp = document.querySelector(
+    // The window stamp: static in the strip's left gutter — NOT a child of
+    // the track or the brush (it never rides either), anchored at the
+    // inset and pulled back over the gutter by its -100% translate, so its
+    // right edge sits at the track's left edge.
+    const stamp = document.querySelector<HTMLElement>(
       '[data-testid="run-navigator-stamp"]',
     );
     expect(stamp).not.toBeNull();
-    expect(track().contains(stamp)).toBe(true);
+    expect(track().contains(stamp)).toBe(false);
     expect(brush().contains(stamp)).toBe(false);
+    expect(stamp?.style.left).toBe(`${INSET}px`);
     expect(stamp?.textContent).toBe('00:00:25.000 -> 00:01:15.000');
   });
 
@@ -211,7 +215,7 @@ describe('RunNavigator (CDR item 14)', () => {
     });
     const texts = [
       ...document.querySelectorAll<HTMLElement>(
-        '[data-testid="run-navigator"] > span',
+        '[data-testid="run-navigator"] > span:not([data-testid="run-navigator-stamp"])',
       ),
     ].map((el) => el.textContent);
     expect(texts[0]).toBe('13:58:50');
