@@ -1465,6 +1465,34 @@ and it contradicts itself. The punch list for the docs pass:
    campaigns grow. Unscheduled — it goes through the normal direction
    round (stories → PDR) when Mark schedules it. Keep the phase ordering
    and the REQ-ID citations.
+
+   **Mark's scale framing (chat, 2026-12-09):** "how do you make runs
+   discoverable in a company that might have 50+ systems (test racks,
+   launch sites, test sites, ground stations, etc) and 1000s of runs."
+   Verified state for the direction round: the GraphQL surface is
+   `runs(limit, offset)` — NO server-side filtering exists; the 500-cap
+   and all filtering are client-side (Home.tsx), and the Python client's
+   v1 surface excludes properties. The discovery answer this framing
+   implies (orchestrator's analysis, to be pressure-tested in the round):
+   (1) server-side faceted run query first — systemId, date range, name
+   substring, property match, cursor pagination; Postgres holds 1000s
+   (even 100k) of runs trivially, so NO Elasticsearch-class infrastructure
+   (metadata is relational and small; the trap is over-engineering);
+   (2) the two-pane shell hosts a discovery stack: search-first, facets
+   (system tree WITH COUNTS, date quick-ranges, property facets with
+   value counts), the tree as lazy-loaded browse fallback, SAVED VIEWS
+   (named filter combos → shareable URLs; filters are already URL-driven)
+   for recurring discovery, and a recent-runs smart list for the most
+   common path; (3) metadata discipline at the source — per-system
+   property templates suggested from existing runs, capture at upload
+   (the client's dedup contract proves the metadata path), touched-by as
+   a facet once auth lands; (4) provenance links — shared property values
+   as association ("vehicle=V42 across 3 systems"), snapshot citations
+   resolving back to runs. Open data-model question the 50+ systems raise:
+   systems need a second grouping axis (kind: rack/site/ground-station,
+   or location) — redata_systems has no kind column; HITL and flight
+   systems also browse differently (many short runs vs rare campaign
+   runs).
 3. **Resolve the two `TODO` use cases** (HITL, Flight Data Recording):
    draft honest short paragraphs from the campaign context or fold the
    section down — a README with TODO bodies reads abandoned. Mark's call
