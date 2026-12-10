@@ -33,6 +33,39 @@ describe('Nav', () => {
     expect(screen.getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs/');
   });
 
+  it('marks the current route with aria-current and titles the tab', () => {
+    // The runs surface is the default route.
+    render(
+      <MemoryRouter>
+        <Nav />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.getByRole('link', { name: 'Explore' })).not.toHaveAttribute(
+      'aria-current',
+    );
+    expect(document.title).toBe('Runs — re:Data');
+  });
+
+  it('the Explore route carries its own aria-current and title', () => {
+    render(
+      <MemoryRouter initialEntries={['/explore']}>
+        <Nav />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'Explore' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.getByRole('link', { name: 'Runs' })).not.toHaveAttribute(
+      'aria-current',
+    );
+    expect(document.title).toBe('Explore — re:Data');
+  });
+
   it('closes the right cluster with the New Run action', () => {
     harness();
     // Creating a run is reachable from every page: the action sits at the

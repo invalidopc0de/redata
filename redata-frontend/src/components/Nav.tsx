@@ -1,4 +1,5 @@
-import { Link } from 'react-router';
+import { useEffect } from 'react';
+import { Link, useLocation } from 'react-router';
 import { NewRunAction } from './NewRunAction';
 import ShortcutGuide from './ShortcutGuide';
 
@@ -15,6 +16,16 @@ import { brandClasses, DocsLink } from '@/components/shell/top-bar';
 // The New Run action closes the right cluster: creating a run is reachable
 // from every page, and the theme toggle (when it lands) sits after it.
 function Nav() {
+  // The tab title and the bar's active link say where you are: /explore
+  // (and the snapshot share that renders it) reads Explore, every other
+  // route — the runs surface and the redirects that land on it — reads Runs.
+  const { pathname } = useLocation();
+  useEffect(() => {
+    document.title = pathname.startsWith('/explore')
+      ? 'Explore — re:Data'
+      : 'Runs — re:Data';
+  }, [pathname]);
+
   return (
     <RouterTopBar
       brand={
