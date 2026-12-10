@@ -162,7 +162,12 @@ function RowPanel({
               {row.channelIds.length}{' '}
               {row.channelIds.length === 1 ? 'channel' : 'channels'}
             </span>
-            <span className="flex">
+            {/* The icon buttons center their 12px glyphs in 24px boxes —
+                the negative margin cancels that inset so the × glyph's
+                right edge lands on the value text's right edge instead of
+                6px inside it. Both controls move together; their spacing
+                is preserved. */}
+            <span className="flex -mr-1.5">
               <Button
                 variant="ghost"
                 size="icon-sm"
