@@ -1274,3 +1274,65 @@ working set): `-mr-1.5` on the control span cancels the centering inset,
 landing the × glyph's right edge on the value text's right edge; both
 controls move together and their spacing is preserved. The why lives at
 the span. Rides the next stack rebuild.
+
+### Mark's approvals + clarifications (2026-12-09) — items 17, 18, 19
+
+**Item 17 — per-channel collapse/visibility toggles (APPROVED as
+drawn).** "I do really like the ability to toggle them like that, let's
+add that too." The live mockup (8-channel row, three collapsed, working
+toggles, y-axis refit) is the approved design: each legend entry carries
+a collapse/expand toggle; collapsing hides the channel's trace and
+refits the row's y-axis to the visible channels; the legend entry becomes
+a dimmed pill (value hidden); the header count reads "N of M channels"
+with an expand-all control while any are collapsed. The flagged design
+questions carry Mark's silence as assent to the recommendations: hidden
+traces (not dimmed), collapsed channels STAY in the row's query (expanding
+is instant; the row's query shape is unchanged), capture includes
+collapsed channels (a snapshot carries the whole row; collapse is view
+state), y-refit on collapse/expand. Session-only, per row.
+
+**Item 18 — per-row manual collapse (Mark's actual ask; distinct from
+item 17).** "I meant being able to collapse a row (similar to when you
+focus a row right now, but do it individually)." The model:
+
+- Each row gains a manual COLLAPSE control (stack mode): the row folds
+  to a header strip — the same strip look focus mode uses for the other
+  rows — WITHOUT entering focus mode. The remaining rows keep sharing
+  the plot area; the collapsed row gives up its share.
+- Focus mode stays as designed (expand fills the area, others collapse
+  to strips). The two states are independent: a row's manual collapsed
+  flag persists through focus cycles (collapse a row, focus another,
+  restore the stack — the manually collapsed row comes back as a strip,
+  not full height).
+- A manually collapsed row's strip carries a RESTORE-to-stack control
+  (its strip's focus-expand would be redundant); focusing a collapsed
+  row means restoring it first.
+- Merge into a collapsed row RESTORES it (recommended): a channel was
+  dropped there — the user wants to see it land, not add a hidden
+  member. Strips remain drag-reorderable (the strip is the handle).
+- State lives in the row model (session-only, like rows); removal kills
+  the flag with the row; snapshots capture the flat channel list
+  unchanged (collapse is view state — and row-config-in-snapshots is
+  the deferred follow-on anyway).
+
+**Item 19 — the focus icon becomes a full-screen style.** "Change the
+'focus' icon from a zoom to a 'full screen' style icon." The expand /
+restore controls swap the magnifying-glass pair for a full-screen pair
+(lucide Maximize / Minimize or the equivalent corner-bracket glyphs —
+the implementer's pick); the collapsed strips' expand control follows
+the same icon. Rides with item 18 (same buttons, same file).
+
+**Control order + approval (Mark, after seeing the row-collapse
+mockup):** "This is perfect, though I wouldn't use the 'x' for both
+close and minimize - I might actually recommend you order them the same
+as Windows haha. Minimize, Maximize, Close." The mockup is approved as
+drawn with one adjustment: the header's control cluster orders
+Windows-window-style — **fold (minimize), focus (maximize), close (×)**
+— and no glyph does double duty. The × stays close-only; the strip's
+restore keeps its own unfold glyph (distinct from close). Concretely:
+a normal row's right-aligned cluster reads [fold][focus][×]; a strip's
+reads [restore][×]. The icons themselves are the item-19 pair
+(corner-bracket maximize / its inverse for focus, converge / diverge
+chevrons for fold / restore).
+
+Queued with items 14-15 for the dispatch after the 6-13 batch.
