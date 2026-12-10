@@ -1516,6 +1516,10 @@ structure instead of remembering run names.
     a system's runs group by day (Today / Yesterday / date).
   - Given a system expands, then its runs lazy-load (the query fetches
     per expansion at scale — no full-tree dump).
+  - Given a system expands, then its runs render nested one tier
+    deeper: visible per-tier indent, no expand caret on run leaves,
+    and aria-level tracking the true tier (amendment A4's hierarchy
+    fix — the tree must never render as one flat list).
   - Given a run is clicked, then it selects (accent highlight) and the
     detail pane fills; the selection syncs to the URL.
   - Given the recent-runs smart list (top 5 by created, respecting
@@ -1539,12 +1543,10 @@ so that I never leave the browse flow to answer "what is this run?"
     name, created time, status, the properties table, the telemetry
     summary (streams, channels, size, jobs), and the Explore-channels
     jump + run deep link — RunInfo's content lifted whole.
-  - Given the run shares a property value with other runs (e.g.
-    vehicle=V42), then the "Found via" block offers View them, which
-    applies that filter to the discovery pane (association as
-    discovery).
-  - Given review documents cite the run (snapshot references), then the
-    count shows.
+  - The "Found via" provenance block is REMOVED (amendment A4,
+    2026-12-10 — Mark: not needed): the shared-property association
+    and the review-document citation count go with it; property
+    discovery stays in search and saved views.
   - Given no run is selected, then the pane invites selection.
 - **States:** placeholder / loading / success / run-deleted (loud).
 - **Entry/exit:** detail pane; exits via Explore jump or deep link.

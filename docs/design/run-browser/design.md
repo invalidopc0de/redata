@@ -304,6 +304,29 @@ discovery pane (register: `review.md`):
    an sr-only h1. The browser's page name becomes an sr-only h1 like
    Explore's; the discovery pane keeps its accessible label.
 
+## Amendment A4 — detail-pane cut and the tree hierarchy fix (2026-12-10)
+
+Mark's live test-drive, second round (register: `review.md`):
+
+1. **The "Found via" provenance block is removed** from the detail
+   pane — the shared-property association (View them applies the
+   filter) and the review-document citation count go with it. Property
+   discovery stays where it reads calm: search and saved-view chips.
+   The server's `snapshotCitations` field stays in the schema,
+   currently unconsumed, reserved for a future review-document
+   provenance surface (its only consumer was this block).
+2. **The run tree renders flat** — a live defect, not a preference:
+   the discovery pane showed systems, system-less runs, and Recent
+   contents as one undifferentiated list (every treeitem at one
+   indent with an expand caret, aria-level flat at 1 — measured live
+   against the running build), while the model is groups -> systems
+   -> day groups -> runs with Recent as a separate smart list. The
+   fix: per-tier indent via the scaffold's indent wrapper, aria-level
+   tracking the true tier, leaves (runs) without carets, the Recent
+   smart list kept separate from the system tree, and system-less
+   runs (register disposition 5) kept out of the tree's top level.
+   Unit and e2e pin the nesting.
+
 ## PDR checklist
 
 - [x] Data model settled (D1) — one-to-many, per-parent uniqueness,

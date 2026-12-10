@@ -87,6 +87,15 @@ navigator visual batch), after commit 5, so the code-review gate and
 CDR see the shipped shape. The facet e2e journeys in
 run-browser.spec.ts translate in the same round.
 
+Second round, same day (design amendment A4): the "Found via"
+provenance block removed from the detail pane (the server's
+`snapshotCitations` stays, unconsumed, reserved for a future
+review-document provenance surface); and the run tree's flat-list
+defect diagnosed live — systems, system-less runs, and Recent contents
+rendered as one undifferentiated list (single indent, carets on every
+row, aria-level flat at 1) against the groups -> systems -> day groups
+-> runs model. Both land in the same follow-up round.
+
 ### Commit 5 — shared tree scaffold (amendment A1), 2026-12-10
 
 `c18ea7c` feat(tree): the shared tree scaffold both trees ride — new
