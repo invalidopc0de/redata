@@ -1,6 +1,6 @@
 # Run browser — design proposal
 
-Status: proposed (PDR pending). Direction round answered by Mark
+Status: approved (PDR passed 2026-12-09). Direction round answered by Mark
 2026-12-09 (chat + four cards). Implementation queued after the
 annotations slice. Requirements: REQ-runb.*; stories: US-runb.*.
 
@@ -229,4 +229,5 @@ type Query {
 - [x] UI shell = the approved mockup, specified incl. routes, URL
       state, density, narrow screens, a11y (D4).
 - [x] Seeding = deploy data, no hardcoded topology (D5).
-- [ ] Verdict: pending Mark's PDR review.
+- [x] Verdict: PASSED — Mark, 2026-12-09 (chat: "pass!"). Implementation
+      queued after annotations.
