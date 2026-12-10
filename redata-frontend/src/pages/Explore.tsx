@@ -6,7 +6,6 @@ import {
   CameraIcon,
   MagnifyingGlassMinusIcon,
   WarningOctagonIcon,
-  XIcon,
 } from '@phosphor-icons/react';
 import {
   runsQuery,
@@ -26,11 +25,9 @@ import {
   parseEpochUs,
   plotRange,
   plotQueryRange,
-  seriesLabels,
   toPlotChannels,
   type PlotChannel,
   type Range,
-  type SeriesResult,
   type Snapshot,
 } from '@/api/timeseries';
 import Nav from '@/components/Nav';
@@ -51,9 +48,18 @@ import {
 } from '@/components/RunSelectorDialog';
 import { Splitter } from '@/components/Splitter';
 import { usePersistedWidth } from '@/lib/usePersistedWidth';
-import TimeseriesPlot, {
-  type TimeseriesPlotHandle,
-} from '@/components/TimeseriesPlot';
+import RowStack from '@/components/RowStack';
+import {
+  flattenRows,
+  moveChannelToRow,
+  newRow,
+  removeChannelFromRows,
+  reorderRows,
+  rowOfChannel,
+  type Row,
+  type RowData,
+} from '@/components/rowModel';
+import { type TimeseriesPlotHandle } from '@/components/TimeseriesPlot';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -67,8 +73,6 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 import { useInertBackground } from '@/a11y/useInertBackground';
 import { cn } from '@/lib/utils';
-
-type SeriesStatus = 'idle' | 'loading' | 'ok' | 'error';
 
 /** The per-code result of the snapshot lookup (plot-link seeding). */
 type SnapshotOutcome =
@@ -93,11 +97,25 @@ function snapshotZoomWindow(snap: Snapshot): [number, number] | null {
   return [fromUs / 1000, toUs / 1000];
 }
 
+/** Keep only the per-row state for rows that survive a stack change. */
+function pruneRowsData(
+  prev: Record<string, RowData>,
+  survivors: Row[],
+): Record<string, RowData> {
+  const kept: Record<string, RowData> = {};
+  for (const row of survivors) {
+    if (prev[row.id]) kept[row.id] = prev[row.id];
+  }
+  return kept;
+}
+
 /**
- * Explore (`/explore`): channel tree · plot · inspector (the approved
- * mockups). Plotting is an explicit action — drag the grip, the node's `+`,
- * the inspector button, or Enter/Space on a focused channel; selecting a
- * node only drives the inspector (the accident guard, US-ts.plot).
+ * Explore (`/explore`): channel tree · row stack · inspector (the approved
+ * mockups). Plotting is an explicit action — drag the channel onto the
+ * stack (a row is the drop surface; empty space starts a row), press
+ * Enter/Space on a focused channel, or use the inspector's button;
+ * selecting a node only drives the inspector (the accident guard,
+ * US-ts.plot).
  */
 function Explore() {
   // The full run list feeds the selector dialog and the ?run= entry match;
@@ -149,7 +167,9 @@ function Explore() {
     [],
   );
 
-  // --- Tree state (D7/D11) ---------------------------------------------------
+  //
+  // Tree state (D7/D11)
+  //
   const [filter, setFilter] = useState('');
   // D11: the tree is scoped — empty by default, seeded by the ?run= entry,
   // grown by the selector dialog, and unioned with a snapshot session's own
@@ -243,15 +263,34 @@ function Explore() {
     [fetchChannels],
   );
 
-  // --- Plot state ------------------------------------------------------------
-  const [plotChannels, setPlotChannels] = useState<PlotChannel[]>([]);
+  //
+  // Plot state (the row stack, row-plot D1)
+  //
+  // The stack is the source of truth: `rows` carries the channel groups in
+  // stack order; `channelsById` is the registry of every channel that has
+  // entered a row (it accumulates — removals drop rows, not registry
+  // entries, and orphan entries never render); `rowsData` holds each row's
+  // query state. The shared lens (`lensWindow`) and cursor
+  // (`cursorTime`/`sourceRowId`) ride the stack per D3/D4.
+  const [rows, setRows] = useState<Row[]>([]);
+  const [channelsById, setChannelsById] = useState<Record<string, PlotChannel>>(
+    {},
+  );
+  const [rowsData, setRowsData] = useState<Record<string, RowData>>({});
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [cursorTime, setCursorTime] = useState<number | null>(null);
+  const [sourceRowId, setSourceRowId] = useState<string | null>(null);
+  // The stack's settled visible window (epoch ms) — the shared axis's lens
+  // and the capture's zoom field. Null while no zoom has settled since the
+  // last range commit (the axis then speaks the queried range).
+  const [lensWindow, setLensWindow] = useState<[number, number] | null>(null);
 
   // The snapshot seed is the ONE plot-entry path whose channels did not
   // come from the tree, so its scope union lives HERE — called in the same
-  // batch as setPlotChannels on both seed-success paths. It used to be a
-  // reactive effect on [plotChannels]: since the D11 amendment made scope
-  // grow AND shrink, that effect resurrected a run the user removed from
-  // scope on any later plot change (CR-4-1 — removing a chip, or an
+  // batch as the seed's rows commit on both seed-success paths. It used to be
+  // a reactive effect on the plotted channels: since the D11 amendment made
+  // scope grow AND shrink, that effect resurrected a run the user removed
+  // from scope on any later plot change (CR-4-1 — removing a row, or an
   // inspector add of a channel whose run is out of scope, silently re-added
   // the run to the tree). Scope now changes only at the explicit entry
   // points: the ?run= seed, the selector dialog, the snapshot seed, and
@@ -265,15 +304,6 @@ function Explore() {
     });
   }, []);
   const [queriedRange, setQueriedRange] = useState<Range | null>(null);
-  // The bucket count the current series was queried at (capture freezes this
-  // triple). Live queries derive it from the plot's measured width (D1); a
-  // snapshot seeded from a captured definition replays its own stored count
-  // (D6) — so the committed value is whichever the last successful load
-  // actually used, and capture stores exactly that.
-  const [queriedBuckets, setQueriedBuckets] = useState(DEFAULT_BUCKETS);
-  const [series, setSeries] = useState<SeriesResult[] | null>(null);
-  const [seriesStatus, setSeriesStatus] = useState<SeriesStatus>('idle');
-  const [seriesError, setSeriesError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const [capturing, setCapturing] = useState(false);
   const [captureError, setCaptureError] = useState<string | null>(null);
@@ -286,10 +316,54 @@ function Explore() {
     url: string;
     copied: boolean;
   } | null>(null);
-  const plotRef = useRef<TimeseriesPlotHandle>(null);
+  // A failed SEED's server message: the seed's row rolls back to empty
+  // (CR-3-5 — a failed seed must never strand plot state under this URL),
+  // and with the row goes its error strip, so the loud failure needs a
+  // session-level surface. Any later query start or removal clears it.
+  const [seedError, setSeedError] = useState<string | null>(null);
+  // Per-row plot handles, keyed by row id. A REF, never state: the registry
+  // churns on every attach/detach (a re-query's recreation swaps handles)
+  // and nothing renders from it — the lens broadcast, the width read, and
+  // the capture's zoom derivation read it at call time.
+  const rowHandlesRef = useRef<Map<string, TimeseriesPlotHandle>>(new Map());
+  // Stable for the same reason as the registry (React 19 ref callbacks:
+  // the body returns nothing — a returned value would read as a cleanup
+  // function).
+  const registerHandle = useCallback(
+    (rowId: string, handle: TimeseriesPlotHandle | null) => {
+      if (handle) rowHandlesRef.current.set(rowId, handle);
+      else rowHandlesRef.current.delete(rowId);
+    },
+    [],
+  );
   const plotPanelRef = useRef<HTMLElement>(null);
 
-  // --- Snapshot mode (plot-link, D4/D5) ----------------------------------------
+  // The first measured row's width — the live queries' pixel-derived bucket
+  // source (every row shares the stack's width). Null before the first
+  // measurement (jsdom's zero-width container included): callers fall back
+  // to DEFAULT_BUCKETS, exactly the pre-measurement behavior of the flat
+  // plot.
+  const measuredPlotWidth = useCallback((): number | null => {
+    for (const handle of rowHandlesRef.current.values()) {
+      const width = handle?.getPlotWidth();
+      if (width !== null && width !== undefined) return width;
+    }
+    return null;
+  }, []);
+
+  // The flat plotted channel list, in row order — the run-removal dialog's
+  // disclosure and the capture's channel set both read it.
+  const flatChannels = useMemo(
+    () =>
+      flattenRows(rows)
+        .map((id) => channelsById[id])
+        .filter((c): c is PlotChannel => c !== undefined),
+    [rows, channelsById],
+  );
+
+  //
+  // Snapshot mode (plot-link, D4/D5)
+  //
   // The route carries the frozen definition's short code (`/explore/snapshot/
   // :code`); bare /explore has none. Outcomes are stored PER CODE (CR-2-1):
   // Back/Forward between codes re-applies the stored record — never a
@@ -306,25 +380,54 @@ function Explore() {
   const snapshotFetchRef = useRef<string | null>(null);
   // Generation of the latest seed effect run: every run that takes over a
   // new code bumps it, and every async commit — the lookup's .then AND the
-  // seed's loadSeries — carries the generation it started under and drops
+  // seed's row load — carries the generation it started under and drops
   // when superseded (CR-2-1's late-commit race: capture → Back before the
   // lookup resolves must not write the abandoned code's state).
   const snapshotGenRef = useRef(0);
-  // The generation token of the MOST RECENT loadSeries — the loader that
-  // set the current seriesStatus 'loading' (CR-5-1). The bare branch
-  // compares it against the current generation to tell a STRANDED 'loading'
-  // (the latest loader's token was superseded by a code visit — its commit
-  // is stale and will never land, so nothing else can release the status)
-  // from a LIVE one (token === current: the loader is still in flight and
-  // will settle the status itself — CR-3-2's no-bump-on-bare-navigation
-  // keeps a code-route loader's token current across a navigation back).
+  // The generation token of the MOST RECENT row load — the loader that set
+  // the rows' 'loading' statuses (CR-5-1). The bare branch compares it
+  // against the current generation to tell a STRANDED 'loading' (the latest
+  // loader's token was superseded by a code visit — its commit is stale and
+  // will never land, so nothing else can release the status) from a LIVE
+  // one (token === current: the loader is still in flight and will settle
+  // the status itself — CR-3-2's no-bump-on-bare-navigation keeps a
+  // code-route loader's token current across a navigation back).
   const lastLoadGenRef = useRef<number | null>(null);
   const snapshot: SnapshotOutcome | null =
     code === undefined ? null : (snapshotOutcomes[code] ?? { kind: 'loading' });
   // A seed is in flight (CR-2-2): the code has no stored outcome yet, and
-  // the lookup — plus its imminent loadSeries — will overwrite the plot
+  // the lookup — plus its imminent row load — will overwrite the plot
   // state, so plot operations wait it out like any other busy window.
   const seeding = code !== undefined && snapshotOutcomes[code] === undefined;
+  // The plot is busy while ANY row is loading (the one-plot-operation-at-a-
+  // time rule, round 2 R2-1 / CR-2-2, now derived from the rows) or a
+  // capture/seed transition owns the state. Orphan rowsData entries count:
+  // a superseded add can strand a 'loading' entry for a row that never
+  // committed — the same stranded-status class the bare-entry settle
+  // releases (CR-5-1), and until it lands the busy window must hold.
+  const rowsLoading = Object.values(rowsData).some(
+    (d) => d.status === 'loading',
+  );
+  const busy = rowsLoading || capturing || seeding;
+  // The loader reads statuses through this mirror: the in-flight skip must
+  // see the CURRENT rows, and putting rowsData in the loader's deps would
+  // churn every caller's closure on every row commit.
+  const rowsDataRef = useRef(rowsData);
+  rowsDataRef.current = rowsData;
+  // The registry's synchronous mirror, for the same reason: the loader
+  // resolves a row's channels through it, and an op that registers channels
+  // and queries in the same tick (an add, a seed) must be visible to the
+  // loader before any re-render lands.
+  const channelsByIdRef = useRef(channelsById);
+  channelsByIdRef.current = channelsById;
+  // Register channels into the registry (it accumulates — removals drop
+  // rows, not registry entries) and keep the mirror in step.
+  const registerChannels = useCallback((channels: PlotChannel[]) => {
+    const merged = { ...channelsByIdRef.current };
+    for (const c of channels) merged[c.id] = c;
+    channelsByIdRef.current = merged;
+    setChannelsById(merged);
+  }, []);
   // The seeded baseline's frozen zoom window (epoch ms) — the seeded
   // session's INITIAL viewport (design D7's zoom refinement). Set when a
   // seed commits (null when the capture was unzoomed — always set, so a
@@ -342,29 +445,37 @@ function Explore() {
     window.setTimeout(() => setAnnouncement(text), 60);
   }, []);
 
-  const loadSeries = useCallback(
+  const loadRowsForRange = useCallback(
     async (
-      channels: PlotChannel[],
+      targetRows: Row[],
       range: Range,
       opts?: {
         successMessage?: string;
         /**
-         * Bucket count for the query — committed with the series (capture
-         * freezes the triple). ONLY the snapshot-seed paths pass it (the
-         * snapshot's STORED count — replay fidelity, D6); every live query
-         * omits it and the loader derives the count from the plot's
-         * measured width (D1, below).
+         * Bucket count for the query — the snapshot seed's STORED count
+         * (replay fidelity, D6/D8): the recipient's window size must not
+         * alter the cited resolution. ONLY the seed path passes it; every
+         * live query omits it and the loader derives a count per row from
+         * the stack's measured width — densityCappedBuckets per row's OWN
+         * channels, so per-row density caps may differ (D3).
          */
         buckets?: number;
-        /** Commit plot state — invoked ONLY after the query succeeds. */
-        onCommit?: () => void;
-        /** Restore the prior plot state — invoked when the query fails. */
-        onFailure?: () => void;
         /**
-         * True when the caller's state was superseded while the query was
-         * in flight (the seed's code changed mid-query, CR-2-1; an op
+         * Commit the shared range — invoked ONLY when every ATTEMPTED row
+         * succeeded (in-flight-skipped rows don't count).
+         */
+        onCommit?: () => void;
+        /**
+         * Restore the prior state — invoked when any attempted row failed:
+         * the range does not advance over stale data. Receives the first
+         * failure's server message.
+         */
+        onFailure?: (message: string) => void;
+        /**
+         * True when the caller's state was superseded while the queries
+         * were in flight (the seed's code changed mid-query, CR-2-1; an op
          * started before a route navigation, CR-3-2): every commit —
-         * success AND failure — is then dropped SILENTLY (no announce, no
+         * per-row AND shared — is then dropped SILENTLY (no announce, no
          * state mutation — the current route's state always wins), so a
          * stale lookup or op can never write over the newer code's route.
          * Adds commit only on success, so a dropped add simply commits
@@ -374,7 +485,7 @@ function Explore() {
         /**
          * The generation token this loader started under — the same token
          * the isStale closure compares against (CR-5-1). Recorded in
-         * lastLoadGenRef alongside the 'loading' status, so the bare
+         * lastLoadGenRef alongside the rows' 'loading' status, so the bare
          * branch can tell a stranded status (superseded token — the
          * loader can never commit) from a live one (current token — it
          * will still settle). Every loader passes its token.
@@ -382,75 +493,132 @@ function Explore() {
         gen?: number;
       },
     ) => {
-      // The bucket count actually queried (plot-resolution D1/D6): the
-      // snapshot-seed path passes its STORED count (opts.buckets — the
-      // recipient's window size must not alter the cited resolution);
-      // every LIVE query (the first add, channel adds, "Reload at this
-      // range") derives one bucket per pixel column from the plot's
-      // measured width — falling back to DEFAULT_BUCKETS only before the
-      // first measurement (no plot mounted yet, or jsdom's zero-width
-      // container). The density floor then caps the count at what the span
-      // can fill at the finest plotted sample interval: buckets below that
-      // width come back EMPTY — nulls that break the line and the band, the
-      // fragmentation deep zoom used to show — and the cap is deterministic
-      // from the channels' rows and the range, so replay re-derives the same
-      // grid. The committed triple below records whichever count was used,
-      // so a live capture stores the effective number; for widths above the
-      // server's MaxBuckets clamp it records the requested (pre-clamp)
-      // count — ClampBuckets is deterministic and shared with capture, so
-      // replay re-clamps identically and stays faithful.
-      const derived =
-        opts?.buckets ??
-        plotRef.current?.getPlotWidth() ??
-        DEFAULT_BUCKETS;
-      const buckets = densityCappedBuckets(channels, range, derived);
       if (opts?.gen !== undefined) lastLoadGenRef.current = opts.gen;
-      setSeriesStatus('loading');
-      setSeriesError(null);
-      try {
-        const data = await fetchSeries(channels, range, buckets);
-        if (opts?.isStale?.()) return;
-        setSeries(data);
-        setSeriesStatus('ok');
-        // The committed (channels, range, buckets) triple stays consistent:
-        // buckets move with the successful load, like the range commit.
-        setQueriedBuckets(buckets);
+      // A starting query clears the seed-failure callout: the session is
+      // attempting fresh data (the flat plot's load did the same to its
+      // series error).
+      setSeedError(null);
+      // The bucket count actually queried (plot-resolution D1/D6): the
+      // snapshot-seed path passes its STORED count; every LIVE query
+      // derives one bucket per pixel column from the stack's measured
+      // width — falling back to DEFAULT_BUCKETS only before the first
+      // measurement (no plot mounted yet, or jsdom's zero-width container).
+      // The density floor then caps each row's count at what the span can
+      // fill at THAT ROW's finest sample interval: buckets below that
+      // width come back EMPTY — nulls that break the line and the band —
+      // and the cap is deterministic from the row's channels and the
+      // range, so replay re-derives the same grid.
+      const plotWidth = measuredPlotWidth() ?? DEFAULT_BUCKETS;
+      // In-flight skip (D3): a row whose query is already running is not
+      // queued — its current query lands, the next settle re-reports.
+      // Skipped rows are excluded from the shared commit's accounting.
+      const attempted: Row[] = [];
+      for (const row of targetRows) {
+        if (rowsDataRef.current[row.id]?.status === 'loading') continue;
+        attempted.push(row);
+      }
+      // Every attempted row opens 'loading' in one batch — the busy window
+      // and the per-row spinners derive from it immediately, and the
+      // previous traces stay on screen while a re-query runs (D10).
+      setRowsData((prev) => {
+        const next = { ...prev };
+        for (const row of attempted) {
+          next[row.id] = {
+            series: prev[row.id]?.series ?? null,
+            status: 'loading',
+            error: null,
+            buckets: prev[row.id]?.buckets ?? 0,
+          };
+        }
+        return next;
+      });
+      let firstError: string | null = null;
+      // D7: one series query per row, fired concurrently; each row commits
+      // INDEPENDENTLY to its own rowsData entry — a row's failure never
+      // touches another row's data (D10).
+      await Promise.allSettled(
+        attempted.map(async (row) => {
+          const channels = row.channelIds
+            .map((id) => channelsByIdRef.current[id])
+            .filter((c): c is PlotChannel => c !== undefined);
+          const buckets =
+            opts?.buckets ?? densityCappedBuckets(channels, range, plotWidth);
+          try {
+            const data = await fetchSeries(channels, range, buckets);
+            if (opts?.isStale?.()) return;
+            setRowsData((prev) => ({
+              ...prev,
+              [row.id]: { series: data, status: 'ok', error: null, buckets },
+            }));
+          } catch (err) {
+            if (opts?.isStale?.()) return;
+            const message = err instanceof Error ? err.message : String(err);
+            if (firstError === null) firstError = message;
+            setRowsData((prev) => ({
+              ...prev,
+              [row.id]: {
+                series: prev[row.id]?.series ?? null,
+                status: 'error',
+                error: message,
+                buckets: prev[row.id]?.buckets ?? 0,
+              },
+            }));
+          }
+        }),
+      );
+      if (opts?.isStale?.()) return;
+      // The SHARED range commit runs only when every attempted row
+      // succeeded: a failed zoom re-query must not advance the committed
+      // range over stale data (the flat plot's rule — now per row). The
+      // previous chart stays visible on failure (US-ts.series); the failed
+      // row's strip carries the server's verbatim message (D10).
+      if (firstError === null) {
         opts?.onCommit?.();
         if (opts?.successMessage) announce(opts.successMessage);
-      } catch (err) {
-        if (opts?.isStale?.()) return;
-        const message = err instanceof Error ? err.message : String(err);
-        // The previous chart stays visible on failure (US-ts.series); a
-        // first-add failure leaves nothing plotted (US-ts.plot).
-        setSeriesError(message);
-        setSeriesStatus('error');
-        opts?.onFailure?.();
-        announce(message);
+      } else {
+        opts?.onFailure?.(firstError);
+        announce(firstError);
       }
     },
-    [announce],
+    [announce, measuredPlotWidth],
   );
 
+  // Reset the plot to a normal, empty Explore: no rows, no queried range,
+  // no lens/zoom bookkeeping, no per-row state, no cursor. The landing for
+  // every seed path that must not strand state under this URL (CR-3-5) —
+  // and for the abandoned-seed settle (CR-3-1). Cursor and focus state go
+  // with the rows: they must never outlive the row they describe (G1).
+  const resetPlotToEmpty = useCallback(() => {
+    setRows([]);
+    setRowsData({});
+    setQueriedRange(null);
+    setLensWindow(null);
+    setSeededZoom(null);
+    setExpandedId(null);
+    setCursorTime(null);
+    setSourceRowId(null);
+  }, []);
+
   // Seed a snapshot-seeded session: one imperative lookup per code visit,
-  // then the normal load-and-commit path with the FROZEN parameters (D2/D4 —
-  // the open re-queries through the exact series path, error semantics
-  // included). Optimistic commit with rollback, the removeChannel pattern:
-  // leaving a failed seed committed would strand channels the user cannot
-  // remove (no chips derive from a series that never loaded), and a dead end
-  // is exactly what the not-found/failure states must never become.
+  // then the normal row-load path with the FROZEN parameters (D2/D4/D8 —
+  // the seed lands as ONE overlay row over the captured channels; the open
+  // re-queries through the exact series path, error semantics included).
+  // Optimistic commit with rollback: leaving a failed seed committed would
+  // strand channels under this URL, and a dead end is exactly what the
+  // not-found/failure states must never become.
   //
   // No cancellation on cleanup (the toggleExpand precedent): StrictMode's
   // double-effect must not cancel the one lookup the ref guard allows — the
   // ref makes re-runs no-ops, and the generation guard (CR-2-1) drops the
   // commits of any lookup whose code was superseded while in flight.
   // Invariant (CR-3-1, restated post-CR-5-1): every exit path from a seed
-  // settles the series status — found hands it to its loadSeries (which
+  // settles the rows' statuses — found hands them to its row load (which
   // always commits or rolls back), and the not-found/error landings settle
-  // it themselves. A stale drop leaves the status ALONE (the superseding
-  // route owns it): on a code route the superseding seed's landing settles
-  // what the drop stranded; on bare /explore — where CR-3-2 forbids the
-  // generation bump that would force a settle — the bare branch's entry
-  // settle does (CR-5-1).
+  // them themselves. A stale drop leaves the statuses ALONE (the
+  // superseding route owns them): on a code route the superseding seed's
+  // landing settles what the drop stranded; on bare /explore — where CR-3-2
+  // forbids the generation bump that would force a settle — the bare
+  // branch's entry settle does (CR-5-1).
   useEffect(() => {
     if (code === undefined) {
       // Leaving snapshot mode: the ref reset makes an in-flight lookup's
@@ -460,32 +628,42 @@ function Explore() {
       // and outcomes are stored per code, so a revisit re-applies or
       // re-seeds.
       snapshotFetchRef.current = null;
-      // CR-5-1: settle a STRANDED 'loading' at bare entry. The double-
-      // navigation interleave — an op in flight on bare → navigate to a
-      // code (the generation bumps) → back to bare before the lookup
+      // CR-5-1: settle STRANDED 'loading' rows at bare entry. The
+      // double-navigation interleave — an op in flight on bare → navigate
+      // to a code (the generation bumps) → back to bare before the lookup
       // resolves — drops the op's late commit (stale token) AND the code's
-      // lookup (the ref guard) WITHOUT touching the status: nothing in
-      // flight can ever release it, and bare /explore strands frozen
+      // lookup (the ref guard) WITHOUT touching the statuses: nothing in
+      // flight can ever release them, and bare /explore strands frozen
       // ('loading' forever — the busy guards swallow every op). The gate
       // mirrors CR-3-1's stranded precondition plus the generation check:
-      // only a 'loading' whose latest loader is SUPERSEDED
-      // (lastLoadGenRef ≠ current) is stranded — a live loader (token
-      // current: an op started on bare and never navigated away, or a
-      // code-route loader across CR-3-2's no-bump navigation) will still
-      // settle itself and must not be clobbered. The settle releases ONLY
-      // the status, to the value the surviving plot state actually shows:
-      // the dropped ops committed nothing (adds/reloads commit on success
-      // only), so the session's real state is its pre-op state — a settled
-      // prior plot ('ok': the user's chart survives the detour, the
-      // CR-2-2 gate's own principle) or an empty session ('idle': the
-      // re-apply reset's value). Late resolves after the settle are
-      // status-neutral by construction: every drop path returns before
-      // touching the status.
-      if (
-        seriesStatus === 'loading' &&
-        lastLoadGenRef.current !== snapshotGenRef.current
-      ) {
-        setSeriesStatus(series !== null ? 'ok' : 'idle');
+      // only rows whose latest loader is SUPERSEDED (lastLoadGenRef ≠
+      // current) are stranded — a live loader (token current: an op started
+      // on bare and never navigated away, or a code-route loader across
+      // CR-3-2's no-bump navigation) will still settle itself and must not
+      // be clobbered. The settle releases ONLY the status, to the value
+      // each row's own state actually shows: the dropped ops committed
+      // nothing (adds/reloads commit on success only), so a row's real
+      // state is its pre-op state — a settled prior trace ('ok': the user's
+      // chart survives the detour, the CR-2-2 gate's own principle) or no
+      // trace ('idle'). Late resolves after the settle are status-neutral
+      // by construction: every drop path returns before touching a status.
+      if (lastLoadGenRef.current !== snapshotGenRef.current) {
+        setRowsData((prev) => {
+          let touched = false;
+          const next: Record<string, RowData> = {};
+          for (const [id, data] of Object.entries(prev)) {
+            if (data.status === 'loading') {
+              touched = true;
+              next[id] = {
+                ...data,
+                status: data.series !== null ? 'ok' : 'idle',
+              };
+            } else {
+              next[id] = data;
+            }
+          }
+          return touched ? next : prev;
+        });
       }
       return;
     }
@@ -494,51 +672,62 @@ function Explore() {
     // Claim the generation BEFORE any async work: every superseding run
     // bumps it, so commits from here on are dropped once the code moves on.
     const gen = ++snapshotGenRef.current;
+
+    // The found landing, shared by the re-apply and fresh-lookup paths
+    // (D8): ONE overlay row over the captured channels, queried at the
+    // snapshot's STORED bucket count, the frozen zoom window as the initial
+    // viewport. The seed REPLACES the plot state, so the per-row state
+    // resets with it — including any stranded 'loading' entry a superseded
+    // op left behind (the CR-3-1 settle, in its found form).
+    const seedFound = (snap: Snapshot, seedGen: number) => {
+      const channels = toPlotChannels(snap.channels);
+      const range: Range = { from: snap.from, to: snap.to };
+      const row = newRow(channels.map((c) => c.id));
+      registerChannels(channels);
+      setRows([row]);
+      setRowsData({});
+      // Same batch as the rows (CR-4-1): the seed IS a scope entry.
+      scopePlottedRuns(channels);
+      setQueriedRange(range);
+      setLensWindow(null);
+      void loadRowsForRange([row], range, {
+        buckets: snap.buckets,
+        gen: seedGen,
+        isStale: () => snapshotGenRef.current !== seedGen,
+        // The frozen zoom window becomes the seeded session's initial
+        // viewport (D7 zoom refinement) — committed in the same batch as
+        // the series, so the row's plot creation applies it right away
+        // (uPlot's scale window is per-creation, so the window has to ride
+        // the commit, not a post-hoc handle call). Always set (null when
+        // unzoomed): the previous code's window must not leak.
+        onCommit: () => setSeededZoom(snapshotZoomWindow(snap)),
+        onFailure: (message) => {
+          // Roll back to EMPTY, not to the prior state (CR-3-5): the prior
+          // state can be another session's — or another code's — plot state
+          // under this URL. The workspace lands on a clean, fully usable
+          // Explore, and the loud failure (a frozen channel's run was
+          // deleted) rides the session-level callout — the rolled-back row
+          // took its strip with it.
+          resetPlotToEmpty();
+          setSeedError(message);
+        },
+      });
+    };
+
     const stored = snapshotOutcomes[code];
     if (stored) {
       // Back/Forward to a previously-visited code: re-apply its stored
       // outcome — no refetch. The plot state is re-derived from the record
-      // (found → the frozen triple) or reset (not-found/error → a normal,
-      // empty Explore), so another code's channels can never strand under
-      // this URL (CR-2-1's permanent-"loading" failure mode).
+      // (found → the frozen definition) or reset (not-found/error → a
+      // normal, empty Explore), so another code's channels can never strand
+      // under this URL (CR-2-1's permanent-"loading" failure mode).
       if (stored.kind === 'found') {
-        const channels = toPlotChannels(stored.snapshot.channels);
-        const range: Range = {
-          from: stored.snapshot.from,
-          to: stored.snapshot.to,
-        };
-        setPlotChannels(channels);
-        // Same batch as the channels (CR-4-1): the seed IS a scope entry.
-        scopePlottedRuns(channels);
-        setQueriedRange(range);
-        void loadSeries(channels, range, {
-          buckets: stored.snapshot.buckets,
-          gen,
-          isStale: () => snapshotGenRef.current !== gen,
-          // The frozen zoom window becomes the re-applied session's initial
-          // viewport (D7 zoom refinement) — committed in the same batch as
-          // the series, so the graph's (re)creation applies it right away.
-          // Always set (null when unzoomed): the previous code's window
-          // must not leak into this one.
-          onCommit: () => setSeededZoom(snapshotZoomWindow(stored.snapshot)),
-          onFailure: () => {
-            // Roll back to EMPTY, not to the prior state: the previous
-            // code's channels would be stranded chips under this URL.
-            setPlotChannels([]);
-            setQueriedRange(null);
-            setSeries(null);
-            setQueriedBuckets(DEFAULT_BUCKETS);
-          },
-        });
+        seedFound(stored.snapshot, gen);
       } else {
         // not-found / error: no plot to derive — reset to the normal, empty
         // Explore under the stored callout.
-        setPlotChannels([]);
-        setQueriedRange(null);
-        setSeries(null);
-        setSeriesStatus('idle');
-        setSeriesError(null);
-        setQueriedBuckets(DEFAULT_BUCKETS);
+        resetPlotToEmpty();
+        setSeedError(null);
       }
       return;
     }
@@ -552,28 +741,26 @@ function Explore() {
         // never writes its state over the session it navigated away from.
         if (snapshotGenRef.current !== gen || snapshotFetchRef.current !== code)
           return;
-        // EVERY exit path from a seed settles the status (CR-3-1). If the
-        // previous route left a series query in flight (seriesStatus
-        // 'loading'), that query is now stale — this seed's generation
-        // claim supersedes it — and its commit is dropped silently. Without
-        // a settle here the workspace strands in permanent 'loading':
-        // frozen spinner, Reload/Snapshot/chip-remove disabled, re-adds
-        // swallowed by the idempotency guard. The not-found/error landings
-        // below roll the abandoned seed's optimistic plot state back to
-        // EMPTY and release the status; a SETTLED previous state is left
-        // alone — the user's plot survives a not-found detour (the CR-2-2
-        // seed window). The closure's seriesStatus is the landing-time
-        // truth: plot operations are blocked while a seed is in flight, and
-        // an abandoned query can never commit as non-stale, so the status
-        // cannot change mid-window.
+        // EVERY exit path from a seed settles the statuses (CR-3-1). If
+        // the previous route left a row query in flight (a 'loading'
+        // entry), that query is now stale — this seed's generation claim
+        // supersedes it — and its commit is dropped silently. Without a
+        // settle here the workspace strands in permanent 'loading': frozen
+        // spinner, Reload/Snapshot/row-remove disabled, re-adds swallowed
+        // by the busy guard. The not-found/error landings below roll the
+        // abandoned seed's optimistic plot state back to EMPTY and release
+        // the statuses; a SETTLED previous state is left alone — the user's
+        // plot survives a not-found detour (the CR-2-2 seed window). The
+        // closure's rowsData is the landing-time truth: plot operations are
+        // blocked while a seed is in flight, and an abandoned query can
+        // never commit as non-stale, so the statuses cannot change
+        // mid-window.
         const settleAbandonedSeed = () => {
-          if (seriesStatus !== 'loading') return;
-          setPlotChannels([]);
-          setQueriedRange(null);
-          setSeries(null);
-          setSeriesStatus('idle');
-          setSeriesError(null);
-          setQueriedBuckets(DEFAULT_BUCKETS);
+          if (!Object.values(rowsData).some((d) => d.status === 'loading')) {
+            return;
+          }
+          resetPlotToEmpty();
+          setSeedError(null);
         };
         if (result.error) {
           const message = result.error.message;
@@ -604,45 +791,25 @@ function Explore() {
           ...prev,
           [code]: { kind: 'found', snapshot: snap },
         }));
-        const channels = toPlotChannels(snap.channels);
-        const range: Range = { from: snap.from, to: snap.to };
-        setPlotChannels(channels);
-        // Same batch as the channels (CR-4-1): the seed IS a scope entry.
-        scopePlottedRuns(channels);
-        setQueriedRange(range);
-        void loadSeries(channels, range, {
-          buckets: snap.buckets,
-          gen,
-          isStale: () => snapshotGenRef.current !== gen,
-          // The frozen zoom window becomes the seeded session's initial
-          // viewport (D7 zoom refinement) — committed in the same batch as
-          // the series, so the plot's (re)creation applies it right away
-          // (uPlot's scale window is per-creation, so the window has
-          // to ride the commit, not a post-hoc handle call). Always set
-          // (null when unzoomed): the previous code's window must not leak.
-          onCommit: () => setSeededZoom(snapshotZoomWindow(snap)),
-          onFailure: () => {
-            // The loud-failure path (a frozen channel's run was deleted):
-            // the series callout names the problem and the strip stays.
-            // Roll back to EMPTY, not to the prior state (CR-3-5 — the
-            // re-apply path's rationale, now shared by both seed-failure
-            // paths): the prior state can be another session's — or another
-            // code's — plot state under this URL. The workspace lands on a
-            // clean, fully usable Explore.
-            setPlotChannels([]);
-            setQueriedRange(null);
-            setSeries(null);
-            setQueriedBuckets(DEFAULT_BUCKETS);
-          },
-        });
+        seedFound(snap, gen);
       });
-    // The ref guard makes re-runs no-ops; seriesStatus feeds the CR-3-1
-    // settle and series the CR-5-1 bare-entry settle (the status is frozen
-    // while a seed is in flight, so this effect-run's closure is the
-    // landing-time truth).
-  }, [code, snapshotOutcomes, loadSeries, seriesStatus, series, announce, scopePlottedRuns]);
+    // The ref guard makes re-runs no-ops; rowsData feeds the CR-3-1 settle
+    // (the statuses are frozen while a seed is in flight, so this
+    // effect-run's closure is the landing-time truth).
+  }, [
+    code,
+    snapshotOutcomes,
+    loadRowsForRange,
+    rowsData,
+    announce,
+    scopePlottedRuns,
+    registerChannels,
+    resetPlotToEmpty,
+  ]);
 
-  // --- ?run= entry (bare /explore only, D11) ---------------------------------
+  //
+  // ?run= entry (bare /explore only, D11)
+  //
   // One run uuid scopes the tree to that run alone — the run page's deep
   // link carries single-run intent (D11): the scope seeds once per mount and
   // the run auto-expands through the normal lazy-fetch path. NOTHING is
@@ -673,65 +840,88 @@ function Explore() {
   }, [code, searchParams, runsState, runs, expanded, toggleExpand]);
 
   const addChannels = useCallback(
-    (channels: PlotChannel[]) => {
-      // Idempotent per channel, and deduped within the batch (a dragged set
-      // may repeat ids that are already plotted).
-      const fresh: PlotChannel[] = [];
+    (channels: PlotChannel[], targetRowId: string | null = null) => {
+      // Deduped within the batch (a dragged set may repeat ids).
+      const batch: PlotChannel[] = [];
       for (const c of channels) {
-        if (plotChannels.some((p) => p.id === c.id)) continue;
-        if (fresh.some((f) => f.id === c.id)) continue;
-        fresh.push(c);
+        if (batch.some((b) => b.id === c.id)) continue;
+        batch.push(c);
       }
-      if (fresh.length === 0) return;
+      if (batch.length === 0) return;
       // One plot operation at a time (round 2, R2-1's race class; CR-2-2
       // extends the window over the capture/seed transitions): a query, a
       // capture, or a seed in flight owns the plot state — concurrent
       // adds/removes would commit or roll back over each other's work (the
-      // stranded-unremovable-chip class). The loading spinner is the visual
+      // stranded-unremovable-row class). The loading spinner is the visual
       // feedback; the announcement covers assistive tech.
-      if (seriesStatus === 'loading' || capturing || seeding) {
+      if (busy) {
         announce('Plot is updating — try again shortly');
         return;
       }
-      const next = [...plotChannels, ...fresh];
-      const range = plotRange(next, queriedRange);
-      // Query first, commit plot state only on success (R-4, review round
-      // 1): a failed add must not leave the channel in plotChannels —
-      // there is no chip to remove it, and the idempotency guard above
-      // would swallow the retry silently. On failure the error callout
-      // explains, and adding again re-attempts.
+      // The registry accumulates every channel that enters a row — the
+      // synchronous mirror must carry the batch before the loader resolves
+      // the rows' channels.
+      registerChannels(batch);
+      // Place each channel: onto the row under the drop, or out to its own
+      // new row when the target is null (a drop on empty plot space, Enter
+      // on a focused channel, the inspector). A plotted channel MOVES with
+      // it — exactly-one-row semantics (D1) — and a cap rejection leaves
+      // the stack untouched, surfacing as the announce (the visible reason).
+      let next = rows;
+      let rejected: string | null = null;
+      for (const c of batch) {
+        const result = moveChannelToRow(next, c.id, targetRowId);
+        if (result.error !== null && rejected === null) {
+          rejected = result.error;
+        }
+        next = result.rows;
+      }
+      // Nothing moved — every drop was a no-op (a channel dropped back onto
+      // its own row): no query, no announce (the flat plot's idempotency
+      // guard, now the model's identity return).
+      if (next === rows) return;
+      if (rejected !== null) announce(rejected);
+      const range = plotRange(
+        flattenRows(next)
+          .map((id) => channelsByIdRef.current[id])
+          .filter((c): c is PlotChannel => c !== undefined),
+        queriedRange,
+      );
+      // Query first, commit rows only on success (R-4, review round 1): a
+      // failed add must not leave a row behind — on failure nothing commits
+      // and adding again re-attempts.
       // CR-3-2: the generation guard extends to the op paths (see
-      // loadSeries' isStale) — an add superseded by a route navigation is
-      // dropped silently; the current route's state always wins.
+      // loadRowsForRange's isStale) — an add superseded by a route
+      // navigation is dropped silently; the current route's state always
+      // wins.
       const gen = snapshotGenRef.current;
-      void loadSeries(next, range, {
+      void loadRowsForRange(next, range, {
+        // A cap rejection is the louder message — the success announce
+        // would overwrite it in the live region.
         successMessage:
-          fresh.length === 1
-            ? `Added ${fresh[0].name} to plot`
-            : `Added ${fresh.length} channels to plot`,
+          rejected === null
+            ? batch.length === 1
+              ? `Added ${batch[0].name} to plot`
+              : `Added ${batch.length} channels to plot`
+            : undefined,
         gen,
         isStale: () => snapshotGenRef.current !== gen,
         onCommit: () => {
-          setPlotChannels(next);
+          setRows(next);
           setQueriedRange(range);
           // A user operation: the session is a normal Explore from here —
-          // the seeded frozen zoom must not ride the graph recreation.
+          // the seeded frozen zoom must not ride the graph recreation, and
+          // the lens is the new queried range's business now.
           setSeededZoom(null);
+          setLensWindow(null);
         },
       });
     },
-    [
-      plotChannels,
-      queriedRange,
-      loadSeries,
-      seriesStatus,
-      capturing,
-      seeding,
-      announce,
-    ],
+    [rows, queriedRange, busy, loadRowsForRange, registerChannels, announce],
   );
 
-  // Single-channel adds (+ button, Enter on a row): the same commit path.
+  // Single-channel adds (Enter on a focused channel, the inspector): the
+  // same commit path, no drop target — the channel starts its own row.
   const addChannel = useCallback(
     (channel: PlotChannel) => addChannels([channel]),
     [addChannels],
@@ -740,59 +930,118 @@ function Explore() {
   const removeChannel = useCallback(
     (id: string) => {
       // One plot operation at a time (round 2, R2-1; CR-2-2 extends the
-      // window): see addChannel. The guard stays even though removal no
-      // longer queries — an add/seed in flight commits a plotChannels array
+      // window): see addChannels. The guard stays even though removal no
+      // longer queries — an add/seed in flight commits a rows array
       // computed BEFORE this removal, so committing here too would let the
       // later commit resurrect the removed channel.
-      if (seriesStatus === 'loading' || capturing || seeding) {
+      if (busy) {
         announce('Plot is updating — try again shortly');
         return;
       }
-      const target = plotChannels.find((c) => c.id === id);
-      if (!target) return;
-      const next = plotChannels.filter((c) => c.id !== id);
-      // Pure client-side removal — NO re-query. The remaining channels'
-      // buckets at the queried range are exactly what the server already
-      // returned: each channel's aggregation is computed independently, so
-      // dropping one cannot change another's data, and the queried range is
+      const sourceRow = rowOfChannel(rows, id);
+      if (!sourceRow) return;
+      const target = channelsById[id];
+      // Pure client-side removal — NO re-query. The surviving rows' buckets
+      // at the queried range are exactly what the server already returned:
+      // each channel's aggregation is computed independently, so dropping
+      // one cannot change another's data, and the queried range is
       // untouched. The old path re-queried the survivors (a full round
       // trip — ~0.5s+ measured against the bench server) while the removed
       // channel's line lingered on the graph until the response landed
       // (Mark, demo: "why is there a delay when removing a channel?
-      // shouldn't that be almost instant?"). It is now: chips AND series
-      // filter in the same commit. With no query there is no failure path —
-      // the optimistic-remove/rollback dance (R-4) is moot.
-      setPlotChannels(next);
+      // shouldn't that be almost instant?"). It is now: the row stack AND
+      // the traces filter in the same commit. With no query there is no
+      // failure path — the optimistic-remove/rollback dance (R-4) is moot.
+      const next = removeChannelFromRows(rows, id);
+      setRows(next);
+      setRowsData((prev) => pruneRowsData(prev, next));
+      // G1: cursor and focus state must not outlive their row — a removed
+      // source row would leave a phantom crosshair and legend values in
+      // every other row.
+      if (sourceRowId !== null && !next.some((r) => r.id === sourceRowId)) {
+        setSourceRowId(null);
+        setCursorTime(null);
+      }
+      if (expandedId !== null && !next.some((r) => r.id === expandedId)) {
+        setExpandedId(null);
+      }
       // A user operation: the seeded frozen zoom must not ride the graph
       // recreation (see addChannel).
       setSeededZoom(null);
-      // Announce on EVERY path — the last-channel branch below returns
-      // early, and a silent removal is exactly the feedback gap removal's
+      setSeedError(null);
+      // Announce on EVERY path — the last-row branch below returns early,
+      // and a silent removal is exactly the feedback gap removal's
       // instantaneity would otherwise open.
-      announce(`Removed ${target.name} from plot`);
+      announce(`Removed ${target?.name ?? id} from plot`);
       if (next.length === 0) {
-        // Last channel: nothing left to show.
+        // Last row: nothing left to show.
         setQueriedRange(null);
-        setSeries(null);
-        setSeriesStatus('idle');
-        setSeriesError(null);
-        return;
-      }
-      setSeries((prev) =>
-        (prev ?? []).filter((s) => s.channel.id !== id),
-      );
-      // A stale error from a failed re-query no longer describes anything
-      // visible — the chart on screen is a subset of the last successful
-      // one, so clear it with the removal.
-      if (seriesStatus === 'error') {
-        setSeriesStatus('ok');
-        setSeriesError(null);
+        setLensWindow(null);
       }
     },
-    [plotChannels, seriesStatus, capturing, seeding, announce],
+    [rows, channelsById, busy, sourceRowId, expandedId, announce],
   );
 
-  // --- Run removal from scope (D11 amendment + Mark's 2026-12-08 ask) --------
+  // The row's × removes the WHOLE row — every channel in it — under the
+  // same instant, query-free rule as removeChannel.
+  const removeRow = useCallback(
+    (rowId: string) => {
+      if (busy) {
+        announce('Plot is updating — try again shortly');
+        return;
+      }
+      const row = rows.find((r) => r.id === rowId);
+      if (!row) return;
+      const names = row.channelIds.map((id) => channelsById[id]?.name ?? id);
+      const next = rows.filter((r) => r.id !== rowId);
+      setRows(next);
+      setRowsData((prev) => pruneRowsData(prev, next));
+      // G1: the cursor and focus state leave with the row they describe.
+      if (sourceRowId === rowId) {
+        setSourceRowId(null);
+        setCursorTime(null);
+      }
+      if (expandedId === rowId) setExpandedId(null);
+      setSeededZoom(null);
+      setSeedError(null);
+      announce(
+        names.length === 1
+          ? `Removed ${names[0]} from plot`
+          : `Removed ${names.length} channels from plot`,
+      );
+      if (next.length === 0) {
+        setQueriedRange(null);
+        setLensWindow(null);
+      }
+    },
+    [rows, channelsById, busy, sourceRowId, expandedId, announce],
+  );
+
+  // A row was dragged onto another: pure reorder, no query (the stack's
+  // order is layout, not data).
+  const handleReorder = useCallback(
+    (dragId: string, targetId: string, after: boolean) => {
+      setRows((prev) => reorderRows(prev, dragId, targetId, after));
+    },
+    [],
+  );
+
+  // Focus mode: one row at a time; the same id collapses back to the stack.
+  const toggleRowExpand = useCallback((rowId: string) => {
+    setExpandedId((prev) => (prev === rowId ? null : rowId));
+  }, []);
+
+  // The shared cursor (D4): whichever row the pointer hovers owns it; the
+  // stack broadcasts the time to the others. A cleared cursor (the pointer
+  // left the plot) also releases the source.
+  const handleCursor = useCallback((rowId: string, t: number | null) => {
+    setSourceRowId(t === null ? null : rowId);
+    setCursorTime(t);
+  }, []);
+
+  //
+  // Run removal from scope (D11 amendment + Mark's 2026-12-08 ask)
+  //
   // Removing a run from scope (the row's × / Delete key) ALSO drops that
   // run's plotted channels: a run leaving the explore tree while its series
   // stay on the graph was the inconsistency Mark flagged post-demo. Losing
@@ -838,15 +1087,15 @@ function Explore() {
 
   const removeRunFromScope = useCallback(
     (runId: string) => {
-      const plotted = plotChannels.filter((c) => c.runId === runId);
+      const plotted = flatChannels.filter((c) => c.runId === runId);
       if (plotted.length === 0) {
         applyRunRemoval(runId);
         return;
       }
       // Dropping channels is a plot operation: the same busy window as
-      // add/remove/seed — an in-flight commit would carry a plotChannels
-      // array computed before this removal (the CR-2-2 window).
-      if (seriesStatus === 'loading' || capturing || seeding) {
+      // add/remove/seed — an in-flight commit would carry a rows array
+      // computed before this removal (the CR-2-2 window).
+      if (busy) {
         announce('Plot is updating — try again shortly');
         return;
       }
@@ -857,7 +1106,7 @@ function Explore() {
         gen: snapshotGenRef.current,
       });
     },
-    [plotChannels, seriesStatus, capturing, seeding, announce, applyRunRemoval],
+    [flatChannels, busy, announce, applyRunRemoval],
   );
 
   const confirmScopeRemoval = useCallback(() => {
@@ -877,37 +1126,40 @@ function Explore() {
     // The busy window was checked at dialog-open; re-check at confirm —
     // an add/zoom-reload can land while the dialog is open, and the
     // removal IS a plot operation (Amendment 2 reuses the busy window).
-    if (seriesStatus === 'loading' || capturing || seeding) {
+    if (busy) {
       announce('Plot is updating — try again shortly');
       return;
     }
     removalConfirmedRef.current = true;
     applyRunRemoval(removal.runId);
     // The same client-side drop removeChannel does, batched over the run's
-    // channels: chips AND series filter in one commit, no re-query (the
-    // survivors' buckets at the queried range are exactly what the server
-    // already returned — each channel aggregates independently).
+    // channels: the rows AND the traces filter in one commit, no re-query
+    // (the survivors' buckets at the queried range are exactly what the
+    // server already returned — each channel aggregates independently).
     const removedIds = new Set(removal.channels.map((c) => c.id));
-    const next = plotChannels.filter((c) => c.runId !== removal.runId);
-    setPlotChannels(next);
+    const next = rows
+      .map((r) => ({
+        ...r,
+        channelIds: r.channelIds.filter((id) => !removedIds.has(id)),
+      }))
+      .filter((r) => r.channelIds.length > 0);
+    setRows(next);
+    setRowsData((prev) => pruneRowsData(prev, next));
+    // G1: cursor and focus state leave with the rows they describe.
+    if (sourceRowId !== null && !next.some((r) => r.id === sourceRowId)) {
+      setSourceRowId(null);
+      setCursorTime(null);
+    }
+    if (expandedId !== null && !next.some((r) => r.id === expandedId)) {
+      setExpandedId(null);
+    }
     // A user operation: the seeded frozen zoom must not ride the recreation.
     setSeededZoom(null);
+    setSeedError(null);
     if (next.length === 0) {
-      // Last channel: nothing left to show.
+      // Last row: nothing left to show.
       setQueriedRange(null);
-      setSeries(null);
-      setSeriesStatus('idle');
-      setSeriesError(null);
-    } else {
-      setSeries((prev) =>
-        (prev ?? []).filter((s) => !removedIds.has(s.channel.id)),
-      );
-      // A stale error no longer describes anything visible — the chart on
-      // screen is a subset of the last successful one (removeChannel's rule).
-      if (seriesStatus === 'error') {
-        setSeriesStatus('ok');
-        setSeriesError(null);
-      }
+      setLensWindow(null);
     }
     setScopeRemoval(null);
     announce(
@@ -917,10 +1169,10 @@ function Explore() {
   }, [
     scopeRemoval,
     applyRunRemoval,
-    plotChannels,
-    seriesStatus,
-    capturing,
-    seeding,
+    rows,
+    busy,
+    sourceRowId,
+    expandedId,
     announce,
   ]);
 
@@ -945,12 +1197,18 @@ function Explore() {
   }, [scopedRuns]);
 
   const reloadAtRange = useCallback(() => {
-    const visible = plotRef.current?.getVisibleXRange();
-    if (!visible || plotChannels.length === 0) return;
+    // The visible window comes from the first registered row — after the
+    // lens broadcast every row shares it, so any row speaks for the stack.
+    let visible: [number, number] | null = null;
+    for (const handle of rowHandlesRef.current.values()) {
+      visible = handle?.getVisibleXRange() ?? null;
+      if (visible) break;
+    }
+    if (!visible || rows.length === 0) return;
     // One plot operation at a time (round 2, R2-1; CR-2-2 extends the
     // window): a zoom re-query must not interleave with an in-flight
     // add/remove, capture, or seed.
-    if (seriesStatus === 'loading' || capturing || seeding) {
+    if (busy) {
       announce('Plot is updating — try again shortly');
       return;
     }
@@ -959,52 +1217,47 @@ function Explore() {
     // The range commit moves into the success path (the add/remove
     // onCommit/onFailure pattern — plot-link's adjacent-wart fix): a failed
     // zoom re-query must not advance the committed range over stale data.
-    // Capture freezes the (channels, range, buckets) triple and the seeded
-    // session's first query uses exactly it, so the committed state has to
-    // be consistent.
+    // The shared commit runs only when every attempted row succeeded.
     // CR-3-2: the generation guard extends to the op paths (see
-    // loadSeries' isStale) — a reload superseded by a route navigation is
-    // dropped silently (no range commit, no rollback, no announce).
+    // loadRowsForRange's isStale) — a reload superseded by a route
+    // navigation is dropped silently (no range commit, no rollback, no
+    // announce).
     const gen = snapshotGenRef.current;
-    void loadSeries(plotChannels, range, {
+    void loadRowsForRange(rows, range, {
       successMessage: 'Plot re-queried at the current range',
       gen,
       isStale: () => snapshotGenRef.current !== gen,
       onCommit: () => {
         setQueriedRange(range);
         // A user operation: the seeded frozen zoom must not ride the
-        // graph recreation (see addChannel).
+        // graph recreation (see addChannel), and the lens is the new
+        // queried range's business now.
         setSeededZoom(null);
+        setLensWindow(null);
       },
       onFailure: () => setQueriedRange(prevRange),
     });
-  }, [
-    plotChannels,
-    queriedRange,
-    loadSeries,
-    seriesStatus,
-    capturing,
-    seeding,
-    announce,
-  ]);
+  }, [rows, queriedRange, busy, loadRowsForRange, announce]);
 
-  // Map-zoom (plot-resolution amendment A1): the plot reports the settled
-  // visible window after a zoom gesture goes quiet; when that window
-  // resolves to a materially different bucket width than the committed
-  // query, re-query at it — deeper shows the resolution the pixels could
-  // always carry, wider shows the data the window now covers. The old
-  // series stays on screen until the new one lands (loadSeries commits only
-  // on success), so a zoom never blanks the plot. A 2% deadband keeps
-  // accidental notches and sub-pixel resizes from burning queries.
+  // Map-zoom (plot-resolution amendment A1): a row reports the settled
+  // visible window after a zoom gesture goes quiet. The escape test is
+  // shared (the committed range belongs to the whole stack); the deadband
+  // is per row: `deeper` compares the window's pixel width against THAT
+  // row's committed bucket width and its own finest sample interval, so a
+  // row whose density cap cannot resolve a finer window burns no query
+  // (D3). On a triggering settle the visual lens broadcasts to every other
+  // row — all uPlots show the shared window immediately — and the re-query
+  // fans out. The old series stays on screen until the new one lands
+  // (loadRowsForRange commits only on success), so a zoom never blanks the
+  // plot. A 2% deadband keeps accidental notches and sub-pixel resizes
+  // from burning queries.
   const handleZoomSettle = useCallback(
-    (range: [number, number]) => {
-      if (plotChannels.length === 0 || !queriedRange) return;
+    (rowId: string, range: [number, number]) => {
+      if (rows.length === 0 || !queriedRange) return;
       // One plot operation at a time (the reloadAtRange rule): a settle
       // during an in-flight load, capture or seed is skipped, not queued —
       // the next gesture reports again.
-      if (seriesStatus === 'loading' || capturing || seeding) return;
-      const width = plotRef.current?.getPlotWidth();
-      if (!width) return;
+      if (busy) return;
       const [fromMs, toMs] = range;
       const visibleSpan = toMs - fromMs;
       const queriedSpan =
@@ -1012,17 +1265,11 @@ function Explore() {
           (parseEpochUs(queriedRange.from) ?? 0)) /
         1000;
       if (visibleSpan <= 0 || queriedSpan <= 0) return;
-      const currentWidth = queriedSpan / queriedBuckets;
-      // The required width is floor-aware: a query at this window runs at
-      // min(pixel width, span/finestInterval) buckets — the density floor
-      // loadSeries applies — so its effective width never beats the sample
-      // interval. Comparing the raw pixel width would re-query a saturated
-      // plot on every gesture for resolution the data cannot carry (empty
-      // buckets, not detail).
-      const finest = finestSampleIntervalMs(plotChannels);
+      const width =
+        rowHandlesRef.current.get(rowId)?.getPlotWidth() ??
+        measuredPlotWidth();
+      if (!width) return;
       const pixelWidth = visibleSpan / width;
-      const requiredWidth =
-        finest !== null ? Math.max(pixelWidth, finest) : pixelWidth;
       // Two triggers: the visible window resolves to a finer bucket width
       // than the committed query (deeper shows resolution the pixels could
       // always carry), OR it escapes the queried range entirely (wider
@@ -1034,38 +1281,62 @@ function Explore() {
       const escapes =
         fromMs < (parseEpochUs(queriedRange.from) ?? 0) / 1000 ||
         toMs > (parseEpochUs(queriedRange.to) ?? 0) / 1000;
-      const deeper = 1 - requiredWidth / currentWidth > 0.02;
-      if (!escapes && !deeper) return;
+      const triggering = rows.filter((row) => {
+        if (escapes) return true;
+        // The required width is floor-aware: a query at this window runs at
+        // min(pixel width, span/finestInterval) buckets — the density floor
+        // the loader applies — so its effective width never beats THIS
+        // row's sample interval. Comparing the raw pixel width would
+        // re-query a saturated row on every gesture for resolution the
+        // data cannot carry (empty buckets, not detail). The buckets ride
+        // the ref: the deadband decision reads the CURRENT committed
+        // counts, not the ones at callback-creation time.
+        const buckets = rowsDataRef.current[row.id]?.buckets ?? 0;
+        if (buckets <= 0) return false;
+        const channels = row.channelIds
+          .map((id) => channelsById[id])
+          .filter((c): c is PlotChannel => c !== undefined);
+        const finest = finestSampleIntervalMs(channels);
+        const currentWidth = queriedSpan / buckets;
+        const requiredWidth =
+          finest !== null ? Math.max(pixelWidth, finest) : pixelWidth;
+        return 1 - requiredWidth / currentWidth > 0.02;
+      });
+      if (triggering.length === 0) return;
+      // The visual lens broadcasts to every OTHER row ahead of the re-query.
+      for (const [id, handle] of rowHandlesRef.current) {
+        if (id === rowId) continue;
+        handle?.setXWindow(fromMs, toMs);
+      }
+      setLensWindow([fromMs, toMs]);
       const next: Range = plotQueryRange(fromMs, toMs);
       const gen = snapshotGenRef.current;
-      void loadSeries(plotChannels, next, {
+      void loadRowsForRange(triggering, next, {
         gen,
         isStale: () => snapshotGenRef.current !== gen,
         onCommit: () => {
           setQueriedRange(next);
           setSeededZoom(null);
+          setLensWindow(null);
         },
       });
     },
-    [
-      plotChannels,
-      queriedRange,
-      queriedBuckets,
-      seriesStatus,
-      capturing,
-      seeding,
-      loadSeries,
-    ],
+    [rows, channelsById, queriedRange, busy, measuredPlotWidth, loadRowsForRange],
   );
 
   // "Reset zoom" returns to the FULL-RUN overview (amendment A1): the lens
-  // snaps to the union of the channels' bounds and the query refetches at
-  // that range, so lens and data agree once the background load lands. A
-  // session already querying the full run gets the lens reset only.
+  // snaps to the union of the channels' bounds — broadcast to every row at
+  // once — and the query refetches at that range, so lens and data agree
+  // once the background load lands. A session already querying the full run
+  // gets the lens reset only.
   const resetToOverview = useCallback(() => {
-    plotRef.current?.resetZoom();
-    if (plotChannels.length === 0) return;
-    const full = fullRunBounds(plotChannels);
+    const full = fullRunBounds(flatChannels);
+    if (full) {
+      for (const handle of rowHandlesRef.current.values()) {
+        handle?.setXWindow(full[0], full[1]);
+      }
+    }
+    if (rows.length === 0) return;
     if (!full) return;
     if (
       queriedRange &&
@@ -1077,27 +1348,23 @@ function Explore() {
     // One plot operation at a time, as everywhere else: during a load,
     // capture or seed the lens resets and the refetch waits for the next
     // click.
-    if (seriesStatus === 'loading' || capturing || seeding) return;
+    if (busy) return;
     const next: Range = plotQueryRange(full[0], full[1]);
     const gen = snapshotGenRef.current;
-    void loadSeries(plotChannels, next, {
+    void loadRowsForRange(rows, next, {
       gen,
       isStale: () => snapshotGenRef.current !== gen,
       onCommit: () => {
         setQueriedRange(next);
         setSeededZoom(null);
+        setLensWindow(null);
       },
     });
-  }, [
-    plotChannels,
-    queriedRange,
-    seriesStatus,
-    capturing,
-    seeding,
-    loadSeries,
-  ]);
+  }, [rows, flatChannels, queriedRange, busy, loadRowsForRange]);
 
-  // --- Snapshot capture (plot-link, D7 one-click) ------------------------------
+  //
+  // Snapshot capture (plot-link, D7 one-click)
+  //
   // Enabled only on a settled, non-empty plot — the one-plot-operation-at-a-
   // time rule (busy = disabled) extends to capture. One click freezes the
   // plot definition (channels + the QUERIED range + buckets, plus the
@@ -1113,13 +1380,15 @@ function Explore() {
   // stored, and the same click retries.
   const capturePlot = useCallback(async () => {
     if (
-      capturing ||
-      // CR-2-2: the seed transition overwrites the plot state — capturing
-      // mid-seed would freeze whatever half-committed state is on screen.
-      seeding ||
-      plotChannels.length === 0 ||
-      seriesStatus !== 'ok' ||
-      !queriedRange
+      // busy covers the CR-2-2 window: a query, the capture, or the seed
+      // transition owns the plot state — capturing mid-seed would freeze
+      // whatever half-committed state is on screen.
+      busy ||
+      rows.length === 0 ||
+      !queriedRange ||
+      // A row still erroring is not a settled definition — the flat plot's
+      // status check excluded 'error' the same way.
+      !rows.every((r) => rowsData[r.id]?.status === 'ok')
     ) {
       return;
     }
@@ -1133,7 +1402,13 @@ function Explore() {
       // (the same ms→RFC3339 conversion reloadAtRange uses); unzoomed,
       // both fields are omitted. The guard drops a half-specified window
       // — the server validates both-or-neither anyway.
-      const zoom = plotRef.current?.getZoomedXRange();
+      // Every row shares the lens after the broadcast, so the first row
+      // reporting a zoom window speaks for the stack.
+      let zoom: [number, number] | null = null;
+      for (const handle of rowHandlesRef.current.values()) {
+        zoom = handle?.getZoomedXRange() ?? null;
+        if (zoom) break;
+      }
       // The zoom window rides the same minimum-span clamp as a query
       // range: a lens deeper than the storage floor would otherwise
       // capture as a zero-width window.
@@ -1142,10 +1417,20 @@ function Explore() {
           ? plotQueryRange(zoom[0], zoom[1])
           : null;
       const input = {
-        channelIds: plotChannels.map((c) => c.id),
+        // The flat plotted set in row order — the snapshot contract is one
+        // channel list, one range, one bucket count (D8: replay seeds one
+        // overlay row over it).
+        channelIds: flattenRows(rows),
         from: queriedRange.from,
         to: queriedRange.to,
-        buckets: queriedBuckets,
+        // The stored count derives from the FLAT set: deterministic from
+        // the channel list and the range, the same grid a replay of the
+        // definition re-derives.
+        buckets: densityCappedBuckets(
+          flatChannels,
+          queriedRange,
+          measuredPlotWidth() ?? DEFAULT_BUCKETS,
+        ),
         ...(zr ? { zoomFrom: zr.from, zoomTo: zr.to } : {}),
       };
       const result = await client
@@ -1184,18 +1469,45 @@ function Explore() {
       setCapturing(false);
     }
   }, [
-    capturing,
-    seeding,
-    plotChannels,
-    seriesStatus,
+    busy,
+    rows,
+    rowsData,
     queriedRange,
-    queriedBuckets,
+    flatChannels,
+    measuredPlotWidth,
     announce,
   ]);
 
-  // --- Drag to plot (design D9: pointer events, not HTML5 DnD) ----------------
+  // D10: a failed row's Retry re-queries JUST that row at the committed
+  // range — one row, no fan-out; the other rows' data never rides a failed
+  // row's recovery. The loader's start clears the row's error, so the strip
+  // gives way to the row's own loading state.
+  const retryRow = useCallback(
+    (rowId: string) => {
+      if (busy) {
+        announce('Plot is updating — try again shortly');
+        return;
+      }
+      const row = rows.find((r) => r.id === rowId);
+      if (!row || !queriedRange) return;
+      const gen = snapshotGenRef.current;
+      void loadRowsForRange([row], queriedRange, {
+        gen,
+        isStale: () => snapshotGenRef.current !== gen,
+      });
+    },
+    [rows, queriedRange, busy, loadRowsForRange, announce],
+  );
+
+  //
+  // Drag to plot (design D9: pointer events, not HTML5 DnD)
+  //
   const [dropActive, setDropActive] = useState(false);
   const [dropHover, setDropHover] = useState(false);
+  // The row under the dragged channel — the stack's drop highlight, and the
+  // drop's target row (null = empty plot space: the batch starts its own
+  // row(s)).
+  const [hoverRowId, setHoverRowId] = useState<string | null>(null);
 
   const overPlotPanel = (x: number, y: number) => {
     const rect = plotPanelRef.current?.getBoundingClientRect();
@@ -1207,6 +1519,27 @@ function Explore() {
       y <= rect.bottom
     );
   };
+
+  // The row under the pointer, hit-tested through the stack's
+  // [data-row-id] surfaces — the same attribute RowStack's own reorder
+  // gesture reads. Stable: it reads only the live DOM.
+  const hitRow = useCallback((x: number, y: number): string | null => {
+    for (const el of document.querySelectorAll<HTMLElement>(
+      '[data-row-id]',
+    )) {
+      const rect = el.getBoundingClientRect();
+      if (
+        rect.height > 0 &&
+        x >= rect.left &&
+        x <= rect.right &&
+        y >= rect.top &&
+        y <= rect.bottom
+      ) {
+        return el.dataset.rowId ?? null;
+      }
+    }
+    return null;
+  }, []);
 
   const startDrag = useCallback(
     (channels: PlotChannel[], event: React.PointerEvent) => {
@@ -1233,6 +1566,10 @@ function Explore() {
         }
         const over = overPlotPanel(moveEvent.clientX, moveEvent.clientY);
         setDropHover((prev) => (prev === over ? prev : over));
+        // The highlight follows the pointer across the stack's rows; the
+        // dragged set drops as ONE batch onto the row under it.
+        const hit = over ? hitRow(moveEvent.clientX, moveEvent.clientY) : null;
+        setHoverRowId((prev) => (prev === hit ? prev : hit));
       };
       const finish = (upEvent: PointerEvent) => {
         if (upEvent.pointerId !== pointerId) return;
@@ -1240,8 +1577,9 @@ function Explore() {
         document.body.style.cursor = '';
         setDropActive(false);
         setDropHover(false);
+        setHoverRowId(null);
         if (active && overPlotPanel(upEvent.clientX, upEvent.clientY)) {
-          addChannels(channels);
+          addChannels(channels, hitRow(upEvent.clientX, upEvent.clientY));
         }
       };
       const cancel = (cancelEvent: PointerEvent) => {
@@ -1251,6 +1589,7 @@ function Explore() {
         document.body.style.cursor = '';
         setDropActive(false);
         setDropHover(false);
+        setHoverRowId(null);
       };
       const cleanup = () => {
         window.removeEventListener('pointermove', move);
@@ -1270,10 +1609,12 @@ function Explore() {
         // capture is an optimization, not a requirement
       }
     },
-    [addChannels],
+    [addChannels, hitRow],
   );
 
-  // --- Inspector -------------------------------------------------------------
+  //
+  // Inspector
+  //
   const [inspectorOpen, setInspectorOpen] = useState(true);
   useEffect(() => {
     // Auto-collapse below ~1100px (US-ts.inspect); re-opening is manual.
@@ -1286,7 +1627,9 @@ function Explore() {
     return () => mq.removeEventListener('change', apply);
   }, []);
 
-  // --- Splitters ---------------------------------------------------------------
+  //
+  // Splitters
+  //
   const [treeWidth, setTreeWidth] = usePersistedWidth(
     'tree-width',
     300,
@@ -1300,31 +1643,24 @@ function Explore() {
     600,
   );
 
-  // --- Derived plot data -------------------------------------------------------
-  const plottedIds = useMemo(
-    () => new Set((series ?? []).map((s) => s.channel.id)),
-    [series],
-  );
-  const labelsById = useMemo(() => {
-    const labels = seriesLabels(plotChannels);
-    return new Map(plotChannels.map((c, i) => [c.id, labels[i] as string]));
-  }, [plotChannels]);
-  const chips = useMemo(
-    () =>
-      (series ?? []).map((s) => ({
-        id: s.channel.id,
-        label: labelsById.get(s.channel.id) ?? s.channel.name,
-      })),
-    [series, labelsById],
-  );
-  // `values` stays the AVG centerline (Fork A — the envelope is the additive
-  // valuesMin/valuesMax arrays), and an empty bucket nulls ALL of them
-  // together, so the gap check is unchanged by the envelope
-  // (plot-resolution D3/D5).
-  const hasData = useMemo(
-    () => (series ?? []).some((s) => s.values.some((v) => v !== null)),
-    [series],
-  );
+  //
+  // Derived plot data
+  //
+  // The plotted set is the flat row list — the inspector's Add/Remove
+  // affordance keys on it. The row legends carry the names now; the chips
+  // (and their labels) are gone with the flat plot.
+  const plottedIds = useMemo(() => new Set(flattenRows(rows)), [rows]);
+
+  // The shared axis (D5) speaks the settled lens; without one, the
+  // committed queried range — the axis appears as soon as a row has data.
+  const axisRange = useMemo<[number, number] | null>(() => {
+    if (lensWindow) return lensWindow;
+    if (!queriedRange) return null;
+    const from = parseEpochUs(queriedRange.from);
+    const to = parseEpochUs(queriedRange.to);
+    if (from === null || to === null) return null;
+    return [from / 1000, to / 1000];
+  }, [lensWindow, queriedRange]);
 
   return (
     <div className="flex h-dvh flex-col">
@@ -1363,7 +1699,6 @@ function Explore() {
               streamsByRun={streamsByRun}
               channelsByStream={channelsByStream}
               selection={selection}
-              plottedChannelIds={plottedIds}
               onSelect={setSelection}
               onToggleExpand={toggleExpand}
               onAddToPlot={addChannel}
@@ -1406,7 +1741,7 @@ function Explore() {
               variant="outline"
               size="sm"
               onClick={resetToOverview}
-              disabled={plotChannels.length === 0}
+              disabled={rows.length === 0}
             >
               <MagnifyingGlassMinusIcon
                 aria-hidden="true"
@@ -1418,14 +1753,9 @@ function Explore() {
               variant="outline"
               size="sm"
               onClick={reloadAtRange}
-              disabled={
-                plotChannels.length === 0 ||
-                seriesStatus === 'loading' ||
-                capturing ||
-                seeding
-              }
+              disabled={rows.length === 0 || busy}
             >
-              {seriesStatus === 'loading' ? (
+              {rowsLoading ? (
                 <Spinner data-icon="inline-start" aria-hidden="true" />
               ) : (
                 <ArrowClockwiseIcon
@@ -1449,10 +1779,9 @@ function Explore() {
                 size="sm"
                 onClick={() => void capturePlot()}
                 disabled={
-                  capturing ||
-                  seeding ||
-                  plotChannels.length === 0 ||
-                  seriesStatus !== 'ok'
+                  busy ||
+                  rows.length === 0 ||
+                  !rows.every((r) => rowsData[r.id]?.status === 'ok')
                 }
               >
                 {capturing ? (
@@ -1487,87 +1816,46 @@ function Explore() {
               </AlertDescription>
             </Alert>
           )}
+          {/* A failed SEED's loud failure: the seed's row rolls back to
+              empty (CR-3-5), and with the row goes its error strip — this
+              session-level callout names the problem until the next query
+              start or removal clears it. */}
+          {seedError && (
+            <Alert variant="destructive" className="mx-2 mt-2 shrink-0">
+              <WarningOctagonIcon aria-hidden="true" />
+              <AlertDescription>{seedError}</AlertDescription>
+            </Alert>
+          )}
           {/* Round 6: no snapshot-specific chrome in the seeded view —
               the recipient's session is indistinguishable from a
               self-built one; the URL is the only provenance. The capture
               popover (above) is the only snapshot UI. */}
 
-          {chips.length > 0 && (
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1">
-              <span className="text-xs text-muted-foreground">plotted:</span>
-              {chips.map((chip) => (
-                <span
-                  key={chip.id}
-                  className="inline-flex items-center gap-0.5 border bg-muted py-0.5 pl-1.5 text-xs"
-                >
-                  {chip.label}
-                  {/* Busy = disabled, matching the Reload button's
-                      affordance: one plot operation at a time (round-2
-                      R2-1; CR-2-2 extends the window over capture/seed
-                      transitions). The chip stays visible (the chart is
-                      kept during a re-query) but cannot be removed
-                      mid-transition — disabled also keeps it out of the
-                      tab order, so keyboard activation can't race either. */}
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Remove ${chip.label} from plot`}
-                    onClick={() => removeChannel(chip.id)}
-                    disabled={
-                      seriesStatus === 'loading' || capturing || seeding
-                    }
-                  >
-                    <XIcon aria-hidden="true" className="size-3" />
-                  </Button>
-                </span>
-              ))}
-            </div>
-          )}
-
-          {/* The info header (channels · queried range · bucket count) is
-              gone at Mark's request: the chips carry the names, the hover
-              readout carries the timestamp and values, the axes carry the
-              range, and the capture mutation carries the frozen triple. */}
+          {/* No info header: the row legends carry the names, the hover
+              readout carries the timestamp and values, the shared axis
+              carries the range, and the capture mutation carries the
+              frozen triple — a header would only repeat them. */}
           <figure className="m-0 flex min-h-0 flex-1 flex-col">
-            <div className="relative min-h-0 flex-1">
-              {seriesStatus === 'error' && (
-                <Alert
-                  variant="destructive"
-                  className="absolute inset-x-2 top-2 z-20"
-                >
-                  <WarningOctagonIcon aria-hidden="true" />
-                  <AlertDescription>{seriesError}</AlertDescription>
-                </Alert>
-              )}
-              {plotChannels.length === 0 ? (
-                <div className="grid h-full place-items-center px-4 text-center text-sm text-muted-foreground">
-                  Drag a channel here, or select one and press +
-                </div>
-              ) : seriesStatus === 'loading' && !series ? (
-                <div className="grid h-full place-items-center">
-                  <Spinner className="size-5" />
-                </div>
-              ) : !series ? null : !hasData ? (
-                <div className="grid h-full place-items-center px-4 text-center text-sm text-muted-foreground">
-                  No samples in this range.
-                </div>
-              ) : (
-                <>
-                  {seriesStatus === 'loading' && (
-                    <div className="absolute inset-0 z-10 grid place-items-center bg-background/60">
-                      <Spinner className="size-5" />
-                    </div>
-                  )}
-                  <TimeseriesPlot
-                    ref={plotRef}
-                    channels={plotChannels}
-                    series={series}
-                    initialDateWindow={seededZoom}
-                    onZoomSettle={handleZoomSettle}
-                  />
-                </>
-              )}
-            </div>
+            <RowStack
+              rows={rows}
+              channelsById={channelsById}
+              rowsData={rowsData}
+              expandedId={expandedId}
+              cursorTime={cursorTime}
+              sourceRowId={sourceRowId}
+              busy={busy}
+              dropActive={dropActive}
+              hoverRowId={hoverRowId}
+              initialDateWindow={seededZoom}
+              axisRange={axisRange}
+              onCursor={handleCursor}
+              onToggleExpand={toggleRowExpand}
+              onRemoveRow={removeRow}
+              onZoomSettle={handleZoomSettle}
+              onRetryRow={retryRow}
+              registerHandle={registerHandle}
+              onReorder={handleReorder}
+            />
           </figure>
         </section>
 

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import {
   MagnifyingGlassMinusIcon,
   MagnifyingGlassPlusIcon,
@@ -29,11 +29,20 @@ interface RowPanelProps {
   /** The seeded snapshot's frozen window, for the seeded single row. */
   initialDateWindow?: [number, number] | null;
   busy: boolean;
+  /** A tree drag is in flight and this row is the one under the pointer. */
+  dropHovered: boolean;
   onCursor: (rowId: string, t: number | null) => void;
   onToggleExpand: (rowId: string) => void;
   onRemoveRow: (rowId: string) => void;
   onZoomSettle: (rowId: string, range: [number, number]) => void;
+  /**
+   * Handle registry (React 19 ref-callback contract): must return void, is
+   * called with null on detach, and the parent stores handles in a ref —
+   * never state (an inline ref + state registry would loop).
+   */
   registerHandle: (rowId: string, handle: TimeseriesPlotHandle | null) => void;
+  /** Re-query a failed row on its own (D10 — never touches the other rows). */
+  onRetryRow: (rowId: string) => void;
   /** The legend column starts a reorder drag (stack mode only). */
   reorderDraggable: boolean;
   /** This row is the one being dragged (dimmed while the drag lives). */
@@ -59,11 +68,13 @@ function RowPanel({
   isCursorSource,
   initialDateWindow,
   busy,
+  dropHovered,
   onCursor,
   onToggleExpand,
   onRemoveRow,
   onZoomSettle,
   registerHandle,
+  onRetryRow,
   reorderDraggable,
   reorderDragging,
   insertEdge,
@@ -72,12 +83,26 @@ function RowPanel({
   const labels = useMemo(() => seriesLabels(channels), [channels]);
   // The legend's value column: the shared cursor's snapped row read against
   // this row's own series (row-plot Fork F) — null until a cursor exists.
-  const readout = useMemo(
-    () =>
-      cursorTime === null || data.series === null
-        ? null
-        : valuesAtCursorTime(data.series, cursorTime),
-    [cursorTime, data.series],
+  // valuesAtCursorTime returns its values in SERIES order; the legend reads
+  // them in CHANNEL order, so the readout is aligned by channel id — a
+  // channel missing from the series reads null instead of shifting onto a
+  // neighbor's value.
+  const readout = useMemo(() => {
+    if (cursorTime === null || data.series === null) return null;
+    const at = valuesAtCursorTime(data.series, cursorTime);
+    const byId = new Map<string, number | null>();
+    data.series.forEach((s, i) => byId.set(s.channel.id, at.values[i] ?? null));
+    return { x: at.x, values: channels.map((c) => byId.get(c.id) ?? null) };
+  }, [cursorTime, data.series, channels]);
+  // The handle's attach callback (React 19: the body returns nothing — a
+  // ref callback that returns a value is read as a cleanup function).
+  // Stable per row: an inline arrow would churn the registry on every
+  // cursor-step re-render.
+  const attachPlot = useCallback(
+    (handle: TimeseriesPlotHandle | null) => {
+      registerHandle(row.id, handle);
+    },
+    [row.id, registerHandle],
   );
 
   return (
@@ -85,7 +110,7 @@ function RowPanel({
       data-row-id={row.id}
       className={`relative flex min-h-0 flex-1 flex-col border-b last:border-b-0${
         reorderDragging ? ' opacity-50' : ''
-      }`}
+      }${dropHovered ? ' ring-2 ring-link/70 ring-inset' : ''}`}
     >
       {/* The insertion line while another row is dragged over this one:
           the upper half of a row inserts above it, the lower half below. */}
@@ -157,9 +182,7 @@ function RowPanel({
                 />
                 <span
                   className="min-w-0 flex-1 truncate"
-                  title={
-                    c.unit ? `${labels[i]} (${c.unit})` : (labels[i] as string)
-                  }
+                  title={labels[i]}
                 >
                   {labels[i]}
                 </span>
@@ -184,6 +207,17 @@ function RowPanel({
               className="absolute inset-x-2 top-2 z-20"
             >
               <AlertDescription>{data.error}</AlertDescription>
+              {/* D10: the retry re-queries THIS row only — the other rows'
+                  data never rides a failed row's recovery. */}
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-1 justify-self-start"
+                disabled={busy}
+                onClick={() => onRetryRow(row.id)}
+              >
+                Retry
+              </Button>
             </Alert>
           )}
           {data.series === null && data.status === 'loading' ? (
@@ -192,11 +226,12 @@ function RowPanel({
             </div>
           ) : data.series === null ? null : (
             <TimeseriesPlot
-              ref={(h) => registerHandle(row.id, h)}
+              ref={attachPlot}
               channels={channels}
               series={data.series}
               initialDateWindow={initialDateWindow}
               showReadoutTable={false}
+              showXAxis={false}
               onCursor={(t) => onCursor(row.id, t)}
               externalCursorTime={isCursorSource ? null : cursorTime}
               isCursorSource={isCursorSource}

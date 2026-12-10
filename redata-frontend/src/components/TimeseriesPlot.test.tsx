@@ -53,6 +53,11 @@ interface GraphStub {
     };
     /** The x axis's tick hooks (timeAxis): the wiring test drives them. */
     axes?: {
+      show?: boolean;
+      /** The collapsed variant pins the band to a zero-size function. */
+      size?: number | (() => number);
+      ticks?: { show?: boolean };
+      grid?: { stroke?: string };
       splits?: (
         self: { bbox: { width: number } },
         axisIdx: number,
@@ -63,6 +68,8 @@ interface GraphStub {
       ) => number[];
       values?: (self: GraphStub, splits: number[]) => string[];
     }[];
+    /** The collapsed x axis zeroes the auto-pad strips (row mode, D5). */
+    padding?: number[];
     hooks?: { setCursor?: ((u: GraphStub) => void)[] };
   };
   /** The columns handed to the constructor: [x, min…, max…, avg…]. */
@@ -1120,5 +1127,68 @@ describe('TimeseriesPlot row mode (row-plot D4)', () => {
       />,
     );
     expect(container.textContent).not.toContain('Hover the chart for values');
+  });
+});
+
+describe('TimeseriesPlot row-mode lens + axis (row-plot D3/D5)', () => {
+  it('setXWindow pins the x scale — the lens broadcast rides it', () => {
+    const ref = createRef<TimeseriesPlotHandle>();
+    render(
+      <TimeseriesPlot ref={ref} channels={[CHANNEL]} series={series()} />,
+    );
+    act(() => {
+      ref.current?.setXWindow(20_000, 60_000);
+    });
+    // uPlot's setScale redraws by default — the window moved on the live
+    // scale, which is what the handle's getters and the wheel handler read.
+    expect(ref.current?.getVisibleXRange()).toEqual([20_000, 60_000]);
+    // The pinned window sits inside the data extent: capture's "zoomed"
+    // derivation reports it.
+    expect(ref.current?.getZoomedXRange()).toEqual([20_000, 60_000]);
+  });
+
+  it('setXWindow is a no-op before a plot exists', () => {
+    const ref = createRef<TimeseriesPlotHandle>();
+    render(<TimeseriesPlot ref={ref} channels={[]} series={[]} />);
+    expect(() => ref.current?.setXWindow(0, 100)).not.toThrow();
+    expect(ref.current?.getVisibleXRange()).toBeNull();
+  });
+
+  it('showXAxis={false} collapses the x-axis band but keeps the gridlines', () => {
+    render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        showXAxis={false}
+      />,
+    );
+    const g = mocks.graphs[0];
+    const axis = g.opts.axes![0];
+    // The band goes to size 0 — NOT show: false, which uPlot's grid pass
+    // skips along with the axis — so the vertical gridlines survive and
+    // the stack's shared bottom axis is the only time chrome.
+    expect(axis.show).not.toBe(false);
+    expect(typeof axis.size).toBe('function');
+    expect((axis.size as () => number)()).toBe(0);
+    // Tick labels and marks go with the band (the labels would draw in the
+    // plot's bottom edge); the grid stroke stays.
+    expect(axis.ticks?.show).toBe(false);
+    expect(axis.values!(g, [])).toEqual([]);
+    expect(axis.grid?.stroke).toBe('rgba(255, 255, 255, 0.10)');
+    // The auto-pad strips go too — the row's plot area runs edge to edge.
+    expect(g.opts.padding).toEqual([0, 0, 0, 0]);
+  });
+
+  it('the default keeps the x axis — the standalone chart is unchanged', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    const g = mocks.graphs[0];
+    const axis = g.opts.axes![0];
+    expect(axis.show).toBeUndefined();
+    expect(axis.size).toBeUndefined();
+    expect(axis.ticks).toBeUndefined();
+    expect(g.opts.padding).toBeUndefined();
+    // The tick ladder is still wired.
+    expect(typeof axis.splits).toBe('function');
+    expect(typeof axis.values).toBe('function');
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { PlotChannel, SeriesResult } from '@/api/timeseries';
 import RowStack from './RowStack';
 import type { Row, RowData } from './rowModel';
@@ -7,9 +7,18 @@ import type { Row, RowData } from './rowModel';
 // The chart itself is covered by TimeseriesPlot's suite (which pins a fake
 // uPlot); here the stack's own logic — legend values at the shared cursor,
 // focus mode's strips, the empty state, the drop highlight — is the subject,
-// so the chart is stubbed out to a plain node.
+// so the chart is stubbed out to a plain node. The stub RECORDS the channels
+// prop's identity per render: the stack must hand each plot a stable array
+// across cursor-only re-renders (CR-1-1 — a churned identity re-enters
+// TimeseriesPlot's creation effect, and its setData would wipe a
+// mid-gesture zoom).
+const plotChannelsSeen = vi.hoisted(() => ({ seen: [] as unknown[][] }));
+
 vi.mock('./TimeseriesPlot', () => ({
-  default: () => <div data-testid="plot-stub" />,
+  default: (props: { channels: unknown[] }) => {
+    plotChannelsSeen.seen.push(props.channels);
+    return <div data-testid="plot-stub" />;
+  },
 }));
 
 const channel = (id: string, name: string, unit: string | null): PlotChannel => ({
@@ -73,6 +82,7 @@ const renderStack = (overrides: Partial<Parameters<typeof RowStack>[0]> = {}) =>
       onToggleExpand={() => {}}
       onRemoveRow={() => {}}
       onZoomSettle={() => {}}
+      onRetryRow={() => {}}
       registerHandle={() => {}}
       onReorder={() => {}}
       {...overrides}
@@ -119,10 +129,75 @@ describe('RowStack', () => {
     expect(screen.getAllByTestId('plot-stub')).toHaveLength(1);
   });
 
-  it('lights the row under a dragged channel', () => {
+  it('lights the stack and the row under a dragged channel', () => {
     renderStack({ dropActive: true, hoverRowId: 'r2' });
     const stack = document.querySelector('[data-dropping]');
     expect(stack?.getAttribute('data-dropping')).toBe('over');
+    // The highlight is VISIBLE, not just the attribute (CR-1-7): the whole
+    // stack rings while a drag is in flight, and the row under the pointer
+    // rings as the merge target — the others stay plain.
+    expect(stack?.className).toContain('ring-2');
+    expect(
+      document.querySelector('[data-row-id="r2"]')?.className,
+    ).toContain('ring-2');
+    expect(
+      document.querySelector('[data-row-id="r1"]')?.className,
+    ).not.toContain('ring-2');
+  });
+
+  it('a failed row offers a Retry that re-queries just that row', () => {
+    const onRetryRow = vi.fn();
+    renderStack({
+      rowsData: {
+        ...DATA,
+        r1: { series: null, status: 'error', error: 'boom', buckets: 0 },
+      },
+      onRetryRow,
+    });
+    const r1 = document.querySelector<HTMLElement>('[data-row-id="r1"]')!;
+    fireEvent.click(within(r1).getByRole('button', { name: 'Retry' }));
+    expect(onRetryRow).toHaveBeenCalledWith('r1');
+  });
+
+  it('renders the shared time axis when a lens is given (D5)', () => {
+    renderStack({ axisRange: [0, 100_000] });
+    expect(screen.getByTestId('stack-time-axis')).toBeInTheDocument();
+  });
+
+  it('a cursor-only re-render hands the plots a stable channels identity', () => {
+    // The rows/channelsById identities are the memo's keys — held stable
+    // across the two renders, exactly as the parent's state holds them;
+    // only the cursor moves.
+    const ROWS = [ROW_A, ROW_B];
+    const CHANNELS_BY_ID = { 'ch-a': CH_A, 'ch-b': CH_B };
+    const element = (cursorTime: number | null) => (
+      <RowStack
+        rows={ROWS}
+        channelsById={CHANNELS_BY_ID}
+        rowsData={DATA}
+        expandedId={null}
+        cursorTime={cursorTime}
+        sourceRowId="r1"
+        busy={false}
+        dropActive={false}
+        hoverRowId={null}
+        onCursor={() => {}}
+        onToggleExpand={() => {}}
+        onRemoveRow={() => {}}
+        onZoomSettle={() => {}}
+        onRetryRow={() => {}}
+        registerHandle={() => {}}
+        onReorder={() => {}}
+      />
+    );
+    plotChannelsSeen.seen.length = 0;
+    const { rerender } = render(element(20_000));
+    rerender(element(30_000));
+    // Two rows × two renders — and each row's array is the SAME object
+    // across the cursor step (resolved once per [rows, channelsById]).
+    expect(plotChannelsSeen.seen).toHaveLength(4);
+    expect(plotChannelsSeen.seen[0]).toBe(plotChannelsSeen.seen[2]);
+    expect(plotChannelsSeen.seen[1]).toBe(plotChannelsSeen.seen[3]);
   });
 });
 describe('RowStack arrangement (REQ-ts.row-arrange)', () => {
@@ -218,6 +293,54 @@ describe('RowStack arrangement (REQ-ts.row-arrange)', () => {
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 10, clientY: 300 });
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 10, clientY: 300 });
     expect(onReorder).not.toHaveBeenCalled();
+  });
+
+  it('dropping on a row’s UPPER half inserts above it', () => {
+    const onReorder = vi.fn();
+    const { container } = renderStack({ onReorder });
+    const r1 = document.querySelector('[data-row-id="r1"]')!;
+    const r2 = document.querySelector('[data-row-id="r2"]')!;
+    stubRect(r1, 0, 180);
+    stubRect(r2, 180, 180);
+
+    const handle = r1.querySelector('[data-reorder-handle]')!;
+    fireEvent.pointerDown(handle, {
+      button: 0,
+      pointerId: 1,
+      clientX: 10,
+      clientY: 10,
+      bubbles: true,
+      cancelable: true,
+    });
+    // Over r2's UPPER half (midpoint 270): the insertion line shows at r2's
+    // top edge, and the drop reorders above it.
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 10, clientY: 200 });
+    expect(
+      container.querySelector('[data-insert-edge="top"]'),
+    ).not.toBeNull();
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 10, clientY: 200 });
+    expect(onReorder).toHaveBeenCalledWith('r1', 'r2', false);
+  });
+
+  it('pointercancel aborts the drag — no reorder, the cursor is restored', () => {
+    const onReorder = vi.fn();
+    renderStack({ onReorder });
+    const r1 = document.querySelector('[data-row-id="r1"]')!;
+    stubRect(r1, 0, 180);
+    const handle = r1.querySelector('[data-reorder-handle]')!;
+    fireEvent.pointerDown(handle, {
+      button: 0,
+      pointerId: 1,
+      clientX: 10,
+      clientY: 10,
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 10, clientY: 300 });
+    // The browser takes the gesture over: the drag aborts silently.
+    fireEvent.pointerCancel(window, { pointerId: 1 });
+    expect(onReorder).not.toHaveBeenCalled();
+    expect(document.body.style.cursor).toBe('');
   });
 
   it('focus mode has no reorder surfaces', () => {
