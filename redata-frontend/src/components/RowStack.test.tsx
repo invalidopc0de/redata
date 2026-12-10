@@ -83,6 +83,7 @@ const renderStack = (overrides: Partial<Parameters<typeof RowStack>[0]> = {}) =>
       onToggleExpand={() => {}}
       onRemoveRow={() => {}}
       onZoomSettle={() => {}}
+      onZoomInterim={() => {}}
       onRetryRow={() => {}}
       registerHandle={() => {}}
       onReorder={() => {}}
@@ -250,6 +251,7 @@ describe('RowStack', () => {
         onToggleExpand={() => {}}
         onRemoveRow={() => {}}
         onZoomSettle={() => {}}
+        onZoomInterim={() => {}}
         onRetryRow={() => {}}
         registerHandle={() => {}}
         onReorder={() => {}}

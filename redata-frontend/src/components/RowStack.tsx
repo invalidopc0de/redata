@@ -175,6 +175,12 @@ interface RowStackProps {
   onToggleExpand: (rowId: string) => void;
   onRemoveRow: (rowId: string) => void;
   onZoomSettle: (rowId: string, range: [number, number]) => void;
+  /**
+   * Live visual sync (CDR item 13): a row's per-event window report — the
+   * stack broadcasts it to the other rows immediately so they move together
+   * DURING the gesture (the re-query stays at the settle).
+   */
+  onZoomInterim: (rowId: string, range: [number, number]) => void;
   /** Re-query a failed row on its own (D10). */
   onRetryRow: (rowId: string) => void;
   registerHandle: (rowId: string, handle: TimeseriesPlotHandle | null) => void;
@@ -212,6 +218,7 @@ function RowStack({
   onToggleExpand,
   onRemoveRow,
   onZoomSettle,
+  onZoomInterim,
   onRetryRow,
   registerHandle,
   onReorder,
@@ -376,6 +383,7 @@ function RowStack({
       onToggleExpand={onToggleExpand}
       onRemoveRow={onRemoveRow}
       onZoomSettle={onZoomSettle}
+      onZoomInterim={onZoomInterim}
       onRetryRow={onRetryRow}
       registerHandle={registerHandle}
       reorderDraggable={expandedRow === null}
