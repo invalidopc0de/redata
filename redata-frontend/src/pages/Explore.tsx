@@ -53,6 +53,7 @@ import { usePersistedWidth } from '@/lib/usePersistedWidth';
 import { zoomedWindow } from '@/lib/zoom';
 import RowStack from '@/components/RowStack';
 import {
+  ROW_CHANNEL_CAP,
   flattenRows,
   moveChannelToRow,
   newRow,
@@ -404,6 +405,13 @@ function Explore() {
         .filter((c): c is PlotChannel => c !== undefined),
     [rows, channelsById],
   );
+  // A capture carries the WHOLE flat set (one channel list — D8), but the
+  // server rejects a snapshot over the series query's cap — the same 20 the
+  // row cap mirrors. Rows are capped individually and unbounded in count, so
+  // the flat set can pass the cap; capturing past it would fail at query
+  // time, so the Snapshot control guards instead (TW-G2): disabled with the
+  // reason named, re-enabling when the set shrinks.
+  const overCaptureCap = flatChannels.length > ROW_CHANNEL_CAP;
 
   //
   // Snapshot mode (plot-link, D4/D5)
@@ -1772,7 +1780,11 @@ function Explore() {
       !queriedRange ||
       // A row still erroring is not a settled definition — the flat plot's
       // status check excluded 'error' the same way.
-      !rows.every((r) => rowsData[r.id]?.status === 'ok')
+      !rows.every((r) => rowsData[r.id]?.status === 'ok') ||
+      // The flat set past the server's snapshot cap would fail at query
+      // time; the disabled control already guards this, and the handler
+      // mirror keeps a non-button caller from minting a doomed capture.
+      overCaptureCap
     ) {
       return;
     }
@@ -1879,6 +1891,7 @@ function Explore() {
     rowsData,
     queriedRange,
     flatChannels,
+    overCaptureCap,
     measuredPlotWidth,
     announce,
   ]);
@@ -2217,7 +2230,13 @@ function Explore() {
                 disabled={
                   busy ||
                   rows.length === 0 ||
-                  !rows.every((r) => rowsData[r.id]?.status === 'ok')
+                  !rows.every((r) => rowsData[r.id]?.status === 'ok') ||
+                  overCaptureCap
+                }
+                title={
+                  overCaptureCap
+                    ? `A snapshot holds at most ${ROW_CHANNEL_CAP} channels`
+                    : undefined
                 }
               >
                 {capturing ? (
