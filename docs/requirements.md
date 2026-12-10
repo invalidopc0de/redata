@@ -170,6 +170,20 @@ expectations.
   moved to the roadmap as REQ-ts.plot-link — server-side snapshots of the
   plot *definition*; layouts/presets remain out of scope: a snapshot
   *captures* a plot, it is not a reusable template.)
+- Shared tree foundation across the run browser and the Explore channel
+  trees (Mark, 2026-12-10: "we re-implemented trees in a few different
+  places, and they all look slightly different"): two `role="tree"`
+  implementations now exist with zero shared code — ChannelTree and
+  browser/RunTree, the latter landing with the run-browser slice — each
+  re-implementing the same key switch, roving tabindex, aria scaffold,
+  and expand-button idiom. Candidate follow-on slice, UNSCHEDULED,
+  triggered once RunTree lands: extract the shared scaffold (roles/aria,
+  keyboard model, lazy-expand contract, row shell). Extraction decision
+  rule: measure the seam — if the shared surface is mostly key handling
+  plus roles, a shared hook plus a row-shell primitive beats a generic
+  Tree component; kinds, selection, filters, counts, and ordering stay
+  per-surface either way. Visual unification (row height, indent, glyph
+  size, focus-ring tokens) rides the density pass in the meantime.
 - Snapshot *management*: listing, renaming via the UI beyond the snapshot
   view's single-field edit, deleting, and expiring snapshots are deferred —
   v1 snapshots are write-once plot content (the name is editable), read by
