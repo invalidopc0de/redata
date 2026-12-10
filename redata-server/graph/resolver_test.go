@@ -951,6 +951,7 @@ func (f *fakeSnapshotStore) CreatePlotSnapshot(_ context.Context, in store.PlotS
 		ZoomFrom:  in.ZoomFrom,
 		ZoomTo:    in.ZoomTo,
 		Channels:  in.Channels,
+		Tags:      in.Tags,
 	}
 	f.snapshots = append(f.snapshots, snap)
 	return snap, nil
@@ -993,6 +994,10 @@ func newTsTestResolver(channels *fakeChannelStore, ingest *fakeIngestStore, read
 	r.StreamStore = &fakeStreamStore{}
 	r.IngestStore = ingest
 	r.SnapshotStore = &fakeSnapshotStore{}
+	// Capture freezes the runs' tags (annotations design D3): every
+	// timeseries fixture gets the empty annotation store unless a test
+	// seeds one.
+	r.AnnotationStore = &fakeAnnotationStore{}
 	r.Plot = series.NewService(channels, reader, series.Config{Catalog: "iceberg", Namespace: "telemetry"})
 	// The stats service shares the channel store and reader; tests that do
 	// not select the stats fields never reach it.

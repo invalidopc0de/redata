@@ -350,6 +350,86 @@ func TestAnnotationsQueryOrderingAndUnknownRun(t *testing.T) {
 	}
 }
 
+// TestCreatePlotSnapshotFreezesTags pins the capture side of the embed
+// (annotations design D3): the run's tags as of capture go into the
+// frozen payload ordered by start then name, and a run with no tags
+// freezes the empty set.
+func TestCreatePlotSnapshotFreezesTags(t *testing.T) {
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	runID, ch := tsChannelFixture(r)
+	ann := r.AnnotationStore.(*fakeAnnotationStore)
+	snaps := r.SnapshotStore.(*fakeSnapshotStore)
+
+	base := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	spanEnd := base.Add(time.Minute)
+	channelID := ch.ID
+	// Seeded out of the frozen order on purpose: the freeze sorts by start
+	// then name (the list query's contract), deterministic across runs.
+	ann.annotations = []store.Annotation{
+		{ID: uuid.New(), RunID: runID, TStart: base.Add(time.Hour), Name: "zeta"},
+		{ID: uuid.New(), RunID: runID, ChannelID: &channelID,
+			TStart: base, TEnd: &spanEnd, Name: "beta",
+			Metadata: []store.AnnotationKeyValue{{Key: "phase", Value: "climb"}}},
+		{ID: uuid.New(), RunID: runID, TStart: base, Name: "alpha"},
+	}
+
+	from := base.Add(-time.Hour)
+	to := base.Add(2 * time.Hour)
+	got, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+		ChannelIds: []string{ch.ID.String()},
+		From:       from.Format(time.RFC3339),
+		To:         to.Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatalf("CreatePlotSnapshot: %v", err)
+	}
+	if len(snaps.lastCreate.Tags) != 3 {
+		t.Fatalf("frozen tags = %+v, want 3", snaps.lastCreate.Tags)
+	}
+	frozen := snaps.lastCreate.Tags
+	if frozen[0].Name != "alpha" || frozen[1].Name != "beta" || frozen[2].Name != "zeta" {
+		t.Errorf("frozen order = [%s %s %s], want [alpha beta zeta]",
+			frozen[0].Name, frozen[1].Name, frozen[2].Name)
+	}
+	if frozen[1].ChannelID == nil || *frozen[1].ChannelID != channelID {
+		t.Errorf("frozen channel link = %v, want %s", frozen[1].ChannelID, channelID)
+	}
+	if frozen[1].End == nil || !frozen[1].End.Equal(spanEnd) {
+		t.Errorf("frozen end = %v, want %v", frozen[1].End, spanEnd)
+	}
+	if len(frozen[1].Metadata) != 1 || frozen[1].Metadata[0].Value != "climb" {
+		t.Errorf("frozen metadata = %+v, want the one pair", frozen[1].Metadata)
+	}
+
+	// The returned model carries the frozen set with the same shape the
+	// live annotations query would (the replay seeds it without a second
+	// wire dialect).
+	if len(got.Tags) != 3 || got.Tags[0].Name != "alpha" || got.Tags[2].Name != "zeta" {
+		t.Errorf("model tags = %+v, want the frozen set in order", got.Tags)
+	}
+	if got.Tags[1].End == nil || got.Tags[1].ChannelID == nil {
+		t.Errorf("model span tag = %+v, want end + channel echoed", got.Tags[1])
+	}
+	if got.Tags[1].Start != base.UTC().Format(store.TsBoundLayout) {
+		t.Errorf("model start = %q, want the six-digit layout", got.Tags[1].Start)
+	}
+
+	// A run with no tags freezes the empty set, not a failure.
+	r2 := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	_, ch2 := tsChannelFixture(r2)
+	got2, err := r2.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+		ChannelIds: []string{ch2.ID.String()},
+		From:       from.Format(time.RFC3339),
+		To:         to.Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatalf("CreatePlotSnapshot(no tags): %v", err)
+	}
+	if got2.Tags == nil || len(got2.Tags) != 0 {
+		t.Errorf("tagless capture tags = %+v, want the empty set", got2.Tags)
+	}
+}
+
 // TestAnnotationLifecycleOverGraphQL drives the real handler over the
 // fakes: the wire shape (six-digit anchor echo, metadata as an ordered
 // array of {key, value}, null end on a point) and the full

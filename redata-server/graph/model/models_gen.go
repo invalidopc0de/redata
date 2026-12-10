@@ -93,6 +93,7 @@ type PlotSnapshot struct {
 	ZoomFrom  *string                `json:"zoomFrom,omitempty"`
 	ZoomTo    *string                `json:"zoomTo,omitempty"`
 	Channels  []*PlotSnapshotChannel `json:"channels"`
+	Tags      []*Annotation          `json:"tags"`
 }
 
 type PlotSnapshotChannel struct {

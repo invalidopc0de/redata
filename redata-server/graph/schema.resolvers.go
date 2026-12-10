@@ -252,6 +252,14 @@ func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.P
 			RunName:      ch.RunName,
 		})
 	}
+	// The run's tags, frozen at capture (annotations design D3): the
+	// embedded set is ALL of the captured runs' tags — the freeze
+	// precedent is catalog labels, which freeze the whole catalog rather
+	// than the plotted subset.
+	tags, err := r.frozenRunTags(ctx, channels)
+	if err != nil {
+		return nil, internalError("createPlotSnapshot", err)
+	}
 	snap, err := r.SnapshotStore.CreatePlotSnapshot(ctx, store.PlotSnapshotCreate{
 		RangeFrom: from,
 		RangeTo:   to,
@@ -259,6 +267,7 @@ func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.P
 		ZoomFrom:  zoomFrom,
 		ZoomTo:    zoomTo,
 		Channels:  channels,
+		Tags:      tags,
 	})
 	if err != nil {
 		return nil, internalError("createPlotSnapshot", err)

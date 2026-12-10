@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -74,6 +75,51 @@ func (r *Resolver) parentRunModel(ctx context.Context, runID uuid.UUID) (*model.
 		return nil, err
 	}
 	return toModelRun(run), nil
+}
+
+// frozenRunTags collects the tags of every run the snapshot's frozen
+// channels carry (annotations design D3): the embedded set is ALL of the
+// captured runs' tags as of capture, ordered by start then name — the
+// list query's contract — so the frozen set is deterministic even when a
+// capture spans several runs. One list per distinct run: captures span one
+// run in practice, and the distinct-run count is small even when it
+// doesn't.
+func (r *Resolver) frozenRunTags(ctx context.Context, channels []store.PlotSnapshotChannel) ([]store.PlotSnapshotTag, error) {
+	seen := make(map[uuid.UUID]bool, len(channels))
+	var runIDs []uuid.UUID
+	for _, ch := range channels {
+		if !seen[ch.RunID] {
+			seen[ch.RunID] = true
+			runIDs = append(runIDs, ch.RunID)
+		}
+	}
+	var tags []store.PlotSnapshotTag
+	for _, runID := range runIDs {
+		annotations, err := r.AnnotationStore.ListAnnotations(ctx, runID)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range annotations {
+			tags = append(tags, store.PlotSnapshotTag{
+				ID:        a.ID,
+				RunID:     a.RunID,
+				ChannelID: a.ChannelID,
+				Start:     a.TStart,
+				End:       a.TEnd,
+				Name:      a.Name,
+				Metadata:  a.Metadata,
+				CreatedAt: a.CreatedAt,
+				UpdatedAt: a.UpdatedAt,
+			})
+		}
+	}
+	sort.SliceStable(tags, func(i, j int) bool {
+		if tags[i].Start.Equal(tags[j].Start) {
+			return tags[i].Name < tags[j].Name
+		}
+		return tags[i].Start.Before(tags[j].Start)
+	})
+	return tags, nil
 }
 
 func toModelSystem(s store.System) *model.System {
@@ -282,6 +328,7 @@ func toModelPlotSnapshot(snap store.PlotSnapshot) *model.PlotSnapshot {
 		To:        snap.RangeTo.UTC().Format(snapshotTimeLayout),
 		Buckets:   int32(snap.Buckets),
 		Channels:  make([]*model.PlotSnapshotChannel, 0, len(snap.Channels)),
+		Tags:      make([]*model.Annotation, 0, len(snap.Tags)),
 	}
 	// The zoom window rides alongside the queried range (D7's zoom
 	// refinement): nil for an unzoomed capture — absent on the wire.
@@ -296,7 +343,29 @@ func toModelPlotSnapshot(snap store.PlotSnapshot) *model.PlotSnapshot {
 	for _, ch := range snap.Channels {
 		m.Channels = append(m.Channels, toModelPlotSnapshotChannel(ch))
 	}
+	for _, t := range snap.Tags {
+		m.Tags = append(m.Tags, toModelPlotSnapshotTag(t))
+	}
 	return m
+}
+
+// toModelPlotSnapshotTag maps a frozen tag. The shape is the live
+// Annotation's (design D3: the payload mirrors the GraphQL type), so the
+// mapping reuses toModelAnnotation's renderings — the frozen set echoes
+// the same six-digit anchor strings and ordered metadata the live query
+// carries.
+func toModelPlotSnapshotTag(t store.PlotSnapshotTag) *model.Annotation {
+	return toModelAnnotation(store.Annotation{
+		ID:        t.ID,
+		RunID:     t.RunID,
+		ChannelID: t.ChannelID,
+		TStart:    t.Start,
+		TEnd:      t.End,
+		Name:      t.Name,
+		Metadata:  t.Metadata,
+		CreatedAt: t.CreatedAt,
+		UpdatedAt: t.UpdatedAt,
+	})
 }
 
 func toModelPlotSnapshotChannel(ch store.PlotSnapshotChannel) *model.PlotSnapshotChannel {
