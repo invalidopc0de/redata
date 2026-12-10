@@ -2696,10 +2696,16 @@ describe('Explore seed window busy rules (CR-2-2)', () => {
     // Only the pre-navigation add queried the series.
     expect(mocks.fetchSeries).toHaveBeenCalledTimes(1);
 
-    // Settling the seed (not-found → a normal Explore) closes the window.
+    // Settling the seed (not-found → a normal Explore) closes the window:
+    // the busy hint clears with it, and the not-found callout is what the
+    // plot region is left showing. The wait retries past the transient busy
+    // notice (and the brief frame where both alerts are up) until the busy
+    // hint has cleared and the not-found callout is the plot's only alert.
     resolveSeed?.({ data: { plotSnapshot: null }, error: undefined });
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Snapshot not found — exploring live data',
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Snapshot not found — exploring live data',
+      ),
     );
     expect(reload).toBeEnabled();
     expect(snapshotButton()).toBeEnabled();
@@ -2744,6 +2750,165 @@ describe('Explore seed window busy rules (CR-2-2)', () => {
     expect(
       screen.getByRole('treeitem', { name: RUN_A.name }),
     ).toBeInTheDocument();
+  });
+});
+
+//
+// TW-G1: the plot-notice surface.
+//
+// The cap rejection, the failed-add reason, and the busy guard are
+// announce-only without the plot-notice surface (the sr-only status region):
+// a sighted user sees nothing happen. The surface carries those messages
+// visibly on the seedError pattern, while the sr-only announcements stay
+// (visible AND announced). These pins drive the real triggers — a capped
+// drop, a blocked add, a failing query — and the seedError lifecycle (the
+// next query start or removal clears it).
+
+describe('Explore plot-notice surface (TW-G1)', () => {
+  // A snapshot over twenty frozen channels: the seed lands it as ONE row, at
+  // the row cap — the target for the capped drop below.
+  const capChannels = Array.from({ length: 20 }, (_, i) => ({
+    id: `ch-cap-${i}`,
+    name: `cap${i}`,
+    unit: null,
+    sourceColumn: `cap${i}`,
+    rowCount: 600,
+    tsMin: '2026-12-01T00:00:00Z',
+    tsMax: '2026-12-01T00:09:59Z',
+    runId: RUN_A.id,
+    runName: RUN_A.name,
+  }));
+  const SNAP_CAP20: Snapshot = { ...FROZEN, code: 'cap20', channels: capChannels };
+
+  /** Stub an element's geometry: the drop hit-test reads getBoundingClientRect
+   *  (jsdom reports zeros, so a drop could never land ON a row). */
+  const stubRect = (el: Element) => {
+    el.getBoundingClientRect = () =>
+      ({
+        top: 0,
+        bottom: 600,
+        left: 0,
+        right: 800,
+        width: 800,
+        height: 600,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+  };
+
+  it('a capped drop shows a VISIBLE reason naming the cap — and the row stays untouched', async () => {
+    const user = userEvent.setup();
+    mocks.snapshotByCode = { cap20: { snapshot: SNAP_CAP20 } };
+    renderExplore('/explore/snapshot/cap20');
+    // The seed lands: one row over the twenty captured channels — at the cap.
+    await expectPlotted('cap0');
+    const seriesCallsAfterSeed = mocks.fetchSeries.mock.calls.length;
+
+    // Bring the tree's channels up so there is a twenty-first to drop.
+    await user.click(
+      await screen.findByRole('button', { name: `Expand ${RUN_A.name}` }),
+    );
+    const thrustTreeRow = await screen.findByRole('treeitem', {
+      name: 'thrust (lbf)',
+    });
+
+    // Stub the pane AND the row so hitRow can land the drop ON the row.
+    stubRect(plotPane());
+    const row = plotPane().querySelector('[data-row-id]');
+    if (!row) throw new Error('no seeded row to drop onto');
+    stubRect(row);
+
+    // Drag thrust onto the full row: the cap rejects it.
+    fireEvent.pointerDown(thrustTreeRow, {
+      button: 0,
+      pointerId: 1,
+      bubbles: true,
+      cancelable: true,
+      clientX: 50,
+      clientY: 50,
+    });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 400, clientY: 300 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 400, clientY: 300 });
+
+    // The rejection is VISIBLE (the notice surface) AND announced — and it
+    // names the cap (REQ-ts.row-merge). The drop left the row untouched: no
+    // new query, and thrust is not plotted.
+    await waitFor(() =>
+      expect(within(plotPane()).getByRole('alert')).toHaveTextContent(
+        'A row holds at most 20 channels',
+      ),
+    );
+    await waitFor(() =>
+      expect(statusRegion()).toHaveTextContent('A row holds at most 20 channels'),
+    );
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(seriesCallsAfterSeed);
+    expect(queryPlotted('thrust (lbf)')).toBeNull();
+
+    // A removal clears the notice — the seedError lifecycle.
+    await removeRowFor(user, 'cap0');
+    expect(within(plotPane()).queryByRole('alert')).toBeNull();
+  });
+
+  it('the busy guard shows the reason visibly alongside the announcement', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    await addThrust(user);
+
+    // Keep the seed lookup pending: the busy window is open.
+    const impl = mocks.clientQuery.getMockImplementation()!;
+    mocks.clientQuery.mockImplementation(
+      (doc: { kind?: string }, vars: { runId?: string; code?: string }) => {
+        if (doc?.kind === 'snapshot' && vars.code === 'alpha01') {
+          return { toPromise: () => new Promise(() => {}) };
+        }
+        return impl(doc, vars);
+      },
+    );
+    await user.click(screen.getByRole('button', { name: 'alpha' }));
+    await waitFor(() =>
+      expect(locationText()).toBe('/explore/snapshot/alpha01'),
+    );
+
+    // An add during the window: the busy reason is VISIBLE (the notice) AND
+    // announced — the guard idiom, now on both channels.
+    await addChannelViaTree(user, 'ego');
+    await waitFor(() =>
+      expect(within(plotPane()).getByRole('alert')).toHaveTextContent(
+        'Plot is updating — try again shortly',
+      ),
+    );
+    await waitFor(() =>
+      expect(statusRegion()).toHaveTextContent('Plot is updating — try again shortly'),
+    );
+  });
+
+  it('a failed add shows the server reason visibly — and the next query start clears it', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+
+    // Every series query fails: the add commits no row (R-4), so the notice
+    // surface is the only visible reason (E2E-OBS-2).
+    mocks.fetchSeries.mockRejectedValue(new Error('boom'));
+    await addChannelViaTree(user, 'thrust (lbf)');
+    await waitFor(() =>
+      expect(within(plotPane()).getByRole('alert')).toHaveTextContent('boom'),
+    );
+    await waitFor(() => expect(statusRegion()).toHaveTextContent('boom'));
+    expect(queryPlotted('thrust (lbf)')).toBeNull();
+    expect(screen.getByText(/Drag a channel here/)).toBeInTheDocument();
+
+    // The retry's query start clears the notice; the add then lands.
+    mocks.fetchSeries.mockImplementation(async (channels: PlotChannel[]) =>
+      seriesFor(channels),
+    );
+    await addChannelViaTree(user, 'thrust (lbf)');
+    await expectPlotted('thrust (lbf)');
+    await waitFor(() =>
+      expect(within(plotPane()).queryByRole('alert')).toBeNull(),
+    );
   });
 });
 

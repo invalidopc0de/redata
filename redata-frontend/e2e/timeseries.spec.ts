@@ -942,14 +942,21 @@ test.describe('explore', () => {
 
     // (a) A failed add leaves the stack EMPTY — a failed add commits no
     // row (R-4: nothing commits, adding again re-attempts) — and the
-    // failure is announced; the add path stays operable: with the
-    // failure lifted, the same add works. The flat plot's persistent
-    // error callout has no successor surface for an add that commits
-    // nothing: the polite announcement IS the feedback.
+    // failure is announced AND shown on the plot-notice surface: a failed
+    // add commits nothing, so no row-level strip can render, and the
+    // session-level notice is the visible reason (TW-G1 / E2E-OBS-2 — the
+    // announcement alone leaves a sighted user staring at an empty plot).
+    // The add path stays operable: with the failure lifted, the same add
+    // works.
     const status = page.getByRole('status');
     await failSeries();
     await addChannel(/thrust \(lbf\)/);
     await expect(status).toContainText('injected series failure');
+    // The VISIBLE surface carries the same reason (the announcement alone
+    // is no longer the only feedback).
+    await expect(plot.getByRole('alert')).toContainText(
+      'injected series failure',
+    );
     await expect(plot.locator('[data-row-id]')).toHaveCount(0);
     await expect(
       plot.getByText('Drag a channel here, or focus one in the tree'),

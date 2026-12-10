@@ -86,6 +86,14 @@ type SnapshotOutcome =
   | { kind: 'error'; message: string };
 
 /**
+ * The busy guard's message: an add/remove/retry landed while a query,
+ * capture, or seed owned the plot state. It rides the plot-notice surface
+ * (visible + announced); the hint is only meaningful WHILE the plot is busy,
+ * so it clears when the busy window closes (see the effect in the component).
+ */
+const PLOT_BUSY_NOTICE = 'Plot is updating — try again shortly';
+
+/**
  * The frozen zoom window (epoch ms) of a snapshot definition, or null when
  * the capture was unzoomed — the seeded session then opens on the plain
  * queried range. Half-specified or inverted windows degrade to null rather
@@ -350,6 +358,13 @@ function Explore() {
   // and with the row goes its error strip, so the loud failure needs a
   // session-level surface. Any later query start or removal clears it.
   const [seedError, setSeedError] = useState<string | null>(null);
+  // The plot-notice surface (TW-G1 / E2E-OBS-2): announce-only feedback (the
+  // sr-only status region) leaves a sighted user seeing nothing happen when
+  // the cap rejects a drop, an add fails, or the plot is busy. This callout
+  // carries those messages visibly on the seedError pattern; the sr-only
+  // announcements stay (visible AND announced). Lifecycle matches
+  // seedError's: the next query start or removal clears it.
+  const [plotNotice, setPlotNotice] = useState<string | null>(null);
   // Per-row plot handles, keyed by row id. A REF, never state: the registry
   // churns on every attach/detach (a re-query's recreation swaps handles)
   // and nothing renders from it — the lens broadcast, the width read, and
@@ -438,6 +453,16 @@ function Explore() {
     (d) => d.status === 'loading',
   );
   const busy = rowsLoading || capturing || seeding;
+  // The busy hint is only meaningful WHILE the plot is busy: when the window
+  // closes — a query lands, a seed settles as not-found/error, a capture
+  // finishes — the "try again shortly" notice is stale by definition, so it
+  // clears with the window. Cap-rejection and failed-add notices are not
+  // busy-scoped; the functional update leaves any other notice untouched.
+  useEffect(() => {
+    if (!busy) {
+      setPlotNotice((prev) => (prev === PLOT_BUSY_NOTICE ? null : prev));
+    }
+  }, [busy]);
   // The loader reads statuses through this mirror: the in-flight skip must
   // see the CURRENT rows, and putting rowsData in the loader's deps would
   // churn every caller's closure on every row commit.
@@ -479,6 +504,17 @@ function Explore() {
     setAnnouncement('');
     window.setTimeout(() => setAnnouncement(text), 60);
   }, []);
+
+  // The loud op-feedback pair: the polite sr-only announce (assistive
+  // tech) AND the visible plot notice (a sighted user sees the reason).
+  // Both fire together — visible AND announced, never either/or.
+  const announcePlotNotice = useCallback(
+    (text: string) => {
+      announce(text);
+      setPlotNotice(text);
+    },
+    [announce],
+  );
 
   const loadRowsForRange = useCallback(
     async (
@@ -531,8 +567,10 @@ function Explore() {
       if (opts?.gen !== undefined) lastLoadGenRef.current = opts.gen;
       // A starting query clears the seed-failure callout: the session is
       // attempting fresh data (the flat plot's load did the same to its
-      // series error).
+      // series error). The plot notice goes with it — a stale rejection or
+      // busy hint must not ride a fresh attempt.
       setSeedError(null);
+      setPlotNotice(null);
       // The bucket count actually queried (plot-resolution D1/D6): the
       // snapshot-seed path passes its STORED count; every LIVE query
       // derives one bucket per pixel column from the stack's measured
@@ -633,6 +671,7 @@ function Explore() {
     setExpandedId(null);
     setPointerTime(null);
     setSourceRowId(null);
+    setPlotNotice(null);
   }, []);
 
   // Seed a snapshot-seeded session: one imperative lookup per code visit,
@@ -889,9 +928,10 @@ function Explore() {
       // capture, or a seed in flight owns the plot state — concurrent
       // adds/removes would commit or roll back over each other's work (the
       // stranded-unremovable-row class). The loading spinner is the visual
-      // feedback; the announcement covers assistive tech.
+      // feedback; the busy notice (visible + announced) tells the user why
+      // their action did not take.
       if (busy) {
-        announce('Plot is updating — try again shortly');
+        announcePlotNotice(PLOT_BUSY_NOTICE);
         return;
       }
       // The registry accumulates every channel that enters a row — the
@@ -902,7 +942,8 @@ function Explore() {
       // new row when the target is null (a drop on empty plot space, Enter
       // on a focused channel, the inspector). A plotted channel MOVES with
       // it — exactly-one-row semantics (D1) — and a cap rejection leaves
-      // the stack untouched, surfacing as the announce (the visible reason).
+      // the rejected channel's row untouched, surfacing as the visible
+      // notice + announce below (REQ-ts.row-merge's "visible reason").
       let next = rows;
       let rejected: string | null = null;
       for (const c of batch) {
@@ -912,11 +953,14 @@ function Explore() {
         }
         next = result.rows;
       }
-      // Nothing moved — every drop was a no-op (a channel dropped back onto
-      // its own row): no query, no announce (the flat plot's idempotency
-      // guard, now the model's identity return).
+      // The rejection reason owes the user a VISIBLE answer even when
+      // every member was rejected — the typical drop onto a full row moves
+      // nothing, and the early return must not swallow the reason.
+      if (rejected !== null) announcePlotNotice(rejected);
+      // Nothing moved and nothing rejected — every drop was a no-op (a
+      // channel dropped back onto its own row): no query, no feedback (the
+      // flat plot's idempotency guard, now the model's identity return).
       if (next === rows) return;
-      if (rejected !== null) announce(rejected);
       // The rows THIS add creates (a drop on empty space starts one row per
       // channel; a merge onto an existing row creates none).
       const addedIds = next
@@ -948,6 +992,10 @@ function Explore() {
             : undefined,
         gen,
         isStale: () => snapshotGenRef.current !== gen,
+        // A failed add commits no row, so no row-level strip can render
+        // (R-4): the plot notice carries the server's reason visibly
+        // (E2E-OBS-2), and the loader's announce repeats it.
+        onFailure: (message) => setPlotNotice(message),
         onCommit: () => {
           setRows(next);
           setQueriedRange(range);
@@ -978,7 +1026,14 @@ function Explore() {
         },
       });
     },
-    [rows, queriedRange, busy, loadRowsForRange, registerChannels, announce],
+    [
+      rows,
+      queriedRange,
+      busy,
+      loadRowsForRange,
+      registerChannels,
+      announcePlotNotice,
+    ],
   );
 
   // Single-channel adds (Enter on a focused channel, the inspector): the
@@ -996,7 +1051,7 @@ function Explore() {
       // computed BEFORE this removal, so committing here too would let the
       // later commit resurrect the removed channel.
       if (busy) {
-        announce('Plot is updating — try again shortly');
+        announcePlotNotice(PLOT_BUSY_NOTICE);
         return;
       }
       const sourceRow = rowOfChannel(rows, id);
@@ -1030,6 +1085,7 @@ function Explore() {
       // recreation (see addChannel).
       setSeededZoom(null);
       setSeedError(null);
+      setPlotNotice(null);
       // Announce on EVERY path — the last-row branch below returns early,
       // and a silent removal is exactly the feedback gap removal's
       // instantaneity would otherwise open.
@@ -1040,7 +1096,15 @@ function Explore() {
         setLensWindow(null);
       }
     },
-    [rows, channelsById, busy, sourceRowId, expandedId, announce],
+    [
+      rows,
+      channelsById,
+      busy,
+      sourceRowId,
+      expandedId,
+      announce,
+      announcePlotNotice,
+    ],
   );
 
   // The row's × removes the WHOLE row — every channel in it — under the
@@ -1048,7 +1112,7 @@ function Explore() {
   const removeRow = useCallback(
     (rowId: string) => {
       if (busy) {
-        announce('Plot is updating — try again shortly');
+        announcePlotNotice(PLOT_BUSY_NOTICE);
         return;
       }
       const row = rows.find((r) => r.id === rowId);
@@ -1065,6 +1129,7 @@ function Explore() {
       if (expandedId === rowId) setExpandedId(null);
       setSeededZoom(null);
       setSeedError(null);
+      setPlotNotice(null);
       announce(
         names.length === 1
           ? `Removed ${names[0]} from plot`
@@ -1075,7 +1140,15 @@ function Explore() {
         setLensWindow(null);
       }
     },
-    [rows, channelsById, busy, sourceRowId, expandedId, announce],
+    [
+      rows,
+      channelsById,
+      busy,
+      sourceRowId,
+      expandedId,
+      announce,
+      announcePlotNotice,
+    ],
   );
 
   // A row was dragged onto another: pure reorder, no query (the stack's
@@ -1218,7 +1291,7 @@ function Explore() {
       // add/remove/seed — an in-flight commit would carry a rows array
       // computed before this removal (the CR-2-2 window).
       if (busy) {
-        announce('Plot is updating — try again shortly');
+        announcePlotNotice(PLOT_BUSY_NOTICE);
         return;
       }
       setScopeRemoval({
@@ -1228,7 +1301,7 @@ function Explore() {
         gen: snapshotGenRef.current,
       });
     },
-    [flatChannels, busy, announce, applyRunRemoval],
+    [flatChannels, busy, announcePlotNotice, applyRunRemoval],
   );
 
   const confirmScopeRemoval = useCallback(() => {
@@ -1249,7 +1322,7 @@ function Explore() {
     // an add/zoom-reload can land while the dialog is open, and the
     // removal IS a plot operation (Amendment 2 reuses the busy window).
     if (busy) {
-      announce('Plot is updating — try again shortly');
+      announcePlotNotice(PLOT_BUSY_NOTICE);
       return;
     }
     removalConfirmedRef.current = true;
@@ -1278,6 +1351,7 @@ function Explore() {
     // A user operation: the seeded frozen zoom must not ride the recreation.
     setSeededZoom(null);
     setSeedError(null);
+    setPlotNotice(null);
     if (next.length === 0) {
       // Last row: nothing left to show.
       setQueriedRange(null);
@@ -1296,6 +1370,7 @@ function Explore() {
     sourceRowId,
     expandedId,
     announce,
+    announcePlotNotice,
   ]);
 
   // CR-5-2: removing a run unmounts its row — and with it the × button or
@@ -1331,7 +1406,7 @@ function Explore() {
     // window): a zoom re-query must not interleave with an in-flight
     // add/remove, capture, or seed.
     if (busy) {
-      announce('Plot is updating — try again shortly');
+      announcePlotNotice(PLOT_BUSY_NOTICE);
       return;
     }
     const range: Range = plotQueryRange(visible[0], visible[1]);
@@ -1359,7 +1434,7 @@ function Explore() {
         if (lensBroadcastGenRef.current === lensGen) setLensWindow(null);
       },
     });
-  }, [rows, busy, loadRowsForRange, announce]);
+  }, [rows, busy, loadRowsForRange, announcePlotNotice]);
 
   // Map-zoom (plot-resolution amendment A1) + the CDR item 8 shared zoom
   // path: apply a settled visible window to the stack. The settle report
@@ -1815,7 +1890,7 @@ function Explore() {
   const retryRow = useCallback(
     (rowId: string) => {
       if (busy) {
-        announce('Plot is updating — try again shortly');
+        announcePlotNotice(PLOT_BUSY_NOTICE);
         return;
       }
       const row = rows.find((r) => r.id === rowId);
@@ -1826,7 +1901,7 @@ function Explore() {
         isStale: () => snapshotGenRef.current !== gen,
       });
     },
-    [rows, queriedRange, busy, loadRowsForRange, announce],
+    [rows, queriedRange, busy, loadRowsForRange, announcePlotNotice],
   );
 
   //
@@ -2185,6 +2260,16 @@ function Explore() {
             <Alert variant="destructive" className="mx-2 mt-2 shrink-0">
               <WarningOctagonIcon aria-hidden="true" />
               <AlertDescription>{seedError}</AlertDescription>
+            </Alert>
+          )}
+          {/* The plot-notice surface (TW-G1): the cap rejection, the
+              failed-add reason, and the busy guard — visible reasons on the
+              seedError pattern, alongside the sr-only announcements (visible
+              AND announced). The next query start or removal clears it. */}
+          {plotNotice && (
+            <Alert variant="destructive" className="mx-2 mt-2 shrink-0">
+              <WarningOctagonIcon aria-hidden="true" />
+              <AlertDescription>{plotNotice}</AlertDescription>
             </Alert>
           )}
           {/* Round 6: no snapshot-specific chrome in the seeded view —
