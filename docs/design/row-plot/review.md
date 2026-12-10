@@ -1450,7 +1450,21 @@ and it contradicts itself. The punch list for the docs pass:
      predates the row stack — describe the current UI once the slice closes.
 2. **Roadmap truth-up**: row-plot `[x]` (at CDR pass), timestamp-precision
    `[x]`, plot-resolution `[x]`, stream-hierarchy (as above), annotations
-   `[ ]` scheduled. Keep the phase ordering and the REQ-ID citations.
+   `[ ]` scheduled. Add the **run browser** as a phase-1 UX candidate
+   (Mark's idea, 2026-12-09): combine the runs page and the run-details
+   page into a two-column master-detail — left, a tree of systems with
+   runs under them (date-ordered) plus filters (date, system,
+   properties); right, the run details. The goal: an engineer finds a
+   recent flight or HITL run in one glance instead of the
+   list→details→back loop. Building blocks already exist (Home fetches
+   systemsQuery; filters are URL-driven; RunInfo's content lifts into a
+   pane; the row slice's tree-left/inspector-right geometry and
+   ChannelTree patterns reuse directly; created_at DESC is indexed).
+   Scale question for its direction round: today's ≤500-run cap with
+   client-side filtering vs server-side filtering/pagination as
+   campaigns grow. Unscheduled — it goes through the normal direction
+   round (stories → PDR) when Mark schedules it. Keep the phase ordering
+   and the REQ-ID citations.
 3. **Resolve the two `TODO` use cases** (HITL, Flight Data Recording):
    draft honest short paragraphs from the campaign context or fold the
    section down — a README with TODO bodies reads abandoned. Mark's call
