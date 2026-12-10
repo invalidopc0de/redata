@@ -382,8 +382,8 @@ The plot query: every plotted channel's downsampled series over one time
 range in a single request — one shared bucket grid for all channels, ids
 allowed to span runs. Each bucket carries a **min/avg/max envelope**, so a
 high-rate channel plots its true amplitude band instead of a flat average
-line. The backing query for the Explore page (and for replaying a plot
-snapshot).
+line. The backing query for the Explore page — one request per plot row —
+and for replaying a plot snapshot.
 
 ```graphql
 query($input: SeriesInput!) {

@@ -66,11 +66,11 @@ existing channels, a file mixing two stream labels) are covered in
 In the run page's header, choose **Explore channels** — the run lands
 scoped and expanded in the [Explore](exploring-and-plotting.md) tree.
 
-1. Choose a channel's **+** button (or drag its row onto the plot) to put
-   its series on the graph.
-2. Scroll to zoom or drag-select a range — the plot re-queries the series
-   at the visible window on its own; hover for the snapped crosshair with
-   full UTC timestamps.
+1. Drag a channel's row onto the plot — it starts its own row (or focus the
+   row and press **Enter**, or use the inspector's **Add to plot**).
+2. Scroll to zoom or drag-select a range — the stack re-queries the visible
+   window on its own; hover for the snapped crosshair, with every row's
+   legend showing its values at the cursor.
 3. Choose **Snapshot** → **Copy link** to freeze the current plot's
    definition as a shareable short-code URL.
 
