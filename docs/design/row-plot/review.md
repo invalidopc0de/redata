@@ -804,3 +804,63 @@ Disposition: a coverage dispatch lands these as additional specs against the
 rebuilt stack before the verification pass, so the test plan's row-* rows can
 move off "planned". Zoom capture rode the translation (the plot-link zoom
 fields' semantics are unchanged).
+
+### Security-review judgment (Phase 5)
+
+No `security-review` pass on this slice: the diff is entirely client-side
+presentation and state (Explore's rows model, RowStack/RowPanel rendering,
+the tree's widget removal). No authentication, authorization, sessions, input
+parsing or validation, file handling, payments, cryptography, secrets, or
+untrusted-input endpoints changed; the capture mutation and the series query
+shape are untouched (the per-row fan-out is client-side over the existing
+operations). Recorded per the workflow's skip-with-note rule.
+
+## Documentation review (technical-writer, 2026-12-09)
+
+The DoD's user-facing-docs pass ran over the docs site after the guide
+rewrite. The reviewer verified every Plot-section claim against the shipped
+code (add paths, merge/move, reorder, focus mode, shared cursor + lens,
+stack-bottom axis, the per-row re-query rule, band/dot/gap, axis ladder,
+empty-state text, one-row snapshot seeding) — the rewrite is accurate — and
+swept all of docs/site: no chips/overlay/readout-table residue survives
+anywhere. Findings and dispositions:
+
+| Finding | Disposition |
+| --- | --- |
+| TW-1 (must-fix) | FIXED: the quickstart's first plot step names the shipped add paths (drag / Enter / inspector) — the removed + button is gone. |
+| TW-2 | FIXED: the tree's keyboard list gains Delete/Backspace (run removal — the × is mouse-only in the tab order) and Escape (clears multi-selection); the run-removal section names the keyboard path. |
+| TW-3 | FIXED (doc half): the guide names the 20-channel row cap. The requirement half — "rejected with a visible reason" vs the shipped sr-only announce — is G1, below. |
+| TW-4 | FIXED (doc half): the guide notes the capture carries every plotted channel in row order, capped at 20. The guard question is G2, below. |
+| TW-5 | FIXED: "Multi-select channels" (the Plot section's "row" means stack rows everywhere else). |
+| TW-6 | FIXED: Enter/Space toggles "a run, a stream boundary, or a group". |
+| TW-7 | FIXED: queries.md's series entry reads "one request per plot row". |
+| TW-8 | FIXED: the schema.md comment re-wrapped. |
+| TW-9 | FIXED: docs/index.md's Explore line names row-stack plotting + focus mode. |
+| G3 (coverage alignment) | RESOLVED by the in-flight coverage dispatch: merge-onto-row, reorder, focus mode, shared-cursor hover, tree-drag create, and per-row request capture are landing as Playwright specs — the reviewer's snapshot predated the dispatch. |
+
+### Open product decisions for the CDR (from the docs pass)
+
+- **G1 — the cap rejection is announce-only, but the requirement says "visible".**
+  REQ-ts.row-merge and US-ts.row-merge require an overflow add to be
+  "rejected with a visible reason naming the cap"; the shipped rejection
+  announces through the sr-only status region (Explore's single role=status
+  region), so a sighted user sees nothing happen. Options: (a) a small
+  visible plot-notice surface — the seedError callout pattern — which also
+  covers the failed-add and busy announcements (E2E-OBS-2's class) in one
+  stroke; (b) amend the requirement to "announced reason". Recommendation:
+  (a) — it satisfies the requirement as approved and fixes the
+  see-nothing-happens UX; it is a design addition, so it waits for Mark's
+  call.
+- **G2 — capture past the 20-channel cap is unguarded.** A stack taller
+  than 20 channels total (20/row, unbounded rows) captures unguarded and
+  fails server-side, surfaced through the same sr-only channel. Options:
+  disable/guard the Snapshot button past the cap (a disabled state naming
+  the reason is cheap), or accept the loud failure and keep the documented
+  cap. Recommendation: guard the button. Flagged either way.
+
+### Observation (out of this slice's scope)
+
+The dygraphs→uPlot migration (717274f) left renderer references behind in
+docs/design/INDEX.md's timeseries-ingest and plot-resolution rows and in
+plot-resolution's design doc — historical drift from the migration spike,
+not the row slice; a dedicated docs pass should sweep it.
