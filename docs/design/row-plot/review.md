@@ -1087,3 +1087,45 @@ carried at risk:
 
 Queued with items 6-10 for the dispatch after the item 1/5 rework; one
 rebuild carries everything.
+
+### Product direction (Mark, 2026-12-09) — the wheel becomes pan (item 12)
+
+Mark: change the scroll wheel from zooming x to scrolling along the
+timeline. Accepted after analysis — the costs dissolve (zoom keeps four
+other paths; the plot area already preventDefaults the wheel, so stack
+scrolling is unchanged; pan rides the escape/settle/broadcast machinery
+for free). The design:
+
+- **Wheel = pan**: slide the visible window along time at constant span.
+  Wheel-down = later in time (the document-scroll metaphor);
+  proportional to the visible span (trackpad inertia smooth, mouse
+  notches), clamped at the channels' union bounds. The horizontal wheel
+  component (deltaX — trackpad horizontal swipe, tilt wheel) pans on
+  the same axis.
+- **Ctrl/Cmd+wheel = zoom at cursor** — the Figma/Sheets convention;
+  Cmd already means "zoom" in the gesture family (Cmd+drag = zoom a
+  range). The existing wheel handler's deadband/triggering/settle logic
+  rides over unchanged, now behind the modifier. If Mark drops the
+  modifier, cursor-anchored zoom is gone entirely — flagged.
+- **Middle-drag = pan** (confirming the prior round's proposal); item
+  10's at-risk middle-drag ZOOM binding drops in the same pass —
+  Cmd/Ctrl+drag keeps zoom-to-range per Mark's original spec.
+- Pan rides the existing lens machinery: constant-span window move;
+  panning past the committed range triggers the existing escape
+  re-query; the settle debounce reports when quiet; the broadcast keeps
+  every row aligned. No new zoom/pan logic beyond the wheel handler's
+  axis split.
+- **The full gesture map**: pan = wheel, middle-drag · zoom =
+  drag-select (range), Cmd/Ctrl+drag (range), toolbar buttons
+  (centre), keys i/o/+/-/c/C (centre/cursor), Ctrl/Cmd+wheel (cursor).
+- Test translations: the wheel-zoom unit/e2e tests retarget to
+  Ctrl/Cmd+wheel; new pan tests (direction, clamps, escape re-query,
+  broadcast).
+
+Carried at risk: the direction convention (wheel-down = later in time —
+a test-drive detail); whether to keep Ctrl/Cmd+wheel zoom (Mark's call —
+the loss it preserves is flagged above); arrow-key pan NOT adopted (not
+asked for; wheel + middle-drag cover pan).
+
+Queued with items 6-11 for the dispatch after the item 1/5 rework; one
+rebuild carries everything.
