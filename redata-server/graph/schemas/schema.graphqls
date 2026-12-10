@@ -64,6 +64,13 @@ type RunChannel {
   stream: Stream! # the channel's stream (populated; NOT NULL after backfill)
   unit: String
   sourceColumn: String!
+  # The Iceberg/Trino column type the channel was registered with
+  # (channel-types Option 2): "integer"/"bigint"/"double"/"real"/
+  # "decimal(p,s)"/"boolean". Null means "not recorded" — channels
+  # registered before the column existed — and readers fall back to float
+  # formatting (the same "null means not computed or unsupported" honesty
+  # the stats fields use). The coarse display kind is derived read-side.
+  valueType: String
   rowCount: Int64
   tsMin: String
   tsMax: String

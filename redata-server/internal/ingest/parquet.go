@@ -68,7 +68,7 @@ type FileSchema struct {
 // DiscoverFileSchema reads a Parquet footer through ra (a ranged S3 reader
 // or a local file) and resolves the channel set per design D6: an explicit
 // timeColumn override wins, else the first logical-timestamp column, else an
-// error listing the candidates. Value columns must be numeric; booleans,
+// error listing the candidates. Value columns must be numeric or boolean;
 // strings, dates, and extra timestamps are rejected by name. The reserved
 // dedup columns msg_id/stream_id (design D11) are detected as a both-or-
 // neither pair of string columns and excluded from the channel set. Only the
@@ -248,10 +248,10 @@ func isReservedName(name string) bool {
 	return name == ReservedMsgIDColumn || name == ReservedStreamIDColumn
 }
 
-// valueChannels classifies every non-time column: numeric types map to their
-// Trino equivalents, the unit convention splits name/unit (D6b), and both
-// duplicate channel names and sanitize collisions are rejected with the
-// offending columns named.
+// valueChannels classifies every non-time column: numeric and boolean
+// types map to their Trino equivalents, the unit convention splits
+// name/unit (D6b), and both duplicate channel names and sanitize
+// collisions are rejected with the offending columns named.
 func valueChannels(leaves []parquet.Field, timeIdx int) ([]ChannelSpec, error) {
 	var channels []ChannelSpec
 	byName := map[string]string{}    // channel name -> source column
@@ -309,8 +309,9 @@ func valueChannels(leaves []parquet.Field, timeIdx int) ([]ChannelSpec, error) {
 }
 
 // sqlTypeOf maps a parquet leaf type to the Trino type used in generated
-// DDL. v1 accepts numeric channels only (design: telemetry = numbers);
-// timestamps belong to the time column, and everything else is rejected.
+// DDL. Value channels are numeric or boolean (the channel-types slice
+// opened booleans: a digital state is telemetry); timestamps belong to the
+// time column, and strings, dates, and everything else are rejected.
 func sqlTypeOf(t parquet.Type) (string, error) {
 	if lt := t.LogicalType(); lt != nil && lt.Value != nil {
 		switch v := lt.Value.(type) {
@@ -319,10 +320,12 @@ func sqlTypeOf(t parquet.Type) (string, error) {
 		case *format.DecimalType:
 			return fmt.Sprintf("decimal(%d, %d)", v.Precision, v.Scale), nil
 		case *format.DateType, *format.TimeType:
-			return "", fmt.Errorf("%s columns are not supported as value channels (telemetry values must be numeric)", t)
+			return "", fmt.Errorf("%s columns are not supported as value channels (telemetry values must be numeric or boolean)", t)
 		}
 	}
 	switch t.Kind() {
+	case parquet.Boolean:
+		return "boolean", nil
 	case parquet.Int32:
 		switch t.Length() {
 		case 8:
@@ -339,7 +342,7 @@ func sqlTypeOf(t parquet.Type) (string, error) {
 	case parquet.Double:
 		return "double", nil
 	}
-	return "", fmt.Errorf("unsupported value type %s (telemetry channels must be numeric)", t)
+	return "", fmt.Errorf("unsupported value type %s (telemetry channels must be numeric or boolean)", t)
 }
 
 // splitUnit applies the D6b naming convention: a trailing " [unit]" or

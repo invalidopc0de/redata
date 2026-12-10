@@ -209,9 +209,15 @@ type TsChannel struct {
 	Unit          *string
 	SourceColumn  string
 	IcebergColumn string
-	RowCount      *int64
-	TsMin         *time.Time
-	TsMax         *time.Time
+	// ValueType is the Iceberg/Trino column type the channel was
+	// registered with (channel-types Option 2): the fact Iceberg already
+	// holds, recorded at registration instead of discarded. Null means
+	// "not recorded" — channels registered before the column existed —
+	// and readers fall back to float formatting.
+	ValueType *string
+	RowCount  *int64
+	TsMin     *time.Time
+	TsMax     *time.Time
 	// Stats (timestamp-precision design D7-D9): the lazily-computed sampled
 	// estimates and the cache key they were computed under. Null until the
 	// first stats read computes them; the key (StatsRowCount, StatsTsMax)
@@ -252,9 +258,15 @@ type TsChannelUpsert struct {
 	Unit          *string
 	SourceColumn  string
 	IcebergColumn string
-	RowCount      *int64
-	TsMin         *time.Time
-	TsMax         *time.Time
+	// ValueType is the channel's Iceberg/Trino column type (ChannelSpec.
+	// SQLType — computed for the DDL, now recorded instead of discarded).
+	// Last-writer-wins like the other metadata: a re-upload of the same
+	// channel carries the same type (evolution never retypes), so the
+	// rewrite is a no-op in practice.
+	ValueType string
+	RowCount  *int64
+	TsMin     *time.Time
+	TsMax     *time.Time
 }
 
 // TsChannelWithRun is a channel catalog row joined with its run's name —

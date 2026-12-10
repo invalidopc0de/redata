@@ -328,6 +328,13 @@ func TestRunJobHappyPath(t *testing.T) {
 	if jobs.channels[1].Unit != nil {
 		t.Errorf("ego unit = %v, want nil", *jobs.channels[1].Unit)
 	}
+	// The DDL's type is recorded at registration, not discarded
+	// (channel-types Option 2): the catalog holds the fact Iceberg
+	// already carries.
+	if jobs.channels[0].ValueType != "double" || jobs.channels[2].ValueType != "bigint" {
+		t.Errorf("value types = [%s %s], want [double bigint]",
+			jobs.channels[0].ValueType, jobs.channels[2].ValueType)
+	}
 
 	runTable := "iceberg.telemetry.run_" + hex(runID)
 	stagingTable := "staging.ingest.job_" + hex(jobID)

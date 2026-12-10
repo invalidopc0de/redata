@@ -2,9 +2,9 @@
 
 The server's wide format: one timestamp column — named "timestamp", µs
 precision, UTC values (the spike's precision rule, REQ-data.us-precision) —
-plus numeric value channels, and the reserved `msg_id`/`stream_id` string
-columns when samples carry message ids (design D11-server: both-or-neither;
-the pair is the dedup key).
+plus numeric or boolean value channels, and the reserved `msg_id`/`stream_id`
+string columns when samples carry message ids (design D11-server:
+both-or-neither; the pair is the dedup key).
 
 Snappy compression per D2. Everything here is pure bytes-in/bytes-out: the
 session and the upload paths own the wire details."""
@@ -75,21 +75,28 @@ def stringify_msg_id(value: Any) -> str | None:
 
 
 def _numeric_array(values: Sequence[Any], channel: str) -> pa.Array:
-    """One channel's column: all-integral (bool-free) → int64, otherwise
-    float64; None becomes a parquet null. numpy integer/float scalars count
-    as int/float (telemetry code runs on numpy; np.int64 is not an `int`
-    subclass). Type stability across a session's chunks is the caller's
-    responsibility — the server fixes a run's column types at its first
-    upload and fails loud on drift (design D5)."""
+    """One channel's column: all-boolean → parquet boolean (a digital
+    state is telemetry — the channel-types slice; the server's discovery
+    maps it and the read path's cast handles it), all-integral (bool-free)
+    → int64, otherwise float64; None becomes a parquet null. numpy
+    integer/float scalars count as int/float (telemetry code runs on
+    numpy; np.int64 is not an `int` subclass). A column is boolean or
+    numeric, never mixed — the mixed case stays a rejection. Type
+    stability across a session's chunks is the caller's responsibility —
+    the server fixes a run's column types at its first upload and fails
+    loud on drift (design D5)."""
     non_null = [v for v in values if v is not None]
     n = len(values)
     if not non_null:
         return pa.array([None] * n, type=pa.float64())
+    if all(isinstance(v, bool) for v in non_null):
+        return pa.array(list(values), type=pa.bool_())
     for v in non_null:
         if isinstance(v, bool) or not isinstance(v, numbers.Real):
             raise ValueError(
                 f"channel {channel!r}: value {v!r} is not numeric — telemetry "
-                "channels are numbers (booleans are not accepted)"
+                "channels are numbers or booleans (a column is one or the "
+                "other, never mixed)"
             )
     if all(isinstance(v, numbers.Integral) for v in non_null):
         return pa.array(list(values), type=pa.int64())
@@ -147,7 +154,8 @@ def dataframe_to_chunk(df: Any, *, stream_id: str | None = None) -> bytes:
     - the first `datetime64` column is the time column; extra datetime
       columns are rejected (the server allows one; design D10's single time
       axis);
-    - every other column is a numeric channel, or the reserved `msg_id` /
+    - every other column is a numeric or boolean channel (a column is one
+      or the other, never mixed), or the reserved `msg_id` /
       `stream_id` columns (stringified: int/string accepted, float/bool
       rejected — design D11-server); anything else is rejected by name; a
       frame left with no value channels (only the time column and/or the
@@ -192,14 +200,16 @@ def dataframe_to_chunk(df: Any, *, stream_id: str | None = None) -> bytes:
                 df_stream_id = next((v for v in stringified if v is not None), None)
             continue
         if pd.api.types.is_bool_dtype(series):
-            raise ValueError(
-                f"column {col!r} is boolean — telemetry channels are numbers "
-                "and booleans are not accepted"
-            )
+            # A boolean channel is telemetry now (channel-types slice):
+            # it lands as parquet boolean → Iceberg boolean (tolist hands
+            # the raw path Python bools).
+            channels.append(col)
+            columns[col] = series.tolist()
+            continue
         if not pd.api.types.is_numeric_dtype(series):
             raise ValueError(
                 f"column {col!r} is {series.dtype} — value channels must be "
-                "numeric (or the reserved msg_id/stream_id columns)"
+                "numeric or boolean (or the reserved msg_id/stream_id columns)"
             )
         channels.append(col)
         columns[col] = series.tolist()

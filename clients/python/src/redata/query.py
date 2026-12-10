@@ -72,6 +72,7 @@ query RunChannels($runId: ID!) {
     }
     unit
     sourceColumn
+    valueType
     rowCount
     tsMin
     tsMax
@@ -144,6 +145,7 @@ query Series($input: SeriesInput!) {
       }
       unit
       sourceColumn
+      valueType
       rowCount
       tsMin
       tsMax
@@ -175,6 +177,9 @@ def parse_run_channel(payload: dict) -> RunChannel:
         stream=parse_stream(payload["stream"]),
         unit=payload.get("unit"),
         source_column=payload["sourceColumn"],
+        # Additive field: a server predating it omits the key, which
+        # parses as None ("not recorded").
+        value_type=payload.get("valueType"),
         row_count=payload.get("rowCount"),
         ts_min=parse_time(payload.get("tsMin")),
         ts_max=parse_time(payload.get("tsMax")),

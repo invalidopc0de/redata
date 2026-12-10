@@ -1062,6 +1062,11 @@ func TestRunChannelsListsAndErrors(t *testing.T) {
 	if got[0].RowCount == nil || *got[0].RowCount != 1234 {
 		t.Errorf("rowCount = %v", got[0].RowCount)
 	}
+	// The fixture channel predates type recording: null stays null on the
+	// wire — "not recorded" (channel-types Option 2).
+	if got[0].ValueType != nil {
+		t.Errorf("valueType = %v, want null for an unrecorded channel", *got[0].ValueType)
+	}
 	// The schema promises RunChannel.run is non-null (S-1): the parent
 	// run rides along on every channel.
 	if got[0].Run == nil {
@@ -1096,6 +1101,54 @@ func TestRunChannelsListsAndErrors(t *testing.T) {
 	if _, err := r.Query().RunChannels(context.Background(), "nope", nil); err == nil ||
 		!strings.Contains(err.Error(), "must be a UUID") {
 		t.Errorf("bad id err = %v, want UUID validation", err)
+	}
+}
+
+// TestRunChannelValueTypeWire pins the channel-types slice's wire field:
+// the catalog's recorded Iceberg/Trino type rides the RunChannel query
+// verbatim (boolean, bigint — the kinds the slice opens), and the
+// conversion carries it through.
+func TestRunChannelValueTypeWire(t *testing.T) {
+	channels := &fakeChannelStore{}
+	r := newTsTestResolver(channels, &fakeIngestStore{}, &fakeSeriesReader{})
+	runID, ch := tsChannelFixture(r)
+
+	valve := "boolean"
+	limit := "bigint"
+	cs := r.ChannelStore.(*fakeChannelStore)
+	valveCh := ch
+	valveCh.ID = uuid.New()
+	valveCh.Name = "valve"
+	valveCh.QualifiedName = "valve"
+	valveCh.SourceColumn = "valve"
+	valveCh.IcebergColumn = "valve"
+	valveCh.Unit = nil
+	valveCh.ValueType = &valve
+	limitCh := ch
+	limitCh.ID = uuid.New()
+	limitCh.Name = "limit_switch"
+	limitCh.QualifiedName = "limit_switch"
+	limitCh.SourceColumn = "limit_switch"
+	limitCh.IcebergColumn = "limit_switch"
+	limitCh.Unit = nil
+	limitCh.ValueType = &limit
+	cs.byRun[runID] = []store.TsChannel{valveCh, limitCh}
+
+	got, err := r.Query().RunChannels(context.Background(), runID.String(), nil)
+	if err != nil {
+		t.Fatalf("RunChannels: %v", err)
+	}
+	byName := map[string]*model.RunChannel{}
+	for _, m := range got {
+		byName[m.Name] = m
+	}
+	if byName["valve"] == nil || byName["valve"].ValueType == nil ||
+		*byName["valve"].ValueType != "boolean" {
+		t.Errorf("valve valueType = %v, want boolean", byName["valve"])
+	}
+	if byName["limit_switch"] == nil || byName["limit_switch"].ValueType == nil ||
+		*byName["limit_switch"].ValueType != "bigint" {
+		t.Errorf("limit valueType = %v, want bigint", byName["limit_switch"])
 	}
 }
 

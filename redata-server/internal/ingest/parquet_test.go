@@ -164,6 +164,34 @@ func TestDiscoverRejectsNonNumeric(t *testing.T) {
 	}
 }
 
+// TestDiscoverAcceptsBoolean pins the channel-types slice's ingest
+// acceptance: boolean columns are value channels now (a digital state is
+// telemetry), mapped to Iceberg's boolean. Strings stay rejected (the
+// test above) — enum codes ride as int64, never varchar.
+func TestDiscoverAcceptsBoolean(t *testing.T) {
+	type row struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		Valve     bool      `parquet:"valve"`
+		Limit     bool      `parquet:"limit_switch"`
+	}
+	data := writeParquetFixture(t, []row{
+		{Timestamp: time.Unix(0, 0).UTC(), Valve: true, Limit: false},
+	})
+	schema, err := discoverFixture(t, data, "")
+	if err != nil {
+		t.Fatalf("DiscoverFileSchema: %v", err)
+	}
+	if len(schema.Channels) != 2 {
+		t.Fatalf("got %d channels, want 2: %+v", len(schema.Channels), schema.Channels)
+	}
+	if schema.Channels[0].Name != "valve" || schema.Channels[0].SQLType != "boolean" {
+		t.Errorf("valve channel = %+v, want SQLType boolean", schema.Channels[0])
+	}
+	if schema.Channels[1].Name != "limit_switch" || schema.Channels[1].SQLType != "boolean" {
+		t.Errorf("limit channel = %+v, want SQLType boolean", schema.Channels[1])
+	}
+}
+
 func TestDiscoverRejectsSanitizeCollision(t *testing.T) {
 	type row struct {
 		Timestamp time.Time `parquet:"timestamp"`

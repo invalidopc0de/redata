@@ -139,6 +139,7 @@ type RunChannel struct {
 	Stream           *Stream  `json:"stream"`
 	Unit             *string  `json:"unit,omitempty"`
 	SourceColumn     string   `json:"sourceColumn"`
+	ValueType        *string  `json:"valueType,omitempty"`
 	RowCount         *int     `json:"rowCount,omitempty"`
 	TsMin            *string  `json:"tsMin,omitempty"`
 	TsMax            *string  `json:"tsMax,omitempty"`
