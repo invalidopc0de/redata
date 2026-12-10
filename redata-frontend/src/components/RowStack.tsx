@@ -290,9 +290,13 @@ interface RowStackProps {
   tagsByRun: Record<string, Tag[]>;
   /** The tag selected on the plot (marker click or list selection). */
   selectedTagId: string | null;
-  /** False in snapshot replay: the tag-mode toggle and placement stay
-   *  off (REQ-ann.snapshot's freeze). */
+  /** False in snapshot replay: placement stays off (REQ-ann.snapshot's
+   *  freeze). */
   canTag: boolean;
+  /** The annotate MODE for the whole stack (design D4): the page's
+   *  toolbar toggle owns it; each row's overlay captures the placement
+   *  gestures while it is on. */
+  tagMode: boolean;
   onPlaceTag: (rowId: string, anchor: { startMs: number; endMs: number | null }) => void;
   onSelectTag: (tag: Tag) => void;
   onEditTag: (tag: Tag) => void;
@@ -341,6 +345,7 @@ function RowStack({
   tagsByRun,
   selectedTagId,
   canTag,
+  tagMode,
   onPlaceTag,
   onSelectTag,
   onEditTag,
@@ -681,6 +686,7 @@ function RowStack({
       tagWindow={axisRange ?? null}
       selectedTagId={selectedTagId}
       canTag={canTag}
+      tagMode={tagMode}
       onPlaceTag={onPlaceTag}
       onSelectTag={onSelectTag}
       onEditTag={onEditTag}

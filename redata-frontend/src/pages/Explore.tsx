@@ -5,6 +5,7 @@ import {
   ArrowClockwiseIcon,
   ArrowsOutIcon,
   CameraIcon,
+  FlagIcon,
   MagnifyingGlassMinusIcon,
   MagnifyingGlassPlusIcon,
   WarningOctagonIcon,
@@ -535,6 +536,12 @@ function Explore() {
   // session. Seeded in the same batch as the seed's rows; cleared when
   // the plot rolls back or the session leaves snapshot mode.
   const [frozenTags, setFrozenTags] = useState<Tag[] | null>(null);
+  // The annotate MODE (annotations design D4): the toolbar toggle owns
+  // it — one mode for the whole stack, while the placement gestures
+  // stay per-row (each row's overlay captures them while the mode is
+  // on). Reset when a snapshot seeds: the freeze turns placement off,
+  // and leaving the seeded session must not silently resume it.
+  const [tagMode, setTagMode] = useState(false);
   // The runs the frozen set covers (annotations design D3): the captured
   // channels' runs. A seeded session's feeds stay paused, so a run OUTSIDE
   // this set has no tag feed at all — the inspector says so instead of the
@@ -980,6 +987,9 @@ function Explore() {
       // feeds pause while frozenTags is set, so post-capture changes
       // cannot leak.
       setFrozenTags(snap.tags);
+      // The annotate mode goes off with the freeze: placement is off in
+      // the seeded session, and it must not resume on the way out.
+      setTagMode(false);
       // The captured runs ride along (CR-ann-7): the inspector's Tags
       // section speaks for these runs' frozen tags; any other run's tags
       // are unavailable in this session, and it says so.
@@ -2581,6 +2591,36 @@ function Explore() {
               )}
               Refresh
             </Button>
+            {/* The annotate toggle: the tag-mode MODE (design D4) — one
+                switch for the whole stack; the placement gestures stay
+                on the row canvases. Hidden in replay: the frozen set
+                renders, placement does not (REQ-ann.snapshot). */}
+            {frozenTags === null && (
+              <Button
+                variant="outline"
+                size="sm"
+                aria-pressed={tagMode}
+                title={
+                  tagMode
+                    ? 'Tag mode on: click places a point tag, drag places a span'
+                    : 'Turn on tag mode: click places a point tag, drag places a span'
+                }
+                className={
+                  tagMode
+                    ? 'bg-accent text-accent-foreground hover:bg-accent/80'
+                    : undefined
+                }
+                disabled={rows.length === 0}
+                onClick={() => setTagMode((prev) => !prev)}
+              >
+                <FlagIcon
+                  aria-hidden="true"
+                  data-icon="inline-start"
+                  weight={tagMode ? 'fill' : 'regular'}
+                />
+                Annotate
+              </Button>
+            )}
             {/* Snapshot (RIGHT): the capture/output action — view/navigation
                 controls on the left, the output action right-aligned. It
                 survives the narrow-viewport reflow (the toolbar wraps; the
@@ -2703,6 +2743,7 @@ function Explore() {
               tagsByRun={activeTagsByRun}
               selectedTagId={selectedTagId}
               canTag={frozenTags === null}
+              tagMode={tagMode}
               onPlaceTag={handlePlaceTag}
               onSelectTag={handleSelectTag}
               onEditTag={handleEditTag}
