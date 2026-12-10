@@ -1845,4 +1845,10 @@ the map per channel and drops the run property; the inspector shows
 it) — and (b) a Cmd/Ctrl+drag zoom selection must IGNORE the
 annotation overlays: markers, bands, and cluster badges do not capture
 the gesture (a click without movement still opens the popover), with a
-unit or e2e pin. Both queue with the round-2 follow-up dispatch.
+unit or e2e pin. Generalized the same morning (Mark): annotation
+overlays NEVER capture pointer gestures and NEVER hold focus — the
+only interaction is a click without movement (the popover); focus
+lands inside the popover, never on the overlay, and markers, bands,
+and cluster badges stay out of the tab order. The Cmd+drag case is a
+special instance of the same rule. All queue with the round-2
+follow-up dispatch.
