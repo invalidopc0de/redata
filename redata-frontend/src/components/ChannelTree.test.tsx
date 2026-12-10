@@ -116,7 +116,6 @@ function harness(
     streamsByRun?: Record<string, StreamLoadState>;
     channelsByStream?: Record<string, ChannelLoadState>;
     selection?: TreeSelection | null;
-    plottedChannelIds?: Set<string>;
     emptyNotice?: string;
     /** Omitted by default: the run rows then carry NO remove affordance. */
     onRemoveRun?: (runId: string) => void;
@@ -139,7 +138,6 @@ function harness(
       streamsByRun={over.streamsByRun ?? SETTLED_STREAMS}
       channelsByStream={over.channelsByStream ?? SETTLED_CHANNELS}
       selection={over.selection ?? null}
-      plottedChannelIds={over.plottedChannelIds ?? new Set()}
       onSelect={cb.onSelect}
       onToggleExpand={cb.onToggleExpand}
       onAddToPlot={cb.onAddToPlot}
@@ -382,22 +380,6 @@ describe('ChannelTree', () => {
       }),
     });
     expect(cb.onAddToPlot).not.toHaveBeenCalled();
-  });
-
-  it('the + button adds the channel to plot', async () => {
-    const user = userEvent.setup();
-    const cb = harness();
-    await user.click(screen.getByRole('button', { name: 'Add thrust to plot' }));
-    expect(cb.onAddToPlot).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: 'ch-thrust',
-        runId: 'r1',
-        runName: 'Static Fire #7',
-      }),
-    );
-    // The press must not start a drag: interactive children opt out of the
-    // row's drag surface (the + keeps native click activation).
-    expect(cb.onDragStart).not.toHaveBeenCalled();
   });
 
   it('Enter on a focused channel adds it to the plot; Enter on a run toggles expand', async () => {
@@ -662,17 +644,6 @@ describe('ChannelTree', () => {
     expect(screen.queryAllByRole('treeitem')).toHaveLength(0);
   });
 
-  it('marks plotted channels with a check and sr-only text, hiding the + button', () => {
-    harness({ plottedChannelIds: new Set(['ch-thrust']) });
-    expect(
-      screen.getByRole('button', { name: 'Add ego to plot' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: 'Add thrust to plot' }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText('plotted')).toBeInTheDocument();
-  });
-
   it('the channel row is the drag surface: pointerdown drags the set the row belongs to', () => {
     const cb = harness();
     const row = screen.getByRole('treeitem', { name: 'thrust (lbf)' });
@@ -848,7 +819,7 @@ describe('ChannelTree', () => {
       expanded: { 'run:r1': true, 'node:r1:bench': true },
     });
     // The keyboard path for the × (runs only — a plotted channel leaves via
-    // its chip, never from the tree).
+    // its row's remove control, never from the tree).
     screen.getByRole('treeitem', { name: 'Static Fire #7' }).focus();
     await user.keyboard('{Delete}');
     expect(onRemoveRun).toHaveBeenCalledWith('r1');

@@ -139,6 +139,12 @@ export interface TimeseriesPlotHandle {
    * the plot on every resize).
    */
   getPlotWidth(): number | null;
+  /**
+   * Pin the visible x window (epoch ms — the axis's unit) and redraw. The
+   * stack's lens broadcast rides this: every row shows the shared window
+   * immediately, before the re-query lands. A no-op when no plot exists.
+   */
+  setXWindow(minMs: number, maxMs: number): void;
 }
 
 interface TimeseriesPlotProps {
@@ -190,6 +196,12 @@ interface TimeseriesPlotProps {
    * chart's readout stays).
    */
   showReadoutTable?: boolean;
+  /**
+   * Row mode (design D5): false collapses the x-axis band — the stack
+   * renders the shared time axis once at its bottom instead of drawing one
+   * per row. Defaults to true (the standalone chart keeps its axis).
+   */
+  showXAxis?: boolean;
 }
 
 /**
@@ -219,6 +231,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       externalCursorTime,
       isCursorSource = false,
       showReadoutTable = true,
+      showXAxis = true,
     },
     ref,
   ) {
@@ -328,6 +341,13 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
             : null;
         },
         getPlotWidth: () => widthRef.current,
+        setXWindow: (minMs: number, maxMs: number) => {
+          const u = uplotRef.current;
+          if (!u) return;
+          // setScale redraws by default — the broadcast must land visually
+          // without a separate redraw call.
+          u.setScale('x', { min: minMs, max: maxMs });
+        },
       }),
       [],
     );
@@ -681,6 +701,14 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
           height: Math.max(1, container.clientHeight),
           // Timestamps are epoch milliseconds (see xColumn).
           ms: 1,
+          // The collapsed x axis (showXAxis false) gives up its auto-pad
+          // strips too: with the band at size 0 the sides carry no axis,
+          // and uPlot would otherwise reserve label room there — the row's
+          // plot area runs edge to edge and the stack's shared axis below
+          // is the only time chrome.
+          ...(showXAxis
+            ? {}
+            : { padding: [0, 0, 0, 0] as uPlot.Padding }),
           // The lakehouse buckets in UTC; render the axis the same way.
           // uPlot's exported tzDate shifts the Date so its LOCAL getters
           // read as UTC (the formatter templates use local getters); the
@@ -737,6 +765,20 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
                 timeAxisSplits(min, max, self.bbox.width / uPlot.pxRatio),
               values: (_self, splits) =>
                 timeAxisValues(splits, (ts) => uPlot.tzDate(new Date(ts), 'Etc/UTC')),
+              // The collapsed variant (row mode, D5): the band goes to
+              // size 0 — NOT show: false, which uPlot's grid pass skips
+              // along with the axis — so the vertical gridlines survive
+              // and the stack's shared axis below is the only time chrome.
+              // Tick labels and marks are suppressed with it (the labels
+              // would draw in the plot's bottom edge), and the splits stay:
+              // the grid pass draws from them.
+              ...(showXAxis
+                ? {}
+                : {
+                    size: () => 0,
+                    values: () => [],
+                    ticks: { show: false },
+                  }),
             },
             // y (left): units on the axis label only when every plotted
             // series shares one (uPlot's native axis label).
@@ -955,21 +997,28 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       // is committed in the same batch as the series, so this effect sees
       // both together — and a user operation clears the prop alongside its
       // own series commit (the parent's onCommit), never on its own, so no
-      // recreation is triggered by the prop alone.
+      // recreation is triggered by the prop alone. showXAxis rides them
+      // the same way: the axis config is applied AT creation, and no mount
+      // site flips it on a live plot (the row panels collapse their axis
+      // for their whole life, the standalone chart keeps its).
       // The measured width (D1) is deliberately NOT among the deps: it
       // reaches the parent through widthRef/getPlotWidth, so a resize
       // redraws (setSize) without touching the plot.
       // This effect carries NO cleanup: the plot's lifecycle is manual
       // (in-place swap, recreate, empty, unmount) and disposePlot owns the
       // destruction.
-    }, [channels, series, initialDateWindow, disposePlot]);
+    }, [channels, series, initialDateWindow, showXAxis, disposePlot]);
 
     // The shared cursor arriving from the stack (row-plot D4): on a row
     // that is NOT the cursor's source, snap the hairline to this row's own
     // nearest data row at the broadcast time — grids can differ per row
     // (per-row density caps), so each row places its own crosshair. The
     // source row's own hook owns its hairline; null clears every non-source
-    // hairline.
+    // hairline. The dedup guard (lastIdxRef) is shared with that hook and
+    // the sharing is safe by construction: this effect only runs for
+    // non-source rows, and a source change re-runs it (isCursorSource is a
+    // dep) so the new source snaps fresh — the two writers never contend
+    // for the same row's hairline.
     useEffect(() => {
       if (isCursorSource) return;
       const cursor = cursorRef.current;

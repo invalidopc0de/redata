@@ -335,12 +335,67 @@ const locationText = () => screen.getByTestId('location').textContent;
 const snapshotButton = () => screen.getByRole('button', { name: 'Snapshot' });
 const statusRegion = () => screen.getByRole('status');
 
+/** The plot pane (the row stack's section landmark). */
+const plotPane = () => screen.getByRole('region', { name: 'Plot' });
+
+/**
+ * The add paths that survive the tree's trailing-widget removal (A2):
+ * focus the channel's tree row and press Enter — the keyboard activate()
+ * path (US-ts.plot). The inspector's button is the other single-channel
+ * path; the drag path is covered by the drop-target tests.
+ */
+async function addChannelViaTree(
+  user: ReturnType<typeof userEvent.setup>,
+  treeName: string,
+) {
+  await user.click(screen.getByRole('treeitem', { name: treeName }));
+  await user.keyboard('{Enter}');
+}
+
+/**
+ * Convergence: the channel's legend label inside the plot pane (the row
+ * stack renders seriesLabels; the tree's own rows carry the same text, so
+ * the query is scoped to the pane).
+ */
+async function expectPlotted(label: string) {
+  await within(plotPane()).findByText(label);
+}
+
+function queryPlotted(label: string) {
+  return within(plotPane()).queryByText(label);
+}
+
+/** The row surface carrying a channel's legend label. */
+function rowFor(label: string): HTMLElement {
+  const legend = within(plotPane()).getByText(label);
+  const row = legend.closest('[data-row-id]');
+  if (!(row instanceof HTMLElement)) {
+    throw new Error(`no row found for legend ${label}`);
+  }
+  return row;
+}
+
+/** The row's × control (every row carries the same label). */
+function rowRemoveButton(label: string) {
+  return within(rowFor(label)).getByRole('button', {
+    name: 'Remove this row from the plot',
+  });
+}
+
+/** Remove the row carrying a channel's legend (the row's × control). */
+async function removeRowFor(
+  user: ReturnType<typeof userEvent.setup>,
+  label: string,
+) {
+  await user.click(rowRemoveButton(label));
+}
+
 /**
  * Bring run A's channels on screen. Under D11 scoping the bare tree is
  * EMPTY, so the helper walks the real user flow: the selector dialog adds
  * run A to scope, then the run row's caret expands it through the lazy
  * path (streams skeleton → implicit stream's channels). Convergence is the
- * thrust row's + button — exactly what the tests below drive next.
+ * thrust tree row — exactly what the tests below drive next.
  */
 async function expandRunA(user: ReturnType<typeof userEvent.setup>) {
   await user.click(
@@ -357,14 +412,12 @@ async function expandRunA(user: ReturnType<typeof userEvent.setup>) {
   fireEvent.submit(dialog.querySelector('form')!);
   await screen.findByRole('button', { name: `Expand ${RUN_A.name}` });
   await user.click(screen.getByRole('button', { name: `Expand ${RUN_A.name}` }));
-  await screen.findByRole('button', { name: 'Add thrust to plot' });
+  await screen.findByRole('treeitem', { name: 'thrust (lbf)' });
 }
 
 async function addThrust(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: 'Add thrust to plot' }));
-  await screen.findByRole('button', {
-    name: 'Remove thrust (lbf) from plot',
-  });
+  await addChannelViaTree(user, 'thrust (lbf)');
+  await expectPlotted('thrust (lbf)');
 }
 
 function stubClipboard() {
@@ -460,15 +513,11 @@ describe('Explore snapshot capture (one click, D7)', () => {
           resolveSeries = resolve;
         }),
     );
-    await user.click(
-      screen.getByRole('button', { name: 'Add thrust to plot' }),
-    );
+    await addChannelViaTree(user, 'thrust (lbf)');
     await waitFor(() => expect(snapshotButton()).toBeDisabled());
     resolveSeries?.(seriesFor([THRUST]));
 
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
     expect(snapshotButton()).toBeEnabled(); // settled + non-empty
   });
 
@@ -809,7 +858,7 @@ describe('Explore snapshot capture (one click, D7)', () => {
     await waitFor(() =>
       expect(locationText()).toBe('/explore/snapshot/alpha01'),
     );
-    await screen.findByRole('button', { name: 'Remove ego from plot' });
+    await expectPlotted('ego');
 
     // The mutation resolves: the snapshot exists — the clipboard copy and
     // the polite announcement stay (the artifact is useful: the link can
@@ -905,15 +954,11 @@ describe('Explore snapshot mode', () => {
       300,
     );
 
-    // Chips label from the frozen rows. The frozen buckets/range themselves
-    // are proven by the fetchSeries assertion above — the caption that used
-    // to report them is gone (Mark: the header was noise).
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
-    expect(
-      screen.getByRole('button', { name: 'Remove ego from plot' }),
-    ).toBeVisible();
+    // The row legends label from the frozen rows. The frozen buckets/range
+    // themselves are proven by the fetchSeries assertion above — no header
+    // caption repeats them.
+    await expectPlotted('thrust (lbf)');
+    expect(queryPlotted('ego')).not.toBeNull();
 
     // Round 6: NO snapshot-specific chrome — the seeded view is
     // indistinguishable from a self-built session (the URL in the address
@@ -936,9 +981,7 @@ describe('Explore snapshot mode', () => {
     };
     renderExplore('/explore/snapshot/zoomed01');
 
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
     // The seed re-queries with the captured QUERIED parameters — the
     // viewport is a lens on top of the query, never a replacement for it.
     expect(mocks.fetchSeries).toHaveBeenCalledWith(
@@ -970,9 +1013,7 @@ describe('Explore snapshot mode', () => {
     };
     renderExplore('/explore/snapshot/zoomclear');
     const user = userEvent.setup();
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
     // The seed's recreation rode the frozen window into creation.
     expect(mocks.graphs[mocks.graphs.length - 1].seedWindow).toEqual([
       Date.parse('2026-12-01T00:02:00Z'),
@@ -982,11 +1023,17 @@ describe('Explore snapshot mode', () => {
     // A user operation commits with the prop cleared: the fresh plot
     // opens unzoomed — uPlot's window is per-creation, and the parent's
     // onCommit discipline means no later recreation ever re-applies the
-    // frozen window (no stale zoom).
+    // frozen window (no stale zoom). The operation: add ego through the
+    // tree — it is already in the seeded row, so the move takes it out to
+    // its own row, and the seeded row's layout change recreates its plot.
+    // (The seed scopes run A but leaves the tree collapsed — expand it
+    // first, through the lazy path.)
     const graphsBefore = mocks.graphs.length;
     await user.click(
-      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
+      screen.getByRole('button', { name: `Expand ${RUN_A.name}` }),
     );
+    await screen.findByRole('treeitem', { name: 'ego' });
+    await addChannelViaTree(user, 'ego');
     await waitFor(() =>
       expect(mocks.graphs.length).toBeGreaterThan(graphsBefore),
     );
@@ -1010,9 +1057,7 @@ describe('Explore snapshot mode', () => {
       zoomTo: '2026-12-01T00:04:00.321Z',
     };
     renderExplore('/explore/snapshot/mszoom01');
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
 
     expect(mocks.fetchSeries).toHaveBeenCalledWith(
       [
@@ -1038,9 +1083,7 @@ describe('Explore snapshot mode', () => {
       zoomTo: '2026-12-01T00:04:00Z',
     };
     renderExplore('/explore/snapshot/zoomed01');
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
     const seriesCalls = mocks.fetchSeries.mock.calls.length;
 
     // The seeded session opens zoomed (the window rode the plot's
@@ -1111,14 +1154,14 @@ describe('Explore snapshot mode', () => {
     );
     renderExplore('/explore/snapshot/frozen01');
 
-    // The server's message reaches the plot-pane callout (D2's loud failure).
+    // The server's message reaches the plot-pane callout (D2's loud
+    // failure): the seed's row rolls back to empty, so the session-level
+    // callout is the loud surface.
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'channel not found: ch-thrust',
     );
-    // The seeded channels roll back — no stranded, unremovable chips.
-    expect(
-      screen.getByText('Drag a channel here, or select one and press +'),
-    ).toBeInTheDocument();
+    // The seeded channels roll back — no stranded, unremovable rows.
+    expect(screen.getByText(/Drag a channel here/)).toBeInTheDocument();
   });
 
   it('capture from a seeded session branches to a NEW code (baseline untouched)', async () => {
@@ -1126,9 +1169,7 @@ describe('Explore snapshot mode', () => {
     const writeText = stubClipboard();
     mocks.snapshot = FROZEN;
     renderExplore('/explore/snapshot/frozen01');
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
     // A fresh capture mints a new code; the link arrives via the clipboard
     // — the user stays on the baseline page (capture is non-mutating).
     mocks.clientMutation.mockImplementation(() => ({
@@ -1144,8 +1185,10 @@ describe('Explore snapshot mode', () => {
         `${window.location.origin}/explore/snapshot/branch01`,
       ),
     );
-    // The mutation carried the seeded (frozen) triple — unzoomed, so no
-    // zoom fields (the seeded session never zoomed on its own).
+    // The mutation carried the seeded session's flat definition — the
+    // channel list in row order, the frozen range, and the bucket count
+    // derived from the FLAT set (unzoomed, so no zoom fields: the seeded
+    // session never zoomed on its own).
     expect(mocks.clientMutation).toHaveBeenCalledWith(
       { kind: 'createSnapshot' },
       {
@@ -1153,18 +1196,16 @@ describe('Explore snapshot mode', () => {
           channelIds: ['ch-thrust', 'ch-ego'],
           from: '2026-12-01T00:00:00Z',
           to: '2026-12-01T00:09:59Z',
-          buckets: 300,
+          buckets: 1200,
         },
       },
     );
-    // The baseline session is untouched: the user stays on it, chips
+    // The baseline session is untouched: the user stays on it, the rows
     // intact (the branch exists as a new snapshot, never an edit). The
     // popover confirms the new capture — the baseline page keeps its own
     // (chrome-free) look.
     expect(locationText()).toBe('/explore/snapshot/frozen01');
-    expect(
-      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeVisible();
+    expect(queryPlotted('thrust (lbf)')).not.toBeNull();
     expect(screen.queryByRole('group', { name: 'Snapshot' })).toBeNull();
   });
 });
@@ -1185,11 +1226,16 @@ describe('Explore pixel-derived bucket count (D1/D6)', () => {
     // The plot is mounted now; a resize reports its width upward…
     resizeTo(800);
 
-    // …and the next live query — a channel add, one of the two call sites
-    // that silently defaulted to 1200 before this slice — derives from it.
-    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
-    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(2));
+    // …and the next live query — a channel add — derives from it. The add
+    // fans out over BOTH rows (the new ego row and the thrust row whose
+    // queried range the union re-affirms): each row's count is
+    // density-capped at its OWN channels' finest interval — the fast row
+    // takes the 800-pixel width, the 1 Hz row caps at its 599 one-second
+    // buckets the span can fill.
+    await addChannelViaTree(user, 'ego');
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(3));
     expect(mocks.fetchSeries.mock.calls[1][2]).toBe(800);
+    expect(mocks.fetchSeries.mock.calls[2][2]).toBe(599);
   });
 
   it('"Reload at this range" re-queries at the pixel-derived count (D1/D7)', async () => {
@@ -1213,9 +1259,7 @@ describe('Explore pixel-derived bucket count (D1/D6)', () => {
     const user = userEvent.setup();
     mocks.snapshot = FROZEN; // buckets: 300 — both channels frozen in
     renderExplore('/explore/snapshot/frozen01');
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
 
     // The seed's re-query carries the snapshot's STORED count — the
     // recipient's window size must not alter the cited resolution.
@@ -1238,8 +1282,8 @@ describe('Explore pixel-derived bucket count (D1/D6)', () => {
     await expandRunA(user);
     await addThrust(user);
     resizeTo(900);
-    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
-    await screen.findByRole('button', { name: 'Remove ego from plot' });
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
 
     let mutationVars: unknown;
     mocks.clientMutation.mockImplementation(
@@ -1256,9 +1300,10 @@ describe('Explore pixel-derived bucket count (D1/D6)', () => {
     );
     await user.click(snapshotButton());
 
-    // The capture's buckets are the count the last successful load ACTUALLY
-    // used — the width-derived 900, not the first add's 1200 fallback: the
-    // committed (channels, range, buckets) triple moves with each query.
+    // The capture's buckets derive from the FLAT set at the measured
+    // width — the 900 the pixels carry, not the first add's 1200
+    // fallback: the committed (channels, range, buckets) definition moves
+    // with the stack.
     await waitFor(() => expect(mutationVars).toBeDefined());
     expect(mutationVars).toStrictEqual({
       input: {
@@ -1352,10 +1397,8 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     await expandRunA(user);
     // ego is the 1 Hz channel (600 samples over 599 s) — the density
     // floor's textbook case.
-    await user.click(
-      await screen.findByRole('button', { name: 'Add ego to plot' }),
-    );
-    await screen.findByRole('button', { name: 'Remove ego from plot' });
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
 
     // The first query ran pre-measurement (the 1200 fallback): the cap
     // trims it to the 599 one-second buckets the span can actually fill —
@@ -1497,29 +1540,20 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
     };
     renderExplore('/explore/snapshot/alpha01');
 
-    // A seeds: its chips (thrust + ego).
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    // A seeds: its row (thrust + ego — one overlay row, D8).
+    await expectPlotted('thrust (lbf)');
+    expect(queryPlotted('ego')).not.toBeNull();
 
     // → B (push): B seeds with its own single-channel definition.
     await user.click(screen.getByRole('button', { name: 'beta' }));
     await waitFor(() =>
       expect(locationText()).toBe('/explore/snapshot/beta01'),
     );
-    // B's series landed: A's thrust chip is gone, B's ego chip remains.
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('button', {
-          name: 'Remove thrust (lbf) from plot',
-        }),
-      ).toBeNull(),
-    );
-    expect(
-      screen.getByRole('button', { name: 'Remove ego from plot' }),
-    ).toBeInTheDocument();
+    // B's series landed: A's thrust legend is gone, B's ego remains.
+    await waitFor(() => expect(queryPlotted('thrust (lbf)')).toBeNull());
+    expect(queryPlotted('ego')).not.toBeNull();
 
-    // Back: A's stored record re-applies — A's chips return (no permanent
+    // Back: A's stored record re-applies — A's legends return (no permanent
     // "loading", no B's channels under A's URL), and NO second lookup
     // happens: the fetch guard keys "currently handling code X", never
     // "ever fetched X".
@@ -1527,25 +1561,15 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
     await waitFor(() =>
       expect(locationText()).toBe('/explore/snapshot/alpha01'),
     );
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
-    expect(
-      screen.getByRole('button', { name: 'Remove ego from plot' }),
-    ).toBeInTheDocument();
+    await expectPlotted('thrust (lbf)');
+    expect(queryPlotted('ego')).not.toBeNull();
 
     // Forward again: B's record re-applies the same way.
     await user.click(screen.getByRole('button', { name: 'forward' }));
     await waitFor(() =>
       expect(locationText()).toBe('/explore/snapshot/beta01'),
     );
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('button', {
-          name: 'Remove thrust (lbf) from plot',
-        }),
-      ).toBeNull(),
-    );
+    await waitFor(() => expect(queryPlotted('thrust (lbf)')).toBeNull());
 
     // One lookup per code, ever — Back/Forward re-apply the record.
     expect(snapshotCallsFor('alpha01')).toHaveLength(1);
@@ -1572,9 +1596,7 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
       },
     );
     renderExplore('/explore/snapshot/alpha01');
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
 
     // → B: its lookup starts and stays pending…
     await user.click(screen.getByRole('button', { name: 'beta' }));
@@ -1585,19 +1607,16 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
 
     // …Back to A BEFORE B resolves: A's record re-applies.
     await user.click(screen.getByRole('button', { name: 'back' }));
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
 
     // B's late commit lands now — the generation guard drops it: A's route
     // and state are untouched.
     pending[0]?.({ data: { plotSnapshot: SNAP_BETA }, error: undefined });
     expect(locationText()).toBe('/explore/snapshot/alpha01');
-    // A's chips are intact (thrust + ego — B's single-channel state never
+    // A's legends are intact (thrust + ego — B's single-channel state never
     // landed).
-    expect(
-      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeInTheDocument();
+    expect(queryPlotted('thrust (lbf)')).not.toBeNull();
+    expect(queryPlotted('ego')).not.toBeNull();
     // No single-channel ego query: B's series was never committed.
     expect(
       mocks.fetchSeries.mock.calls.filter(
@@ -1613,13 +1632,7 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
     );
     await waitFor(() => expect(pending).toHaveLength(2));
     pending[1]?.({ data: { plotSnapshot: SNAP_BETA }, error: undefined });
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('button', {
-          name: 'Remove thrust (lbf) from plot',
-        }),
-      ).toBeNull(),
-    );
+    await waitFor(() => expect(queryPlotted('thrust (lbf)')).toBeNull());
     expect(snapshotCallsFor('beta01')).toHaveLength(2);
   });
 
@@ -1642,9 +1655,7 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
       },
     );
     renderExplore('/explore/snapshot/alpha01');
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
 
     // → B (its lookup stays pending), then → bare /explore before it
     // resolves: the bare session keeps the plot the seed left behind.
@@ -1656,15 +1667,14 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
     await waitFor(() => expect(locationText()).toBe('/explore'));
 
     // B's late commit lands now — the latest-code guard drops it: no
-    // single-channel ego query, A's chips untouched.
+    // single-channel ego query, A's legends untouched.
     resolveBeta?.({ data: { plotSnapshot: SNAP_BETA }, error: undefined });
     // A macrotask boundary: every pending microtask (the .then chain) has
     // run by the assertions below.
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(locationText()).toBe('/explore');
-    expect(
-      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeInTheDocument();
+    expect(queryPlotted('thrust (lbf)')).not.toBeNull();
+    expect(queryPlotted('ego')).not.toBeNull();
     expect(
       mocks.fetchSeries.mock.calls.filter(
         ([channels]) => channels.length === 1 && channels[0].id === 'ch-ego',
@@ -1676,14 +1686,8 @@ describe('Explore snapshot Back/Forward (CR-2-1)', () => {
     await user.click(screen.getByRole('button', { name: 'beta' }));
     await waitFor(() => expect(snapshotCallsFor('beta01')).toHaveLength(2));
     resolveBeta?.({ data: { plotSnapshot: SNAP_BETA }, error: undefined });
-    // B's single-channel state lands: A's thrust chip is gone.
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('button', {
-          name: 'Remove thrust (lbf) from plot',
-        }),
-      ).toBeNull(),
-    );
+    // B's single-channel state lands: A's thrust legend is gone.
+    await waitFor(() => expect(queryPlotted('thrust (lbf)')).toBeNull());
   });
 });
 
@@ -1719,20 +1723,18 @@ describe('Explore seed window busy rules (CR-2-2)', () => {
       expect(locationText()).toBe('/explore/snapshot/alpha01'),
     );
 
-    // The window: capture, reload, and chip remove are all disabled — a
+    // The window: capture, reload, and the row's × are all disabled — a
     // plot operation here would be overwritten by the seed that lands.
     const reload = screen.getByRole('button', {
       name: 'Reload at this range',
     });
     expect(reload).toBeDisabled();
     expect(snapshotButton()).toBeDisabled();
-    expect(
-      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeDisabled();
+    expect(rowRemoveButton('thrust (lbf)')).toBeDisabled();
 
     // The tree's add path stays enabled (guard + announce idiom): adding
     // during the window announces instead of racing the seed.
-    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
+    await addChannelViaTree(user, 'ego');
     await waitFor(() =>
       expect(statusRegion()).toHaveTextContent('Plot is updating'),
     );
@@ -1746,9 +1748,7 @@ describe('Explore seed window busy rules (CR-2-2)', () => {
     );
     expect(reload).toBeEnabled();
     expect(snapshotButton()).toBeEnabled();
-    expect(
-      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeEnabled();
+    expect(rowRemoveButton('thrust (lbf)')).toBeEnabled();
   });
 
   it('removing a run with plotted channels during the window announces instead of confirming', async () => {
@@ -1798,7 +1798,7 @@ describe('Explore run scope removal (CR-4-1 + Mark confirm ask)', () => {
   it('a run with NO plotted channels removes straight away — no dialog', async () => {
     const user = userEvent.setup();
     renderExplore('/explore?run=run-a');
-    await screen.findByRole('button', { name: 'Add thrust to plot' });
+    await screen.findByRole('treeitem', { name: 'thrust (lbf)' });
     // Nothing plotted: the × removes the row with nothing to lose — no
     // confirm, because the plot would lose nothing (Mark, 2026-12-08).
     await user.click(
@@ -1813,12 +1813,10 @@ describe('Explore run scope removal (CR-4-1 + Mark confirm ask)', () => {
   it('a run WITH plotted channels confirms first — and confirming drops both', async () => {
     const user = userEvent.setup();
     renderExplore('/explore?run=run-a');
-    await screen.findByRole('button', { name: 'Add thrust to plot' });
-    await user.click(
-      screen.getByRole('button', { name: 'Add thrust to plot' }),
-    );
-    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
-    await screen.findByRole('button', { name: 'Remove ego from plot' });
+    await screen.findByRole('treeitem', { name: 'thrust (lbf)' });
+    await addChannelViaTree(user, 'thrust (lbf)');
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
 
     // The × on a run whose channels are plotted opens the confirm — the
     // list IS the disclosure: exactly what the plot loses, named, before
@@ -1843,9 +1841,7 @@ describe('Explore run scope removal (CR-4-1 + Mark confirm ask)', () => {
     expect(
       screen.getByRole('treeitem', { name: RUN_A.name }),
     ).toBeTruthy();
-    expect(
-      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeTruthy();
+    expect(queryPlotted('thrust (lbf)')).toBeTruthy();
 
     // …confirming drops the run AND its plotted channels (the old
     // "channels stay plotted" split is gone — a run leaving the tree with
@@ -1859,31 +1855,22 @@ describe('Explore run scope removal (CR-4-1 + Mark confirm ask)', () => {
       screen.getByRole('button', { name: 'Remove run and channels' }),
     );
     expect(screen.queryByRole('treeitem', { name: RUN_A.name })).toBeNull();
-    expect(
-      screen.queryByRole('button', {
-        name: 'Remove thrust (lbf) from plot',
-      }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole('button', { name: 'Remove ego from plot' }),
-    ).toBeNull();
+    expect(queryPlotted('thrust (lbf)')).toBeNull();
+    expect(queryPlotted('ego')).toBeNull();
     // Both channels gone → the plot returns to its idle state.
-    expect(screen.queryByText('plotted:')).toBeNull();
+    expect(screen.getByText(/Drag a channel here/)).toBeInTheDocument();
   });
 
   it('the removed run stays removed across later renders — the scope union is no longer reactive', async () => {
     // CR-4-1's resurrection bug needed the removed run's channels to STAY
-    // plotted for the reactive [plotChannels] effect to re-scope from. The
-    // confirm flow drops them with the run, so the vector is gone by
-    // construction — this pins the outcome: after a confirmed removal the
-    // row is gone and nothing brings it back on its own.
+    // plotted for the reactive scope effect to re-scope from. The confirm
+    // flow drops them with the run, so the vector is gone by construction —
+    // this pins the outcome: after a confirmed removal the row is gone and
+    // nothing brings it back on its own.
     const user = userEvent.setup();
     renderExplore('/explore?run=run-a');
-    await screen.findByRole('button', { name: 'Add thrust to plot' });
-    await user.click(
-      screen.getByRole('button', { name: 'Add thrust to plot' }),
-    );
-    await screen.findByRole('button', { name: 'Remove thrust (lbf) from plot' });
+    await screen.findByRole('treeitem', { name: 'thrust (lbf)' });
+    await addThrust(user);
     await user.click(
       screen.getByRole('button', {
         name: `Remove ${RUN_A.name} from explore`,
@@ -1918,20 +1905,16 @@ describe('Explore run scope removal (CR-4-1 + Mark confirm ask)', () => {
     renderExplore('/explore/snapshot/frozen01');
     await screen.findByRole('treeitem', { name: RUN_A.name });
     expect(screen.queryByRole('treeitem', { name: RUN_B.name })).toBeNull();
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
   });
 
   it('removing a run clears its channel selection — the inspector stops offering the orphaned channel (CR-5-1)', async () => {
     const user = userEvent.setup();
     renderExplore('/explore?run=run-a');
-    await screen.findByRole('button', { name: 'Add thrust to plot' });
-    // Select the thrust row (the row click, not the + button): the
-    // inspector now offers the channel.
+    await screen.findByRole('treeitem', { name: 'thrust (lbf)' });
+    // Select the thrust row (the row click): the inspector now offers the
+    // channel.
     await user.click(screen.getByRole('treeitem', { name: /thrust \(lbf\)/ }));
-    // (getByRole name strings match the FULL accessible name, so this
-    // never matches the tree row's "Add thrust to plot" button.)
     await screen.findByRole('button', { name: 'Add to plot' });
     // Remove the run (nothing plotted → the straight-away path).
     await user.click(
@@ -1952,7 +1935,7 @@ describe('Explore run scope removal (CR-4-1 + Mark confirm ask)', () => {
   it('an instant removal lands focus on the tree filter, not <body> (CR-5-2)', async () => {
     const user = userEvent.setup();
     renderExplore('/explore?run=run-a');
-    await screen.findByRole('button', { name: 'Add thrust to plot' });
+    await screen.findByRole('treeitem', { name: 'thrust (lbf)' });
     // A second run in scope, so removing the first leaves the tree (and
     // its filter input — the focus target) mounted.
     await user.click(
@@ -1978,7 +1961,7 @@ describe('Explore run scope removal (CR-4-1 + Mark confirm ask)', () => {
   it('confirming a removal lands focus on the tree filter, not <body> (CR-5-2)', async () => {
     const user = userEvent.setup();
     renderExplore('/explore?run=run-a');
-    await screen.findByRole('button', { name: 'Add thrust to plot' });
+    await screen.findByRole('treeitem', { name: 'thrust (lbf)' });
     await user.click(
       screen.getByRole('button', { name: 'Add run to explore' }),
     );
@@ -1989,12 +1972,7 @@ describe('Explore run scope removal (CR-4-1 + Mark confirm ask)', () => {
     // Plot run A's thrust, then remove it: the confirm path's trigger also
     // unmounts — the dialog's onCloseAutoFocus must land focus on the
     // filter input (Radix would otherwise drop it on <body>).
-    await user.click(
-      screen.getByRole('button', { name: 'Add thrust to plot' }),
-    );
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await addThrust(user);
     await user.click(
       screen.getByRole('button', {
         name: `Remove ${RUN_A.name} from explore`,
@@ -2018,7 +1996,7 @@ describe('Explore ?run= entry hint', () => {
     renderExplore('/explore?run=run-a');
     // The hinted run's channels lazy-load via the expand path: first the
     // streams skeleton, then the implicit stream's channels…
-    await screen.findByRole('button', { name: 'Add thrust to plot' });
+    await screen.findByRole('treeitem', { name: 'thrust (lbf)' });
     expect(mocks.clientQuery).toHaveBeenCalledWith(
       { kind: 'streams' },
       { runId: 'run-a' },
@@ -2035,7 +2013,7 @@ describe('Explore ?run= entry hint', () => {
     expect(channelCalls).toHaveLength(1);
     // …and nothing is auto-plotted (plotting stays the deliberate action).
     expect(mocks.fetchSeries).not.toHaveBeenCalled();
-    expect(screen.queryByText('plotted:')).toBeNull();
+    expect(screen.getByText(/Drag a channel here/)).toBeInTheDocument();
   });
 
   it('ignores an unknown run id silently — no fetch, no error state', async () => {
@@ -2058,9 +2036,7 @@ describe('Explore ?run= entry hint', () => {
     mocks.snapshot = FROZEN;
     renderExplore('/explore/snapshot/frozen01?run=run-a');
     // The seed path runs (frozen channels render)…
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
     // …but the hint never triggers a separate lazy-fetch for run-a.
     expect(
       mocks.clientQuery.mock.calls.filter(
@@ -2108,13 +2084,15 @@ describe('Explore reloadAtRange rollback', () => {
     // plotRange). Had the failed query advanced queriedRange to the wide
     // window, the add would query the wide window; with the rollback it
     // queries the full span. (Capture is no observable here — its button
-    // is disabled while the status is 'error'.)
+    // is disabled while a row sits in 'error'.)
     mocks.fetchSeries.mockImplementation(async (channels: PlotChannel[]) =>
       seriesFor(channels),
     );
-    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
+    // The add fans out over BOTH rows — the new ego row and the thrust row
+    // the failed reload left in 'error' — four queries in all.
+    await addChannelViaTree(user, 'ego');
     await waitFor(() =>
-      expect(mocks.fetchSeries).toHaveBeenCalledTimes(3),
+      expect(mocks.fetchSeries).toHaveBeenCalledTimes(4),
     );
     expect(lastRange()).toStrictEqual({
       from: '2026-12-01T00:00:00.000000Z',
@@ -2124,30 +2102,24 @@ describe('Explore reloadAtRange rollback', () => {
 });
 
 describe('Explore removal is client-side (no re-query)', () => {
-  it('filters chips AND series in the same commit — zero queries, instant', async () => {
+  it('filters the row stack AND the traces in the same commit — zero queries, instant', async () => {
     const user = userEvent.setup();
     renderExplore();
     await expandRunA(user);
     await addThrust(user);
-    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
-    await screen.findByRole('button', { name: 'Remove ego from plot' });
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
     const callsBefore = mocks.fetchSeries.mock.calls.length;
 
-    await user.click(
-      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    );
+    await removeRowFor(user, 'thrust (lbf)');
 
     // No re-query: the survivors' buckets at the queried range are exactly
     // what the server already returned — removal cannot change them. (The
     // old path re-queried and the removed line lingered until it landed.)
     expect(mocks.fetchSeries).toHaveBeenCalledTimes(callsBefore);
-    // Chips and the queried series filter in the SAME synchronous commit…
-    expect(
-      screen.queryByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeNull();
-    expect(
-      screen.getByRole('button', { name: 'Remove ego from plot' }),
-    ).toBeVisible();
+    // The row and its traces filter in the SAME synchronous commit…
+    expect(queryPlotted('thrust (lbf)')).toBeNull();
+    expect(queryPlotted('ego')).not.toBeNull();
     // …and the removal is announced on every path (the live region is the
     // only trace for assistive tech). announce() clears-then-sets after a
     // 60ms beat, so this needs the file's waitFor idiom.
@@ -2156,21 +2128,17 @@ describe('Explore removal is client-side (no re-query)', () => {
     );
   });
 
-  it("the last channel's removal empties the plot without a query", async () => {
+  it("the last row's removal empties the plot without a query", async () => {
     const user = userEvent.setup();
     renderExplore();
     await expandRunA(user);
     await addThrust(user);
     const callsBefore = mocks.fetchSeries.mock.calls.length;
 
-    await user.click(
-      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    );
+    await removeRowFor(user, 'thrust (lbf)');
 
     expect(mocks.fetchSeries).toHaveBeenCalledTimes(callsBefore);
-    expect(
-      screen.getByText('Drag a channel here, or select one and press +'),
-    ).toBeVisible();
+    expect(screen.getByText(/Drag a channel here/)).toBeVisible();
     await waitFor(() =>
       expect(statusRegion()).toHaveTextContent('Removed thrust from plot'),
     );
@@ -2198,11 +2166,12 @@ describe('Explore stale-drop status release (CR-3-1)', () => {
     );
     renderExplore('/explore/snapshot/alpha01');
     // alpha01's lookup commits — its series query starts and stays pending
-    // — while the channels are committed optimistically: seriesStatus is
-    // 'loading', and no series has landed yet. (The strip used to be the
-    // visible commit signal; round 6 removed it — the in-flight query is
-    // the synchronization point now: fetchSeries having been called means
-    // the lookup's .then ran every state commit before loadSeries.)
+    // — while the seeded row is committed optimistically: the row's status
+    // is 'loading', and no series has landed yet. (The strip used to be
+    // the visible commit signal; round 6 removed it — the in-flight query
+    // is the synchronization point now: fetchSeries having been called
+    // means the lookup's .then ran every state commit before the row
+    // load.)
     await waitFor(() => expect(resolveAlpha).toBeDefined());
 
     // Navigate to beta01 — no stored answer, default mocks.snapshot = null
@@ -2222,50 +2191,40 @@ describe('Explore stale-drop status release (CR-3-1)', () => {
 
     // No stranded spinner: the polite region is the ONLY status element,
     // the empty-state placeholder is back, and the not-found callout still
-    // names the detour. (Pre-fix: the dropped commit left seriesStatus at
-    // 'loading' over the abandoned seed's channels — frozen spinner, no
-    // placeholder, Reload/Snapshot disabled, surviving navigation to bare
-    // /explore.)
+    // names the detour. (Pre-fix: the dropped commit left the plot
+    // stranded at 'loading' over the abandoned seed's channels — frozen
+    // spinner, no placeholder, Reload/Snapshot disabled, surviving
+    // navigation to bare /explore.)
     expect(screen.getAllByRole('status')).toHaveLength(1);
-    expect(
-      screen.getByText('Drag a channel here, or select one and press +'),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Drag a channel here/)).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Snapshot not found — exploring live data',
     );
-    expect(screen.queryByText('plotted:')).toBeNull();
+    expect(queryPlotted('thrust (lbf)')).toBeNull();
 
-    // The idempotency guard no longer swallows a re-add: the abandoned
-    // seed's channels were rolled back, so adding thrust queries again
-    // (2 calls: the dropped seed + this add) and the chip lands.
+    // The busy guard no longer swallows a re-add: the abandoned seed's
+    // rows were rolled back, so adding thrust queries again (2 calls: the
+    // dropped seed + this add) and the row lands.
     mocks.fetchSeries.mockImplementation(async (channels: PlotChannel[]) =>
       seriesFor(channels),
     );
     await user.click(
       screen.getByRole('button', { name: `Expand ${RUN_A.name}` }),
     );
-    await screen.findByRole('button', { name: 'Add thrust to plot' });
-    await user.click(
-      screen.getByRole('button', { name: 'Add thrust to plot' }),
-    );
+    await screen.findByRole('treeitem', { name: 'thrust (lbf)' });
+    await addChannelViaTree(user, 'thrust (lbf)');
     expect(mocks.fetchSeries).toHaveBeenCalledTimes(2);
-    expect(
-      await screen.findByRole('button', {
-        name: 'Remove thrust (lbf) from plot',
-      }),
-    ).toBeInTheDocument();
+    await expectPlotted('thrust (lbf)');
 
     // The abandoned code's record is intact: Back re-applies alpha01 —
-    // no second lookup, its chips return. The settle rolled back the
+    // no second lookup, its legends return. The settle rolled back the
     // shared plot state, not the per-code outcome records.
     await user.click(screen.getByRole('button', { name: 'back' }));
     await waitFor(() =>
       expect(locationText()).toBe('/explore/snapshot/alpha01'),
     );
-    await screen.findByRole('button', { name: 'Remove ego from plot' });
-    expect(
-      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeInTheDocument();
+    await expectPlotted('ego');
+    expect(queryPlotted('thrust (lbf)')).not.toBeNull();
     expect(snapshotCallsFor('alpha01')).toHaveLength(1);
   });
 });
@@ -2277,7 +2236,7 @@ describe('Explore seed-failure rollback unification (CR-3-5)', () => {
     await expandRunA(user);
     await addThrust(user);
 
-    // The prior session's plot: thrust, settled (seriesStatus 'ok').
+    // The prior session's plot: thrust, settled (its row 'ok').
     mocks.snapshotByCode = { alpha01: { snapshot: SNAP_ALPHA } };
     mocks.fetchSeries.mockRejectedValue(new Error('boom'));
     await user.click(screen.getByRole('button', { name: 'alpha' }));
@@ -2288,9 +2247,7 @@ describe('Explore seed-failure rollback unification (CR-3-5)', () => {
     // must never strand another session's — or another code's — plot state
     // under this URL. The workspace is a clean, fully usable Explore
     // (same semantics as the re-apply path's rollback).
-    expect(
-      screen.getByText('Drag a channel here, or select one and press +'),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Drag a channel here/)).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: 'Reload at this range' }),
     ).toBeDisabled();
@@ -2313,9 +2270,7 @@ describe('Explore plot-op generation guard (CR-3-2)', () => {
     await expandRunA(user);
 
     // Add thrust on bare /explore — the query stays pending…
-    await user.click(
-      screen.getByRole('button', { name: 'Add thrust to plot' }),
-    );
+    await addChannelViaTree(user, 'thrust (lbf)');
     await waitFor(() => expect(pending.has(1)).toBe(true));
 
     // …and the user navigates to alpha01 before it resolves. The seed
@@ -2326,10 +2281,8 @@ describe('Explore plot-op generation guard (CR-3-2)', () => {
     );
     await waitFor(() => expect(pending.has(2)).toBe(true));
     pending.get(2)?.(seriesFor(SNAP_ALPHA.channels.map((c) => ({ ...c }))));
-    await screen.findByRole('button', { name: 'Remove ego from plot' });
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('ego');
+    await expectPlotted('thrust (lbf)');
 
     // Now the bare session's add resolves LATE. Its generation token is
     // superseded (alpha01's seed claimed a new generation), so the commit
@@ -2342,18 +2295,14 @@ describe('Explore plot-op generation guard (CR-3-2)', () => {
     // op announces nothing, ever.
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    // alpha01's seeded state is untouched: both chips remain, the URL is
+    // alpha01's seeded state is untouched: both legends remain, the URL is
     // alpha01's, and the add's announcement never fires under the wrong
     // URL. Pre-fix the bare session's plot committed over the seeded
     // state ("Added … to plot" announced over the wrong channels; the ego
-    // chip vanished).
+    // row vanished).
     expect(locationText()).toBe('/explore/snapshot/alpha01');
-    expect(
-      screen.getByRole('button', { name: 'Remove ego from plot' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeInTheDocument();
+    expect(queryPlotted('ego')).not.toBeNull();
+    expect(queryPlotted('thrust (lbf)')).not.toBeNull();
     const politeRegion = () =>
       screen
         .getAllByRole('status')
@@ -2410,12 +2359,12 @@ describe('Explore bare-entry stranded settle (CR-5-1)', () => {
 
   it('a double navigation around an in-flight op settles the status at bare entry — the settled prior plot survives, controls re-enable', async () => {
     const user = userEvent.setup();
-    // The op's query (the add of ego — a TWO-channel query) stays pending;
-    // the first add (thrust) resolves normally (the CR-3-2 shape-keyed
-    // idiom).
+    // The op's query (the add of ego — the fan-out's ego row) stays
+    // pending; the other queries (thrust's add, and the thrust row's
+    // re-query the ego add fans out with) resolve normally.
     let resolveOp: ((v: SeriesResult[]) => void) | undefined;
     mocks.fetchSeries.mockImplementation((channels: PlotChannel[]) => {
-      if (channels.length === 2) {
+      if (channels[0]?.id === 'ch-ego') {
         return new Promise<SeriesResult[]>((resolve) => {
           resolveOp = resolve;
         });
@@ -2425,11 +2374,11 @@ describe('Explore bare-entry stranded settle (CR-5-1)', () => {
     const beta = holdBetaLookup();
     renderExplore();
     await expandRunA(user);
-    await addThrust(user); // settles: the thrust chip, status 'ok'
+    await addThrust(user); // settles: the thrust row, status 'ok'
 
     // The op in flight on bare: adding ego. Status 'loading' — the busy
     // window holds (sanity: Snapshot is disabled mid-query)…
-    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
+    await addChannelViaTree(user, 'ego');
     await waitFor(() => expect(resolveOp).toBeDefined());
     expect(snapshotButton()).toBeDisabled();
 
@@ -2467,12 +2416,8 @@ describe('Explore bare-entry stranded settle (CR-5-1)', () => {
     expect(screen.getAllByRole('status')).toHaveLength(1);
     // The settled prior plot survived the detour: the dropped add committed
     // nothing (adds commit on success only).
-    expect(
-      screen.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: 'Remove ego from plot' }),
-    ).toBeNull();
+    expect(queryPlotted('thrust (lbf)')).not.toBeNull();
+    expect(queryPlotted('ego')).toBeNull();
     // The busy window released: capture and reload are available again.
     expect(snapshotButton()).toBeEnabled();
     expect(
@@ -2480,12 +2425,12 @@ describe('Explore bare-entry stranded settle (CR-5-1)', () => {
     ).toBeEnabled();
 
     // And the busy guard no longer swallows a new op: the re-add queries
-    // again (no "Plot is updating") and the chip lands.
+    // again (no "Plot is updating") and the row lands.
     mocks.fetchSeries.mockImplementation(async (channels: PlotChannel[]) =>
       seriesFor(channels),
     );
-    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
-    await screen.findByRole('button', { name: 'Remove ego from plot' });
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
     expect(politeRegion()).not.toHaveTextContent('Plot is updating');
   });
 
@@ -2505,9 +2450,7 @@ describe('Explore bare-entry stranded settle (CR-5-1)', () => {
 
     // The FIRST add on bare is in flight — nothing plotted yet, status
     // 'loading'…
-    await user.click(
-      screen.getByRole('button', { name: 'Add thrust to plot' }),
-    );
+    await addChannelViaTree(user, 'thrust (lbf)');
     await waitFor(() => expect(resolveAdd).toBeDefined());
 
     // …→ the code (lookup pending — the sync point that the code branch
@@ -2529,19 +2472,13 @@ describe('Explore bare-entry stranded settle (CR-5-1)', () => {
     // is the settled empty state, and the re-add is no longer swallowed by
     // the busy guard. Pre-fix the re-add announced "Plot is updating" and
     // fired no query (the status-strand assert below fails red).
-    expect(
-      screen.getByText('Drag a channel here, or select one and press +'),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Drag a channel here/)).toBeInTheDocument();
     mocks.fetchSeries.mockImplementation(async (channels: PlotChannel[]) =>
       seriesFor(channels),
     );
-    await user.click(
-      screen.getByRole('button', { name: 'Add thrust to plot' }),
-    );
+    await addChannelViaTree(user, 'thrust (lbf)');
     expect(mocks.fetchSeries).toHaveBeenCalledTimes(2);
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
     expect(politeRegion()).not.toHaveTextContent('Plot is updating');
   });
 
@@ -2562,23 +2499,19 @@ describe('Explore bare-entry stranded settle (CR-5-1)', () => {
     // on the status change (the bare branch), but the bare-entry settle
     // must not touch a live loader's status (that would release the busy
     // window mid-query and clobber the one-op-at-a-time rule).
-    await user.click(
-      screen.getByRole('button', { name: 'Add thrust to plot' }),
-    );
+    await addChannelViaTree(user, 'thrust (lbf)');
     await waitFor(() => expect(resolveAdd).toBeDefined());
 
     expect(snapshotButton()).toBeDisabled(); // the busy window holds…
-    await user.click(screen.getByRole('button', { name: 'Add ego to plot' }));
+    await addChannelViaTree(user, 'ego');
     await waitFor(() =>
       expect(politeRegion()).toHaveTextContent('Plot is updating'),
     );
     expect(mocks.fetchSeries).toHaveBeenCalledTimes(1); // …and swallows the second op
 
-    // The op settles itself: the chip lands, the busy window releases.
+    // The op settles itself: the row lands, the busy window releases.
     resolveAdd?.(seriesFor([THRUST]));
-    await screen.findByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
+    await expectPlotted('thrust (lbf)');
     expect(snapshotButton()).toBeEnabled();
   });
 });

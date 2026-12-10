@@ -2,7 +2,6 @@ import { Fragment, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   CaretDownIcon,
   CaretRightIcon,
-  CheckIcon,
   CubeIcon,
   FolderIcon,
   PlusIcon,
@@ -78,9 +77,13 @@ interface ChannelTreeProps {
   streamsByRun: Record<string, StreamLoadState>;
   channelsByStream: Record<string, ChannelLoadState>;
   selection: TreeSelection | null;
-  plottedChannelIds: ReadonlySet<string>;
   onSelect: (selection: TreeSelection) => void;
   onToggleExpand: (node: TreeNodeRef) => void;
+  /**
+   * Adds a channel to the plot — the keyboard path (Enter/Space on a
+   * focused channel row); the tree drag and the inspector's button are
+   * the other add paths.
+   */
   onAddToPlot: (channel: PlotChannel) => void;
   /**
    * Drag start for a channel row: the dragged channels — one, or the whole
@@ -103,9 +106,9 @@ interface ChannelTreeProps {
   emptyNotice?: string;
 }
 
-// ---------------------------------------------------------------------------
+//
 // The trie
-// ---------------------------------------------------------------------------
+//
 
 /**
  * One trie node: a path segment under the run. A node is a boundary when it
@@ -200,9 +203,9 @@ function buildTrie(
   return root;
 }
 
-// ---------------------------------------------------------------------------
+//
 // Display projection (filter + expansion)
-// ---------------------------------------------------------------------------
+//
 
 interface Projected {
   node: TrieNode;
@@ -292,9 +295,9 @@ function projectChildren(
   return out;
 }
 
-// ---------------------------------------------------------------------------
+//
 // The component
-// ---------------------------------------------------------------------------
+//
 
 interface RunModel {
   run: RunNodeData;
@@ -358,7 +361,6 @@ export function ChannelTree({
   streamsByRun,
   channelsByStream,
   selection,
-  plottedChannelIds,
   onSelect,
   onToggleExpand,
   onAddToPlot,
@@ -482,7 +484,7 @@ export function ChannelTree({
   };
 
   const entryFromEvent = (event: React.SyntheticEvent): FocusEntry | null => {
-    // Interactive children (+ / grip / caret buttons) keep their native activation.
+    // Interactive children (caret buttons) keep their native activation.
     if ((event.target as HTMLElement).closest('button, a, input')) return null;
     const item = (event.target as HTMLElement).closest<HTMLElement>(
       '[data-node-key]',
@@ -622,7 +624,7 @@ export function ChannelTree({
       case 'Delete':
       case 'Backspace':
         // Keyboard parity for the run row's × (scope removal). Runs only —
-        // a plotted channel is removed via its chip, never from the tree.
+        // plotted channels are removed from the row stack, never the tree.
         if (entry.ref.kind === 'run' && onRemoveRun) {
           event.preventDefault();
           onRemoveRun(entry.ref.runId);
@@ -734,7 +736,6 @@ export function ChannelTree({
               model={model}
               onRemoveRun={onRemoveRun}
               channelsByStream={channelsByStream}
-              plottedChannelIds={plottedChannelIds}
               selection={selection}
               activeNodeKey={activeNodeKey}
               dragSet={dragSet}
@@ -742,7 +743,6 @@ export function ChannelTree({
               onChannelClick={handleChannelClick}
               onRowPointerDown={handleRowPointerDown}
               onToggleExpand={onToggleExpand}
-              onAddToPlot={onAddToPlot}
               onDragStart={onDragStart}
             />
           ))}
@@ -752,12 +752,11 @@ export function ChannelTree({
   );
 }
 
-// ---------------------------------------------------------------------------
+//
 // Rendering
-// ---------------------------------------------------------------------------
+//
 
 interface RowHandlers {
-  plottedChannelIds: ReadonlySet<string>;
   selection: TreeSelection | null;
   activeNodeKey: string | null;
   channelsByStream: Record<string, ChannelLoadState>;
@@ -769,7 +768,6 @@ interface RowHandlers {
   /** Channel-row pointerdown (guards applied): collapse-or-drag the set. */
   onRowPointerDown: (id: string, event: React.PointerEvent) => void;
   onToggleExpand: (node: TreeNodeRef) => void;
-  onAddToPlot: (channel: PlotChannel) => void;
   /**
    * Drag start for a channel row: the dragged channels — one, or the whole
    * visible multi-selection the pressed row belongs to — in visible order.
@@ -994,7 +992,6 @@ function NodeRow({
   const plotChannel: PlotChannel | null = channel
     ? { ...channel, runId, runName }
     : null;
-  const plotted = plotChannel !== null && handlers.plottedChannelIds.has(plotChannel.id);
   const selected =
     isChannel && handlers.selection?.kind === 'channel'
       ? handlers.selection.channel.id === channel!.id
@@ -1011,9 +1008,8 @@ function NodeRow({
 
   // The whole channel row is the drag surface (Mark's nit: no grip button —
   // press anywhere on the row and it grabs; startDrag's 4px threshold keeps
-  // plain clicks clicks, and interactive children like the + button opt out).
-  // Modifier presses are selection gestures (the click handler toggles or
-  // extends the drag set) — never drag starts.
+  // plain clicks clicks). Modifier presses are selection gestures (the click
+  // handler toggles or extends the drag set) — never drag starts.
   const rowPointerDown =
     isChannel && plotChannel
       ? (event: React.PointerEvent<HTMLDivElement>) => {
@@ -1113,26 +1109,6 @@ function NodeRow({
             )}
             {isBoundary && <span className="sr-only"> stream</span>}
           </span>
-          {isChannel && plotChannel !== null && (
-            plotted ? (
-              <span className="grid size-6 shrink-0 place-items-center text-link">
-                <CheckIcon aria-hidden="true" className="size-3.5" />
-                <span className="sr-only" id={`ch-plotted-${channel!.id}`}>
-                  plotted
-                </span>
-              </span>
-            ) : (
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={`Add ${channel!.name} to plot`}
-                onClick={() => handlers.onAddToPlot(plotChannel)}
-                className="grid size-6 shrink-0 cursor-default place-items-center text-muted-foreground hover:text-foreground"
-              >
-                <PlusIcon aria-hidden="true" className="size-3.5" />
-              </button>
-            )
-          )}
         </div>
       </div>
       {expanded && (

@@ -1,19 +1,102 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   MagnifyingGlassPlusIcon,
   XIcon,
 } from '@phosphor-icons/react';
 import { seriesLabels, type PlotChannel } from '@/api/timeseries';
+import { timeAxisSplits, timeAxisValues } from './timeAxis';
 import RowPanel from './RowPanel';
 import type { TimeseriesPlotHandle } from './TimeseriesPlot';
 import { ROW_MIN_HEIGHT, type Row, type RowData } from './rowModel';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
 /** Where the insertion line sits while a row is being dragged. */
 interface ReorderState {
   dragId: string;
   overId: string | null;
   after: boolean;
+}
+
+/**
+ * The stack's shared time axis (design D5, REQ-ts.row-cursor): the timeAxis
+ * ladder for the shared lens, rendered ONCE at the bottom of the stack.
+ * Every row's own x-axis band is collapsed (TimeseriesPlot showXAxis
+ * false), so this strip and the rows' gridlines are the stack's only time
+ * chrome. Width rides a ResizeObserver on the strip itself; each label sits
+ * at its tick's fraction of the span, and the first/last clamp inward so no
+ * label escapes the strip. aria-hidden: the axis restates the gridlines the
+ * charts already draw, and the legends carry the readable values.
+ */
+function StackTimeAxis({ range }: { range: [number, number] | null }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      // A fire with no entries carries nothing to read — keep the last
+      // width rather than collapsing the ladder to none.
+      if (w === undefined) return;
+      setWidth((prev) => (prev === w ? prev : w));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  if (range === null) return null;
+  const [min, max] = range;
+  const span = max - min;
+  if (!(span > 0)) return null;
+  const splits = width > 0 ? timeAxisSplits(min, max, width) : [];
+  const labels =
+    splits.length > 0
+      ? timeAxisValues(splits, (ts) => {
+          // The UTC-shift idiom the axis tests use: a Date whose LOCAL
+          // getters read as UTC — the same shift uPlot's tzDate applies.
+          const d = new Date(ts);
+          return new Date(
+            d.getUTCFullYear(),
+            d.getUTCMonth(),
+            d.getUTCDate(),
+            d.getUTCHours(),
+            d.getUTCMinutes(),
+            d.getUTCSeconds(),
+            d.getUTCMilliseconds(),
+          );
+        })
+      : [];
+
+  return (
+    <div
+      ref={ref}
+      aria-hidden="true"
+      data-testid="stack-time-axis"
+      className="relative h-5 shrink-0 overflow-hidden border-t text-xs text-muted-foreground"
+    >
+      {splits.map((t, i) => (
+        <span
+          key={t}
+          className="absolute top-0.5 whitespace-nowrap font-mono tabular-nums"
+          style={{
+            left: `${((t - min) / span) * 100}%`,
+            // Edge clamp: the first label hangs left of its tick and the
+            // last hangs right, so neither escapes the strip.
+            transform:
+              i === 0
+                ? 'translateX(0)'
+                : i === splits.length - 1
+                  ? 'translateX(-100%)'
+                  : 'translateX(-50%)',
+          }}
+        >
+          {labels[i]}
+        </span>
+      ))}
+    </div>
+  );
 }
 
 interface RowStackProps {
@@ -35,10 +118,17 @@ interface RowStackProps {
   hoverRowId: string | null;
   /** The seeded snapshot's frozen window (the seeded single row). */
   initialDateWindow?: [number, number] | null;
+  /**
+   * The shared lens (epoch ms) for the stack-bottom time axis (D5); null
+   * hides the axis (an empty stack has no lens to speak for).
+   */
+  axisRange?: [number, number] | null;
   onCursor: (rowId: string, t: number | null) => void;
   onToggleExpand: (rowId: string) => void;
   onRemoveRow: (rowId: string) => void;
   onZoomSettle: (rowId: string, range: [number, number]) => void;
+  /** Re-query a failed row on its own (D10). */
+  onRetryRow: (rowId: string) => void;
   registerHandle: (rowId: string, handle: TimeseriesPlotHandle | null) => void;
   /** A row was dragged onto another: reorder the stack (REQ-ts.row-arrange). */
   onReorder: (dragId: string, targetId: string, after: boolean) => void;
@@ -67,22 +157,50 @@ function RowStack({
   dropActive,
   hoverRowId,
   initialDateWindow,
+  axisRange,
   onCursor,
   onToggleExpand,
   onRemoveRow,
   onZoomSettle,
+  onRetryRow,
   registerHandle,
   onReorder,
 }: RowStackProps) {
   const [reorder, setReorder] = useState<ReorderState | null>(null);
   const stackRef = useRef<HTMLDivElement>(null);
 
+  // Resolve each row's channels ONCE per (rows, channelsById): cursor
+  // steps and drag highlights re-render the stack, and handing
+  // TimeseriesPlot a fresh array identity on each of those re-enters its
+  // creation effect — setData's scale reset would silently wipe a row's
+  // mid-gesture zoom (its window rides the scale, and the reset re-ranges
+  // x to the data extent).
+  const channelsByRow = useMemo(() => {
+    const byRow = new Map<string, PlotChannel[]>();
+    for (const row of rows) {
+      byRow.set(
+        row.id,
+        row.channelIds
+          .map((id) => channelsById[id])
+          .filter((c): c is PlotChannel => c !== undefined),
+      );
+    }
+    return byRow;
+  }, [rows, channelsById]);
+
+  // The focused row — RESOLVED, not merely the id: a stale expandedId (its
+  // row removed) falls back to plain-stack semantics everywhere, so the
+  // layout branch, the strips, and the reorder guards all read this one
+  // value and can never disagree about whether focus mode is on.
+  const expandedRow =
+    expandedId !== null ? rows.find((r) => r.id === expandedId) ?? null : null;
+
   // The legend column is the row's drag surface (the tree's idiom: press
   // anywhere, 4px threshold; the row's buttons opt out). Focus mode has no
   // reorder — the expanded row fills the area and the strips are labels.
   const startReorder = useCallback(
     (rowId: string, event: React.PointerEvent) => {
-      if (expandedId !== null) return;
+      if (expandedRow !== null) return;
       if (event.button !== 0) return;
       if ((event.target as HTMLElement).closest('button')) return;
       event.preventDefault(); // no text selection / native drag artifacts
@@ -168,7 +286,7 @@ function RowStack({
         // capture is an optimization, not a requirement
       }
     },
-    [expandedId, onReorder],
+    [expandedRow, onReorder],
   );
 
   if (rows.length === 0) {
@@ -180,18 +298,16 @@ function RowStack({
     );
   }
 
-  const expanded =
-    expandedId !== null ? rows.find((r) => r.id === expandedId) : undefined;
   const strips =
-    expandedId !== null ? rows.filter((r) => r.id !== expandedId) : [];
+    expandedRow !== null
+      ? rows.filter((r) => r.id !== expandedRow.id)
+      : [];
 
   const panelFor = (row: Row) => (
     <RowPanel
       key={row.id}
       row={row}
-      channels={row.channelIds
-        .map((id) => channelsById[id])
-        .filter((c): c is PlotChannel => c !== undefined)}
+      channels={channelsByRow.get(row.id) ?? []}
       data={
         rowsData[row.id] ?? {
           series: null,
@@ -200,17 +316,19 @@ function RowStack({
           buckets: 0,
         }
       }
-      expanded={expanded?.id === row.id}
+      expanded={expandedRow?.id === row.id}
       cursorTime={cursorTime}
       isCursorSource={sourceRowId === row.id}
       initialDateWindow={initialDateWindow}
       busy={busy}
+      dropHovered={hoverRowId === row.id}
       onCursor={onCursor}
       onToggleExpand={onToggleExpand}
       onRemoveRow={onRemoveRow}
       onZoomSettle={onZoomSettle}
+      onRetryRow={onRetryRow}
       registerHandle={registerHandle}
-      reorderDraggable={expandedId === null}
+      reorderDraggable={expandedRow === null}
       reorderDragging={reorder?.dragId === row.id}
       insertEdge={
         reorder && reorder.overId === row.id
@@ -226,24 +344,28 @@ function RowStack({
   return (
     <div
       data-dropping={dropActive ? (hoverRowId ? 'over' : 'target') : undefined}
-      className="flex min-h-0 flex-1 flex-col"
+      className={cn(
+        'flex min-h-0 flex-1 flex-col',
+        dropActive && 'ring-2 ring-link/70 ring-inset',
+      )}
     >
-      {expanded ? (
+      {expandedRow ? (
         <>
           <div className="flex min-h-0 flex-1 flex-col">
-            {panelFor(expanded)}
+            {panelFor(expandedRow)}
           </div>
           <div className="shrink-0">
             {strips.map((row) => {
-              const channels = row.channelIds
-                .map((id) => channelsById[id])
-                .filter((c): c is PlotChannel => c !== undefined);
+              const channels = channelsByRow.get(row.id) ?? [];
               const labels = seriesLabels(channels);
               return (
                 <div
                   key={row.id}
                   data-row-id={row.id}
-                  className="flex items-center gap-2 border-t px-2 py-1"
+                  className={cn(
+                    'flex items-center gap-2 border-t px-2 py-1',
+                    hoverRowId === row.id && 'ring-2 ring-link/70 ring-inset',
+                  )}
                 >
                   <Button
                     variant="ghost"
@@ -292,6 +414,9 @@ function RowStack({
           ))}
         </div>
       )}
+      {/* The shared time axis renders once, at the bottom of the stack —
+          below the scroll column (stack mode) or the strips (focus mode). */}
+      <StackTimeAxis range={axisRange ?? null} />
     </div>
   );
 }
