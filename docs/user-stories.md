@@ -1189,7 +1189,7 @@ squeezed onto one shared y-axis.
 - **Entry/exit:** Explore; exits via tree changes, navbar, or snapshot /
   RunInfo deep links.
 - **Derived requirements:** REQ-ts.row-create, REQ-ts.row-query
-- **Status:** approved (PDR passed 2026-12-09; CDR feedback 2026-12-09 amended — drag preview, snapshot row grouping)
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
 
 ### US-ts.row-merge: Related signals share a lane
 
@@ -1210,7 +1210,7 @@ while the rest of the stack stays out of the way.
 - **States:** unchanged from US-ts.row-create.
 - **Entry/exit:** within Explore.
 - **Derived requirements:** REQ-ts.row-merge
-- **Status:** approved (PDR passed 2026-12-09)
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
 
 ### US-ts.row-cursor: One instant across every lane
 
@@ -1239,7 +1239,7 @@ the whole stack re-queries to the visible range together.
 - **States:** per-row loading during a shared re-query.
 - **Entry/exit:** within Explore.
 - **Derived requirements:** REQ-ts.row-cursor, REQ-ts.row-query
-- **Status:** approved (PDR passed 2026-12-09; cursor model amended at CDR feedback, 2026-12-09 — dual cursor)
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
 
 ### US-ts.row-expand: Focus one group at full height
 
@@ -1262,7 +1262,7 @@ detail and return to the comparison view.
 - **States:** stack vs focus; otherwise unchanged.
 - **Entry/exit:** within Explore.
 - **Derived requirements:** REQ-ts.row-expand
-- **Status:** approved (PDR passed 2026-12-09)
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
 
 ### US-ts.row-arrange: The stack lays out and orders itself
 
@@ -1292,7 +1292,7 @@ in the order that matches my analysis.
 - **States:** stack filling vs scrolling; reorder drag in flight.
 - **Entry/exit:** within Explore.
 - **Derived requirements:** REQ-ts.row-arrange
-- **Status:** approved (Mark direction, 2026-12-09 — rides the row-plot slice)
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
 
 ### US-ts.row-types: The stack grows new row kinds
 
@@ -1311,7 +1311,7 @@ types can be added later without reworking the stack or existing rows.
 - **States:** n/a.
 - **Entry/exit:** n/a.
 - **Derived requirements:** REQ-ts.row-types
-- **Status:** approved (PDR passed 2026-12-09)
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
 
 ### US-ts.row-view: Fold rows and channels to compare what matters
 
@@ -1340,7 +1340,7 @@ comparing fill the space and the ones I'm not stay one click away.
 - **States:** expanded / folded (per channel and per row) / focus mode.
 - **Entry/exit:** row legends and controls; no dedicated surface.
 - **Derived requirements:** REQ-ts.row-view
-- **Status:** implemented (rework batch 2; CDR re-presentation pending)
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
 
 ## Stories — annotations (slice: annotations — proposed)
 
