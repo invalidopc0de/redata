@@ -245,3 +245,66 @@ Resolved in the orchestrator docs this round:
 Gate semantics: no blockers and no majors, so CDR may proceed on the
 findings alone; the fix round lands before the slice's CDR presentation
 so Mark reviews fixed code.
+
+### UI review, round 1 (subagent reviewer, overnight 2026-12-10/11)
+
+Live-app review (mode B) of both surfaces at 1440x900 plus 900px/700px
+and keyboard-only passes; 31 screenshots captured and opened before
+claims; zero console errors across eleven sessions. Counts: 0 blocker,
+2 major, 3 minor, 2 nit. Evidence paths under the session temp dir
+`opencode/ui-review/`.
+
+Findings and dispositions (all fixes land in the unified fix round with
+the code-review CR items — one round, one dispatch, once the tree is
+quiet):
+
+- UR-1-1 (major, FIX): a focused row whose lane went through merge +
+  per-channel hide/show + another row's fold/restore renders grid and
+  y-axis but no trace, surviving Refresh and Zoom to Fit — the toolbar's
+  own recovery actions cannot recover the user's view. The fix round
+  bisects the trigger, forces a redraw from the committed series on
+  layout change, and adds the regression test (focus a merged row after
+  a fold/restore cycle, assert trace pixels).
+- UR-1-2 (major, FIX): `:focus-visible` on shadcn buttons computes to a
+  2px ring at ~1.4:1 against the dark chrome, below the >=3:1 focus
+  indicator contrast the declared WCAG 2.2 AA target requires, while
+  native controls keep the browser's visible ring — inconsistent focus
+  strength on one page. Raise the ring contrast in `ui/button.tsx` and
+  keep one focus language.
+- UR-1-3 (minor, FIX): the time axis prints touching/fused tick labels
+  at some zooms and omits the hour in a way that reads as a different
+  clock face (08:16 rendered as 16:00) — an engineer can misread an
+  analysis instant (B30, p.193). Validate the label gap against the
+  measured glyph width and never omit the hour when the remainder parses
+  as a plausible clock time.
+- UR-1-4 (minor, FIX): applying a saved view replaces the whole param
+  set and silently drops the selected run, while clearing the same chip
+  preserves it — the two directions of one control disagree. Carry the
+  run param through applyView.
+- UR-1-5 (minor, FIX): no active state on the nav links (no aria-current,
+  no distinct treatment) and one document.title for every route — the
+  bar and the tab never say where you are (B13/B14). Add aria-current +
+  an active treatment + per-route titles.
+- UR-1-6 (nit, FIX if cheap): the legend header truncates to "1 of 2
+  cha..." exactly when a channel is folded and the count matters. Shorten
+  to "1/2" in the folded case.
+- UR-1-7 (nit, DEFER with rationale): a row whose span is ~1e6x shorter
+  than another's draws sub-pixel at the union lens with no cue that data
+  exists. The shared lens is the approved contract (US-ts.row-cursor);
+  a per-row cue or fit-on-first-add is a follow-up candidate, not a fix
+  to this round.
+- Search input drops characters at machine-typed speed (deterministic
+  over 3 runs; converges at >=30ms inter-key): a controlled-input /
+  URL-sync race worth hardening in the fix round so e2e fills stop being
+  flaky-adjacent.
+
+Unverified (recorded, not judged): second-cursor hue difference; the
+row-level drop ring during a merge drag; the fetch-cap truncation banner
+(demo data never reaches the cap); the real delete-run flow (exercised
+via unknown-id URL, non-destructive); snapshot capture/replay; touch
+input.
+
+Data observations, not UI findings: 40+ zero-run e2e systems clutter the
+discovery tree (e2e hygiene — journeys should clean up what they create;
+follow-up candidate); the "Vehicle V42" preset matches nothing in this
+database (illustrative preset; real deploy data would populate it).
