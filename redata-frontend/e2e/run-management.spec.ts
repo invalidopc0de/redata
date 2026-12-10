@@ -103,6 +103,17 @@ test('run lifecycle: create → inspect → properties → rename → delete', a
     page.getByRole('heading', { name: renamed, level: 2 }),
   ).toBeVisible();
 
+  // The rename must reach the TREE too, not just the detail pane (CR-1/CR-2:
+  // the lifecycle used to pass vacuously because nothing invalidated the
+  // tree). Exact matching — runName is a prefix of renamed, so a substring
+  // match would still see the old name inside the new one.
+  await expect(
+    page.getByRole('treeitem', { name: renamed, exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('treeitem', { name: runName, exact: true }),
+  ).toHaveCount(0);
+
   // --- US-runs.modify: delete behind a confirmation -------------------
   // Focus must start on the safe action (Cancel), per the design stories.
   await page.getByRole('button', { name: 'Delete run' }).click();
@@ -115,8 +126,12 @@ test('run lifecycle: create → inspect → properties → rename → delete', a
     .getByRole('button', { name: 'Delete', exact: true })
     .click();
 
-  // Deletion clears the selection and the run is gone from the tree.
-  await expect(page.getByRole('treeitem', { name: renamed })).toHaveCount(0);
+  // Deletion clears the selection and the run is gone from the tree. The
+  // count-0 is meaningful because the rename above just proved the renamed
+  // treeitem was visible (it is not vacuous).
+  await expect(
+    page.getByRole('treeitem', { name: renamed, exact: true }),
+  ).toHaveCount(0);
   await expect(
     page.getByText('Select a run to inspect it.'),
   ).toBeVisible();

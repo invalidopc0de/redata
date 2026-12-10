@@ -4,6 +4,7 @@ import { useQuery } from 'urql';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Spinner } from '@/components/ui/spinner';
 import { METADATA_FETCH_LIMIT, metadataRunsQuery } from '@/api/operations';
+import { fetchTruncated } from '@/lib/browserState';
 import type { MatchableRun } from '@/lib/runMatch';
 import {
   groupRunsByDay,
@@ -47,9 +48,12 @@ export interface RunTreeProps {
   selectedSystem: string;
   onSelectGroup: (groupId: string) => void;
   onSelectSystem: (systemId: string) => void;
-  /** Inclusive created bounds for the lazy per-system fetches. */
+  /** Inclusive created bound for the lazy per-system fetches. */
   fromIso?: string;
-  toIso?: string;
+  /** Bumped when a run is created/renamed/deleted elsewhere: it keys the
+   * lazy per-system fetches so an open branch refetches (the page's own
+   * bounded-fetch refetch never touches them). */
+  metaRev: number;
   /** Current day for the Today/Yesterday labels (injectable for tests). */
   now: Date;
   selectedRunId: string;
@@ -122,7 +126,11 @@ interface RowCtx {
   groupVisible: (node: GroupNode) => boolean;
   runsBySystem: Map<string, MatchableRun[]>;
   fromIso?: string;
-  toIso?: string;
+  /** Bumped on a run create/rename/delete elsewhere; keys the lazy fetches. */
+  metaRev: number;
+  /** Forced expansion (filtering or a drill-in scope): carets are dead
+   * controls in that mode, so rows render the leaf spacer instead. */
+  forced: boolean;
   onSystemRunsLoaded: (systemId: string, runs: MatchableRun[]) => void;
   /** Drill-in scope (D4's group/system params). */
   selectedGroup: string;
@@ -154,13 +162,15 @@ function SystemRuns({
       limit: METADATA_FETCH_LIMIT,
       systemId,
       from: ctx.fromIso,
-      to: ctx.toIso,
     },
   });
   const runs = state.data?.runs ?? [];
   useEffect(() => {
     if (state.data) onLoaded(runs);
-    // onLoaded identity is stable per mount (the parent keys it by system).
+    // The effect re-reports when the query's data identity changes; onLoaded
+    // is read at call time, so leaving it out of the deps is safe (the
+    // parent rebuilds it per render, but a re-report only matters when new
+    // data lands).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.data]);
   if (state.fetching && !state.data) return <LoadingRow text="Loading runs…" />;
@@ -178,12 +188,21 @@ function SystemRuns({
     );
   }
   return (
-    <DaySections
-      ctx={ctx}
-      days={groupRunsByDay(runs, ctx.now)}
-      level={level}
-      parentKey={parentKey}
-    />
+    <>
+      <DaySections
+        ctx={ctx}
+        days={groupRunsByDay(runs, ctx.now)}
+        level={level}
+        parentKey={parentKey}
+      />
+      {/* This system's own fetch hit the cap: say so here, not only at the
+          pane level — the per-system load truncates independently (D3). */}
+      {fetchTruncated(runs.length, METADATA_FETCH_LIMIT) && (
+        <div className="px-1 py-0.5 text-[10px] text-muted-foreground">
+          Showing first {runs.length} — narrow to see more.
+        </div>
+      )}
+    </>
   );
 }
 
@@ -239,19 +258,29 @@ function RunRow({
   run,
   level,
   selected,
+  mirror = false,
 }: {
   ctx: RowCtx;
   run: MatchableRun;
   level: number;
   selected: boolean;
+  /** The Recent smart-list mirror. Its keys are namespaced apart from the
+   * tree's, so a run shown both here and under its system branch does not
+   * render twice under one node key (two tabIndex=0 rows; the walk would
+   * resolve the first copy and strand the other). */
+  mirror?: boolean;
 }) {
-  const key = `run:${run.id}`;
+  const key = mirror ? `recent-run:${run.id}` : `run:${run.id}`;
   return (
     <TreeRow
       nodeKey={key}
       level={level}
       selected={selected}
-      labelId={`tree-run-name-${run.id}`}
+      labelId={
+        mirror
+          ? `tree-recent-run-name-${run.id}`
+          : `tree-run-name-${run.id}`
+      }
       isActive={ctx.activeNodeKey === key}
       onFocusRow={() => ctx.setActiveKey(key)}
       onRowClick={() => ctx.onSelectRun(run.id)}
@@ -286,8 +315,9 @@ function SystemRow({
       <TreeRow
         nodeKey={key}
         level={level}
-        expandable
+        expandable={!ctx.forced}
         expanded={open}
+        leafSpacer={ctx.forced}
         ownsId={groupId}
         selected={false}
         labelId={`tree-system-name-${system.systemId}`}
@@ -327,6 +357,7 @@ function SystemRow({
             />
           ) : (
             <SystemRuns
+              key={`${system.systemId}:${ctx.metaRev}`}
               ctx={ctx}
               systemId={system.systemId}
               level={level + 1}
@@ -351,8 +382,8 @@ function GroupRow({
   level: number;
 }) {
   const key = `group:${node.groupId}`;
-  const expandable = node.children.length > 0 || node.systems.length > 0;
-  const open = expandable && ctx.isOpen(key);
+  const structural = node.children.length > 0 || node.systems.length > 0;
+  const open = structural && ctx.isOpen(key);
   const groupId = `tree-group-${node.groupId}`;
   const countId = `tree-group-count-${node.groupId}`;
   const scoped = ctx.selectedGroup === node.groupId;
@@ -361,7 +392,7 @@ function GroupRow({
       <TreeRow
         nodeKey={key}
         level={level}
-        expandable={expandable}
+        expandable={!ctx.forced && structural}
         expanded={open}
         ownsId={groupId}
         selected={false}
@@ -370,7 +401,7 @@ function GroupRow({
         isActive={ctx.activeNodeKey === key}
         caretLabel={node.name}
         onToggle={() => ctx.onToggleExpand(key)}
-        leafSpacer={!expandable}
+        leafSpacer={ctx.forced || !structural}
         glyph={
           <FolderIcon
             aria-hidden="true"
@@ -383,7 +414,7 @@ function GroupRow({
           // Drill-in (D4): the row scopes the browser to this group AND
           // toggles its expansion.
           ctx.onSelectGroup(node.groupId);
-          if (expandable) ctx.onToggleExpand(key);
+          if (structural) ctx.onToggleExpand(key);
         }}
         className={cn(
           'cursor-default text-[11px]',
@@ -421,7 +452,7 @@ export function RunTree({
   onSelectGroup,
   onSelectSystem,
   fromIso,
-  toIso,
+  metaRev,
   now,
   selectedRunId,
   onSelectRun,
@@ -476,14 +507,25 @@ export function RunTree({
     if (key === 'recent') return expanded[key] ?? false;
     return filtering || scoped ? true : (expanded[key] ?? false);
   };
+  // Forced expansion (filtering or a drill-in scope) pins every node open,
+  // so the disclosure carets are dead controls — the rows render the leaf
+  // spacer instead, and the walk marks them leaves (ArrowLeft climbs).
+  const forced = filtering || scoped;
 
   // Focusable nodes in DOM order (the roving tabindex's walk).
   const focusable = useMemo<RunFocusEntry[]>(() => {
     const list: RunFocusEntry[] = [];
-    const walkRuns = (runs: MatchableRun[], parentKey: string) => {
+    // `ns` namespaces the run-leaf keys: the tree's runs are `run:<id>`, the
+    // Recent mirror's are `recent-run:<id>`, so a run shown in both does not
+    // render twice under one node key.
+    const walkRuns = (
+      runs: MatchableRun[],
+      parentKey: string,
+      ns = 'run',
+    ) => {
       for (const run of runs) {
         list.push({
-          key: `run:${run.id}`,
+          key: `${ns}:${run.id}`,
           parentKey,
           expandable: false,
           expanded: false,
@@ -498,7 +540,12 @@ export function RunTree({
       if (matchedSystems && !matchedSystems.has(system.systemId)) return;
       const key = `system:${system.systemId}`;
       const open = isOpen(key);
-      list.push({ key, parentKey, expandable: true, expanded: open });
+      list.push({
+        key,
+        parentKey,
+        expandable: !forced,
+        expanded: !forced && open,
+      });
       if (!open) return;
       if (filtering) {
         walkRuns(runsBySystem.get(system.systemId) ?? [], key);
@@ -514,9 +561,14 @@ export function RunTree({
     };
     const walkGroup = (node: GroupNode, parentKey: string | null) => {
       const key = `group:${node.groupId}`;
-      const expandable = node.children.length > 0 || node.systems.length > 0;
-      const open = expandable && isOpen(key);
-      list.push({ key, parentKey, expandable, expanded: open });
+      const structural = node.children.length > 0 || node.systems.length > 0;
+      const open = structural && isOpen(key);
+      list.push({
+        key,
+        parentKey,
+        expandable: !forced && structural,
+        expanded: !forced && open,
+      });
       if (!open) return;
       for (const child of node.children) {
         if (matchedSystems && !groupVisible(child)) continue;
@@ -534,7 +586,7 @@ export function RunTree({
       expandable: recent.length > 0,
       expanded: recentOpen,
     });
-    if (recentOpen) walkRuns(recent, 'recent');
+    if (recentOpen) walkRuns(recent, 'recent', 'recent-run');
     for (const root of roots) {
       if (matchedSystems && !groupVisible(root)) continue;
       walkGroup(root, null);
@@ -544,14 +596,23 @@ export function RunTree({
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roots, ungrouped, recent, filtering, runsBySystem, expanded, matchedSystems, now, loadedRuns, selectedGroup, selectedSystem]);
+  }, [roots, ungrouped, recent, filtering, runsBySystem, expanded, matchedSystems, now, loadedRuns, selectedGroup, selectedSystem, forced]);
+
+  // The selected run's node key. The tree copy (`run:<id>`) wins when the
+  // run is walked there; a run that lives only in the Recent mirror falls
+  // back to its namespaced key, keeping the pre-namespacing Tab stop.
+  const selectionKey = selectedRunId
+    ? focusable.some((n) => n.key === `run:${selectedRunId}`)
+      ? `run:${selectedRunId}`
+      : `recent-run:${selectedRunId}`
+    : null;
 
   // The shared keyboard model (Amendment A1): roving tabindex, arrows,
   // Home/End, Enter/Space. Run leaves select; folders toggle.
   const nav = useTreeNav<RunFocusEntry>({
     focusable,
     treeRef,
-    selectionKey: selectedRunId ? `run:${selectedRunId}` : null,
+    selectionKey,
     onToggleExpand: (entry) => onToggleExpand(entry.key),
     onActivate: (entry) => {
       if (entry.runId) {
@@ -562,9 +623,10 @@ export function RunTree({
     },
   });
 
-  /** Shared wiring for the row components (module-level so their identity
-   * is stable across renders — an inline definition would remount the
-   * subtree on every focus move and re-fire the lazy per-system fetch). */
+  /** Shared wiring for the row components, rebuilt per render. Prop identity
+   * changing never remounts a subtree — React reconciles by element type and
+   * key, and nothing keys on rowCtx; the lazy per-system fetch hangs off
+   * SystemRuns mounting (and its metaRev key), not on these props' identity. */
   const rowCtx: RowCtx = {
     filtering,
     now,
@@ -578,7 +640,8 @@ export function RunTree({
     groupVisible,
     runsBySystem,
     fromIso,
-    toIso,
+    metaRev,
+    forced,
     onSystemRunsLoaded: handleSystemRunsLoaded,
     selectedGroup,
     selectedSystem,
@@ -587,12 +650,16 @@ export function RunTree({
   };
 
   const recentOpen = isOpen('recent');
-  // In filtering mode the tree shows only matched systems, so "empty"
-  // means no matches (the notice then offers the way out); browsing falls
-  // back to the structural emptiness.
-  const empty = matchedSystems
-    ? matchedSystems.size === 0 && recent.length === 0
-    : roots.length === 0 && ungrouped.length === 0 && recent.length === 0;
+  // The empty slot's message, in precedence order (CR-13): a filter with no
+  // matches offers the way out; a stale drill-in scope — the pruned forest
+  // came back empty — says so and offers Clear all, even while Recent still
+  // has runs; otherwise the tree's structural emptiness.
+  const noMatches =
+    filtering && (matchedSystems?.size ?? 0) === 0 && recent.length === 0;
+  const scopeEmpty = scoped && roots.length === 0 && ungrouped.length === 0;
+  const structurallyEmpty =
+    roots.length === 0 && ungrouped.length === 0 && recent.length === 0;
+  const showNotice = noMatches || scopeEmpty || structurallyEmpty;
 
   return (
     <div
@@ -601,9 +668,9 @@ export function RunTree({
     >
       {/* Empty states render OUTSIDE role="tree" (the scaffold/axe lesson):
           an empty tree is a message, not a tree. */}
-      {empty && (
+      {showNotice && (
         <div className="px-2 py-1 text-[11px] text-muted-foreground">
-          {filtering ? (
+          {noMatches ? (
             <span className="flex items-center gap-2">
               No matching runs.
               {onClearFilters && (
@@ -613,6 +680,19 @@ export function RunTree({
                   className="text-link hover:underline"
                 >
                   Clear filters
+                </button>
+              )}
+            </span>
+          ) : scopeEmpty ? (
+            <span className="flex items-center gap-2">
+              Nothing under this scope.
+              {onClearFilters && (
+                <button
+                  type="button"
+                  onClick={onClearFilters}
+                  className="text-link hover:underline"
+                >
+                  Clear all
                 </button>
               )}
             </span>
@@ -658,6 +738,7 @@ export function RunTree({
                     run={run}
                     level={2}
                     selected={run.id === selectedRunId}
+                    mirror
                   />
                 ))}
               </TreeGroup>

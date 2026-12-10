@@ -124,6 +124,9 @@ export function RunDetail({ run, onRunChanged, onRunDeleted }: RunDetailProps) {
     }
     setRenameOpen(false);
     onRunChanged();
+    // The rename changes the run's displayed name: broadcast so the browser
+    // invalidates the tree (the pane refetch above only refreshes the detail).
+    window.dispatchEvent(new Event('redata:run-changed'));
   };
 
   const submitDeleteRun = async () => {
@@ -136,6 +139,8 @@ export function RunDetail({ run, onRunChanged, onRunDeleted }: RunDetailProps) {
       return;
     }
     onRunDeleted();
+    // The run is gone: broadcast so the browser drops it from the tree.
+    window.dispatchEvent(new Event('redata:run-changed'));
   };
 
   const submitAddProperty = async (event: FormEvent<HTMLFormElement>) => {
@@ -205,9 +210,9 @@ export function RunDetail({ run, onRunChanged, onRunDeleted }: RunDetailProps) {
             <CloudArrowUpIcon aria-hidden="true" data-icon="inline-start" />
             Upload telemetry
           </Button>
-          {/* The Explore jump rides with the run (Mark's demo pass,
-              2026-12-08): top of the details, always available — Explore
-              scopes to this run either way. */}
+          {/* The Explore jump rides with the run (Mark's demo pass): top of
+              the details, always available — Explore scopes to this run
+              either way. */}
           <Button variant="outline" size="sm" asChild>
             <Link to={`/explore?run=${run.id}`}>
               <ChartLineUpIcon aria-hidden="true" data-icon="inline-start" />

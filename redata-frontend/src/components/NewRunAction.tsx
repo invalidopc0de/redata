@@ -31,11 +31,12 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 
 /**
- * The New Run action (run-browser D11's create affordance, promoted to
- * the nav): creating a run is reachable from every page — the run browser
- * is no longer its only entry point. The dialog, its native-validation
- * flow, and its draft-kept-on-error lifecycle are the browser's original,
- * moved whole.
+ * The New Run action. The run-browser design is silent on creation; the
+ * dialog was kept as the only create path (review register at-risk
+ * disposition 4), and Mark's live-drive feedback then moved it to the nav
+ * — creating a run is reachable from every page, not just the browser. The
+ * dialog, its native-validation flow, and its draft-kept-on-error lifecycle
+ * are the browser's original, moved whole.
  *
  * A created run dispatches `redata:run-created` on the window: the run
  * browser listens and refreshes its bounded metadata fetch, so the tree

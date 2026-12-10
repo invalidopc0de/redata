@@ -56,6 +56,14 @@ export function hasActiveFilters(state: BrowserState): boolean {
   );
 }
 
+/** True when a bounded fetch returned as many rows as its cap allows, so the
+ * result set is truncated and the UI must surface it (D3 forbids silent
+ * truncation). Pure — the cap semantics stay unit-testable apart from the
+ * query plumbing that reads it. */
+export function fetchTruncated(returnedCount: number, limit: number): boolean {
+  return returnedCount >= limit;
+}
+
 function parseRange(raw: string | null): DateRange {
   return raw === '7d' || raw === '30d' ? raw : 'all';
 }

@@ -59,6 +59,8 @@ function renderTree(overrides: Partial<RunTreeProps> = {}) {
       selectedSystem=""
       onSelectGroup={vi.fn()}
       onSelectSystem={vi.fn()}
+      fromIso={undefined}
+      metaRev={0}
       now={NOW}
       selectedRunId=""
       onSelectRun={vi.fn()}
@@ -87,15 +89,30 @@ describe('RunTree tiers (amendment A4)', () => {
     expect(groupDepth(run)).toBe(2);
   });
 
-  it('carries no caret on the run leaves; expandable tiers do', () => {
+  it('carries no caret on the run leaves', () => {
     renderTree();
     expect(item(/flight a/).querySelector('button')).toBeNull();
-    // The system row's caret carries the Expand/Collapse naming idiom
-    // (filtering mode force-expands, so it reads "Collapse" here — the
-    // matcher accepts either state).
-    within(item(/pad one/)).getByRole('button', {
-      name: /^(Expand|Collapse) pad one$/,
-    });
+  });
+
+  it('renders the leaf spacer, not a dead caret, under forced expansion', () => {
+    // Filtering force-expands, so a disclosure caret would be a control that
+    // does nothing (CR-4): the row shows the leaf spacer and drops
+    // aria-expanded instead of claiming to expand.
+    renderTree();
+    const system = item(/pad one/);
+    expect(system).toHaveAttribute('data-expandable', 'false');
+    expect(system).not.toHaveAttribute('aria-expanded');
+    expect(system.querySelector('button')).toBeNull();
+  });
+
+  it('gives a user-controlled system its caret back while browsing', () => {
+    // Browsing (no filter, no scope), system collapsed: the caret is live
+    // again. The lazy children stay unmounted, so no query runs.
+    renderTree({ filtering: false, expanded: {} });
+    const system = item(/pad one/);
+    expect(system).toHaveAttribute('data-expandable', 'true');
+    expect(system).toHaveAttribute('aria-expanded', 'false');
+    within(system).getByRole('button', { name: 'Expand pad one' });
   });
 
   it('joins the count chip’s visible text to the row’s accessible name', () => {
@@ -151,5 +168,54 @@ describe('RunTree tiers (amendment A4)', () => {
     const run = item(/flight a/);
     expect(run).toHaveAttribute('aria-level', '4');
     expect(groupDepth(run)).toBe(3);
+  });
+});
+
+describe('RunTree review-round pins', () => {
+  it('namespaces the Recent mirror keys apart from the tree', () => {
+    renderTree();
+    // The tree's run (under system s1) and the Recent mirror's run carry
+    // distinct node keys, so a run shown in both never renders two
+    // tabIndex=0 rows under one key (CR-3).
+    expect(item(/flight a/)).toHaveAttribute('data-node-key', 'run:r1');
+    expect(item(/lone run/)).toHaveAttribute('data-node-key', 'recent-run:r9');
+  });
+
+  it('renders a run shown in both Recent and its branch under distinct keys', () => {
+    const shared = makeRun('r1', 'flight a', 's1');
+    renderTree({
+      runsBySystem: new Map([['s1', [shared]]]),
+      recent: [shared],
+    });
+    const copies = screen.getAllByRole('treeitem', { name: /flight a/ });
+    expect(copies).toHaveLength(2);
+    const keys = copies.map((c) => c.getAttribute('data-node-key')).sort();
+    expect(keys).toEqual(['recent-run:r1', 'run:r1']);
+  });
+
+  it('says "Nothing under this scope" for a stale drill-in scope', () => {
+    renderTree({
+      roots: [],
+      ungrouped: [],
+      recent: [],
+      filtering: false,
+      selectedGroup: 'g-gone',
+      onClearFilters: vi.fn(),
+    });
+    expect(screen.getByText('Nothing under this scope.')).toBeVisible();
+    screen.getByRole('button', { name: 'Clear all' });
+  });
+
+  it('shows the scope notice even while Recent still has runs', () => {
+    renderTree({
+      roots: [],
+      ungrouped: [],
+      recent: [makeRun('r9', 'lone run')],
+      filtering: false,
+      selectedGroup: 'g-gone',
+      expanded: {},
+      onClearFilters: vi.fn(),
+    });
+    expect(screen.getByText('Nothing under this scope.')).toBeVisible();
   });
 });
