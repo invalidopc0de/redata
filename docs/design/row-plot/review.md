@@ -1653,3 +1653,36 @@ At-risk decisions — dispositions:
 
 Items 14-20 complete. Next: the docs pass (guide, test-plan matrix,
 README punch list), then the CDR re-presentation.
+
+### CDR re-presentation — verdict PASS (Mark, 2026-12-10)
+
+The re-presentation carried: the five feedback notes' outcomes (1 drag
+preview shipped; 2 misalignment root-caused — the unit-label band — plus
+item 15's data-region axis inset; 3 row-config-in-snapshots open;
+4 deep-zoom follow fixed + item 13's live sync; 5 dual cursor shipped),
+the two-batch package (351 unit / tsc / lint / e2e 44/44 independently
+re-run), and the open cards. Mark's answers (UI block):
+
+- **TW-G1: visible plot-notice surface** — the cap rejection (and the
+  E2E-OBS-2 failed-add/busy class) gets a visible reason on the plot's
+  notice surface, reusing the seedError pattern, with the sr-only
+  announcements kept (visible + announced). Implementation item,
+  dispatched with TW-G2.
+- **TW-G2: guard Snapshot** — disabled with a reason when the flat
+  plotted set exceeds 20; enabled at exactly 20. Implementation item,
+  dispatched with TW-G1.
+- **Deferrals accepted as fast-follows:** G4 (drag auto-scroll), CR-1-5
+  (transient hairline staleness — watch on the live pass), E2E-OBS-1
+  (cross-run legend ambiguity). **Not selected:** G2 (keyboard reorder —
+  disposition asked: in-slice, fast-follow after all, or open finding)
+  and CR-1-9 (readout memo — resolves on the live pass: measure hover,
+  split the memo if hot).
+- **Item 3: own follow-on slice** — row-config-in-snapshots gets its own
+  small server slice, independent of annotations. The annotations payload
+  revision carries tags only; the annotations design must NOT assume the
+  rows field rides it.
+- **Verdict: PASS.** Phase 7 verification follows the TW-G1/TW-G2 items
+  (rebuild, then the live visual pass on the burst runs: gridlines under
+  the size-0 axis, stack-axis alignment post-settle, the CR-1-5/O2 watch
+  conditions, CR-1-9's hover measurement) → cdr.md freezes → statuses
+  flip.
