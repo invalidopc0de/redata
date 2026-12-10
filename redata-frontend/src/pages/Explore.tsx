@@ -1501,6 +1501,10 @@ function Explore() {
 
   const zoomIn = useCallback(() => zoomBy(0.5, false), [zoomBy]);
   const zoomOut = useCallback(() => zoomBy(2, false), [zoomBy]);
+  // 'c'/'C' — Zoom Cursor (CDR item 10): ×2 centred on the CURSOR time
+  // (the dual cursor, item 5); with no cursor it falls back to
+  // window-centred (zoomBy's anchor rule).
+  const zoomAtCursor = useCallback(() => zoomBy(0.5, true), [zoomBy]);
 
   // "Zoom to Fit" returns to the FULL-RUN overview (amendment A1; CDR item
   // 8 renames "Reset zoom" — same behavior): the lens snaps to the union of
@@ -1514,6 +1518,74 @@ function Explore() {
     if (rows.length === 0 || !full) return;
     applyZoomWindow(full[0], full[1], { width: measuredPlotWidth() });
   }, [rows, flatChannels, applyZoomWindow, measuredPlotWidth]);
+
+  // The CDR item 10 hotkeys — QuestaSim's zoom toolbar mapped onto what
+  // the app has: f/F Zoom to Fit, i/I/+ Zoom In ×2, o/O/- Zoom Out ×2,
+  // c/C cursor-centred in. They dispatch into the SAME shared zoom
+  // actions as the toolbar buttons (item 8's one path — no parallel zoom
+  // logic). Firing scope (the register's at-risk call): focus NOT in a
+  // text input/textarea/select/contentEditable and no dialog open — tree
+  // and inspector focus included (all adopted shortcuts are non-
+  // destructive view ops; the tree's own keys are untouched, and its
+  // filter is a text input, so typing there never fires them). Bare keys
+  // only: a modifier combination belongs to the browser (Cmd+F finds, it
+  // does not fit). The listener reads the latest actions through a ref —
+  // the effect itself stays mounted for the page's life, and the actions'
+  // identities (pointerTime among them) ride the ref.
+  const zoomActionsRef = useRef({
+    zoomIn,
+    zoomOut,
+    zoomToFit,
+    zoomAtCursor,
+  });
+  zoomActionsRef.current = { zoomIn, zoomOut, zoomToFit, zoomAtCursor };
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        if (
+          target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+      }
+      if (
+        document.querySelector('[role="dialog"], [role="alertdialog"]')
+      ) {
+        return;
+      }
+      const actions = zoomActionsRef.current;
+      switch (event.key) {
+        case 'f':
+        case 'F':
+          actions.zoomToFit();
+          break;
+        case 'i':
+        case 'I':
+        case '+':
+          actions.zoomIn();
+          break;
+        case 'o':
+        case 'O':
+        case '-':
+          actions.zoomOut();
+          break;
+        case 'c':
+        case 'C':
+          actions.zoomAtCursor();
+          break;
+        default:
+          return; // not a shortcut — the tree's keys and the browser keep it
+      }
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   //
   // Snapshot capture (plot-link, D7 one-click)
