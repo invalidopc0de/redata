@@ -56,6 +56,8 @@ interface GraphStub {
       show?: boolean;
       /** The collapsed variant pins the band to a zero-size function. */
       size?: number | (() => number);
+      /** The unit label — its band is what made rows' plot areas diverge. */
+      label?: string;
       ticks?: { show?: boolean };
       grid?: { stroke?: string };
       splits?: (
@@ -219,8 +221,8 @@ const series = (id = 'ch-1'): SeriesResult[] => [
 
 // A 1s-bucket grid over [20s, 30s] — the in-place swap's test data: the
 // bucket width (1000 ms) sits at or under the CHANNEL's ~1010 ms average
-// interval, so the dots gate is ON, and the narrower extent proves the x
-// re-range a swap performs (uPlot's setData default scale reset).
+// interval, so the dots gate is ON, and the narrower extent differs from
+// the opening one — the swap keeps the live window across it.
 const DEEP_SERIES = (id = 'ch-1'): SeriesResult[] => [
   {
     channel: { id, name: CHANNEL.name, unit: CHANNEL.unit },
@@ -495,12 +497,40 @@ describe('TimeseriesPlot in-place series swap (setData)', () => {
     expect(mocks.graphs.length).toBe(1);
     expect(first.destroyed).toBe(false);
     expect(first.setDataCalls).toBe(1);
-    // The new grid is the live data, and x re-ranged over its extent —
-    // the view a recreation would have opened at.
+    // The new grid is the live data — and the swap changes DATA, never
+    // VIEWPORT: x keeps the live window (here the full extent the plot
+    // opened at) instead of re-ranging over the new grid's extent.
     expect(first.data[0]).toEqual(
       Array.from({ length: 11 }, (_, i) => 20000 + i * 1000),
     );
-    expect(first.scales.x).toEqual({ min: 20000, max: 30000 });
+    expect(first.scales.x).toEqual({ min: 0, max: 100000 });
+  });
+
+  it('an in-place swap preserves the live window — a landing after the user moved on never snaps it back', () => {
+    const ref = createRef<TimeseriesPlotHandle>();
+    const view = render(
+      <TimeseriesPlot ref={ref} channels={[CHANNEL]} series={series()} />,
+    );
+    const first = mocks.graphs[0];
+    // The user has moved on: a window of their own, while the grid landing
+    // underneath spans a DIFFERENT range (the re-query was for the window
+    // before their next gesture). setData's scale reset re-ranges x over
+    // the new grid — the component restores the captured window after it,
+    // so the landing never snaps the zoom back.
+    act(() => {
+      ref.current?.setXWindow(30_000, 60_000);
+    });
+    expect(first.scales.x).toEqual({ min: 30_000, max: 60_000 });
+
+    view.rerender(
+      <TimeseriesPlot channels={[CHANNEL]} series={DEEP_SERIES()} />,
+    );
+
+    expect(mocks.graphs.length).toBe(1);
+    expect(first.setDataCalls).toBe(1);
+    // DEEP_SERIES spans [20s, 30s] — the re-range would have landed the
+    // window there; the live window [30s, 60s] survives instead.
+    expect(first.scales.x).toEqual({ min: 30_000, max: 60_000 });
   });
 
   it('a layout change (chip add) still recreates', () => {
@@ -1177,6 +1207,36 @@ describe('TimeseriesPlot row-mode lens + axis (row-plot D3/D5)', () => {
     expect(axis.grid?.stroke).toBe('rgba(255, 255, 255, 0.10)');
     // The auto-pad strips go too — the row's plot area runs edge to edge.
     expect(g.opts.padding).toEqual([0, 0, 0, 0]);
+  });
+
+  it('pins the y-axis band to one fixed width — the plot areas of every row start at the same x', () => {
+    // A row whose channel carries a unit and one without: a conditional
+    // unit label would reserve a 30px band on the former (uPlot reserves
+    // labelSize for any axis label) and push its plot area right of the
+    // stack's gridlines. The band is a pinned constant on every plot —
+    // the same number for every row — and carries no label.
+    render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        showXAxis={false}
+      />,
+    );
+    render(
+      <TimeseriesPlot
+        channels={[CHANNEL2]}
+        series={series('ch-2')}
+        showXAxis={false}
+      />,
+    );
+    expect(mocks.graphs.length).toBe(2);
+    const bands = mocks.graphs.map((g) => g.opts.axes![1]);
+    for (const axis of bands) {
+      expect(typeof axis?.size).toBe('number');
+      expect(axis?.size).toBe(bands[0]?.size);
+      // The variable band is gone: no row carries a unit label.
+      expect(axis?.label).toBeUndefined();
+    }
   });
 
   it('the default keeps the x axis — the standalone chart is unchanged', () => {

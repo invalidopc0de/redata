@@ -522,6 +522,143 @@ test.describe('row stack (row-plot)', () => {
     ).toEqual([]);
   });
 
+  // --- CDR feedback #4: the deep drag-zoom follow-through -------------------
+
+  test('a deep drag-zoom keeps the whole stack following — the lens rides every settle, past the density floor', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page);
+    await expandRun(page, runA);
+    const plot = page.getByRole('region', { name: 'Plot' });
+    const seriesInputs = captureSeries(page);
+
+    await addChannelByKey(page, runA.id, /thrust \(lbf\)/);
+    const rowThrust = rowWithLegend(plot, 'thrust (lbf)');
+    await expect(rowThrust).toHaveCount(1);
+    await addChannelByKey(page, runA.id, /^ego$/);
+    const rowEgo = rowWithLegend(plot, 'ego');
+    await expect(rowEgo).toHaveCount(1);
+    const canvas1 = rowThrust.locator('canvas').first();
+    const canvas2 = rowEgo.locator('canvas').first();
+    await expect(canvas1).toBeVisible();
+    await expect(canvas2).toBeVisible();
+    await expect
+      .poll(async () => (await axisLabels(page)) !== '', { timeout: 10_000 })
+      .toBe(true);
+
+    // The fixture's channels sample at 1 Hz, so once the first deep zoom
+    // commits, the density floor caps BOTH rows at the sample interval and
+    // every later gesture inside the queried range triggers no re-query.
+    // The settle's VISUAL half must ride those gestures anyway — the
+    // broadcast is a scale write, not a query — or the stack stops
+    // following the moment the zooming row saturates (the CDR #4 defect:
+    // "zoom too far on one plot and the other plots stop zooming in too").
+    // The axis strip speaks the shared lens (D5), so it changes on every
+    // settled gesture; the query count proves the deadband still holds.
+    const box = await canvas1.boundingBox();
+    expect(box).not.toBeNull();
+    const drag = async (from: number, to: number) => {
+      await page.mouse.move(
+        box!.x + box!.width * from,
+        box!.y + box!.height * 0.5,
+      );
+      await page.mouse.down();
+      await page.mouse.move(box!.x + box!.width * to, box!.y + box!.height * 0.5, {
+        steps: 10,
+      });
+      await page.mouse.up();
+    };
+    // The row's × disables while a load runs: its re-enable is the landing
+    // marker — the first gesture's fan-out has committed by then.
+    const removeButton = rowThrust.getByRole('button', {
+      name: 'Remove this row from the plot',
+    });
+
+    const t0 = await axisLabels(page);
+    await drag(0.35, 0.55);
+    await waitForAxisChange(page, t0);
+    // The × re-enables on the landing: the fan-out has committed, and the
+    // axis has settled on the committed lens — the stable reference the
+    // deeper gestures are measured against (any later axis change is that
+    // gesture's settle, nothing else).
+    await expect(removeButton).toBeEnabled();
+    const t1 = await axisLabels(page);
+    const mark = seriesInputs.length;
+
+    // Two more gestures going DEEPER: each settle must move the shared
+    // lens (the axis speaks it) even though neither row can resolve a
+    // finer window anymore.
+    await drag(0.4, 0.5);
+    const t2 = await waitForAxisChange(page, t1);
+    await drag(0.45, 0.5);
+    const t3 = await waitForAxisChange(page, t2);
+    expect(t3).not.toBe(t2);
+
+    // Saturated gestures burn no query — the deadband's discipline is
+    // untouched; only the visual half went unconditional.
+    await page.waitForTimeout(800);
+    expect(seriesInputs.length, 'no re-query past the density floor').toBe(mark);
+
+    // Row 2's chart was never rebuilt — the follow-through is a scale
+    // write riding the broadcast, not a recreation.
+    await expect(canvas2).toBeVisible();
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
+  // --- CDR feedback #2: the plot-area alignment ------------------------------
+
+  test('the plot areas of every row start at the same x — the y-axis band is fixed', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page);
+    await expandRun(page, runA);
+    const plot = page.getByRole('region', { name: 'Plot' });
+
+    // The unit-carrying row beside the unit-less one: uPlot reserves a
+    // 30px band for an axis LABEL, so a conditional unit label would
+    // start the labeled row's plot area right of the unlabeled one's —
+    // the rows' plot areas and gridlines must line up (CDR #2), and the
+    // band must not vary with the tick/unit chrome at all.
+    await addChannelByKey(page, runA.id, /thrust \(lbf\)/);
+    const rowThrust = rowWithLegend(plot, 'thrust (lbf)');
+    await expect(rowThrust).toHaveCount(1);
+    await addChannelByKey(page, runA.id, /^ego$/);
+    const rowEgo = rowWithLegend(plot, 'ego');
+    await expect(rowEgo).toHaveCount(1);
+    await expect(rowThrust.locator('canvas').first()).toBeVisible();
+    await expect(rowEgo.locator('canvas').first()).toBeVisible();
+
+    // The y-axis band is uPlot's .u-axis div (the row's x axis is
+    // collapsed to size 0, so no other div exists in row mode); its right
+    // edge IS the plot area's left edge, relative to the uPlot wrap.
+    const offsets = await page.evaluate(() => {
+      const found: number[] = [];
+      document.querySelectorAll('[data-row-id]').forEach((row) => {
+        const wrap = row.querySelector('.uplot');
+        const axis = row.querySelector('.uplot .u-axis');
+        if (!(wrap instanceof HTMLElement) || !(axis instanceof HTMLElement)) {
+          return;
+        }
+        found.push(axis.getBoundingClientRect().right - wrap.getBoundingClientRect().left);
+      });
+      return found;
+    });
+    expect(offsets).toHaveLength(2);
+    expect(offsets[0], 'both plot areas start at the same x').toBe(offsets[1]);
+    expect(offsets[0]).toBeGreaterThan(0);
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
   // --- row-expand: focus mode (D6) -------------------------------------------
 
   test('expand fills a row and collapses the others; restore returns the stack; axe in focus mode', async ({
