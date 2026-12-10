@@ -93,7 +93,13 @@ class RunChannel:
     belongs to, so the client neither requests nor carries it. (The server
     populates the schema's nested `run` field — it used not to, a
     pre-existing server gap (S-1 in the slice's review register) fixed
-    server-side in this slice.)"""
+    server-side in this slice.)
+
+    `value_type` is the channel's Iceberg/Trino column type (the
+    channel-types slice): "integer"/"bigint"/"double"/"real"/
+    "decimal(p,s)"/"boolean". None means "not recorded" — channels
+    registered before the server recorded types, or a server predating
+    the field."""
 
     id: str
     name: str
@@ -101,6 +107,7 @@ class RunChannel:
     stream: Stream
     unit: str | None
     source_column: str
+    value_type: str | None
     row_count: int | None
     ts_min: datetime | None
     ts_max: datetime | None

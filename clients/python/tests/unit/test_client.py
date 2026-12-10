@@ -153,6 +153,7 @@ def test_run_channels_parses() -> None:
         },
         "unit": "lbf",
         "sourceColumn": "thrust [lbf]",
+        "valueType": "double",
         "rowCount": 600,
         "tsMin": "2026-12-01T00:00:00Z",
         "tsMax": "2026-12-01T00:09:59Z",
@@ -173,6 +174,10 @@ def test_run_channels_parses() -> None:
     assert ch.row_count == 600
     assert ch.ts_min is not None and ch.ts_min.tzinfo is not None
     assert ch.ts_max.minute == 9
+    # The channel's Iceberg/Trino type (channel-types slice): the bundled
+    # query selects it and the parse carries it.
+    assert "valueType" in router.bodies[-1]["query"]
+    assert ch.value_type == "double"
     # Stream association + the qualified name (stream-hierarchy D3/D6).
     assert ch.stream.id == "55555555-5555-5555-5555-555555555555"
     assert ch.stream.label == "fc1.imu_data"
@@ -180,6 +185,36 @@ def test_run_channels_parses() -> None:
     assert ch.qualified_name == "fc1.imu_data.thrust"
     # bodies[0] is the run(id:) resolution; the channels query is last.
     assert router.bodies[-1]["variables"] == {"runId": RUN_A["id"]}
+
+
+def test_run_channels_value_type_absent_on_old_server() -> None:
+    # valueType is additive on the wire: a server predating the field
+    # omits the key (and an unrecorded channel's null parses the same
+    # way) — the client degrades to None, "not recorded".
+    channel = {
+        "id": "44444444-4444-4444-4444-444444444444",
+        "name": "thrust",
+        "qualifiedName": "thrust",
+        "stream": {
+            "id": "55555555-5555-5555-5555-555555555555",
+            "label": "",
+            "channelCount": 1,
+            "createdAt": "2026-12-01T00:00:00Z",
+        },
+        "unit": "lbf",
+        "sourceColumn": "thrust [lbf]",
+        "rowCount": 600,
+        "tsMin": "2026-12-01T00:00:00Z",
+        "tsMax": "2026-12-01T00:09:59Z",
+        "createdAt": "2026-12-01T00:10:00Z",
+    }
+    router = Router({
+        "run(id": lambda body: {"run": RUN_A},
+        "runChannels": lambda body: {"runChannels": [channel]},
+    })
+    c = make_client(router)
+    ch = c.run(RUN_A["id"]).channels()[0]
+    assert ch.value_type is None
 
 
 def test_run_streams_parses() -> None:

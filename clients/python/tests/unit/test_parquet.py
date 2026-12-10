@@ -198,9 +198,18 @@ def test_build_chunk_accepts_numpy_scalars() -> None:
         build_chunk([T0], ["v"], {"v": [np.array([1.0])]})
 
 
-def test_build_chunk_rejects_bool_and_bad_lengths() -> None:
-    with pytest.raises(ValueError, match="not numeric"):
-        build_chunk([T0], ["flag"], {"flag": [True]})
+def test_build_chunk_bool_channel_and_bad_lengths() -> None:
+    # A boolean channel is telemetry now (channel-types slice): it lands
+    # as parquet boolean → Iceberg boolean. A mixed bool/numeric column
+    # stays a rejection — one column, one type.
+    table = read(
+        build_chunk(
+            [T0, T0.replace(second=1)], ["flag"], {"flag": [True, False]},
+        )
+    )
+    assert table.schema.field("flag").type == pa.bool_()
+    with pytest.raises(ValueError, match="numbers or booleans"):
+        build_chunk([T0, T0.replace(second=1)], ["mix"], {"mix": [True, 1]})
     with pytest.raises(ValueError, match="want 2"):
         build_chunk([T0, T0.replace(second=1)], ["v"], {"v": [1]})
     with pytest.raises(ValueError, match="msg_ids"):
@@ -295,11 +304,6 @@ def test_dataframe_rejects_bad_shapes() -> None:
     df2["label"] = ["a", "b"]
     with pytest.raises(ValueError, match="numeric"):
         dataframe_to_chunk(df2)
-    # Bool channel.
-    df3 = _df()
-    df3["flag"] = [True, False]
-    with pytest.raises(ValueError, match="boolean"):
-        dataframe_to_chunk(df3)
     # Float msg_id column.
     df4 = _df()
     df4["msg_id"] = [1.5, 2.5]
@@ -309,6 +313,16 @@ def test_dataframe_rejects_bad_shapes() -> None:
     # Not a DataFrame at all.
     with pytest.raises(ValueError, match="DataFrame"):
         dataframe_to_chunk([1, 2, 3])  # type: ignore[arg-type]
+
+
+def test_dataframe_accepts_bool_channel() -> None:
+    # A boolean channel is telemetry now (channel-types slice): parquet
+    # boolean on the wire, the server maps it to Iceberg boolean.
+    df = _df()
+    df["flag"] = [True, False]
+    table = read(dataframe_to_chunk(df))
+    assert table.schema.field("flag").type == pa.bool_()
+    assert table.column("flag").to_pylist() == [True, False]
 
 
 def test_dataframe_rejects_zero_value_channels() -> None:

@@ -190,6 +190,12 @@ func toModelRunChannel(ch store.TsChannel) *model.RunChannel {
 		unit := *ch.Unit
 		m.Unit = &unit
 	}
+	if ch.ValueType != nil {
+		// Null stays null on the wire: "not recorded" (legacy channels),
+		// the same honesty the stats fields carry.
+		valueType := *ch.ValueType
+		m.ValueType = &valueType
+	}
 	if ch.RowCount != nil {
 		// The Int64 scalar binds to Go int (64-bit); row counts fit.
 		rowCount := int(*ch.RowCount)
