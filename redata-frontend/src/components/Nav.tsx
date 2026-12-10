@@ -13,8 +13,32 @@ function Nav() {
   return (
     <header className="border-b bg-card">
       <div className="flex h-11 w-full items-center gap-4 px-4">
-        <Link to="/" className="font-bold tracking-tight">
-          re:Data
+        {/* The wave-colon mark: the dots are the "re:" of the brand —
+            an email subject line about data — and the burst is the data
+            behind it. currentColor keeps it on the bar's tone. */}
+        <Link
+          to="/"
+          className="flex items-center gap-2 font-bold tracking-tight"
+        >
+          <svg
+            viewBox="0 0 40 32"
+            className="h-5 w-auto shrink-0"
+            fill="none"
+            aria-hidden="true"
+          >
+            <circle cx="5" cy="12" r="2.4" fill="currentColor" />
+            <circle cx="5" cy="20" r="2.4" fill="currentColor" />
+            <path
+              d="M11 16 L14.2 16 L16.8 8.5 L19.4 23.5 L21.9 13 L24.3 16.5 L26.9 6.5 L29.6 16 L35 16"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span>
+            <span className="text-chart-2">re:</span>Data
+          </span>
         </Link>
         <nav aria-label="Main" className="flex gap-1">
           <Link
