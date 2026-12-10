@@ -248,7 +248,8 @@ function RowPanel({
             <span className="flex items-center">
               {/* The expand-all control (item 17): present while any
                   channel is collapsed — the count alone doesn't say
-                  "collapsed" at a glance. */}
+                  "collapsed" at a glance. The double-down caret is the
+                  unfolding direction, the fold/restore pair's language. */}
               {anyCollapsed && (
                 <button
                   type="button"
@@ -257,7 +258,7 @@ function RowPanel({
                   onClick={() => onExpandAllChannels(row.id)}
                   className="grid size-6 shrink-0 place-items-center text-muted-foreground hover:text-foreground"
                 >
-                  <CaretDoubleUpIcon aria-hidden="true" className="size-3" />
+                  <CaretDoubleDownIcon aria-hidden="true" className="size-3" />
                 </button>
               )}
               {/* The icon buttons center their 12px glyphs in 24px boxes —
@@ -268,7 +269,10 @@ function RowPanel({
               <span className="flex -mr-1.5">
                 {/* The fold slot (item 18): the manual collapse — folds
                     JUST this row to a header strip, without entering focus
-                    mode. The Windows-window order [fold][focus][close]. */}
+                    mode. The double-up caret reads as the collapse's
+                    direction — the row folds UP into the strip; the strip's
+                    restore mirrors it pointing down. The Windows-window
+                    order [fold][focus][close]. */}
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -276,7 +280,7 @@ function RowPanel({
                   disabled={busy}
                   onClick={() => onToggleRowFold(row.id)}
                 >
-                  <CaretDoubleDownIcon aria-hidden="true" className="size-3" />
+                  <CaretDoubleUpIcon aria-hidden="true" className="size-3" />
                 </Button>
                 <Button
                   variant="ghost"

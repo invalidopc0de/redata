@@ -2099,7 +2099,7 @@ describe('per-row manual collapse (item 18)', () => {
       }),
     );
     await within(plotPane()).findByLabelText(
-      'Restore thrust (lbf) to the stack',
+      'Expand thrust (lbf) from the strip',
     );
     expect(hasPlot(rowFor('thrust (lbf)'))).toBe(false);
     expect(mocks.fetchSeries).toHaveBeenCalledTimes(3);
@@ -2117,7 +2117,7 @@ describe('per-row manual collapse (item 18)', () => {
       within(plotPane()).queryByLabelText('Expand thrust (lbf) to full height'),
     ).toBeNull();
     expect(
-      within(plotPane()).getByLabelText('Restore thrust (lbf) to the stack'),
+      within(plotPane()).getByLabelText('Expand thrust (lbf) from the strip'),
     ).toBeDefined();
 
     // Exit focus: the manually collapsed row returns as a STRIP, not full
@@ -2128,7 +2128,7 @@ describe('per-row manual collapse (item 18)', () => {
       }),
     );
     await within(plotPane()).findByLabelText(
-      'Restore thrust (lbf) to the stack',
+      'Expand thrust (lbf) from the strip',
     );
     expect(hasPlot(rowFor('thrust (lbf)'))).toBe(false);
     expect(hasPlot(rowFor('ego'))).toBe(true);
