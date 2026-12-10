@@ -143,6 +143,16 @@ describe('valuesAtCursorTime', () => {
     const at = valuesAtCursorTime([a, late], (1_796_429_582 + 0.9) * 1000);
     expect(at.values).toEqual([null, 9]);
   });
+
+  it('clamps a cursor outside the data range to the first or last data row', () => {
+    const a = seriesFixture('a', [1, 2, 3]);
+    // Buckets sit at s0, s0+1, s0+2 seconds; a cursor far outside the
+    // range clamps to the ends rather than reporting null.
+    const before = valuesAtCursorTime([a], (1_796_429_580 - 100) * 1000);
+    expect(before.values).toEqual([1]);
+    const after = valuesAtCursorTime([a], (1_796_429_580 + 100) * 1000);
+    expect(after.values).toEqual([3]);
+  });
 });
 
 describe('reorderRows', () => {
@@ -182,9 +192,10 @@ describe('reorderRows', () => {
 });
 
 describe('ROW_MIN_HEIGHT', () => {
-  it('declares a minimum for every row kind', () => {
-    // The map is keyed by the kind discriminator: a new row kind must
-    // declare its minimum (TypeScript enforces the Record coverage).
-    expect(ROW_MIN_HEIGHT.numeric).toBeGreaterThan(0);
+  it('pins the numeric minimum; the Record type is what forces a new kind to declare one', () => {
+    // The map is keyed by the kind discriminator: adding a kind without a
+    // minimum is a type error, so the runtime assertion only pins the
+    // shipped value.
+    expect(ROW_MIN_HEIGHT.numeric).toBe(180);
   });
 });
