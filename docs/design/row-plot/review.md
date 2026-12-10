@@ -1688,3 +1688,46 @@ re-run), and the open cards. Mark's answers (UI block):
   the size-0 axis, stack-axis alignment post-settle, the CR-1-5/O2 watch
   conditions, CR-1-9's hover measurement) → cdr.md freezes → statuses
   flip.
+
+### TW items landed (f72f7ec, cb84ecd, 2026-12-10)
+
+TW-G1 `f72f7ec`: one plotNotice surface (the seedError Alert pattern) in
+the Plot region carries the cap-rejection reason, the failed-add server
+reason, and the busy hint — visible AND announced (the sr-only regions
+stay); lifecycle matches seedError (the next query-start or removal
+clears it; the busy hint also clears when the busy window closes).
+TW-G2 `cb84ecd`: `overCaptureCap` (flat channels > 20) disables Snapshot
+with the reason in its title; enabled at exactly 20; re-enables on
+shrink; `capturePlot`'s guard mirrors it. Tests: +4 unit + the
+failed-add journey extended to assert the visible role=alert; the
+cap-rejection e2e is not feasible (no 21+ fixture — unit is the gate, as
+anticipated). Gates: 355 unit · tsc · lint · e2e 44/44 after the rebuild,
+fast gates independently re-verified by the orchestrator.
+
+Register correction (the coder's finding): TW-G1 called the cap rejection
+"announce-only," but the FULL-BATCH rejection — the typical overflow add
+onto an already-full row — was actually SILENT: the early
+`if (next === rows) return;` fired before the announce, so the sr-only
+region never fired for it (only the partial rejection, where the target
+fills mid-batch, announced). The reordering surfaces both cases; the new
+unit test is the first Explore-level cap-rejection pin and covers the
+silent case.
+
+At-risk dispositions (orchestrator — all ACCEPTED):
+
+1. The CR-2-2 test edit (`findByRole('alert')` → `waitFor`): accepted —
+   the busy notice is now visibly transient during the seed window (the
+   intended behavior); the waitFor pins the not-found callout past the
+   transient and implicitly pins that the busy hint clears.
+2. The busy hint uses the destructive Alert variant (same as seedError):
+   accepted — one surface, one pattern; slightly loud for a transient
+   hint, noted.
+3. The Snapshot reason is title-only: accepted with the coder's caveat —
+   some browsers suppress title tooltips on disabled buttons, so the
+   disabled state is the visible signal and the title carries the reason
+   in the DOM. Adjacent visible text stays an optional one-line
+   follow-up (Mark's call if he wants it always visible).
+
+Phase 7 verification: the live visual pass on the burst runs (confirmed
+present: rf-1msps-burst, rf-1gsps-burst-ns, pf07-*) → cdr.md freezes →
+statuses flip.
