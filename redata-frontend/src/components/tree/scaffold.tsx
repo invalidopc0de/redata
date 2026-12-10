@@ -79,6 +79,11 @@ export interface TreeRowProps {
   selected?: boolean;
   /** id of the label span (aria-labelledby). */
   labelId: string;
+  /** Extra element ids whose text joins the accessible name (the
+   * aria-labelledby list): a surface with visible trailing text (the
+   * browser tree's run-count chips) references it here, so the visible
+   * text stays part of the name (axe label-content-name-mismatch). */
+  nameExtraIds?: string;
   /** The row owns the single Tab stop. */
   isActive: boolean;
   /** The caret's accessible-name base (Expand/Collapse ${caretLabel}). */
@@ -125,6 +130,7 @@ export function TreeRow({
   ownsId,
   selected,
   labelId,
+  nameExtraIds,
   isActive,
   caretLabel,
   onToggle,
@@ -144,7 +150,7 @@ export function TreeRow({
       aria-expanded={expandable ? expanded : undefined}
       aria-selected={selected}
       aria-level={level}
-      aria-labelledby={labelId}
+      aria-labelledby={nameExtraIds ? `${labelId} ${nameExtraIds}` : labelId}
       {...(expanded && ownsId ? { 'aria-owns': ownsId } : {})}
       data-node-key={nodeKey}
       data-expandable={expandable ? 'true' : 'false'}

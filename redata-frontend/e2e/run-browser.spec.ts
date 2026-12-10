@@ -195,6 +195,49 @@ test.describe('US-runb.tree — browse by system group', () => {
       await page.getByRole('button', { name: `Expand ${tag} rack` }).click();
       await expect(page.getByRole('treeitem', { name: `${tag} flight` })).toBeVisible();
 
+      // Amendment A4's hierarchy: the tiers step — the day header sits
+      // one indent group under the system, the run one under the day —
+      // and the run leaf carries no caret of its own.
+      const runItem = page.getByRole('treeitem', { name: `${tag} flight` });
+      await expect(runItem.getByRole('button')).toHaveCount(0);
+      const depths = await page.evaluate(() => {
+        const tree = document.querySelector('[role="tree"]');
+        if (!tree) return null;
+        const groupsOf = (el: Element): number => {
+          let depth = 0;
+          let p = el.parentElement;
+          while (p && p !== tree) {
+            if (p.getAttribute('role') === 'group') depth++;
+            p = p.parentElement;
+          }
+          return depth;
+        };
+        const items = [...tree.querySelectorAll('[role="treeitem"]')];
+        const keyed = (el: Element) => el.hasAttribute('data-node-key');
+        const system = items.find(
+          (el) => keyed(el) && /rack/.test(el.textContent || ''),
+        );
+        const day = items.find(
+          (el) =>
+            !keyed(el) &&
+            /^(Today|Yesterday|\d{4}-\d{2}-\d{2})/.test(
+              (el.textContent || '').trim(),
+            ),
+        );
+        const run = items.find((el) =>
+          (el.getAttribute('data-node-key') || '').startsWith('run:'),
+        );
+        if (!system || !day || !run) return null;
+        return {
+          system: groupsOf(system),
+          day: groupsOf(day),
+          run: groupsOf(run),
+        };
+      });
+      expect(depths).not.toBeNull();
+      expect(depths!.day).toBe(depths!.system + 1);
+      expect(depths!.run).toBe(depths!.day + 1);
+
       // Select → the detail pane fills and the URL carries the run.
       await page.getByRole('treeitem', { name: `${tag} flight` }).click();
       await expect(page).toHaveURL(new RegExp(`run=${seed.runId}`));
