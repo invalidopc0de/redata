@@ -80,11 +80,11 @@ describe('row model', () => {
   it('drops a row that loses its last channel', () => {
     const rows = [newRow(['a', 'b'], 'r1'), newRow(['c'], 'r2')];
     expect(removeChannelFromRows(rows, 'c')).toEqual([
-      { id: 'r1', kind: 'numeric', channelIds: ['a', 'b'], collapsedChannelIds: [] },
+      { id: 'r1', kind: 'numeric', channelIds: ['a', 'b'], collapsedChannelIds: [], folded: false },
     ]);
     expect(removeChannelFromRows(rows, 'a')).toEqual([
-      { id: 'r1', kind: 'numeric', channelIds: ['b'], collapsedChannelIds: [] },
-      { id: 'r2', kind: 'numeric', channelIds: ['c'], collapsedChannelIds: [] },
+      { id: 'r1', kind: 'numeric', channelIds: ['b'], collapsedChannelIds: [], folded: false },
+      { id: 'r2', kind: 'numeric', channelIds: ['c'], collapsedChannelIds: [], folded: false },
     ]);
   });
 
@@ -134,13 +134,55 @@ describe('row model', () => {
     expect(dropped[0].collapsedChannelIds).toEqual([]);
   });
 
+  it('starts a new row unfolded', () => {
+    expect(newRow(['a']).folded).toBe(false);
+  });
+
+  it('merging or dropping onto a folded row RESTORES it', () => {
+    // A drop means the user wants to see the channel land — not add a
+    // hidden member (item 18). The drop path (moveChannelToRow — what
+    // Explore's addChannels calls for every tree drag) and the merge
+    // path both clear the target's fold flag.
+    const folded = (ids: string[], id: string): Row => ({
+      ...newRow(ids, id),
+      folded: true,
+    });
+    const dropped = moveChannelToRow(
+      [folded(['a'], 'r1'), newRow(['b'], 'r2')],
+      'b',
+      'r1',
+    );
+    expect(dropped.error).toBeNull();
+    expect(dropped.rows[0].folded).toBe(false);
+
+    const merged = mergeIntoRow(
+      [folded(['a'], 'r1'), newRow(['b'], 'r2')],
+      'r1',
+      'b',
+    );
+    expect(merged.error).toBeNull();
+    expect(merged.rows[0].folded).toBe(false);
+  });
+
+  it('reordering preserves the fold flag; row-preserving ops keep it', () => {
+    const rows = [
+      { ...newRow(['a'], 'r1'), folded: true },
+      newRow(['b'], 'r2'),
+    ];
+    const reordered = reorderRows(rows, 'r1', 'r2', true);
+    expect(reordered.map((r) => r.folded)).toEqual([false, true]);
+    // Removing an unrelated channel leaves the folded row's flag intact.
+    const afterRemove = removeChannelFromRows(rows, 'zzz');
+    expect(afterRemove[0].folded).toBe(true);
+  });
+
   it('moves a channel onto a row, out to a fresh row, or nowhere', () => {
     const rows = [newRow(['a'], 'r1'), newRow(['b'], 'r2')];
     const onto = moveChannelToRow(rows, 'a', 'r2');
     // The emptied source row leaves with its last channel.
     expect(onto.rows.map((r) => r.channelIds)).toEqual([['b', 'a']]);
     expect(removeChannelFromRows(onto.rows, 'a')).toEqual([
-      { id: 'r2', kind: 'numeric', channelIds: ['b'], collapsedChannelIds: [] },
+      { id: 'r2', kind: 'numeric', channelIds: ['b'], collapsedChannelIds: [], folded: false },
     ]);
 
     const out = moveChannelToRow(rows, 'a', null);

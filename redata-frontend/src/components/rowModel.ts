@@ -22,6 +22,17 @@ export interface Row {
    * rows themselves.
    */
   collapsedChannelIds: string[];
+  /**
+   * The row is folded to a header strip (item 18) — the manual collapse,
+   * DISTINCT from focus mode and INDEPENDENT of it: the flag survives
+   * focus cycles (collapse a row, focus another, exit focus — the row
+   * returns as a strip, not full height). The folded row gives up its
+   * share of the plot area; the remaining rows absorb it. Merging a
+   * channel onto a folded row RESTORES it (a drop means the user wants
+   * to see it land). Session-only view state: removal kills the flag
+   * with the row, and snapshots capture the flat channel list unchanged.
+   */
+  folded: boolean;
 }
 
 /**
@@ -64,6 +75,7 @@ export function newRow(channelIds: string[], id?: string): Row {
     kind: 'numeric',
     channelIds: [...channelIds],
     collapsedChannelIds: [],
+    folded: false,
   };
 }
 
@@ -106,11 +118,12 @@ export function mergeIntoRow(
     // empty leaves the stack with it (a channel lives in exactly one
     // row). The channel's collapsed flag leaves with it — the target
     // row's own flags are untouched (the merged channel arrives visible:
-    // a drop means the user wants to see it land).
+    // a drop means the user wants to see it land). Merging onto a FOLDED
+    // row restores it for the same reason (item 18).
     rows: rows
       .map((r) =>
         r.id === rowId
-          ? { ...r, channelIds: [...r.channelIds, channelId] }
+          ? { ...r, channelIds: [...r.channelIds, channelId], folded: false }
           : r.channelIds.includes(channelId)
             ? {
                 ...r,
@@ -171,9 +184,11 @@ export function moveChannelToRow(
   }
   const without = removeChannelFromRows(rows, channelId);
   return {
+    // Dropping onto a FOLDED row restores it (item 18): a drop means the
+    // user wants to see the channel land, not add a hidden member.
     rows: without.map((r) =>
       r.id === targetRowId
-        ? { ...r, channelIds: [...r.channelIds, channelId] }
+        ? { ...r, channelIds: [...r.channelIds, channelId], folded: false }
         : r,
     ),
     error: null,

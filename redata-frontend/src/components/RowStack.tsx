@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CornersOutIcon, XIcon } from '@phosphor-icons/react';
+import {
+  CaretDoubleUpIcon,
+  CornersOutIcon,
+  XIcon,
+} from '@phosphor-icons/react';
 import { fullRunBounds, seriesLabels, type PlotChannel } from '@/api/timeseries';
 import { timeAxisSplits, timeAxisValues, utcShiftedDate } from './timeAxis';
 import RowPanel from './RowPanel';
@@ -207,6 +211,12 @@ interface RowStackProps {
   onToggleChannel: (rowId: string, channelId: string) => void;
   /** Unfold every collapsed channel of the row. */
   onExpandAllChannels: (rowId: string) => void;
+  /**
+   * Per-row manual collapse (item 18): fold JUST this row to a header
+   * strip — distinct from focus mode, and the flag survives focus
+   * cycles. Folding the focused row exits focus with it.
+   */
+  onToggleRowFold: (rowId: string) => void;
   registerHandle: (rowId: string, handle: TimeseriesPlotHandle | null) => void;
   /** A row was dragged onto another: reorder the stack (REQ-ts.row-arrange). */
   onReorder: (dragId: string, targetId: string, after: boolean) => void;
@@ -248,6 +258,7 @@ function RowStack({
   onRetryRow,
   onToggleChannel,
   onExpandAllChannels,
+  onToggleRowFold,
   registerHandle,
   onReorder,
 }: RowStackProps) {
@@ -439,6 +450,84 @@ function RowStack({
       ? rows.filter((r) => r.id !== expandedRow.id)
       : [];
 
+  /**
+   * The header strip a folded row renders as (item 18) — the same strip
+   * look focus mode gives the other rows. A manually folded strip carries
+   * the RESTORE control + the ×; focusing a collapsed row means restoring
+   * it first (no focus button on a folded strip). In stack mode the strip
+   * IS the row's drag surface for reordering (rule: strips remain
+   * drag-reorderable); focus mode has no reorder.
+   */
+  const renderStrip = (row: Row) => {
+    const channels = channelsByRow.get(row.id) ?? [];
+    const labels = seriesLabels(channels);
+    const name = labels[0] ?? row.id;
+    const count = channels.length > 1 ? ` +${channels.length - 1}` : '';
+    return (
+      <div
+        key={row.id}
+        data-row-id={row.id}
+        data-reorder-handle={expandedRow === null ? 'true' : undefined}
+        onPointerDown={
+          expandedRow === null
+            ? (event) => startReorder(row.id, event)
+            : undefined
+        }
+        className={cn(
+          'flex items-center gap-2 border-t px-2 py-1',
+          expandedRow === null &&
+            'cursor-grab select-none active:cursor-grabbing',
+          hoverRowId === row.id && 'ring-2 ring-link/70 ring-inset',
+        )}
+      >
+        {row.folded ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={false}
+            aria-label={`Restore ${name} to the stack`}
+            onClick={() => onToggleRowFold(row.id)}
+          >
+            {/* The diverge-chevron pair (item 19's language): unfold the
+                manual collapse. */}
+            <CaretDoubleUpIcon
+              aria-hidden="true"
+              data-icon="inline-start"
+            />
+            {name}
+            {count}
+          </Button>
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={false}
+            aria-label={`Expand ${name} to full height`}
+            onClick={() => onToggleExpand(row.id)}
+          >
+            {/* The full-screen glyph language (item 19): focusing a strip
+                is a maximize. */}
+            <CornersOutIcon
+              aria-hidden="true"
+              data-icon="inline-start"
+            />
+            {name}
+            {count}
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Remove this row from the plot"
+          disabled={busy}
+          onClick={() => onRemoveRow(row.id)}
+        >
+          <XIcon aria-hidden="true" className="size-3" />
+        </Button>
+      </div>
+    );
+  };
+
   const panelFor = (row: Row) => (
     <RowPanel
       key={row.id}
@@ -466,6 +555,7 @@ function RowStack({
       onRetryRow={onRetryRow}
       onToggleChannel={onToggleChannel}
       onExpandAllChannels={onExpandAllChannels}
+      onToggleRowFold={onToggleRowFold}
       registerHandle={registerHandle}
       reorderDraggable={expandedRow === null}
       reorderDragging={reorder?.dragId === row.id}
@@ -494,48 +584,7 @@ function RowStack({
           <div className="flex min-h-0 flex-1 flex-col">
             {panelFor(expandedRow)}
           </div>
-          <div className="shrink-0">
-            {strips.map((row) => {
-              const channels = channelsByRow.get(row.id) ?? [];
-              const labels = seriesLabels(channels);
-              return (
-                <div
-                  key={row.id}
-                  data-row-id={row.id}
-                  className={cn(
-                    'flex items-center gap-2 border-t px-2 py-1',
-                    hoverRowId === row.id && 'ring-2 ring-link/70 ring-inset',
-                  )}
-                >
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-expanded={false}
-                    aria-label={`Expand ${labels[0] ?? row.id} to full height`}
-                    onClick={() => onToggleExpand(row.id)}
-                  >
-                    {/* The full-screen glyph language (item 19): focusing
-                        a strip is a maximize. */}
-                    <CornersOutIcon
-                      aria-hidden="true"
-                      data-icon="inline-start"
-                    />
-                    {labels[0] ?? row.id}
-                    {channels.length > 1 ? ` +${channels.length - 1}` : ''}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Remove this row from the plot"
-                    disabled={busy}
-                    onClick={() => onRemoveRow(row.id)}
-                  >
-                    <XIcon aria-hidden="true" className="size-3" />
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
+          <div className="shrink-0">{strips.map(renderStrip)}</div>
         </>
       ) : (
         <div
@@ -551,18 +600,26 @@ function RowStack({
             </div>
           ) : (
             <>
-              {rows.map((row) => (
-                // Stack mode (REQ-ts.row-arrange): rows share the available
-                // height but never shrink below their kind's minimum, so a
-                // long stack scrolls as a list instead of crushing the charts.
-                <div
-                  key={row.id}
-                  className="flex flex-1"
-                  style={{ minHeight: ROW_MIN_HEIGHT[row.kind] }}
-                >
-                  {panelFor(row)}
-                </div>
-              ))}
+              {rows.map((row) =>
+                row.folded ? (
+                  // The manually folded row (item 18): a header strip —
+                  // the same look focus mode gives the other rows. It
+                  // gives up its share of the plot area; the remaining
+                  // rows (flex-1) absorb it.
+                  renderStrip(row)
+                ) : (
+                  // Stack mode (REQ-ts.row-arrange): rows share the available
+                  // height but never shrink below their kind's minimum, so a
+                  // long stack scrolls as a list instead of crushing the charts.
+                  <div
+                    key={row.id}
+                    className="flex flex-1"
+                    style={{ minHeight: ROW_MIN_HEIGHT[row.kind] }}
+                  >
+                    {panelFor(row)}
+                  </div>
+                ),
+              )}
               {showDropPlaceholder && <DropPlaceholder />}
             </>
           )}
