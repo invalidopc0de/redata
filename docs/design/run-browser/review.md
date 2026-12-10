@@ -149,8 +149,8 @@ focusable scaffold rows.
 Gates per commit: unit 392-400, app tsc clean, lint at the 2-warning
 baseline; targeted e2e per commit. Final full e2e after docker rebuild:
 **55/55** (first attempt 54/55, closed by `53fda93`). Orchestrator's
-independent re-runs: fast gates at round landing (400/400, tsc, lint);
-full e2e in flight at record time.
+independent re-runs at round landing: fast gates (400/400, tsc, lint)
+and the FULL e2e — 55/55 passed, 1.2m, against the shipping build.
 
 Judgment calls recorded (implementer-flagged, orchestrator accepted):
 
