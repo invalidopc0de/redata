@@ -12,7 +12,7 @@ import (
 // tsChannelColumns is the shared projection for channel reads; the order
 // matches scanTsChannel.
 const tsChannelColumns = `channel_id, run_id, stream_id, name, qualified_name, unit,
-	source_column, iceberg_column, value_type, row_count, ts_min, ts_max,
+	source_column, iceberg_column, value_type, metadata, row_count, ts_min, ts_max,
 	sample_rate_hz, delta_mean_ns, delta_stddev_ns, quantization_step,
 	stats_row_count, stats_ts_max, stats_computed_at,
 	created_at, updated_at`
@@ -26,9 +26,10 @@ func scanTsChannel(scan func(dest ...any) error) (TsChannel, error) {
 	var ch TsChannel
 	if err := scan(&ch.ID, &ch.RunID, &ch.StreamID, &ch.Name, &ch.QualifiedName,
 		&ch.Unit, &ch.SourceColumn, &ch.IcebergColumn, &ch.ValueType,
-		&ch.RowCount, &ch.TsMin, &ch.TsMax, &ch.SampleRateHz, &ch.DeltaMeanNs,
-		&ch.DeltaStddevNs, &ch.QuantizationStep, &ch.StatsRowCount, &ch.StatsTsMax,
-		&ch.StatsComputedAt, &ch.CreatedAt, &ch.UpdatedAt); err != nil {
+		&ch.Metadata, &ch.RowCount, &ch.TsMin, &ch.TsMax, &ch.SampleRateHz,
+		&ch.DeltaMeanNs, &ch.DeltaStddevNs, &ch.QuantizationStep,
+		&ch.StatsRowCount, &ch.StatsTsMax, &ch.StatsComputedAt, &ch.CreatedAt,
+		&ch.UpdatedAt); err != nil {
 		return TsChannel{}, mapErr(err)
 	}
 	return ch, nil
@@ -65,8 +66,9 @@ func scanIngestJob(scan func(dest ...any) error) (IngestJob, error) {
 // NULLs, so a first-side NULL simply takes the new value) — so a run's channels
 // table describes ALL of the run's landed data: multi-chunk store-and-forward
 // runs show cumulative totals, not the last chunk's. Metadata (unit,
-// source/iceberg column) is last-writer-wins. ErrNotFound if the run does not
-// exist (foreign key).
+// source/iceberg column, the metadata object) is last-writer-wins; a nil
+// metadata input stores as the column's '{}' default. ErrNotFound if the
+// run does not exist (foreign key).
 //
 // The conflict target is the qualified name, so two streams may each carry an
 // "altitude" channel (distinct qualified names). The DO UPDATE is guarded on
@@ -83,13 +85,14 @@ func scanIngestJob(scan func(dest ...any) error) (IngestJob, error) {
 func (p *Postgres) UpsertTsChannel(ctx context.Context, in TsChannelUpsert) (TsChannel, error) {
 	row := p.pool.QueryRow(ctx,
 		`INSERT INTO redata_ts_channels
-		 (run_id, stream_id, name, qualified_name, unit, source_column, iceberg_column, value_type, row_count, ts_min, ts_max)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		 (run_id, stream_id, name, qualified_name, unit, source_column, iceberg_column, value_type, metadata, row_count, ts_min, ts_max)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9::jsonb, '{}'::jsonb), $10, $11, $12)
 		 ON CONFLICT (run_id, qualified_name) DO UPDATE SET
 		  unit = EXCLUDED.unit,
 		  source_column = EXCLUDED.source_column,
 		  iceberg_column = EXCLUDED.iceberg_column,
 		  value_type = EXCLUDED.value_type,
+		  metadata = EXCLUDED.metadata,
 		  row_count = COALESCE(redata_ts_channels.row_count, 0) + COALESCE(EXCLUDED.row_count, 0),
 		  ts_min = LEAST(redata_ts_channels.ts_min, EXCLUDED.ts_min),
 		  ts_max = GREATEST(redata_ts_channels.ts_max, EXCLUDED.ts_max),
@@ -97,13 +100,15 @@ func (p *Postgres) UpsertTsChannel(ctx context.Context, in TsChannelUpsert) (TsC
 		 WHERE redata_ts_channels.stream_id = EXCLUDED.stream_id
 		 RETURNING `+tsChannelColumns,
 		in.RunID, in.StreamID, in.Name, in.QualifiedName, in.Unit, in.SourceColumn,
-		in.IcebergColumn, nullableString(in.ValueType), in.RowCount, in.TsMin, in.TsMax)
+		in.IcebergColumn, nullableString(in.ValueType), in.Metadata, in.RowCount,
+		in.TsMin, in.TsMax)
 	var ch TsChannel
 	if err := row.Scan(&ch.ID, &ch.RunID, &ch.StreamID, &ch.Name, &ch.QualifiedName,
 		&ch.Unit, &ch.SourceColumn, &ch.IcebergColumn, &ch.ValueType,
-		&ch.RowCount, &ch.TsMin, &ch.TsMax, &ch.SampleRateHz, &ch.DeltaMeanNs,
-		&ch.DeltaStddevNs, &ch.QuantizationStep, &ch.StatsRowCount, &ch.StatsTsMax,
-		&ch.StatsComputedAt, &ch.CreatedAt, &ch.UpdatedAt); err != nil {
+		&ch.Metadata, &ch.RowCount, &ch.TsMin, &ch.TsMax, &ch.SampleRateHz,
+		&ch.DeltaMeanNs, &ch.DeltaStddevNs, &ch.QuantizationStep,
+		&ch.StatsRowCount, &ch.StatsTsMax, &ch.StatsComputedAt, &ch.CreatedAt,
+		&ch.UpdatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return TsChannel{}, fmt.Errorf("qualified name %q already exists in this run under a different stream: the fully qualified channel name must be unique per run", in.QualifiedName)
 		}

@@ -46,12 +46,10 @@ type Stream {
 
 # A run's declared property. reData is config-agnostic (REQ-arch): which
 # properties exist is the source's business, and the server stores them
-# verbatim. One convention is documented here because consumers need a
-# format: `enum_map` — the code-to-label map for a run's enum-coded
-# channels — is a property named enum_map whose value is a JSON object
-# mapping stringified integer codes to labels ({"0": "PAD_HOLD",
-# "1": "IGNITION", ...}), declared by the source at ingest (the demo
-# run's veh.state mode is the reference).
+# verbatim. The mechanism stays for genuinely run-level values (the demo
+# run's config_hash remains one); the enum label map that once rode here
+# moved to the CHANNEL — RunChannel.metadata carries it, the source
+# system's encoding being a property of the channel, not of the run.
 type RunProperty {
   id: ID!
   run: Run!
@@ -81,6 +79,14 @@ type RunChannel {
   # computed or unsupported" honesty the stats fields use). The coarse
   # display kind is derived read-side.
   valueType: String
+  # The channel's declared metadata object as a JSON string (the
+  # round-2 follow-up): the source system's per-channel declarations the
+  # ingest contract carries — today the enum label map under "enum_map"
+  # ({"0": "PAD_HOLD", "1": "IGNITION", ...}), which lived in the run's
+  # properties until the map moved to the channel it encodes. Always
+  # present: an undeclared channel reads as "{}" (the column is NOT
+  # NULL DEFAULT '{}').
+  metadata: String!
   rowCount: Int64
   tsMin: String
   tsMax: String

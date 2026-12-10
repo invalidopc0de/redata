@@ -16,6 +16,7 @@ const CHANNEL: TreeChannel = {
   unit: 'lbf',
   sourceColumn: 'thrust [lbf]',
   valueType: 'double',
+  metadata: '{}',
   rowCount: 600,
   tsMin: '2026-12-01T00:00:00Z',
   tsMax: '2026-12-01T00:09:59Z',
@@ -108,6 +109,43 @@ describe('ExploreInspector (channel view)', () => {
     // The fixture's row count renders, so the dash is the Type row's:
     // "not recorded" (legacy channels) degrades to the float-era display.
     expect(screen.getByText('—')).toBeInTheDocument();
+  });
+
+  it('shows the enum label map for a channel that declares one', () => {
+    harness({
+      selection: {
+        kind: 'channel',
+        channel: {
+          ...CHANNEL,
+          metadata: '{"enum_map":{"0":"PAD_HOLD","1":"IGNITION"}}',
+        },
+      },
+    });
+    expect(screen.getByText('Enum map')).toBeInTheDocument();
+    expect(screen.getByText('0=PAD_HOLD, 1=IGNITION')).toBeInTheDocument();
+  });
+
+  it('shows no enum row for a channel that declares none', () => {
+    // The catalog's floor: "{}" (or no metadata at all — snapshot rows
+    // predate the field) reads as "declares none", not as an empty row.
+    harness({
+      selection: { kind: 'channel', channel: { ...CHANNEL, metadata: '{}' } },
+    });
+    expect(screen.queryByText('Enum map')).not.toBeInTheDocument();
+  });
+
+  it('reads malformed metadata as none rather than crashing', () => {
+    harness({
+      selection: {
+        kind: 'channel',
+        channel: { ...CHANNEL, metadata: '{not json' },
+      },
+    });
+    expect(screen.queryByText('Enum map')).not.toBeInTheDocument();
+    // The rest of the inspector still renders.
+    expect(
+      screen.getByRole('heading', { name: /^thrust/ }),
+    ).toBeInTheDocument();
   });
 
   it('offers Add to plot for an unplotted channel', async () => {

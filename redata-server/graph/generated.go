@@ -156,6 +156,7 @@ type ComplexityRoot struct {
 		DeltaMeanNs      func(childComplexity int) int
 		DeltaStddevNs    func(childComplexity int) int
 		ID               func(childComplexity int) int
+		Metadata         func(childComplexity int) int
 		Name             func(childComplexity int) int
 		QualifiedName    func(childComplexity int) int
 		QuantizationStep func(childComplexity int) int
@@ -938,6 +939,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.RunChannel.ID(childComplexity), true
+
+	case "RunChannel.metadata":
+		if e.complexity.RunChannel.Metadata == nil {
+			break
+		}
+
+		return e.complexity.RunChannel.Metadata(childComplexity), true
 
 	case "RunChannel.name":
 		if e.complexity.RunChannel.Name == nil {
@@ -5358,6 +5366,8 @@ func (ec *executionContext) fieldContext_Query_runChannels(ctx context.Context, 
 				return ec.fieldContext_RunChannel_sourceColumn(ctx, field)
 			case "valueType":
 				return ec.fieldContext_RunChannel_valueType(ctx, field)
+			case "metadata":
+				return ec.fieldContext_RunChannel_metadata(ctx, field)
 			case "rowCount":
 				return ec.fieldContext_RunChannel_rowCount(ctx, field)
 			case "tsMin":
@@ -6608,6 +6618,50 @@ func (ec *executionContext) fieldContext_RunChannel_valueType(_ context.Context,
 	return fc, nil
 }
 
+func (ec *executionContext) _RunChannel_metadata(ctx context.Context, field graphql.CollectedField, obj *model.RunChannel) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RunChannel_metadata(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Metadata, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RunChannel_metadata(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RunChannel",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _RunChannel_rowCount(ctx context.Context, field graphql.CollectedField, obj *model.RunChannel) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_RunChannel_rowCount(ctx, field)
 	if err != nil {
@@ -7330,6 +7384,8 @@ func (ec *executionContext) fieldContext_Series_channel(_ context.Context, field
 				return ec.fieldContext_RunChannel_sourceColumn(ctx, field)
 			case "valueType":
 				return ec.fieldContext_RunChannel_valueType(ctx, field)
+			case "metadata":
+				return ec.fieldContext_RunChannel_metadata(ctx, field)
 			case "rowCount":
 				return ec.fieldContext_RunChannel_rowCount(ctx, field)
 			case "tsMin":
@@ -11455,6 +11511,11 @@ func (ec *executionContext) _RunChannel(ctx context.Context, sel ast.SelectionSe
 			}
 		case "valueType":
 			out.Values[i] = ec._RunChannel_valueType(ctx, field, obj)
+		case "metadata":
+			out.Values[i] = ec._RunChannel_metadata(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
 		case "rowCount":
 			out.Values[i] = ec._RunChannel_rowCount(ctx, field, obj)
 		case "tsMin":

@@ -67,6 +67,7 @@ const row = (
   unit,
   sourceColumn: unit ? `${name} [${unit}]` : name,
   valueType: 'double',
+  metadata: '{}',
   rowCount: 600,
   tsMin: '2026-12-01T00:00:00Z',
   tsMax: '2026-12-01T00:09:59Z',

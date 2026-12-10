@@ -101,7 +101,15 @@ class RunChannel:
     space, exactly as the ingest path renders them (the enumeration is
     what the server records today; a future type could join). None
     means "not recorded": channels registered before the server
-    recorded types (the catalog holds NULL)."""
+    recorded types (the catalog holds NULL).
+
+    `metadata` is the channel's declared metadata object (the
+    round-2 follow-up): the source system's per-channel declarations the
+    ingest contract carries — today the enum label map under
+    "enum_map" ({"0": "PAD_HOLD", ...}), which rode the run's properties
+    until the map moved to the channel it encodes. An undeclared channel
+    carries {} (the catalog column is NOT NULL DEFAULT '{}'); None only
+    when a server predates the field."""
 
     id: str
     name: str
@@ -110,6 +118,7 @@ class RunChannel:
     unit: str | None
     source_column: str
     value_type: str | None
+    metadata: dict | None
     row_count: int | None
     ts_min: datetime | None
     ts_max: datetime | None

@@ -35,6 +35,14 @@ export interface PlotChannel {
    * predate the field and simply never carried it.
    */
   valueType?: string | null;
+  /**
+   * The channel's declared metadata object as a JSON string — the enum
+   * label map and whatever else the source declares per channel (the
+   * round-2 follow-up moved it off the run's properties). Optional: the
+   * catalog carries it ("{}" when undeclared), while a snapshot's frozen
+   * rows predate the field and simply never carried it.
+   */
+  metadata?: string | null;
   rowCount: number | null;
   tsMin: string | null;
   tsMax: string | null;

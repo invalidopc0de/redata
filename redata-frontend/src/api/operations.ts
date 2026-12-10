@@ -254,6 +254,7 @@ export const runChannelsQuery: TypedDocumentNode<
       unit
       sourceColumn
       valueType
+      metadata
       rowCount
       tsMin
       tsMax

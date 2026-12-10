@@ -6,6 +6,7 @@ actually use — extra server fields are ignored, and the models' optional
 fields stay None when the server omits them."""
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 from .models import (
@@ -71,6 +72,7 @@ query RunChannels($runId: ID!) {
     unit
     sourceColumn
     valueType
+    metadata
     rowCount
     tsMin
     tsMax
@@ -130,6 +132,7 @@ query Series($input: SeriesInput!) {
       unit
       sourceColumn
       valueType
+      metadata
       rowCount
       tsMin
       tsMax
@@ -167,11 +170,28 @@ def parse_run_channel(payload: dict) -> RunChannel:
         # parse tolerates a payload without the key, leaving it None
         # ("not recorded") — the parse_series framing.
         value_type=payload.get("valueType"),
+        # The declared metadata object (the round-2 follow-up): the wire
+        # carries it as a JSON string ("{}" when undeclared); parsed
+        # tolerantly, like the rest of the payload.
+        metadata=parse_metadata(payload.get("metadata")),
         row_count=payload.get("rowCount"),
         ts_min=parse_time(payload.get("tsMin")),
         ts_max=parse_time(payload.get("tsMax")),
         created_at=parse_time(payload["createdAt"]),
     )
+
+
+def parse_metadata(raw: object) -> dict | None:
+    """The channel's declared metadata object; None when absent or not a
+    JSON object (a server predating the field, or a malformed payload —
+    the parse tolerates, the way the rest of the channel parse does)."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def parse_stream(payload: dict) -> Stream:
