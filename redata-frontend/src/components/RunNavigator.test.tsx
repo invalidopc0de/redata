@@ -229,17 +229,17 @@ describe('RunNavigator (CDR item 14)', () => {
 
   it('a brush-body drag pans: interim per event, commit at the release', () => {
     const { onInterim, onCommit } = renderNav();
-    // Drag the body right by 60px: the window moves EARLIER (the "grab
-    // the paper" metaphor) by 60/500 of the full run = 12000ms.
+    // Drag the body right by 60px: the window moves LATER (the bar moves
+    // WITH the pointer) by 60/500 of the full run = 12000ms.
     pointer(brush(), 'pointerdown', 200);
     pointer(window, 'pointermove', 260);
-    expect(onInterim).toHaveBeenCalledWith([13_000, 63_000]);
+    expect(onInterim).toHaveBeenCalledWith([37_000, 87_000]);
     // The brush's own position rides the gesture by direct write — no
     // React state per move.
-    expect(parseFloat(brush().style.left)).toBeCloseTo(65, 6);
+    expect(parseFloat(brush().style.left)).toBeCloseTo(185, 6);
     // The release commits the same window through the shared path.
     pointer(window, 'pointerup', 260);
-    expect(onCommit).toHaveBeenCalledWith([13_000, 63_000]);
+    expect(onCommit).toHaveBeenCalledWith([37_000, 87_000]);
     // The brush-body press never reached the track's jump handler.
     expect(onCommit).toHaveBeenCalledTimes(1);
   });

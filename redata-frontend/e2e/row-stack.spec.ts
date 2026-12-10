@@ -1290,9 +1290,9 @@ test.describe('row stack (row-plot)', () => {
     const zoomedFrom = seriesInputs[mark - 1].from;
     const brushBefore = await brush.boundingBox();
 
-    // Drag the brush body RIGHT: the window pans EARLIER (the "grab the
-    // paper" metaphor the middle-drag pan shares). The window's span equals
-    // the committed range's, so the pan escapes at the near edge — the
+    // Drag the brush body RIGHT: the window pans LATER — the bar moves
+    // WITH the pointer. The window's span equals the committed range's,
+    // so the panned range pokes past the fetched window's far edge — the
     // commit rides the shared path's escape re-query.
     const brushBox = await brush.boundingBox();
     await page.mouse.move(
@@ -1309,12 +1309,13 @@ test.describe('row stack (row-plot)', () => {
 
     // The commit lands the panned lens: the axis strip speaks it.
     await waitForAxisChange(page, t0);
-    // The brush moved with the window (drag right → earlier → left).
+    // The brush moved with the window (drag right → later → right,
+    // WITH the pointer).
     const brushAfter = await brush.boundingBox();
-    expect(brushAfter!.x).toBeLessThan(brushBefore!.x - 20);
+    expect(brushAfter!.x).toBeGreaterThan(brushBefore!.x + 20);
 
     // The escape re-query fans out: one query per row at the panned range,
-    // earlier than the zoom's committed range.
+    // later than the zoom's committed range.
     await expect
       .poll(() => seriesInputs.length, { timeout: 15_000 })
       .toBeGreaterThanOrEqual(mark + 2);
@@ -1323,7 +1324,7 @@ test.describe('row stack (row-plot)', () => {
     expect(panned.length).toBeGreaterThanOrEqual(2);
     expect(panned[0].from).toBe(panned[1].from);
     expect(panned[0].to).toBe(panned[1].to);
-    expect(Date.parse(panned[0].from)).toBeLessThan(Date.parse(zoomedFrom));
+    expect(Date.parse(panned[0].from)).toBeGreaterThan(Date.parse(zoomedFrom));
 
     expect(
       consoleErrors,
