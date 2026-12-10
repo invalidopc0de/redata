@@ -349,3 +349,32 @@ to a lagging state.q mid-typing; the focus guard fixes it, validated by
 the test failing on the stale build and passing after. The 80e2a53
 message cites the cumulative vitest count (434) at its commit; the
 isolated commit is 432 — not rebased for the count nuance.
+
+### Feature request, morning 2026-12-11: favorite systems
+
+Mark: "it would really nice if a user could 'favorite' a system in the
+run browser to have it always appear at the top."
+
+Design (orchestrator; queued for the round-3 dispatch once the round-2
+follow-up lands — RunTree and DiscoveryPane are outside that round's
+files, but two code children racing one tree's gates is the confusion
+this session has avoided all night):
+
+- A star/pin toggle on system rows in the discovery tree: a sibling
+  button inside the treeitem (never nested in the expand button),
+  aria-pressed, labelled "Favorite <name>" / "Unfavorite <name>".
+- A Favorites section at the very top of the tree, above the groups:
+  favorite systems there with the same expand and lazy per-system run
+  loads; a favorite system ALSO stays under its group (mirror), with
+  namespaced node keys per the CR-3 idiom (`fav-system:<id>` vs
+  `system:<id>`) so the DOM and the focus walk stay 1:1; selection
+  treats both copies as the same system.
+- Persistence: localStorage `redata.favoriteSystems.v1` — client-side,
+  consistent with saved views and hidden presets while there is no auth
+  model.
+- No Favorites section at all when nothing is favorited.
+- Pins: unit (ordering, toggle, persistence, namespaced keys), e2e
+  (star puts the system at the top; unstar restores it), axe clean.
+
+Out of scope for v1: favoriting groups or runs; server-side favorites
+(per-user identity waits on the auth slice).
