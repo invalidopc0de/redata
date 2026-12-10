@@ -1442,3 +1442,103 @@ along with the run without a private path.
 - **Entry/exit:** n/a.
 - **Derived requirements:** REQ-ann.api
 - **Status:** proposed (scope round pending)
+
+## Stories — run browser (slice: run-browser — proposed; design in `docs/design/run-browser/`)
+
+### US-runb.find: Find a recent run fast
+
+As an engineer, I want to narrow 1000s of runs across 50+ systems by
+search, date, system group, and properties so that I find the flight or
+HITL run I need in one glance instead of the list → details → back loop.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** the run browser's discovery pane (left, `/`).
+- **Acceptance criteria:**
+  - Given runs exist, when the engineer types in search, then the tree,
+    counts, and detail update live; search matches run names, system
+    names, and property values (try "V42").
+  - Given date quick-ranges (all / 7d / 30d), when one is picked, then
+    only runs created in that window show.
+  - Given property facets (vehicle, test type, status), when a value is
+    clicked, then it toggles as a filter and every other facet's count
+    reflects it (cross-filter semantics); selected values show in the
+    active-filter bar with removable chips and a Clear all.
+  - Given the fetch cap truncates the filtered set, then the pane says
+    so ("showing first N — narrow to see more"), never silently.
+  - Given no runs match, then an empty state offers Clear filters.
+- **States:** empty / loading / truncated / filtered-to-nothing / success.
+- **Entry/exit:** app entry; exits via tree selection, saved views, the
+  detail pane's Explore jump.
+- **Derived requirements:** REQ-runb.discover, REQ-runb.browse
+- **Status:** proposed (direction round answered 2026-12-09)
+
+### US-runb.tree: Browse by system group
+
+As an engineer, I want the systems organized in a group tree (locations,
+types) with runs under them by date, so that I can browse the world's
+structure instead of remembering run names.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** the discovery pane's tree section.
+- **Acceptance criteria:**
+  - Given the seeded group tree, when the browser loads, then groups
+    render with subtree run counts; groups and systems expand/collapse;
+    a system's runs group by day (Today / Yesterday / date).
+  - Given a system expands, then its runs lazy-load (the query fetches
+    per expansion at scale — no full-tree dump).
+  - Given a run is clicked, then it selects (accent highlight) and the
+    detail pane fills; the selection syncs to the URL.
+  - Given the recent-runs smart list (top 5 by created, respecting
+    active filters), when a recent is clicked, then it selects like a
+    tree run.
+- **States:** collapsed / expanded / loading (per system) / empty group.
+- **Entry/exit:** discovery pane; exits via selection or filters.
+- **Derived requirements:** REQ-runb.groups, REQ-runb.browse, REQ-runb.deeplink
+- **Status:** proposed
+
+### US-runb.inspect: Inspect a run in place
+
+As an engineer, I want the run's details beside the tree — properties,
+telemetry summary, the Explore jump, and how the run connects to others —
+so that I never leave the browse flow to answer "what is this run?"
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** the browser's detail pane (right).
+- **Acceptance criteria:**
+  - Given a selected run, then the pane shows its system/group crumb,
+    name, created time, status, the properties table, the telemetry
+    summary (streams, channels, size, jobs), and the Explore-channels
+    jump + run deep link — RunInfo's content lifted whole.
+  - Given the run shares a property value with other runs (e.g.
+    vehicle=V42), then the "Found via" block offers View them, which
+    applies that filter to the discovery pane (association as
+    discovery).
+  - Given review documents cite the run (snapshot references), then the
+    count shows.
+  - Given no run is selected, then the pane invites selection.
+- **States:** placeholder / loading / success / run-deleted (loud).
+- **Entry/exit:** detail pane; exits via Explore jump or deep link.
+- **Derived requirements:** REQ-runb.browse, REQ-runb.discover
+- **Status:** proposed
+
+### US-runb.saved-views: Save and share discovery views
+
+As an engineer, I want to name the filter combinations I use repeatedly
+("HITL — this month", "Vehicle V42") and share them, so that recurring
+discovery is one click.
+
+- **Priority:** 2 (should ship)
+- **Screen(s):** the discovery pane's saved-view chips.
+- **Acceptance criteria:**
+  - Given active filters, when the engineer saves the view with a name,
+    then it persists (localStorage v1) and appears as a chip.
+  - Given a saved-view chip, when clicked, then the filter combo
+    applies; clicking the active chip clears it.
+  - Given a view's URL, when opened, then the filters reconstruct from
+    the URL (views are shareable; URL state is the source of truth).
+  - Given preset views (code-defined), then they render alongside saved
+    ones.
+- **States:** none saved / saved / applied / modified-since-saved.
+- **Entry/exit:** discovery pane.
+- **Derived requirements:** REQ-runb.saved-views
+- **Status:** proposed
