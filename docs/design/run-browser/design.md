@@ -218,6 +218,43 @@ type Query {
   not the row-plot files (Explore's row stack is untouched); the slice
   sequences after annotations partly to keep frontend lanes separate.
 
+## Amendment A1 — the shared tree scaffold, in-slice (2026-12-10)
+
+Mark directed the shared tree foundation INTO this slice ("maybe we make
+it part of this run-browser slice"), after observing that the trees were
+re-implemented per surface and diverge. It lands as a bounded fifth
+commit in the same dispatch, AFTER the four commits above: the dispatch
+finishes its frozen scope first, then extracts.
+
+Shared, once: the a11y scaffold (role/treeitem/group, aria-level,
+aria-expanded, the Expand/Collapse button naming idiom), the keyboard
+model (roving tabindex over an active-node key; arrows move, ArrowRight
+expands, ArrowLeft collapses, Home/End — as ChannelTree implements it),
+the lazy-expand contract (a node declares expandable; children arrive on
+first expand), and the row shell (indent per level, glyph slot, label
+slot, trailing slot, hover/focus rings). Row-shell tokens (row height,
+indent, glyph size, focus ring) are defined ONCE by the extraction; the
+future density pass adopts them across the app's surfaces.
+
+Per-surface, NOT shared: node kinds and glyphs, selection semantics
+(multi-plot vs single-detail-plus-URL), the filter engine (loaded-node
+name filter vs facet projection with cross-filter counts), trailing
+affordances (subtree counts vs legend values), data assembly (dotted
+-label trie vs flat-run client assembly; per-stream vs per-system lazy
+fetch), URL state.
+
+Extraction decision rule (measure, do not assume): if the shared surface
+is mostly key handling plus roles, a shared hook plus a row-shell
+primitive beats a generic Tree component with render props; if the
+scaffold plus shell prove genuinely large, a Tree component with per-kind
+row renderers wins. The implementer reports the measurement and the
+choice.
+
+ChannelTree's rewiring is behavior-preserving: its unit tests and e2e
+suites pin it, and the slice's full e2e run (after this commit) is the
+safety net for both trees. Any behavior change needed to fit the scaffold
+is a stop-and-report, not a silent change.
+
 ## PDR checklist
 
 - [x] Data model settled (D1) — one-to-many, per-parent uniqueness,
