@@ -1056,3 +1056,34 @@ modifier gestures, not mode switching).
 
 Queued with items 6-9 for the dispatch after the item 1/5 rework; one
 rebuild carries everything.
+
+### Product direction (Mark, 2026-12-09) — shortcuts quick guide (item 11)
+
+A little shortcuts help, "up on the right side next to the docs button"
+— the app nav (Nav.tsx: the h-11 bar, Docs right-justified). Design
+carried at risk:
+
+- A small "?" icon button (aria-label + title "Keyboard shortcuts")
+  immediately before the Docs link; clicking opens a compact POPOVER
+  quick guide (anchored, Esc-closable — "little" reads popover, not a
+  modal dialog).
+- The `?` key opens it too, guarded like item 10's keys (not inside a
+  text input, no modal open) — the common web convention, and the tree
+  filter keeps typing "?".
+- Content, sectioned so it reads on any page: **Explore plot** (the
+  item-10 set: `f`/`F` fit, `i`/`I`/`+` in ×2, `o`/`O`/`-` out ×2,
+  `c`/`C` cursor-centred in, Cmd/Ctrl+drag + middle-drag zoom a range,
+  plain drag range-select, wheel zoom) · **Rows** (drag to create/merge,
+  Enter/inspector add, legend-drag reorder, expand for focus mode) ·
+  **Tree** (arrows/Home/End, Enter/Space toggle-or-add, Delete/Backspace
+  removes a run, Escape clears selection, the filter input).
+- The guide documents what EXISTS — it ships in the same dispatch as
+  item 10 (no guide ahead of the keys), and its list mirrors the
+  adopted set (kept in sync; a pin test can assert every adopted
+  shortcut appears).
+- Placement is global (next to Docs, per Mark) though the content is
+  Explore-weighted; an Explore-only button is a one-line change if he
+  prefers.
+
+Queued with items 6-10 for the dispatch after the item 1/5 rework; one
+rebuild carries everything.
