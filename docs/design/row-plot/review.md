@@ -1785,7 +1785,12 @@ truncation. The visual batch lands with it:
    against a 02.999999 end).
 2. One "Begin:End" window stamp replacing the brush's two in-brush
    stamps — absorbs the edge-chip collision the visual pass recorded
-   (the garbled bracket at narrow brush widths).
+   (the garbled bracket at narrow brush widths). Placement (Mark,
+   2026-12-10): STATIC at the track's left edge, not following the
+   brush — the follow variant jitters per gesture and the adjacency
+   buys nothing; the known trade is the stamp riding on top of the
+   brush when the window sits at the run start or full extent, which
+   the pill background and pointer-events none absorb.
 3. The track gets a highlight color (bg-muted/40 is near-invisible on
    the dark theme) so the bar reads as interactive.
 4. Placement (Mark, decision card 2026-12-10): the track+brush sits
