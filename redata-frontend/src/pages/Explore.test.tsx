@@ -2136,7 +2136,7 @@ describe('per-row manual collapse (item 18)', () => {
 });
 
 describe('per-channel collapse (item 17)', () => {
-  it('hides view-side: no re-query, the count reads "N of M", and capture carries the whole row', async () => {
+  it('hides view-side: no re-query, the count reads "N/M", and capture carries the whole row', async () => {
     const user = userEvent.setup();
     renderExplore();
     await expandRunA(user);
@@ -2156,7 +2156,7 @@ describe('per-channel collapse (item 17)', () => {
 
     // The header counts the visible channels; the expand-all control
     // appears while any are collapsed.
-    await within(plotPane()).findByText('0 of 1 channel');
+    await within(plotPane()).findByText('0/1');
     expect(
       within(plotPane()).getByRole('button', { name: 'Expand all channels' }),
     ).toBeDefined();

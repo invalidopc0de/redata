@@ -85,6 +85,11 @@ function StackTimeAxis({
   const trackWidth = Math.max(0, width - inset);
   const splits = trackWidth > 0 ? timeAxisSplits(min, max, trackWidth) : [];
   const labels = splits.length > 0 ? timeAxisValues(splits, utcShiftedDate) : [];
+  // UR-1-3: validate the gap against the MEASURED glyph width — where the
+  // spacing estimate undershoots, a label that would touch its neighbour
+  // drops out (fused ticks read as one word). The range's ends stay pinned.
+  const posOf = (i: number) => inset + ((splits[i] - min) / span) * trackWidth;
+  const keep = thinTickLabels(splits.length, labels, posOf);
 
   return (
     <div
@@ -93,14 +98,14 @@ function StackTimeAxis({
       data-testid="stack-time-axis"
       className="relative h-5 shrink-0 overflow-hidden border-t text-xs text-muted-foreground"
     >
-      {splits.map((t, i) => (
+      {keep.map((i) => (
         <span
-          key={t}
+          key={splits[i]}
           className="absolute top-0.5 whitespace-nowrap font-mono tabular-nums"
           style={{
             // The tick's position within the track, offset by the inset —
             // every label sits on its gridline (item 15).
-            left: `${inset + ((t - min) / span) * trackWidth}px`,
+            left: `${posOf(i)}px`,
             // Edge clamp: the first label hangs left of its tick and the
             // last hangs right, so neither escapes the track.
             transform:
@@ -116,6 +121,58 @@ function StackTimeAxis({
       ))}
     </div>
   );
+}
+
+// UR-1-3: the real glyph width of an axis label, measured — the tick spacing
+// runs on an estimate (CHAR_PX), and this is the truth the gap is validated
+// against. A module-level context keeps the canvas off the render path; a
+// null context (no DOM) falls back to a monospace per-character estimate.
+let labelMeasureCtx: CanvasRenderingContext2D | null | undefined;
+function measureLabelPx(text: string): number {
+  if (labelMeasureCtx === undefined) {
+    labelMeasureCtx =
+      typeof document === 'undefined'
+        ? null
+        : document.createElement('canvas').getContext('2d');
+  }
+  if (!labelMeasureCtx) return text.length * 7;
+  labelMeasureCtx.font = '12px ui-monospace, SFMono-Regular, Menlo, monospace';
+  return labelMeasureCtx.measureText(text).width;
+}
+
+/** The label indices to render: greedy left-to-right, dropping any label
+ * that would touch the previous kept one (measured widths + a gap). The
+ * first and last ticks stay — the range's ends are pinned; if the last would
+ * touch the previous kept label, that one gives way instead. */
+function thinTickLabels(
+  count: number,
+  labels: string[],
+  posOf: (i: number) => number,
+): number[] {
+  if (count <= 2) return Array.from({ length: count }, (_, i) => i);
+  const GAP = 6;
+  const box = (i: number): [number, number] => {
+    const pos = posOf(i);
+    const w = measureLabelPx(labels[i]);
+    if (i === 0) return [pos, pos + w];
+    if (i === count - 1) return [pos - w, pos];
+    return [pos - w / 2, pos + w / 2];
+  };
+  const keep: number[] = [0];
+  let lastRight = box(0)[1];
+  for (let i = 1; i < count - 1; i++) {
+    const [left, right] = box(i);
+    if (left >= lastRight + GAP) {
+      keep.push(i);
+      lastRight = right;
+    }
+  }
+  const [lastLeft] = box(count - 1);
+  if (keep.length > 1 && lastLeft < box(keep[keep.length - 1])[1] + GAP) {
+    keep.pop();
+  }
+  keep.push(count - 1);
+  return keep;
 }
 
 /**

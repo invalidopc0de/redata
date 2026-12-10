@@ -151,11 +151,13 @@ describe('timeAxisValues', () => {
     ]);
   });
 
-  it('carries the minute where the second rolls over', () => {
+  it('carries the full clock face where the minute rolls over (UR-1-3)', () => {
+    // The minute rolls 13 → 14; the bare "14:00.0001" would read as a
+    // different clock face (2 PM), so the hour comes back with it.
     const splits = [base + 44_999.9, base + 45_000.1];
     expect(timeAxisValues(splits, utc)).toEqual([
       '22:13:59.9999',
-      '14:00.0001',
+      '22:14:00.0001',
     ]);
   });
 

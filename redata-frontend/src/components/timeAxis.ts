@@ -272,11 +272,13 @@ export function timeAxisValues(splits: number[], dateOf: (ts: number) => Date): 
       const min = d.getMinutes();
       const sec = d.getSeconds();
 
-      const showHour = out.length === 0 || hour !== prevHour;
-      const showMin = showHour || min !== prevMin;
+      // UR-1-3: the hour is never omitted while the minute shows. A bare
+      // "MM:SS" reads as a different clock face — "14:00" standing for
+      // 22:14 is 2 PM — so the abbreviated form is the unambiguous ":SS"
+      // (seconds only) and anything carrying a minute carries the face.
+      const showFull = out.length === 0 || hour !== prevHour || min !== prevMin;
       const parts: string[] = [];
-      if (showHour) parts.push(pad2(hour));
-      if (showMin) parts.push(pad2(min));
+      if (showFull) parts.push(pad2(hour), pad2(min));
 
       let secStr = pad2(sec);
       if (digits > 0) {
@@ -286,7 +288,7 @@ export function timeAxisValues(splits: number[], dateOf: (ts: number) => Date): 
       parts.push(secStr);
 
       // Clock-face form when only the seconds move: ":15.3501".
-      out.push(showHour || showMin ? parts.join(':') : ':' + parts.join(':'));
+      out.push(showFull ? parts.join(':') : ':' + parts.join(':'));
       prevHour = hour;
       prevMin = min;
     }

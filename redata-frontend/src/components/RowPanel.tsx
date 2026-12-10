@@ -155,7 +155,8 @@ function RowPanel({
   // set: no re-query, no stack broadcast.
   const [tagMode, setTagMode] = useState(false);
   // Per-channel collapse (item 17): the row holds the collapsed set; the
-  // count reads "N of M channels" while any are collapsed, and the plot
+  // count reads "N/M" while any are collapsed (UR-1-6: the full "N of M
+  // channels" truncated exactly when the count mattered), and the plot
   // hides the collapsed channels' traces (hiddenChannelIds below).
   const anyCollapsed = row.collapsedChannelIds.length > 0;
   const visibleCount = row.channelIds.length - row.collapsedChannelIds.length;
@@ -223,11 +224,19 @@ function RowPanel({
           }`}
         >
           <div className="mb-1 flex items-center justify-between gap-1">
-            <span className="min-w-0 truncate text-xs text-muted-foreground">
+            <span
+              className="min-w-0 truncate text-xs text-muted-foreground"
+              title={
+                anyCollapsed
+                  ? `${visibleCount} of ${row.channelIds.length} channels shown`
+                  : undefined
+              }
+            >
+              {/* UR-1-6: the collapsed count shortens to "1/2" — the full
+                  "1 of 2 channels" truncated to "1 of 2 cha…" exactly when
+                  the count mattered (a channel folded). */}
               {anyCollapsed
-                ? `${visibleCount} of ${row.channelIds.length} ${
-                    row.channelIds.length === 1 ? 'channel' : 'channels'
-                  }`
+                ? `${visibleCount}/${row.channelIds.length}`
                 : `${row.channelIds.length} ${
                     row.channelIds.length === 1 ? 'channel' : 'channels'
                   }`}
