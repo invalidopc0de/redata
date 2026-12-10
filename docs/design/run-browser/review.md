@@ -308,3 +308,44 @@ Data observations, not UI findings: 40+ zero-run e2e systems clutter the
 discovery tree (e2e hygiene — journeys should clean up what they create;
 follow-up candidate); the "Vehicle V42" preset matches nothing in this
 database (illustrative preset; real deploy data would populate it).
+
+### Fix round (commits, overnight 2026-12-11)
+
+| Commit | Findings landed |
+|--------|-----------------|
+| `3e1dd58` | fix(store): CR-6 cycle-safe UNION CTEs, CR-7 dead SubtreeSystemIDs dropped, CR-14 property pair binds only when both present |
+| `f6094b5` | fix(run-browser): CR-1 event bridge + metaRev, CR-2, CR-3, CR-4, CR-5 + G4 (fetchTruncated), CR-8 preset collision, CR-9/10/11-date/12, CR-13, CR-15 |
+| `a6a38b0` | fix(plot): UR-1-3 hour-omission + measured-gap thinning, UR-1-6 collapsed count |
+| `80e2a53` | fix(plot): UR-1-1 hardening + regression e2e |
+| `9f50adb` | fix(a11y): UR-1-2 opaque focus ring, UR-1-5 nav aria-current + per-route titles |
+| `7eff998` | fix(browser): UR-1-4 applyView carries the run, search race (local mirror + focus guard) |
+
+Gates per commit: tsc, vitest 432 -> 434, lint baseline; the store
+commit on go build/vet/unit plus store/graph integration against the
+test Postgres. Final full e2e after docker rebuild: **63/63** (60
+baseline plus three regression tests), independently re-run by the
+orchestrator at landing (63 passed, 1.4m).
+
+UR-1-1 integrity note (implementer, recorded as reported): the symptom
+never reproduced — every ordered permutation of fold/focus/merge/
+hide-show/restore/exitFocus and a probe of the reviewer's exact scenario
+kept the trace healthy, and the only blank states were the
+all-channels-hidden state (blank by design). The isolated defect fixed:
+an in-place re-query committing a ZERO-ROW grid called setData (blanking
+the trace) and re-pinned the stale live window; the pinned window
+survives later in-place swaps, so a lane whose data misses it stays
+empty — surviving Refresh and Zoom to Fit. The fix routes a zero-row
+commit to recreation. The regression e2e passes both before and after
+the fix — a guard, not proof. If the blank-lane symptom recurs, the
+zero-row path is the suspect (also carried in cdr.md's held conditions).
+
+Further notes: the regression test omits the merge step (the fixture's
+two runs share channel labels and the tree DOM carries no run id, so a
+merge target cannot be addressed unambiguously) — the same fold/restore
++ hide/show + focus surface is pinned on a single-channel row. The
+search race needed two passes: the local mirror alone still dropped a
+mid-string space because the reverse-sync effect rolled searchText back
+to a lagging state.q mid-typing; the focus guard fixes it, validated by
+the test failing on the stale build and passing after. The 80e2a53
+message cites the cumulative vitest count (434) at its commit; the
+isolated commit is 432 — not rebased for the count nuance.
