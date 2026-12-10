@@ -1,22 +1,36 @@
 import { Provider } from 'urql';
 import { client } from './api/client';
-import Home from './pages/Home.tsx';
+import RunBrowser from './pages/RunBrowser.tsx';
 import {
   BrowserRouter,
   Navigate,
   Route,
   Routes,
+  useParams,
   useSearchParams,
 } from 'react-router';
-import RunInfo from './pages/RunInfo.tsx';
 import Explore from './pages/Explore.tsx';
 
-// The standalone Search page merged into Runs; keep old bookmarks and
-// shared links working by mapping /search?q=… onto the seeded Runs page.
+// The standalone Search page merged into the runs surface; keep old
+// bookmarks and shared links working by mapping /search?q=… onto the
+// browser's seeded search.
 function LegacySearchRedirect() {
   const [params] = useSearchParams();
   const q = params.get('q');
   return <Navigate to={q ? `/?q=${encodeURIComponent(q)}` : '/'} replace />;
+}
+
+// Run deep links (REQ-runb.deeplink): /run/:runId renders the browser with
+// that run selected. The browser's URL state is the single source of
+// truth, so the route seeds the `run` param (preserving any others) and
+// replaces — the address a recipient sees is the browser's own.
+function RunDeepLink() {
+  const { runId } = useParams();
+  const [params] = useSearchParams();
+  const next = new URLSearchParams(params);
+  if (runId) next.set('run', runId);
+  const query = next.toString();
+  return <Navigate to={query ? `/?${query}` : '/'} replace />;
 }
 
 function App() {
@@ -24,9 +38,9 @@ function App() {
     <Provider value={client}>
       <BrowserRouter>
         <Routes>
-          <Route index element={<Home />} />
+          <Route index element={<RunBrowser />} />
           <Route path={'search'} element={<LegacySearchRedirect />} />
-          <Route path={'run/:runId'} element={<RunInfo />} />
+          <Route path={'run/:runId'} element={<RunDeepLink />} />
           <Route path={'explore'} element={<Explore />} />
           <Route path={'explore/snapshot/:code'} element={<Explore />} />
         </Routes>
