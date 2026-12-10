@@ -31,11 +31,7 @@ describe('visibleTagsForRow (design D5)', () => {
   it('renders a run-level tag on EVERY row of its run', () => {
     // The row carries neither of the linked tags' channels — a run-level
     // tag still renders (it is about the run, not a channel).
-    const visible = visibleTagsForRow(
-      [runLevel, linked, other],
-      ['ch-z'],
-      [],
-    );
+    const visible = visibleTagsForRow([runLevel, linked, other], ['ch-z'], []);
     expect(visible.map((t) => t.id)).toEqual(['t-run']);
   });
 
@@ -47,11 +43,7 @@ describe('visibleTagsForRow (design D5)', () => {
     );
     expect(inRow.map((t) => t.id)).toEqual(['t-run', 't-linked']);
 
-    const notInRow = visibleTagsForRow(
-      [runLevel, linked, other],
-      ['ch-z'],
-      [],
-    );
+    const notInRow = visibleTagsForRow([runLevel, linked, other], ['ch-z'], []);
     expect(notInRow.map((t) => t.id)).toEqual(['t-run']);
   });
 
@@ -143,18 +135,45 @@ describe('formatTagStamp', () => {
 
 describe('formatSpanDuration', () => {
   it('keeps sub-second spans in milliseconds', () => {
-    expect(formatSpanDuration('2026-12-10T08:00:00Z', '2026-12-10T08:00:00.500Z')).toBe('500ms');
+    expect(
+      formatSpanDuration('2026-12-10T08:00:00Z', '2026-12-10T08:00:00.500Z'),
+    ).toBe('500ms');
   });
 
   it('coarsens above a second', () => {
-    expect(formatSpanDuration('2026-12-10T08:00:00Z', '2026-12-10T08:00:05Z')).toBe('5s');
-    expect(formatSpanDuration('2026-12-10T08:00:00Z', '2026-12-10T08:00:01.500Z')).toBe('1.5s');
-    expect(formatSpanDuration('2026-12-10T08:00:00Z', '2026-12-10T08:01:30Z')).toBe('1m 30s');
-    expect(formatSpanDuration('2026-12-10T08:00:00Z', '2026-12-10T10:05:00Z')).toBe('2h 5m');
+    expect(
+      formatSpanDuration('2026-12-10T08:00:00Z', '2026-12-10T08:00:05Z'),
+    ).toBe('5s');
+    expect(
+      formatSpanDuration('2026-12-10T08:00:00Z', '2026-12-10T08:00:01.500Z'),
+    ).toBe('1.5s');
+    expect(
+      formatSpanDuration('2026-12-10T08:00:00Z', '2026-12-10T08:01:30Z'),
+    ).toBe('1m 30s');
+    expect(
+      formatSpanDuration('2026-12-10T08:00:00Z', '2026-12-10T10:05:00Z'),
+    ).toBe('2h 5m');
+  });
+
+  it('carries a rounding bump into the next unit instead of printing "60s"', () => {
+    // 59.95s rounds to a full minute: the minute carries (CR-ann-9) — and
+    // so does an hour-boundary bump (3599.95s is 1h 0m, not "60m 0s").
+    expect(
+      formatSpanDuration('2026-12-10T08:00:00Z', '2026-12-10T08:00:59.950Z'),
+    ).toBe('1m 0s');
+    expect(
+      formatSpanDuration('2026-12-10T08:00:00Z', '2026-12-10T08:59:59.950Z'),
+    ).toBe('1h 0m');
+    // One tick below the boundary stays in seconds (59.94s rounds to 59.9).
+    expect(
+      formatSpanDuration('2026-12-10T08:00:00Z', '2026-12-10T08:00:59.940Z'),
+    ).toBe('59.9s');
   });
 
   it('reads an em dash for an inverted or unparseable span', () => {
-    expect(formatSpanDuration('2026-12-10T09:00:00Z', '2026-12-10T08:00:00Z')).toBe('—');
+    expect(
+      formatSpanDuration('2026-12-10T09:00:00Z', '2026-12-10T08:00:00Z'),
+    ).toBe('—');
     expect(formatSpanDuration('garbage', '2026-12-10T08:00:00Z')).toBe('—');
   });
 });

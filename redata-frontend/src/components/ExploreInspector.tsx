@@ -51,6 +51,11 @@ interface ExploreInspectorProps {
    *  tag created in a replay session would violate the freeze —
    *  REQ-ann.snapshot). */
   tagsReadOnly: boolean;
+  /** True when the inspected run has no tag feed because the session is a
+   *  replay and the run is not one of the captured runs (annotations
+   *  design D3, CR-ann-7): the Tags section says so instead of the
+   *  misleading "No tags yet." */
+  tagsUnavailable: boolean;
 }
 
 /**
@@ -73,6 +78,7 @@ export function ExploreInspector({
   onEditTag,
   onDeleteTag,
   tagsReadOnly,
+  tagsUnavailable,
 }: ExploreInspectorProps) {
   return (
     <aside
@@ -113,6 +119,7 @@ export function ExploreInspector({
             onEditTag={onEditTag}
             onDeleteTag={onDeleteTag}
             tagsReadOnly={tagsReadOnly}
+            tagsUnavailable={tagsUnavailable}
           />
         ) : (
           <ChannelInspector
@@ -126,6 +133,7 @@ export function ExploreInspector({
             onEditTag={onEditTag}
             onDeleteTag={onDeleteTag}
             tagsReadOnly={tagsReadOnly}
+            tagsUnavailable={tagsUnavailable}
           />
         )}
       </div>
@@ -159,6 +167,7 @@ function RunInspector({
   onEditTag,
   onDeleteTag,
   tagsReadOnly,
+  tagsUnavailable,
 }: {
   runId: string;
   tags: Tag[];
@@ -167,6 +176,7 @@ function RunInspector({
   onEditTag: (tag: Tag) => void;
   onDeleteTag: (tag: Tag) => void;
   tagsReadOnly: boolean;
+  tagsUnavailable: boolean;
 }) {
   const [runState] = useQuery({ query: runQuery, variables: { id: runId } });
   const [channelsState] = useQuery({
@@ -271,6 +281,7 @@ function RunInspector({
         onEditTag={onEditTag}
         onDeleteTag={onDeleteTag}
         readOnly={tagsReadOnly}
+        unavailable={tagsUnavailable}
       />
     </>
   );
@@ -287,6 +298,7 @@ function ChannelInspector({
   onEditTag,
   onDeleteTag,
   tagsReadOnly,
+  tagsUnavailable,
 }: {
   channel: PlotChannel;
   plotted: boolean;
@@ -298,6 +310,7 @@ function ChannelInspector({
   onEditTag: (tag: Tag) => void;
   onDeleteTag: (tag: Tag) => void;
   tagsReadOnly: boolean;
+  tagsUnavailable: boolean;
 }) {
   return (
     <>
@@ -355,6 +368,7 @@ function ChannelInspector({
         onEditTag={onEditTag}
         onDeleteTag={onDeleteTag}
         readOnly={tagsReadOnly}
+        unavailable={tagsUnavailable}
       />
     </>
   );
@@ -376,6 +390,7 @@ function TagsSection({
   onEditTag,
   onDeleteTag,
   readOnly,
+  unavailable,
 }: {
   tags: Tag[];
   selectedTagId: string | null;
@@ -383,6 +398,10 @@ function TagsSection({
   onEditTag: (tag: Tag) => void;
   onDeleteTag: (tag: Tag) => void;
   readOnly: boolean;
+  /** The run has no tag feed in this session (a replay never captured
+   *  it — D3): the empty state says so instead of "No tags yet."
+   *  (CR-ann-7). */
+  unavailable: boolean;
 }) {
   const listRef = useRef<HTMLOListElement>(null);
 
@@ -403,7 +422,14 @@ function TagsSection({
         Tags{tags.length > 0 ? ` (${tags.length})` : ''}
       </h3>
       {tags.length === 0 ? (
-        <p className="mt-1 text-xs text-muted-foreground">No tags yet.</p>
+        unavailable ? (
+          <p className="mt-1 text-xs text-muted-foreground">
+            This run is not part of the snapshot — a replay shows the captured
+            runs' tags only.
+          </p>
+        ) : (
+          <p className="mt-1 text-xs text-muted-foreground">No tags yet.</p>
+        )
       ) : (
         <ol
           ref={listRef}
@@ -447,7 +473,10 @@ function TagsSection({
                         className="grid size-5 place-items-center text-muted-foreground hover:text-foreground"
                         onClick={() => onEditTag(tag)}
                       >
-                        <PencilSimpleIcon aria-hidden="true" className="size-3" />
+                        <PencilSimpleIcon
+                          aria-hidden="true"
+                          className="size-3"
+                        />
                       </button>
                       <button
                         type="button"

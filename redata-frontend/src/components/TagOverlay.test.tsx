@@ -1,0 +1,243 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { TagOverlay } from './TagOverlay';
+import type { PlotChannel } from '@/api/timeseries';
+import type { Tag } from '@/api/tags';
+
+// The overlay's rendering and gesture contracts (annotations design D4/D5):
+// markers and bands position from the lens window (the geometry rides a
+// ResizeObserver frame), dense anchors collapse into one count badge, the
+// popover offers the management surface off-mode, and the visibility rule
+// hides a hidden channel's linked tags.
+
+const LAYER_WIDTH = 600;
+
+// TagOverlay reads entries[0].contentRect.width — the shared drivable stub
+// fires EMPTY entries, so this suite installs its own: observe() fires the
+// callback once with the layer's width (the browser's first frame), and the
+// render's act() flushes the resulting width.
+class WidthResizeObserver {
+  constructor(private readonly callback: ResizeObserverCallback) {}
+
+  observe(): void {
+    this.callback(
+      [
+        {
+          contentRect: { width: LAYER_WIDTH },
+        } as unknown as ResizeObserverEntry,
+      ],
+      this as unknown as ResizeObserver,
+    );
+  }
+
+  unobserve(): void {}
+
+  disconnect(): void {}
+}
+
+const CHANNEL: PlotChannel = {
+  id: 'ch-1',
+  name: 'thrust',
+  unit: 'lbf',
+  sourceColumn: 'thrust [lbf]',
+  rowCount: 600,
+  tsMin: '2026-12-01T00:00:00Z',
+  tsMax: '2026-12-01T00:01:39Z',
+  runId: 'run-1',
+  runName: 'Static Fire #7',
+};
+
+// A 100-second window: the fractions land on binary-exact pixels (a point
+// at 50s draws at 300px of the 600px layer), so the position pins are exact.
+const WIN: [number, number] = [
+  Date.parse('2026-12-01T00:00:00Z'),
+  Date.parse('2026-12-01T00:01:40Z'),
+];
+
+const tag = (over: Partial<Tag> & Pick<Tag, 'id'>): Tag => ({
+  runId: 'run-1',
+  channelId: null,
+  start: '2026-12-01T00:00:50.000000Z',
+  end: null,
+  name: 'tag',
+  metadata: [],
+  createdAt: '2026-12-01T00:00:00Z',
+  updatedAt: '2026-12-01T00:00:00Z',
+  ...over,
+});
+
+function harness(
+  over: {
+    tags?: Tag[];
+    hiddenChannelIds?: string[];
+    tagMode?: boolean;
+    frozen?: boolean;
+    window?: [number, number] | null;
+    onSelectTag?: ReturnType<typeof vi.fn>;
+    onPlace?: ReturnType<typeof vi.fn>;
+    onEditTag?: ReturnType<typeof vi.fn>;
+    onDeleteTag?: ReturnType<typeof vi.fn>;
+  } = {},
+) {
+  const onSelectTag = over.onSelectTag ?? vi.fn();
+  const onPlace = over.onPlace ?? vi.fn();
+  const onEditTag = over.onEditTag ?? vi.fn();
+  const onDeleteTag = over.onDeleteTag ?? vi.fn();
+  render(
+    <TagOverlay
+      channels={[CHANNEL]}
+      tags={over.tags ?? []}
+      window={over.window === undefined ? WIN : over.window}
+      hiddenChannelIds={over.hiddenChannelIds ?? []}
+      tagMode={over.tagMode ?? false}
+      frozen={over.frozen ?? false}
+      selectedTagId={null}
+      onSelectTag={onSelectTag}
+      onPlace={onPlace}
+      onEditTag={onEditTag}
+      onDeleteTag={onDeleteTag}
+    />,
+  );
+  return { onSelectTag, onPlace, onEditTag, onDeleteTag };
+}
+
+beforeEach(() => {
+  globalThis.ResizeObserver =
+    WidthResizeObserver as unknown as typeof ResizeObserver;
+});
+
+describe('TagOverlay (markers)', () => {
+  it('renders a point marker at the anchor time', () => {
+    harness({ tags: [tag({ id: 't1', name: 'max Q' })] });
+    const marker = screen.getByRole('button', { name: /^Tag max Q at / });
+    expect(marker).toHaveAttribute('data-tag-name', 'max Q');
+    expect(marker).toHaveStyle({ left: '300px' });
+  });
+
+  it('renders a span band across the plot height', () => {
+    harness({
+      tags: [
+        tag({
+          id: 't1',
+          name: 'window',
+          start: '2026-12-01T00:00:25.000000Z',
+          end: '2026-12-01T00:01:15.000000Z',
+        }),
+      ],
+    });
+    const band = screen.getByRole('button', {
+      name: /^Tag window, span from .+ to .+$/,
+    });
+    expect(band).toHaveAttribute('data-tag-name', 'window');
+    expect(band).toHaveStyle({ left: '150px', width: '300px' });
+  });
+
+  it('collapses near-coincident points into one count badge', () => {
+    harness({
+      tags: [
+        tag({ id: 't1', name: 'a', start: '2026-12-01T00:00:50.000000Z' }),
+        tag({ id: 't2', name: 'b', start: '2026-12-01T00:00:51.000000Z' }),
+      ],
+    });
+    // The two slots sit 6px apart — inside the 10px chain threshold: one
+    // badge, and no single markers (the list stays authoritative).
+    expect(
+      screen.getByRole('img', { name: /2 tags at this position/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Tag a at / })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Tag b at / })).toBeNull();
+  });
+
+  it('renders nothing without a lens', () => {
+    harness({ tags: [tag({ id: 't1', name: 'max Q' })], window: null });
+    expect(document.querySelector('[data-tag-layer]')).toBeNull();
+  });
+});
+
+describe('TagOverlay (visibility rule, D5)', () => {
+  it("hides a hidden channel's linked tags, but not the run-level ones", () => {
+    harness({
+      tags: [
+        tag({ id: 't-linked', name: 'linked', channelId: 'ch-1' }),
+        tag({ id: 't-run', name: 'runlevel' }),
+      ],
+      hiddenChannelIds: ['ch-1'],
+    });
+    expect(
+      screen.queryByRole('button', { name: /^Tag linked at / }),
+    ).toBeNull();
+    expect(
+      screen.getByRole('button', { name: /^Tag runlevel at / }),
+    ).toBeTruthy();
+  });
+});
+
+describe('TagOverlay (the marker popover)', () => {
+  it('an off-mode marker click selects and opens the popover — never places', async () => {
+    const clicked = tag({
+      id: 't1',
+      name: 'max Q',
+      metadata: [{ key: 'phase', value: 'climb' }],
+    });
+    const { onSelectTag, onPlace } = harness({ tags: [clicked] });
+
+    await userEvent.click(
+      screen.getByRole('button', { name: /^Tag max Q at / }),
+    );
+
+    expect(onSelectTag).toHaveBeenCalledWith(clicked);
+    // The gesture handlers stay detached off-mode: a marker click is a
+    // selection, never a placement.
+    expect(onPlace).not.toHaveBeenCalled();
+    const popover = document.querySelector('[data-tag-popover]');
+    expect(popover).not.toBeNull();
+    expect(popover).toHaveTextContent('max Q');
+    expect(popover).toHaveTextContent('phase');
+    expect(popover).toHaveTextContent('climb');
+  });
+
+  it('the popover Edit and Delete hand the clicked tag to their callbacks', async () => {
+    const clicked = tag({ id: 't1', name: 'max Q' });
+    const { onEditTag, onDeleteTag } = harness({ tags: [clicked] });
+    const marker = screen.getByRole('button', { name: /^Tag max Q at / });
+
+    await userEvent.click(marker);
+    await userEvent.click(screen.getByRole('button', { name: /^Edit$/ }));
+    expect(onEditTag).toHaveBeenCalledWith(clicked);
+    // The popover closed with the edit; reopen it for the delete path.
+    expect(document.querySelector('[data-tag-popover]')).toBeNull();
+    await userEvent.click(marker);
+    await userEvent.click(screen.getByRole('button', { name: /^Delete$/ }));
+    expect(onDeleteTag).toHaveBeenCalledWith(clicked);
+  });
+
+  it('a frozen session popover carries no management buttons', async () => {
+    harness({ tags: [tag({ id: 't1', name: 'max Q' })], frozen: true });
+
+    await userEvent.click(
+      screen.getByRole('button', { name: /^Tag max Q at / }),
+    );
+
+    expect(document.querySelector('[data-tag-popover]')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: /^Edit$/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Delete$/ })).toBeNull();
+  });
+});
+
+describe('TagOverlay (the placement mode gate)', () => {
+  it('tag mode turns the layer into the capture surface', () => {
+    harness({ tagMode: true });
+    expect(document.querySelector('[data-tag-layer]')).toHaveAttribute(
+      'data-tag-overlay',
+      'placing',
+    );
+  });
+
+  it('off mode leaves the layer inert', () => {
+    harness();
+    expect(document.querySelector('[data-tag-layer]')).not.toHaveAttribute(
+      'data-tag-overlay',
+    );
+  });
+});

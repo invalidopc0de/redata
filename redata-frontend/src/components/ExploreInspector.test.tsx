@@ -33,6 +33,7 @@ function harness(
     onEditTag?: ReturnType<typeof vi.fn>;
     onDeleteTag?: ReturnType<typeof vi.fn>;
     tagsReadOnly?: boolean;
+    tagsUnavailable?: boolean;
   } = {},
 ) {
   const onAddToPlot = vi.fn();
@@ -61,6 +62,7 @@ function harness(
         onEditTag={onEditTag}
         onDeleteTag={onDeleteTag}
         tagsReadOnly={over.tagsReadOnly ?? false}
+        tagsUnavailable={over.tagsUnavailable ?? false}
       />
     </MemoryRouter>,
   );
@@ -123,5 +125,24 @@ describe('ExploreInspector (channel view)', () => {
     expect(screen.getByText('Plotted')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Remove from plot' }));
     expect(onRemoveFromPlot).toHaveBeenCalledWith('ch-thrust');
+  });
+});
+
+describe('ExploreInspector (Tags section)', () => {
+  it('says "No tags yet." for a run without tags', () => {
+    harness({ tags: [] });
+    expect(screen.getByText('No tags yet.')).toBeInTheDocument();
+  });
+
+  it('says the run-specific replay message for a run the replay never captured', () => {
+    // A run added during a seeded session has no tag feed (D3's freeze
+    // letter holds) — "No tags yet." would be a quiet lie (CR-ann-7).
+    harness({ tags: [], tagsUnavailable: true });
+    expect(
+      screen.getByText(
+        "This run is not part of the snapshot — a replay shows the captured runs' tags only.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('No tags yet.')).not.toBeInTheDocument();
   });
 });

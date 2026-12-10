@@ -117,7 +117,12 @@ export function TagOverlay({
   // D5's visibility rule, one code path for the live set and the frozen
   // set alike (the replay applies the same rules).
   const visible = useMemo(
-    () => visibleTagsForRow(tags, channels.map((c) => c.id), hiddenChannelIds),
+    () =>
+      visibleTagsForRow(
+        tags,
+        channels.map((c) => c.id),
+        hiddenChannelIds,
+      ),
     [tags, channels, hiddenChannelIds],
   );
 
@@ -154,7 +159,9 @@ export function TagOverlay({
     return map;
   }, [visible]);
 
-  // --- Placement gestures (tag mode on): click = point, drag = span ----
+  //
+  // Placement gestures (tag mode on): click = point, drag = span
+  //
 
   const gestureRef = useRef<{
     startX: number;
@@ -225,7 +232,9 @@ export function TagOverlay({
     }
   };
 
-  // --- The marker popover (click selects; the list scrolls) -------------
+  //
+  // The marker popover (click selects; the list scrolls)
+  //
 
   const popoverRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -240,9 +249,7 @@ export function TagOverlay({
 
   const handleMarkerClick = (tag: Tag, x: number) => {
     onSelectTag(tag);
-    setPopover((prev) =>
-      prev?.tag.id === tag.id ? null : { tag, x },
-    );
+    setPopover((prev) => (prev?.tag.id === tag.id ? null : { tag, x }));
   };
 
   if (!hasWindow) {
@@ -285,6 +292,7 @@ export function TagOverlay({
             if (startUs === null || endUs === null) return null;
             const left = Math.max(xOf(startUs / 1000), 0);
             const right = Math.min(xOf(endUs / 1000), width);
+            // Zero-width spans collapse here (list-only); out-of-window spans clamp away too.
             if (right <= left && right - left < 1) return null;
             const selected = tag.id === selectedTagId;
             return (
@@ -297,9 +305,7 @@ export function TagOverlay({
                   tag.start,
                 )} to ${formatTagStamp(tag.end)}`}
                 aria-pressed={selected}
-                onClick={() =>
-                  handleMarkerClick(tag, (left + right) / 2)
-                }
+                onClick={() => handleMarkerClick(tag, (left + right) / 2)}
                 className={`pointer-events-auto absolute inset-y-0 border-x transition-colors${
                   selected
                     ? ' border-primary bg-primary/30'
@@ -374,12 +380,15 @@ export function TagOverlay({
       </div>
       {/* The popover: a sibling of the marker layer (the layer clips its
           markers; the popover must not clip). Positioned at the marker's
-          x, flipped inward near the layer's right edge. */}
+          x, flipped inward near the layer's right edge. The overlay root
+          is pointer-events-none and the property inherits, so the card
+          re-enables it — without this the Edit/Delete buttons never
+          receive a click. */}
       {popover && (
         <div
           ref={popoverRef}
           data-tag-popover={popover.tag.id}
-          className="absolute top-6 z-20 w-52 rounded-md border bg-popover p-2 text-xs shadow-md"
+          className="pointer-events-auto absolute top-6 z-20 w-52 rounded-md border bg-popover p-2 text-xs shadow-md"
           style={{
             // The popover's x rides the MARKER's (layer-relative); the
             // popover is positioned against the plot area (the layer
@@ -398,10 +407,7 @@ export function TagOverlay({
               ? formatTagStamp(popover.tag.start)
               : `${formatTagStamp(popover.tag.start)} – ${formatTagStamp(
                   popover.tag.end,
-                )} (${formatSpanDuration(
-                  popover.tag.start,
-                  popover.tag.end,
-                )})`}
+                )} (${formatSpanDuration(popover.tag.start, popover.tag.end)})`}
           </p>
           {popover.tag.metadata.length > 0 && (
             <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">

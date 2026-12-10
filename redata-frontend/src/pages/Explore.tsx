@@ -54,6 +54,7 @@ import {
 } from '@/components/RunSelectorDialog';
 import { Splitter } from '@/components/Splitter';
 import { usePersistedWidth } from '@/lib/usePersistedWidth';
+import { jumpedWindow } from '@/lib/brush';
 import { zoomedWindow } from '@/lib/zoom';
 import RowStack from '@/components/RowStack';
 import {
@@ -217,11 +218,16 @@ function RunTagFeed({
   paused,
   revision,
   onTags,
+  onError,
 }: {
   runId: string;
   paused: boolean;
   revision: number;
   onTags: (runId: string, tags: Tag[]) => void;
+  /** The feed's failure surfaced up (CR-ann-3): a failed feed must not
+   *  read as an empty tag set — the parent carries it to the notice
+   *  idiom (visible AND announced). */
+  onError: (message: string) => void;
 }) {
   const [state, refetch] = useQuery({
     query: annotationsQuery,
@@ -237,6 +243,23 @@ function RunTagFeed({
   useEffect(() => {
     if (tags !== null) onTagsRef.current(runId, tags);
   }, [runId, tags]);
+
+  // The failure report (CR-ann-3): once per failure — the ref dedupes the
+  // repeated error renders one failure makes, and a success clears it so a
+  // LATER failure of the same message announces again.
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  const announcedErrorRef = useRef<string | null>(null);
+  useEffect(() => {
+    const message = state.error?.message;
+    if (message === undefined) {
+      announcedErrorRef.current = null;
+      return;
+    }
+    if (announcedErrorRef.current === message) return;
+    announcedErrorRef.current = message;
+    onErrorRef.current(message);
+  }, [state.error]);
 
   // The mount's own fetch covers the first paint; the revision bumps
   // (a save or delete landed) refetch every feed.
@@ -497,7 +520,9 @@ function Explore() {
   // announcements stay (visible AND announced). Lifecycle matches
   // seedError's: the next query start or removal clears it.
   const [plotNotice, setPlotNotice] = useState<string | null>(null);
-  // --- Tags (the annotations slice) -------------------------------------
+  //
+  // Tags (the annotations slice)
+  //
   // The live tag sets by run, fed by one RunTagFeed subscription per run
   // that needs them (plotted runs + the inspected run). The app runs
   // without a cache exchange, so the feeds are the single source: the
@@ -510,6 +535,14 @@ function Explore() {
   // session. Seeded in the same batch as the seed's rows; cleared when
   // the plot rolls back or the session leaves snapshot mode.
   const [frozenTags, setFrozenTags] = useState<Tag[] | null>(null);
+  // The runs the frozen set covers (annotations design D3): the captured
+  // channels' runs. A seeded session's feeds stay paused, so a run OUTSIDE
+  // this set has no tag feed at all — the inspector says so instead of the
+  // misleading "No tags yet." (CR-ann-7). Seeded in the same batch as the
+  // frozen tags; cleared with them.
+  const [frozenRunIds, setFrozenRunIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // Bumped after a successful tag mutation: every feed refetches (the
   // refreshSignal idiom — no cache exchange means no automatic refresh).
   const [tagsRevision, setTagsRevision] = useState(0);
@@ -845,6 +878,7 @@ function Explore() {
     // The rollback lands on a clean, fully usable LIVE Explore: the
     // frozen tag set and any tag selection go with the rolled-back plot.
     setFrozenTags(null);
+    setFrozenRunIds(new Set());
     setSelectedTagId(null);
   }, []);
 
@@ -881,6 +915,7 @@ function Explore() {
       // a revisit re-seeds it from the stored outcome.
       snapshotFetchRef.current = null;
       setFrozenTags(null);
+      setFrozenRunIds(new Set());
       // CR-5-1: settle STRANDED 'loading' rows at bare entry. The
       // double-navigation interleave — an op in flight on bare → navigate
       // to a code (the generation bumps) → back to bare before the lookup
@@ -945,6 +980,10 @@ function Explore() {
       // feeds pause while frozenTags is set, so post-capture changes
       // cannot leak.
       setFrozenTags(snap.tags);
+      // The captured runs ride along (CR-ann-7): the inspector's Tags
+      // section speaks for these runs' frozen tags; any other run's tags
+      // are unavailable in this session, and it says so.
+      setFrozenRunIds(new Set(channels.map((c) => c.runId)));
       // Same batch as the rows (CR-4-1): the seed IS a scope entry.
       scopePlottedRuns(channels);
       setQueriedRange(range);
@@ -2257,7 +2296,9 @@ function Explore() {
     return [from / 1000, to / 1000];
   }, [lensWindow, queriedRange]);
 
-  // --- Tag wiring (annotations design D4/D5) ---------------------------------
+  //
+  // Tag wiring (annotations design D4/D5)
+  //
 
   // The active tag map: the frozen set (grouped by run) in a seeded
   // session, the live feeds otherwise. One derivation both the overlays
@@ -2282,6 +2323,14 @@ function Explore() {
       : selection?.kind === 'channel'
         ? selection.channel.runId
         : null;
+
+  // A run the replay never captured has no tag feed (the feeds stay
+  // paused — D3's freeze letter): the Tags section says so instead of the
+  // misleading "No tags yet." (CR-ann-7).
+  const inspectorTagsUnavailable =
+    frozenTags !== null &&
+    inspectorRunId !== null &&
+    !frozenRunIds.has(inspectorRunId);
 
   // The feed set: every plotted run plus the inspected run (the
   // inspector shows tags for a run that may not be plotted). One
@@ -2343,20 +2392,33 @@ function Explore() {
 
   // The list path (design D4 / REQ-ann.view): select AND bring the anchor
   // into view — the shared lens jumps to a window centred on the anchor at
-  // the current span (the navigator's jump semantics), riding the ONE
-  // shared zoom path.
+  // the current span, riding the navigator's jump semantics: the span-
+  // preserving clamp against the full-run bounds (CR-ann-2 — an edge-
+  // anchored tag clamps at the run's edge instead of the window escaping
+  // it), through the ONE shared zoom path.
   const handleJumpToTag = useCallback(
     (tag: Tag) => {
       setSelectedTagId(tag.id);
       const anchorUs = parseEpochUs(tag.start);
       if (anchorUs === null || axisRange === null) return;
       const anchor = anchorUs / 1000;
-      const span = axisRange[1] - axisRange[0];
-      applyZoomWindow(anchor - span / 2, anchor + span / 2, {
+      const full = fullRunBounds(flatChannels);
+      let from: number;
+      let to: number;
+      if (full === null) {
+        // No channel vouches for bounds: nothing to clamp against — the
+        // centre-on-anchor window stands as-is.
+        const span = axisRange[1] - axisRange[0];
+        from = anchor - span / 2;
+        to = anchor + span / 2;
+      } else {
+        [from, to] = jumpedWindow(axisRange, anchor, full);
+      }
+      applyZoomWindow(from, to, {
         width: measuredPlotWidth(),
       });
     },
-    [axisRange, applyZoomWindow, measuredPlotWidth],
+    [axisRange, applyZoomWindow, measuredPlotWidth, flatChannels],
   );
 
   // Edit (design D6): the same form, prefilled; the picker shows the
@@ -2673,6 +2735,7 @@ function Explore() {
           onEditTag={handleEditTag}
           onDeleteTag={handleDeleteTag}
           tagsReadOnly={frozenTags !== null}
+          tagsUnavailable={inspectorTagsUnavailable}
         />
         {!inspectorOpen && (
           <InspectorRail onOpen={() => setInspectorOpen(true)} />
@@ -2705,7 +2768,8 @@ function Explore() {
           subscription per run that needs tags — the plotted runs plus the
           inspected run. Paused in replay: the frozen set replaces the
           live table entirely (REQ-ann.snapshot — a seeded session never
-          queries live tags). */}
+          queries live tags). A failed feed surfaces through the
+          plot-notice idiom instead of reading as an empty set (CR-ann-3). */}
       {feedRunIds.map((runId) => (
         <RunTagFeed
           key={runId}
@@ -2713,6 +2777,7 @@ function Explore() {
           paused={frozenTags !== null}
           revision={tagsRevision}
           onTags={handleFeedTags}
+          onError={announcePlotNotice}
         />
       ))}
 

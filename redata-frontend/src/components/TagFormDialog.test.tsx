@@ -16,9 +16,10 @@ const { createMock, updateMock } = vi.hoisted(() => ({
 }));
 
 vi.mock('urql', async () => {
-  const ops = await vi.importActual<typeof import('@/api/operations')>(
-    '@/api/operations',
-  );
+  const ops =
+    await vi.importActual<typeof import('@/api/operations')>(
+      '@/api/operations',
+    );
   return {
     useMutation: (doc: unknown) => {
       if (doc === ops.createAnnotationDocument) return [null, createMock];
@@ -86,9 +87,7 @@ describe('TagFormDialog (create)', () => {
     });
 
     await userEvent.type(screen.getByLabelText('Name'), 'max Q');
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Place tag' }),
-    );
+    await userEvent.click(screen.getByRole('button', { name: 'Place tag' }));
 
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
     const input = createMock.mock.calls[0][0].input;
@@ -166,9 +165,7 @@ describe('TagFormDialog (create)', () => {
     // does not pre-block); the rejection is the visible reason.
     await userEvent.click(screen.getByRole('button', { name: 'Place tag' }));
 
-    expect(
-      await screen.findByText('tag name must not be empty'),
-    ).toBeTruthy();
+    expect(await screen.findByText('tag name must not be empty')).toBeTruthy();
     expect(onNotice).toHaveBeenCalledWith('tag name must not be empty');
     expect(onSaved).not.toHaveBeenCalled();
   });
@@ -186,9 +183,7 @@ describe('TagFormDialog (edit)', () => {
     );
     // The link is immutable after placement: the picker shows it,
     // disabled (design D2's update surface carries name and metadata).
-    const trigger = screen
-      .getByRole('combobox')
-      .closest('button');
+    const trigger = screen.getByRole('combobox').closest('button');
     expect(trigger).toBeDisabled();
   });
 
