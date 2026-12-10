@@ -1510,6 +1510,29 @@ and it contradicts itself. The punch list for the docs pass:
    the systems-kind data-model question, narrow-screen behavior, and the
    honest scale story (Postgres holds 1000s of runs trivially — no
    Elasticsearch-class infrastructure).
+
+   **SystemGroup proposal (Mark, 2026-12-09):** the second grouping
+   axis as a first-class concept — a SystemGroup is a location, a type
+   ("Launch Sites"), etc., and can contain systems and/or other
+   SystemGroups (recursive). This replaces the flat "kind column" idea
+   with a group tree the run-browser's left pane renders directly (the
+   mockup's kind-groups become root-level groups). Orchestrator's design
+   read for the direction round: v1 = self-referential
+   `redata_system_groups` (parent_id, nullable root; recursive CTE for
+   subtree rollups) + `redata_systems.group_id` (nullable; backfill =
+   implicit root) — ONE membership path per system; runs stay attached
+   to systems, never to groups (single attribution chain; group views
+   = rollups over the subtree's systems); group deletion orphans its
+   systems to root and promotes subgroups — never cascades to
+   systems/runs; the tree-vs-facet tension (a system that is both a
+   ground station AND in Europe) resolves later via system properties
+   as facets if one-axis trees prove too rigid — M2M membership is the
+   heavier alternative, not recommended for v1. Open questions for the
+   round: global vs per-parent name uniqueness; how much group-management
+   UI vs a migration-seeded tree (50 systems are likely configured once,
+   not daily); the GraphQL shape (nested systemTree query vs flat groups
+   + parent links); and whether the runs filter gains groupId (subtree
+   IN-filter) alongside systemId.
 3. **Resolve the two `TODO` use cases** (HITL, Flight Data Recording):
    draft honest short paragraphs from the campaign context or fold the
    section down — a README with TODO bodies reads abandoned. Mark's call
