@@ -169,7 +169,10 @@ export function TreeRow({
       }}
       className={cn(TREE_TOKENS.row, className)}
     >
-      <div className="flex items-center gap-1">
+      {/* The shared row height lives here: min-h-6 (24px — the caret's
+          footprint) with the slots centered inside it, so every row of
+          both trees lands on one height whatever its content. */}
+      <div className="flex min-h-6 items-center gap-1">
         {expandable ? (
           <TreeCaret
             expanded={!!expanded}
