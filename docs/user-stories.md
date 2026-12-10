@@ -1300,3 +1300,133 @@ types can be added later without reworking the stack or existing rows.
 - **Entry/exit:** n/a.
 - **Derived requirements:** REQ-ts.row-types
 - **Status:** approved (PDR passed 2026-12-09)
+
+## Stories — annotations (slice: annotations — proposed)
+
+Tags anchored at specific points in a run's timeline — each with a name and
+user-configurable key/value metadata (Mark, chat 2026-12-09: "essentially
+tags at specific data point in a run, with a name and some user-configurable
+key/value metadata associated with them"). Annotations are the data-review
+workflow's marking object: phase 1 engineers flag events by hand while
+reviewing; phase 2 analysis jobs record their results back as annotations
+(three-phase model, `~/mark-kb` data-review-phases note). This slice starts
+what the plot-link scope round deferred. Stated assumptions the scope round
+confirms or corrects: tags are server-persisted and shared (not session-only,
+unlike row layouts); the anchor is a point at the run's storage time
+precision (spans and channel association stay possible as additive schema
+evolution); metadata is free-form ordered string key/value; creation happens
+from the plot at an anchor time; tags render as markers plus a browsable
+list; any user manages any tag (no auth model); the Python client's tag
+methods are a fast-follow behind the GraphQL contract; snapshots do not embed
+tags.
+
+Flow map (screens and states; the data flow lives in
+`docs/design/annotations/design.md` once the scope round closes):
+
+```d2
+direction: right
+
+engineer: Test engineer {
+  explore: Explore (row stack)
+  tags: Tag list
+}
+server: reData server {
+  gql: GraphQL surface
+  pg: Postgres (annotations table)
+}
+pipeline: Analysis pipeline (phase 2 seam) {
+  client: Python client (fast-follow)
+}
+
+engineer.explore -> server.gql: place tag at an anchor time (name + metadata)
+engineer.tags -> server.gql: edit / delete
+server.gql -> server.pg: persist run-scoped tags
+engineer.explore: markers at anchor times; jump-to from the list
+pipeline.client -> server.gql: create / read tags
+```
+
+### US-ann.place: Tag the moment that mattered
+
+As a test engineer reviewing a run, I want to place a named tag at a point in
+the run's timeline — with whatever key/value notes I need — so that the
+events I care about stay marked where I'll look for them, and the marking
+survives my session.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the plot (placement gesture at an anchor time + a composer
+  for name and metadata); the `annotations` GraphQL surface.
+- **Acceptance criteria:**
+  - Given a run with data, when I mark a point in its timeline, then a tag
+    exists anchored to that run at that time, carrying the name I gave and
+    the key/value metadata I configured — the keys are mine to choose.
+  - Given a tag, its anchor is the run's data time (storage precision), not
+    a screen position or a session: it persists and is visible to anyone who
+    opens the run.
+  - Given an invalid placement (empty name, unknown run), the tag is
+    rejected with a visible reason and nothing persists.
+- **States:** composing (name + metadata) / placed / rejected.
+- **Entry/exit:** from Explore's plot; exits stay in place (the tag appears).
+- **Derived requirements:** REQ-ann.model, REQ-ann.create
+- **Status:** proposed (scope round pending)
+
+### US-ann.view: See the flags when I look at the data
+
+As a test engineer, I want tags visible at their anchor times on the plot and
+browsable as a list, so that I can scan a run for flagged moments, read what
+they say, and jump to any of them.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the plot (markers at anchor times); the tag list; the
+  `annotations` GraphQL surface.
+- **Acceptance criteria:**
+  - Given a run with tags, when its data is plotted, then each tag appears
+    as a marker at its anchor time, carrying its name.
+  - Given the tag list for a run, I see each tag's name and metadata and can
+    select one to bring its anchor into view (the plot moves to its time).
+  - Given a run without tags, the list is quiet and the plot unmarked — no
+    empty-state dead ends.
+- **States:** no tags / tags present.
+- **Entry/exit:** Explore (markers), the list surface (browse); exits stay.
+- **Derived requirements:** REQ-ann.view
+- **Status:** proposed (scope round pending)
+
+### US-ann.manage: Keep the flags honest
+
+As a test engineer, I want to edit a tag's name and metadata or delete a tag,
+so that annotations stay true as my understanding of the run evolves.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the tag list / composer; the `annotations` GraphQL surface.
+- **Acceptance criteria:**
+  - Given a tag, I can change its name and its key/value metadata; the
+    change is visible to every viewer of the run.
+  - Given a tag, I can delete it — confirmed, because the deletion is
+    permanent (the codebase's confirm pattern for losses) — and it leaves the
+    plot and the list.
+  - Given no auth model (REQ-security.no-auth), any user manages any tag;
+    there is no ownership or permission layer to design around.
+- **States:** editing / deleted.
+- **Entry/exit:** the list surface; exits stay.
+- **Derived requirements:** REQ-ann.manage
+- **Status:** proposed (scope round pending)
+
+### US-ann.record: Results recorded as annotations (the phase-2 seam)
+
+As an analysis-pipeline engineer, I want to create and read tags through the
+same public API the UI uses, so that automated review results get recorded
+along with the run without a private path.
+
+- **Priority:** 2 (should ship) — the GraphQL contract is slice 1; the
+  Python client's tag methods are a fast-follow.
+- **Interface:** the `annotations` GraphQL surface; the Python client
+  (fast-follow).
+- **Acceptance criteria:**
+  - Given the GraphQL surface, tags are created, read, updated, and deleted
+    through public operations — the UI rides the same contract, no private
+    write path exists.
+  - Given the Python client (fast-follow), an analysis job records its
+    results as tags on the run it analysed.
+- **States:** n/a.
+- **Entry/exit:** n/a.
+- **Derived requirements:** REQ-ann.api
+- **Status:** proposed (scope round pending)
