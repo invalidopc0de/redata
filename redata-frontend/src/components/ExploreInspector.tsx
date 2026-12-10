@@ -1,17 +1,20 @@
-import { Fragment } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import { useQuery } from 'urql';
 import { Link } from 'react-router';
 import {
   ArrowRightIcon,
   CaretRightIcon,
   CheckIcon,
+  PencilSimpleIcon,
   PlusIcon,
   SidebarIcon,
+  TrashIcon,
   WarningOctagonIcon,
   XIcon,
 } from '@phosphor-icons/react';
 import { ingestJobsQuery, runChannelsQuery, runQuery } from '@/api/operations';
 import { formatUtcRange, type PlotChannel } from '@/api/timeseries';
+import { formatSpanDuration, formatTagStamp, type Tag } from '@/api/tags';
 import type { TreeSelection } from '@/components/ChannelTree';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -28,6 +31,26 @@ interface ExploreInspectorProps {
   onAddToPlot: (channel: PlotChannel) => void;
   onRemoveFromPlot: (id: string) => void;
   onToggleCollapsed: () => void;
+  /**
+   * The selected run's tags (annotations design D4: the inspector's Tags
+   * section) — live, or the snapshot's frozen set in a replay session.
+   * Explore owns the fetch (one query per run wherever it is needed) and
+   * passes the set for the current selection's run.
+   */
+  tags: Tag[];
+  /** The tag selected on the plot (a marker click): the list scrolls to
+   *  its entry. Null when nothing is selected. */
+  selectedTagId: string | null;
+  /** A list entry was selected: select it AND bring its anchor into view
+   *  (the shared lens jumps to a window centred on the anchor at the
+   *  current span — REQ-ann.view's "bring into view"). */
+  onJumpToTag: (tag: Tag) => void;
+  onEditTag: (tag: Tag) => void;
+  onDeleteTag: (tag: Tag) => void;
+  /** Snapshot replay: the frozen set renders, management stays off (a
+   *  tag created in a replay session would violate the freeze —
+   *  REQ-ann.snapshot). */
+  tagsReadOnly: boolean;
 }
 
 /**
@@ -44,6 +67,12 @@ export function ExploreInspector({
   onAddToPlot,
   onRemoveFromPlot,
   onToggleCollapsed,
+  tags,
+  selectedTagId,
+  onJumpToTag,
+  onEditTag,
+  onDeleteTag,
+  tagsReadOnly,
 }: ExploreInspectorProps) {
   return (
     <aside
@@ -76,13 +105,27 @@ export function ExploreInspector({
             Select a run or channel to inspect.
           </p>
         ) : selection.kind === 'run' ? (
-          <RunInspector runId={selection.id} />
+          <RunInspector
+            runId={selection.id}
+            tags={tags}
+            selectedTagId={selectedTagId}
+            onJumpToTag={onJumpToTag}
+            onEditTag={onEditTag}
+            onDeleteTag={onDeleteTag}
+            tagsReadOnly={tagsReadOnly}
+          />
         ) : (
           <ChannelInspector
             channel={selection.channel}
             plotted={plottedIds.has(selection.channel.id)}
             onAdd={() => onAddToPlot(selection.channel)}
             onRemove={() => onRemoveFromPlot(selection.channel.id)}
+            tags={tags}
+            selectedTagId={selectedTagId}
+            onJumpToTag={onJumpToTag}
+            onEditTag={onEditTag}
+            onDeleteTag={onDeleteTag}
+            tagsReadOnly={tagsReadOnly}
           />
         )}
       </div>
@@ -108,7 +151,23 @@ export function InspectorRail({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-function RunInspector({ runId }: { runId: string }) {
+function RunInspector({
+  runId,
+  tags,
+  selectedTagId,
+  onJumpToTag,
+  onEditTag,
+  onDeleteTag,
+  tagsReadOnly,
+}: {
+  runId: string;
+  tags: Tag[];
+  selectedTagId: string | null;
+  onJumpToTag: (tag: Tag) => void;
+  onEditTag: (tag: Tag) => void;
+  onDeleteTag: (tag: Tag) => void;
+  tagsReadOnly: boolean;
+}) {
   const [runState] = useQuery({ query: runQuery, variables: { id: runId } });
   const [channelsState] = useQuery({
     query: runChannelsQuery,
@@ -205,6 +264,14 @@ function RunInspector({ runId }: { runId: string }) {
           </dl>
         </div>
       )}
+      <TagsSection
+        tags={tags}
+        selectedTagId={selectedTagId}
+        onJumpToTag={onJumpToTag}
+        onEditTag={onEditTag}
+        onDeleteTag={onDeleteTag}
+        readOnly={tagsReadOnly}
+      />
     </>
   );
 }
@@ -214,11 +281,23 @@ function ChannelInspector({
   plotted,
   onAdd,
   onRemove,
+  tags,
+  selectedTagId,
+  onJumpToTag,
+  onEditTag,
+  onDeleteTag,
+  tagsReadOnly,
 }: {
   channel: PlotChannel;
   plotted: boolean;
   onAdd: () => void;
   onRemove: () => void;
+  tags: Tag[];
+  selectedTagId: string | null;
+  onJumpToTag: (tag: Tag) => void;
+  onEditTag: (tag: Tag) => void;
+  onDeleteTag: (tag: Tag) => void;
+  tagsReadOnly: boolean;
 }) {
   return (
     <>
@@ -267,6 +346,134 @@ function ChannelInspector({
           </Button>
         )}
       </div>
+      <TagsSection
+        tags={tags}
+        selectedTagId={selectedTagId}
+        onJumpToTag={onJumpToTag}
+        onEditTag={onEditTag}
+        onDeleteTag={onDeleteTag}
+        readOnly={tagsReadOnly}
+      />
     </>
+  );
+}
+
+/**
+ * The run's tag list (annotations design D4 / REQ-ann.view): name, anchor
+ * stamp, span duration when set, and the metadata pairs; selecting an
+ * entry brings its anchor into view (the caller jumps the shared lens).
+ * The list is the authoritative surface for dense anchors — clustered
+ * markers on the plot collapse to a count badge, and every tag here
+ * remains reachable. Edit/Delete follow the management rules (D6): the
+ * frozen set in a replay session renders read-only.
+ */
+function TagsSection({
+  tags,
+  selectedTagId,
+  onJumpToTag,
+  onEditTag,
+  onDeleteTag,
+  readOnly,
+}: {
+  tags: Tag[];
+  selectedTagId: string | null;
+  onJumpToTag: (tag: Tag) => void;
+  onEditTag: (tag: Tag) => void;
+  onDeleteTag: (tag: Tag) => void;
+  readOnly: boolean;
+}) {
+  const listRef = useRef<HTMLOListElement>(null);
+
+  // A marker click selects on the plot: the list scrolls to the entry
+  // (design D4 — "the list scrolls to it"). The deps ride the tags too:
+  // a refetch that reorders the list re-finds the entry.
+  useEffect(() => {
+    if (selectedTagId === null) return;
+    const entry = listRef.current?.querySelector<HTMLElement>(
+      `[data-tag-entry="${selectedTagId}"]`,
+    );
+    entry?.scrollIntoView({ block: 'nearest' });
+  }, [selectedTagId, tags]);
+
+  return (
+    <div className="mt-4">
+      <h3 className="text-xs font-medium text-muted-foreground">
+        Tags{tags.length > 0 ? ` (${tags.length})` : ''}
+      </h3>
+      {tags.length === 0 ? (
+        <p className="mt-1 text-xs text-muted-foreground">No tags yet.</p>
+      ) : (
+        <ol
+          ref={listRef}
+          data-testid="tag-list"
+          className="mt-1 space-y-1.5 text-xs"
+        >
+          {tags.map((tag) => {
+            const selected = tag.id === selectedTagId;
+            return (
+              <li
+                key={tag.id}
+                data-tag-entry={tag.id}
+                className={cn(
+                  'rounded border px-2 py-1.5',
+                  selected && 'border-primary/60 bg-primary/10',
+                )}
+              >
+                <div className="flex items-start justify-between gap-1">
+                  <button
+                    type="button"
+                    data-tag-select={tag.id}
+                    className="min-w-0 flex-1 text-left font-medium hover:text-link"
+                    aria-pressed={selected}
+                    onClick={() => onJumpToTag(tag)}
+                  >
+                    <span className="block truncate">{tag.name}</span>
+                    <span className="block font-mono tabular-nums text-muted-foreground">
+                      {tag.end === null
+                        ? formatTagStamp(tag.start)
+                        : `${formatTagStamp(tag.start)} – ${formatTagStamp(
+                            tag.end,
+                          )} (${formatSpanDuration(tag.start, tag.end)})`}
+                    </span>
+                  </button>
+                  {!readOnly && (
+                    <span className="flex shrink-0 -mr-1">
+                      <button
+                        type="button"
+                        aria-label={`Edit tag ${tag.name}`}
+                        title="Edit tag"
+                        className="grid size-5 place-items-center text-muted-foreground hover:text-foreground"
+                        onClick={() => onEditTag(tag)}
+                      >
+                        <PencilSimpleIcon aria-hidden="true" className="size-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete tag ${tag.name}`}
+                        title="Delete tag"
+                        className="grid size-5 place-items-center text-muted-foreground hover:text-destructive"
+                        onClick={() => onDeleteTag(tag)}
+                      >
+                        <TrashIcon aria-hidden="true" className="size-3" />
+                      </button>
+                    </span>
+                  )}
+                </div>
+                {tag.metadata.length > 0 && (
+                  <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
+                    {tag.metadata.map((kv, i) => (
+                      <Fragment key={i}>
+                        <dt className="text-muted-foreground">{kv.key}</dt>
+                        <dd className="truncate">{kv.value}</dd>
+                      </Fragment>
+                    ))}
+                  </dl>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </div>
   );
 }

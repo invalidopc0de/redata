@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   CaretDoubleDownIcon,
   CaretDoubleUpIcon,
@@ -6,6 +6,7 @@ import {
   CornersOutIcon,
   EyeIcon,
   EyeSlashIcon,
+  FlagIcon,
   XIcon,
 } from '@phosphor-icons/react';
 import {
@@ -13,7 +14,9 @@ import {
   seriesLabels,
   type PlotChannel,
 } from '@/api/timeseries';
+import type { Tag } from '@/api/tags';
 import TimeseriesPlot, { type TimeseriesPlotHandle } from './TimeseriesPlot';
+import { TagOverlay } from './TagOverlay';
 import { formatValue, seriesColor } from './seriesStyle';
 import { valuesAtCursorTime, type Row, type RowData } from './rowModel';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -81,6 +84,27 @@ interface RowPanelProps {
   /** The insertion line's edge while another row is dragged over this one. */
   insertEdge: 'top' | 'bottom' | null;
   onReorderPointerDown: (rowId: string, event: React.PointerEvent) => void;
+  /**
+   * The row's run's tags (annotations design D4/D5): the run-level ones
+   * and the channel-linked ones whose channels are in this row. Explore
+   * owns the fetch (live, or the snapshot's frozen set in a replay
+   * session) and passes the resolved set.
+   */
+  tags: Tag[];
+  /** The shared lens (epoch ms) — the marker positions ride it (design
+   *  D4: position computed per render from the lens window). */
+  tagWindow: [number, number] | null;
+  /** The tag selected on the plot (marker click or list selection). */
+  selectedTagId: string | null;
+  /** False in snapshot replay: the frozen set renders, but the tag-mode
+   *  toggle and placement stay off (REQ-ann.snapshot's freeze). */
+  canTag: boolean;
+  /** A placement gesture resolved (click = point, drag = span): the
+   *  parent opens the form with the anchor and this row's context. */
+  onPlaceTag: (rowId: string, anchor: { startMs: number; endMs: number | null }) => void;
+  onSelectTag: (tag: Tag) => void;
+  onEditTag: (tag: Tag) => void;
+  onDeleteTag: (tag: Tag) => void;
 }
 
 /**
@@ -114,8 +138,22 @@ function RowPanel({
   reorderDragging,
   insertEdge,
   onReorderPointerDown,
+  tags,
+  tagWindow,
+  selectedTagId,
+  canTag,
+  onPlaceTag,
+  onSelectTag,
+  onEditTag,
+  onDeleteTag,
 }: RowPanelProps) {
   const labels = useMemo(() => seriesLabels(channels), [channels]);
+  // Tag placement mode (design D4: a MODE, not a modifier): the row's
+  // own toggle — while on, the plot's click places a point tag and a drag
+  // places a span; off-mode, the shipped gesture family is untouched (the
+  // overlay stops capturing). Row-local view state, like the collapsed
+  // set: no re-query, no stack broadcast.
+  const [tagMode, setTagMode] = useState(false);
   // Per-channel collapse (item 17): the row holds the collapsed set; the
   // count reads "N of M channels" while any are collapsed, and the plot
   // hides the collapsed channels' traces (hiddenChannelIds below).
@@ -215,6 +253,36 @@ function RowPanel({
                 6px inside it. Both controls move together; their spacing
                 is preserved. */}
               <span className="flex -mr-1.5">
+                {/* The tag-mode toggle (annotations design D4): a MODE,
+                    not a modifier — aria-pressed like any toolbar toggle,
+                    reversible, and the plot's gesture family stays
+                    untouched while it is off. Hidden in replay: the
+                    frozen set renders, placement does not. */}
+                {canTag && (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-pressed={tagMode}
+                    aria-label="Tag mode"
+                    title={
+                      tagMode
+                        ? 'Tag mode on: click places a point tag, drag places a span'
+                        : 'Turn on tag mode: click places a point tag, drag places a span'
+                    }
+                    className={
+                      tagMode
+                        ? 'bg-accent text-accent-foreground hover:bg-accent/80'
+                        : undefined
+                    }
+                    onClick={() => setTagMode((prev) => !prev)}
+                  >
+                    <FlagIcon
+                      aria-hidden="true"
+                      weight={tagMode ? 'fill' : 'regular'}
+                      className="size-3"
+                    />
+                  </Button>
+                )}
                 {/* The fold slot (item 18): the manual collapse — folds
                     JUST this row to a header strip, without entering focus
                     mode. The Windows-window order [fold][focus][close]. */}
@@ -362,6 +430,22 @@ function RowPanel({
               onZoomInterim={(range) => onZoomInterim(row.id, range)}
             />
           )}
+          {/* The tag markers ride the same plot area (annotations design
+              D4): positioned from the shared lens, never per-pixel DOM.
+              The overlay captures gestures only while tag mode is on. */}
+          <TagOverlay
+            channels={channels}
+            tags={tags}
+            window={tagWindow}
+            hiddenChannelIds={row.collapsedChannelIds}
+            tagMode={tagMode}
+            frozen={!canTag}
+            selectedTagId={selectedTagId}
+            onSelectTag={onSelectTag}
+            onPlace={(anchor) => onPlaceTag(row.id, anchor)}
+            onEditTag={onEditTag}
+            onDeleteTag={onDeleteTag}
+          />
         </div>
       </div>
     </div>

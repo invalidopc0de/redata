@@ -5,6 +5,7 @@ import {
   XIcon,
 } from '@phosphor-icons/react';
 import { fullRunBounds, seriesLabels, type PlotChannel } from '@/api/timeseries';
+import type { Tag } from '@/api/tags';
 import { timeAxisSplits, timeAxisValues, utcShiftedDate } from './timeAxis';
 import RowPanel from './RowPanel';
 import RunNavigator from './RunNavigator';
@@ -22,6 +23,10 @@ interface ReorderState {
   overId: string | null;
   after: boolean;
 }
+
+/** The empty tag set: a stable identity so a row without tags does not
+ *  churn the overlay's memo deps on every re-render. */
+const NO_TAGS: Tag[] = [];
 
 /**
  * The stack's shared time axis (design D5, REQ-ts.row-cursor): the timeAxis
@@ -220,6 +225,21 @@ interface RowStackProps {
   registerHandle: (rowId: string, handle: TimeseriesPlotHandle | null) => void;
   /** A row was dragged onto another: reorder the stack (REQ-ts.row-arrange). */
   onReorder: (dragId: string, targetId: string, after: boolean) => void;
+  /**
+   * The tags by run (annotations design D4/D5): live, or the snapshot's
+   * frozen set in a replay session. A row's markers draw the union of
+   * its runs' sets (a row is usually single-run).
+   */
+  tagsByRun: Record<string, Tag[]>;
+  /** The tag selected on the plot (marker click or list selection). */
+  selectedTagId: string | null;
+  /** False in snapshot replay: the tag-mode toggle and placement stay
+   *  off (REQ-ann.snapshot's freeze). */
+  canTag: boolean;
+  onPlaceTag: (rowId: string, anchor: { startMs: number; endMs: number | null }) => void;
+  onSelectTag: (tag: Tag) => void;
+  onEditTag: (tag: Tag) => void;
+  onDeleteTag: (tag: Tag) => void;
 }
 
 /**
@@ -261,6 +281,13 @@ function RowStack({
   onToggleRowFold,
   registerHandle,
   onReorder,
+  tagsByRun,
+  selectedTagId,
+  canTag,
+  onPlaceTag,
+  onSelectTag,
+  onEditTag,
+  onDeleteTag,
 }: RowStackProps) {
   const [reorder, setReorder] = useState<ReorderState | null>(null);
   const stackRef = useRef<HTMLDivElement>(null);
@@ -336,6 +363,32 @@ function RowStack({
   // value and can never disagree about whether focus mode is on.
   const expandedRow =
     expandedId !== null ? rows.find((r) => r.id === expandedId) ?? null : null;
+
+  // Each row's tag set: the union of its runs' sets, ordered by start
+  // then name (the list query's contract — a single-run row's server
+  // order survives the sort untouched). Stable identity per (rows,
+  // tagsByRun) so the overlay's memo deps do not churn on cursor steps.
+  const tagsByRow = useMemo(() => {
+    const map = new Map<string, Tag[]>();
+    for (const row of rows) {
+      const chans = channelsByRow.get(row.id) ?? [];
+      const runIds = [...new Set(chans.map((c) => c.runId))];
+      const merged: Tag[] = [];
+      for (const rid of runIds) merged.push(...(tagsByRun[rid] ?? []));
+      // A single-run row keeps the server's canonical order (start, then
+      // name — exact at the storage precision); only the multi-run merge
+      // re-sorts, and Date.parse's millisecond stop is ample for ordering
+      // two runs' anchors.
+      if (runIds.length > 1) {
+        merged.sort((a, b) => {
+          const cmp = Date.parse(a.start) - Date.parse(b.start);
+          return cmp !== 0 ? cmp : a.name.localeCompare(b.name);
+        });
+      }
+      map.set(row.id, merged);
+    }
+    return map;
+  }, [rows, channelsByRow, tagsByRun]);
 
   // The navigator's full range (CDR item 14): the union of the plotted
   // channels' bounds — the same source fullRunBounds anchors the zoom
@@ -567,6 +620,14 @@ function RowStack({
           : null
       }
       onReorderPointerDown={startReorder}
+      tags={tagsByRow.get(row.id) ?? NO_TAGS}
+      tagWindow={axisRange ?? null}
+      selectedTagId={selectedTagId}
+      canTag={canTag}
+      onPlaceTag={onPlaceTag}
+      onSelectTag={onSelectTag}
+      onEditTag={onEditTag}
+      onDeleteTag={onDeleteTag}
     />
   );
 

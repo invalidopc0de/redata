@@ -101,6 +101,12 @@ vi.mock('@/api/operations', () => ({
   seriesQuery: { kind: 'series' },
   plotSnapshotQuery: { kind: 'snapshot' },
   createPlotSnapshotDocument: { kind: 'createSnapshot' },
+  // The tag feeds and the placement form's mutations (the nav's New Run
+  // action reads the systems list and creates runs).
+  annotationsQuery: { kind: 'annotations' },
+  createAnnotationDocument: { kind: 'createAnnotation' },
+  updateAnnotationDocument: { kind: 'updateAnnotation' },
+  deleteAnnotationDocument: { kind: 'deleteAnnotation' },
   // The nav's New Run action reads the systems list and creates runs.
   systemsQuery: { kind: 'systems' },
   createRunDocument: { kind: 'createRun' },
@@ -991,6 +997,9 @@ const FROZEN: Snapshot = {
       runName: RUN_A.name,
     },
   ],
+  // The frozen tag set (annotations design D3): this fixture's capture
+  // predates tags, so it carries the empty set — old snapshots' shape.
+  tags: [],
 };
 
 describe('Explore snapshot mode', () => {
