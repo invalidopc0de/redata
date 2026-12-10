@@ -255,6 +255,14 @@ suites pin it, and the slice's full e2e run (after this commit) is the
 safety net for both trees. Any behavior change needed to fit the scaffold
 is a stop-and-report, not a silent change.
 
+Outcome (2026-12-10, commit `c18ea7c`): the measurement landed on the
+first branch — a `useTreeNav` hook plus TreeRow/TreeGroup/TreeCaret row
+primitives and TREE_TOKENS, the shared surface being ~90 lines of
+keyboard model plus the caret idiom and the aria set. A Tree component
+with per-kind renderers was ruled out: both trees compose nested
+role=group + aria-owns row-only treeitems and own their focusable walk.
+ChannelTree's rewiring needed zero behavior changes.
+
 ## Amendment A2 — implementation-filled gaps (2026-12-10)
 
 Two gaps in the frozen design, filled additively at implementation

@@ -87,11 +87,44 @@ navigator visual batch), after commit 5, so the code-review gate and
 CDR see the shipped shape. The facet e2e journeys in
 run-browser.spec.ts translate in the same round.
 
+### Commit 5 — shared tree scaffold (amendment A1), 2026-12-10
+
+`c18ea7c` feat(tree): the shared tree scaffold both trees ride — new
+`src/components/tree/{scaffold.tsx, useTreeNav.ts, tokens.ts}`;
+ChannelTree and browser/RunTree rewired onto it. Gates: unit 403/403
+(every ChannelTree pin included), app tsc clean, lint 0 errors (the 2
+pre-existing ui/ warnings), full e2e 55/55 after docker rebuild
+(implementer evidence; the orchestrator's fast gates re-ran
+independently at 403/403, and the independent full e2e lands with the
+follow-up round's shipping shape).
+
+Seam measurement (the amendment's rule): the shared surface was ~90
+lines of keyboard model (roving-tabindex resolution, focusNode,
+entryFromEvent, arrows/Home/End/Enter/Space incl. the Space
+keydown-prevent/keyup-activate split) + the ~18-line caret idiom + the
+treeitem aria-attribute set, slots, and indent wrapper. Per-surface and
+large: ChannelTree's trie/projection/drag-multi-select/Delete-Escape/
+plot integration; RunTree's group→system→day assembly, lazy per-system
+fetch, scope drill-in, counts. Choice: the amendment's first branch —
+useTreeNav hook + TreeRow/TreeGroup/TreeCaret row primitives +
+TREE_TOKENS; a Tree component with per-kind renderers ruled out by
+measurement (both trees compose nested role=group + aria-owns row-only
+treeitems and own their focusable walk).
+
+ChannelTree rewiring: zero behavior changes. Two cosmetic deltas,
+recorded: TreeRow emits an additive data-expandable attribute (nothing
+pinned its absence) and caret class order changed (identical computed
+CSS). Placeholder rows ("no channels"/Loading) stay per-surface, not
+focusable scaffold rows.
+
 ## Open
 
-- **Commit 5 — shared tree scaffold (amendment A1)** dispatched
-  2026-12-10: one scaffold (roles/aria, keyboard model, lazy-expand
-  contract, row shell) shared by ChannelTree and RunTree, behavior-
-  preserving for the channel tree. Not part of the four-commit landing.
-- Orchestrator's independent gate re-run at commit-5 landing.
+- **Pre-review follow-up round dispatched 2026-12-10** (commits 6-7 in
+  this slice): amendment A3's scope cuts (facet wall + page heading,
+  facet e2e journeys translated) and the row-plot navigator visual
+  batch (static-left Begin:End stamp, track highlight, track between
+  the two tick rows, edge ticks, resizer clearance, per-channel eye).
+- Orchestrator's independent gate re-runs: fast gates done at commit 5
+  (403/403, tsc, lint); full e2e at the follow-up round's landing —
+  the shipping shape.
 - Then, per workflow: independent code review, then CDR.
