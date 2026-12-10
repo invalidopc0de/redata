@@ -46,9 +46,12 @@ const ZOOM_SETTLE_MS = 500;
  * at the 11px axis font, and labels end 15px short of the plot area:
  * 10px ticks + 5px gap). A label wider than the band clips at the canvas
  * edge instead of widening it; values past ~6 significant digits are the
- * pathological case, and alignment outranks their legibility.
+ * pathological case, and alignment outranks their legibility. Exported:
+ * the stack's shared axis and run navigator measure the plot area's inset
+ * from the rendered rows, falling back to this pinned band width before a
+ * plot exists — one source for the band's width.
  */
-const Y_AXIS_WIDTH = 64;
+export const Y_AXIS_WIDTH = 64;
 
 /**
  * Series colors: a fixed 400-weight palette, cycled per series. Chosen to

@@ -224,7 +224,11 @@ function RowPanel({
             </div>
           )}
         </div>
-        <div className="relative min-h-0 flex-1">
+        {/* Tagged for the stack's inset measurement: the shared axis and
+            the run navigator lay their scales out within the rows' plot
+            area, which begins after this element's left edge plus the
+            y-axis band (item 15). */}
+        <div data-plot-area className="relative min-h-0 flex-1">
           {data.status === 'error' && (
             <Alert
               variant="destructive"
