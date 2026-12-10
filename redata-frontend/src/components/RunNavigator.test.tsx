@@ -37,8 +37,9 @@ const driveStrip = (width: number) =>
 
 const FULL: [number, number] = [0, 100_000];
 const INSET = 64;
-// The driven width: track = [64, 564] → 500px of track.
-const STRIP_WIDTH = 564;
+// The driven width: strip = inset 64 + track 500 + the 10px right gutter
+// → track = [64, 564] → 500px of track.
+const STRIP_WIDTH = 574;
 const TRACK = 500;
 
 const renderNav = (
@@ -163,8 +164,9 @@ describe('the run navigator’s brush math (CDR item 14)', () => {
 describe('RunNavigator (CDR item 14)', () => {
   it('lays the full-run ticks and the brush at the window’s geometry', () => {
     renderNav();
-    // The ticks: the ladder over the FULL run, inset to the plot area —
-    // the first label sits at the inset (the track's left edge).
+    // The ticks: the ruler over the FULL run with its ends pinned, inset
+    // to the plot area — the first label sits at the inset (the track's
+    // left edge) and the last at the track's right edge minus the gutter.
     const ticks = [
       ...document.querySelectorAll<HTMLElement>(
         '[data-testid="run-navigator"] > span',
@@ -172,6 +174,9 @@ describe('RunNavigator (CDR item 14)', () => {
     ];
     expect(ticks.length).toBeGreaterThan(0);
     expect(parseFloat(ticks[0].style.left)).toBe(INSET);
+    expect(parseFloat(ticks[ticks.length - 1].style.left)).toBe(
+      INSET + TRACK,
+    );
     for (const tick of ticks) {
       const left = parseFloat(tick.style.left);
       expect(left).toBeGreaterThanOrEqual(INSET);
@@ -180,15 +185,16 @@ describe('RunNavigator (CDR item 14)', () => {
     // The brush rests at the window’s geometry.
     expect(parseFloat(brush().style.left)).toBe(125);
     expect(parseFloat(brush().style.width)).toBe(250);
-    // The edge stamps read the window's bounds as full UTC stamps.
-    expect(
-      document.querySelector('[data-testid="run-navigator-stamp-start"]')
-        ?.textContent,
-    ).toBe('00:00:25.000 UTC');
-    expect(
-      document.querySelector('[data-testid="run-navigator-stamp-end"]')
-        ?.textContent,
-    ).toBe('00:01:15.000 UTC');
+    // The window stamp: one stamp at the track's left edge — a child of
+    // the TRACK, not of the brush (its position is static), reading the
+    // window's bounds as Begin:End time-only stamps.
+    const stamp = document.querySelector(
+      '[data-testid="run-navigator-stamp"]',
+    );
+    expect(stamp).not.toBeNull();
+    expect(track().contains(stamp)).toBe(true);
+    expect(brush().contains(stamp)).toBe(false);
+    expect(stamp?.textContent).toBe('00:00:25.000 -> 00:01:15.000');
   });
 
   it('renders nothing without a usable full range', () => {

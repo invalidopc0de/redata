@@ -2,10 +2,10 @@ import { useCallback, useMemo } from 'react';
 import {
   CaretDoubleDownIcon,
   CaretDoubleUpIcon,
-  CaretDownIcon,
-  CaretRightIcon,
   CornersInIcon,
   CornersOutIcon,
+  EyeIcon,
+  EyeSlashIcon,
   XIcon,
 } from '@phosphor-icons/react';
 import {
@@ -261,9 +261,9 @@ function RowPanel({
               const hidden = row.collapsedChannelIds.includes(c.id);
               return (
                 <li key={c.id} className="flex items-center gap-1.5">
-                  {/* The collapse/expand toggle (item 17): the tree's
-                      disclosure idiom (caret down = open, right = shut).
-                      Collapsing HIDES the trace (the y frame refits to
+                  {/* The per-channel visibility toggle (item 17): an
+                      open/closed eye for the show/hide it performs —
+                      collapsing HIDES the trace (the y frame refits to
                       the visible channels — dimming would keep the
                       hidden channel's range hostage) and dims the entry
                       to a pill with its value hidden. */}
@@ -278,9 +278,9 @@ function RowPanel({
                     className="grid size-5 shrink-0 place-items-center text-muted-foreground hover:text-foreground"
                   >
                     {hidden ? (
-                      <CaretRightIcon aria-hidden="true" className="size-3" />
+                      <EyeSlashIcon aria-hidden="true" className="size-3" />
                     ) : (
-                      <CaretDownIcon aria-hidden="true" className="size-3" />
+                      <EyeIcon aria-hidden="true" className="size-3" />
                     )}
                   </button>
                   {hidden ? (

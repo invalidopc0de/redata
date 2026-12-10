@@ -7,21 +7,40 @@ import {
   resizedWindow,
   timeToPx,
 } from '@/lib/brush';
-import { timeAxisSplits, timeAxisValues, utcShiftedDate } from './timeAxis';
+import { timeAxisLadder, timeAxisValues, utcShiftedDate } from './timeAxis';
 
 /**
  * The run navigator (CDR item 14, Mark's e-charts dataZoom-slider ask):
  * a strip below the stack's shared time axis showing the FULL run's time
  * range with the current window as a draggable/resizable brush — "minus
  * the data overview" (no series preview: the stack spans multiple rows and
- * one preview line would misrepresent them). The full-run ticks are the
- * timeAxis ladder over the union of the plotted channels' bounds; the
- * track spans the plot area's x-range (item 15's inset), so the brush's
- * geometry lines up with the rows' data region.
+ * one preview line would misrepresent them).
  *
- * NO preview, NO keyboard path this round (the register's call: zoom keeps
- * its key set, pan has no keyboard path yet) — aria-hidden like the axis
- * strip above it, whose gridlines/legends the navigator restates.
+ * The layout (Mark's decision card, 2026-12-10): the track+brush sits
+ * BETWEEN the two tick rows — the stack's shared axis above, and this
+ * navigator's full-run ladder BELOW the track as its ruler. The ladder is
+ * the timeAxis ladder over the union of the plotted channels' bounds with
+ * the range's ends pinned (a ruler that stops short reads as a truncated
+ * range); the track spans the plot area's x-range (item 15's inset) minus
+ * a right gutter, so the brush never sits under the inspector resizer's
+ * grab zone.
+ *
+ * One static window stamp — "Begin:End" at the track's LEFT edge, fixed
+ * rather than following the brush (the follow variant jitters per gesture;
+ * the trade is the stamp riding on top of the brush when the window sits
+ * at the run start or full extent, which the translucent pill and
+ * pointer-events-none absorb). It replaces the brush's two in-brush edge
+ * stamps, whose collision at narrow widths this absorbs; the ladder
+ * carries the UTC/date context, so the stamp stays time-only.
+ *
+ * The track and brush carry the primary tint so the bar reads as
+ * interactive: on the dark theme accent and muted are the same near-
+ * invisible grey, and the app's interactive-fill idiom is the primary
+ * family at low opacity (the field-checked and splitter-hover precedents).
+ *
+ * NO keyboard path this round (the register's call: zoom keeps its key
+ * set, pan has no keyboard path yet) — aria-hidden like the axis strip
+ * above it, whose gridlines/legends the navigator restates.
  *
  * Liveness follows item 13's precedent: a brush gesture writes the window
  * directly (the brush's own style + the interim callback ride per event,
@@ -35,17 +54,25 @@ import { timeAxisSplits, timeAxisValues, utcShiftedDate } from './timeAxis';
  *  sub-pixel wide at most tracks — the brush stays grabbable. */
 const MIN_BRUSH_PX = 3;
 
+/** The gutter (px) between the track's right edge and the strip's: the
+ * inspector resizer's grab zone overlaps the column's right edge by ~8px,
+ * and an interactive surface must never sit under it. */
+const RIGHT_GUTTER_PX = 10;
+
 /**
- * The brush-edge stamp: "HH:MM:SS.mmm UTC" — the window's absolute edge
- * times at chip width (the full-run ladder above carries the date
- * context), in the app's mono/tabular stamp idiom.
+ * The window stamp: "HH:MM:SS.mmm -> HH:MM:SS.mmm" — the window's edges
+ * at chip width (the ladder below carries the UTC/date context), in the
+ * app's mono/tabular stamp idiom.
  */
-function formatBrushStamp(msEpoch: number): string {
-  if (!Number.isFinite(msEpoch)) return '—';
-  const d = new Date(msEpoch);
-  if (Number.isNaN(d.getTime())) return '—';
-  // toISOString's time portion already carries the milliseconds.
-  return `${d.toISOString().slice(11, 23)} UTC`;
+function formatWindowStamp(win: [number, number]): string {
+  const fmt = (msEpoch: number): string => {
+    if (!Number.isFinite(msEpoch)) return '—';
+    const d = new Date(msEpoch);
+    if (Number.isNaN(d.getTime())) return '—';
+    // toISOString's time portion already carries the milliseconds.
+    return d.toISOString().slice(11, 23);
+  };
+  return `${fmt(win[0])} -> ${fmt(win[1])}`;
 }
 
 interface RunNavigatorProps {
@@ -82,8 +109,7 @@ function RunNavigator({
   const rootRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const brushRef = useRef<HTMLDivElement>(null);
-  const stampStartRef = useRef<HTMLSpanElement>(null);
-  const stampEndRef = useRef<HTMLSpanElement>(null);
+  const stampRef = useRef<HTMLSpanElement>(null);
   const [width, setWidth] = useState(0);
 
   const [min, max] = fullRange;
@@ -110,21 +136,22 @@ function RunNavigator({
     return () => observer.disconnect();
   }, [hasStrip]);
 
-  const trackWidth = Math.max(0, width - inset);
+  const trackWidth = Math.max(0, width - inset - RIGHT_GUTTER_PX);
 
   if (!(fullSpan > 0)) return null;
   const full: [number, number] = [min, max];
-  const ticks = trackWidth > 0 ? timeAxisSplits(min, max, trackWidth) : [];
+  // The ruler below the track: the ladder with the range's ends pinned.
+  const ticks = trackWidth > 0 ? timeAxisLadder(min, max, trackWidth) : [];
   const tickLabels =
     ticks.length > 0 ? timeAxisValues(ticks, utcShiftedDate) : [];
   const brush = brushGeometry(viewWindow, trackWidth, full);
 
   /**
-   * The brush's direct style write during a gesture: position AND stamps
-   * move with the pointer without a React state per move (the no-state-
-   * per-move idiom — the cursor hairlines' precedent). A re-render whose
-   * window prop is unchanged does not rewrite the style (React diffs the
-   * vdom, not the live DOM), so the direct write survives until the
+   * The brush's direct style write during a gesture: position AND the
+   * window stamp move with the pointer without a React state per move (the
+   * no-state-per-move idiom — the cursor hairlines' precedent). A re-render
+   * whose window prop is unchanged does not rewrite the style (React diffs
+   * the vdom, not the live DOM), so the direct write survives until the
    * commit's lens state lands and React re-renders the brush at the
    * committed window — the catch-up, exactly like the axis strip.
    */
@@ -134,11 +161,8 @@ function RunNavigator({
     const g = brushGeometry(win, trackWidth, full);
     el.style.left = `${g.left}px`;
     el.style.width = `${Math.max(MIN_BRUSH_PX, g.width)}px`;
-    if (stampStartRef.current) {
-      stampStartRef.current.textContent = formatBrushStamp(win[0]);
-    }
-    if (stampEndRef.current) {
-      stampEndRef.current.textContent = formatBrushStamp(win[1]);
+    if (stampRef.current) {
+      stampRef.current.textContent = formatWindowStamp(win);
     }
   };
 
@@ -229,13 +253,15 @@ function RunNavigator({
       aria-hidden="true"
       className="relative h-[46px] shrink-0 overflow-hidden border-t text-xs text-muted-foreground"
     >
-      {/* The full-run ticks: the timeAxis ladder over the union bounds,
-          inset to the plot area's x-range like the axis strip's (item
-          15) — every label sits over its position on the track. */}
+      {/* The full-run ruler BELOW the track: the ladder with the range's
+          ends pinned, inset to the plot area's x-range like the axis
+          strip's (item 15) minus the right gutter — every label sits over
+          its position on the track, and the end labels name the range's
+          actual ends. */}
       {ticks.map((t, i) => (
         <span
           key={t}
-          className="absolute top-0.5 whitespace-nowrap font-mono tabular-nums"
+          className="absolute bottom-0.5 whitespace-nowrap font-mono tabular-nums"
           style={{
             left: `${inset + timeToPx(t, trackWidth, full)}px`,
             transform:
@@ -249,42 +275,27 @@ function RunNavigator({
           {tickLabels[i]}
         </span>
       ))}
-      {/* The track: the full run's range within the plot area's x-range.
-          A press outside the brush jumps the window there. */}
+      {/* The track: the full run's range within the plot area's x-range,
+          at the strip's top so the stack's shared axis reads as its upper
+          tick row. A press outside the brush jumps the window there. The
+          right gutter keeps the surface clear of the resizer's grab zone. */}
       <div
         ref={trackRef}
         data-testid="run-navigator-track"
-        className="absolute bottom-1 right-0 h-5 rounded-sm bg-muted/40"
-        style={{ left: inset }}
+        className="absolute top-0.5 h-5 rounded-sm bg-primary/25"
+        style={{ left: inset, right: RIGHT_GUTTER_PX }}
         onPointerDown={onTrackPointerDown}
       >
         <div
           ref={brushRef}
           data-testid="run-navigator-brush"
-          className="absolute inset-y-0 cursor-grab rounded-sm bg-accent/70 active:cursor-grabbing"
+          className="absolute inset-y-0 cursor-grab rounded-sm bg-primary/70 active:cursor-grabbing"
           style={{
             left: brush.left,
             width: Math.max(MIN_BRUSH_PX, brush.width),
           }}
           onPointerDown={(event) => startGesture('pan', event)}
         >
-          {/* The window's edge stamps ride the brush (children: they move
-              with its direct writes during a drag, and re-render with the
-              committed window at the settle). */}
-          <span
-            ref={stampStartRef}
-            data-testid="run-navigator-stamp-start"
-            className="pointer-events-none absolute left-1 top-1/2 -translate-y-1/2 whitespace-nowrap font-mono text-[0.6875rem] tabular-nums"
-          >
-            {formatBrushStamp(viewWindow[0])}
-          </span>
-          <span
-            ref={stampEndRef}
-            data-testid="run-navigator-stamp-end"
-            className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 whitespace-nowrap font-mono text-[0.6875rem] tabular-nums"
-          >
-            {formatBrushStamp(viewWindow[1])}
-          </span>
           {/* The resize handles: hit zones straddling the brush edges. */}
           <div
             data-testid="run-navigator-handle-lo"
@@ -301,6 +312,18 @@ function RunNavigator({
             <div className="h-3 w-0.5 rounded-full bg-foreground/50" />
           </div>
         </div>
+        {/* The window stamp: static at the track's left edge — position
+            fixed, content riding the gesture's direct writes. It renders
+            after the brush so it paints on top when the window sits at the
+            run start; pointer-events-none keeps the brush draggable under
+            it. */}
+        <span
+          ref={stampRef}
+          data-testid="run-navigator-stamp"
+          className="pointer-events-none absolute top-1/2 left-1 -translate-y-1/2 rounded-full bg-background/75 px-1.5 py-px font-mono text-[0.6875rem] whitespace-nowrap text-foreground tabular-nums"
+        >
+          {formatWindowStamp(viewWindow)}
+        </span>
       </div>
     </div>
   );
