@@ -1,8 +1,8 @@
 # Run browser — design proposal
 
 Status: approved (PDR passed 2026-12-09). Direction round answered by Mark
-2026-12-09 (chat + four cards). Implementation queued after the
-annotations slice. Requirements: REQ-runb.*; stories: US-runb.*.
+2026-12-09 (chat + four cards). Implementation queued BEFORE the
+annotations slice (reordered 2026-12-09); after the row slice closes. Requirements: REQ-runb.*; stories: US-runb.*.
 
 ## Context
 
