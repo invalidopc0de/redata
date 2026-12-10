@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import Nav from './Nav';
 
@@ -22,5 +23,101 @@ describe('Nav', () => {
     // (REDATA_DOCS_DIR) — a full navigation, not a client route, so a
     // plain anchor with the mount's trailing slash.
     expect(screen.getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs/');
+  });
+});
+
+describe('Nav shortcuts quick guide (CDR item 11)', () => {
+  // The guide mirrors the ADOPTED gesture set (Mark's constraint: no
+  // shortcuts for interactions the app doesn't have) — the pin below
+  // asserts every adopted token appears, so the list cannot silently drift
+  // from item 10's keys or item 12's gesture map.
+
+  const openGuide = () => screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+
+  it('sits immediately before the Docs link, right-justified with it', () => {
+    harness();
+    const button = screen.getByRole('button', {
+      name: 'Keyboard shortcuts',
+    });
+    const docs = screen.getByRole('link', { name: 'Docs' });
+    const siblings = [...docs.parentElement!.children];
+    expect(siblings.indexOf(button)).toBe(siblings.indexOf(docs) - 1);
+  });
+
+  it('the button opens the guide; clicking again closes it', async () => {
+    const user = userEvent.setup();
+    harness();
+    await user.click(
+      screen.getByRole('button', { name: 'Keyboard shortcuts' }),
+    );
+    await openGuide();
+    await user.click(
+      screen.getByRole('button', { name: 'Keyboard shortcuts' }),
+    );
+    expect(
+      screen.queryByRole('dialog', { name: 'Keyboard shortcuts' }),
+    ).toBeNull();
+  });
+
+  it('lists every adopted shortcut, sectioned Explore plot / Rows / Tree', async () => {
+    const user = userEvent.setup();
+    harness();
+    await user.click(
+      screen.getByRole('button', { name: 'Keyboard shortcuts' }),
+    );
+    const guide = await openGuide();
+    for (const title of ['Explore plot', 'Rows', 'Tree']) {
+      expect(guide.textContent).toContain(title);
+    }
+    // Every adopted token: item 10's keys, item 12's gesture map (wheel
+    // and middle-drag PAN; Ctrl/Cmd+wheel and the drags zoom), and the
+    // tree's own keys.
+    const tokens = [...guide.querySelectorAll('kbd')].map((k) => k.textContent);
+    for (const token of [
+      'f', 'F', 'i', 'I', '+', 'o', 'O', '-', 'c', 'C',
+      'Ctrl', 'Cmd', 'wheel', 'drag', 'middle drag',
+      'Enter', '↑', '↓', 'Home', 'End', 'Space', 'Delete', 'Backspace',
+      'Escape',
+    ]) {
+      expect(tokens, `the guide lists ${token}`).toContain(token);
+    }
+  });
+
+  it('the ? key opens it', async () => {
+    harness();
+    fireEvent.keyDown(document.body, { key: '?' });
+    await openGuide();
+  });
+
+  it('a text input keeps typing "?" — the tree filter never opens the guide', () => {
+    harness();
+    const input = document.createElement('input');
+    document.body.append(input);
+    try {
+      input.focus();
+      fireEvent.keyDown(input, { key: '?' });
+      expect(
+        screen.queryByRole('dialog', { name: 'Keyboard shortcuts' }),
+      ).toBeNull();
+    } finally {
+      input.remove();
+    }
+  });
+
+  it('an open dialog swallows the ? key', () => {
+    harness();
+    // The guard reads the DOM contract (Radix renders this role on every
+    // app dialog and popover) — a bare dialog node pins it.
+    const blocker = document.createElement('div');
+    blocker.setAttribute('role', 'dialog');
+    document.body.append(blocker);
+    try {
+      fireEvent.keyDown(document.body, { key: '?' });
+      expect(
+        screen.queryByRole('dialog', { name: 'Keyboard shortcuts' }),
+      ).toBeNull();
+    } finally {
+      blocker.remove();
+    }
   });
 });

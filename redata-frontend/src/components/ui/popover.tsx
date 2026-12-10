@@ -6,16 +6,31 @@ import { Popover as PopoverPrimitive } from 'radix-ui';
  * Minimal Popover wrapper over the radix-ui primitive (the repo's ui/
  * convention — same shape as dialog.tsx/select.tsx). Only the parts the
  * app uses are wrapped: Root (controlled open/onOpenChange — the capture
- * confirmation opens programmatically), Anchor (positions the content
- * against the toolbar button), and Content (non-modal: click-away and
+ * confirmation opens programmatically), Trigger (the quick-guide's button:
+ * Radix owns the click-toggle and exempts it from dismiss's click-away),
+ * Anchor (positions the content against a button the popover doesn't own —
+ * the capture confirmation's), and Content (non-modal: click-away and
  * Escape dismiss, focus moves into the content and returns on close).
- * Trigger/Close are omitted until a use case needs them.
+ * Close is omitted until a use case needs it.
  */
 
 function Popover({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
   return <PopoverPrimitive.Root data-slot="popover" {...props} />;
+}
+
+function Trigger({
+  className,
+  ...props
+}: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
+  return (
+    <PopoverPrimitive.Trigger
+      data-slot="popover-trigger"
+      className={className}
+      {...props}
+    />
+  );
 }
 
 function PopoverAnchor({
@@ -46,4 +61,4 @@ function PopoverContent({
   );
 }
 
-export { Popover, PopoverAnchor, PopoverContent };
+export { Popover, Trigger, PopoverAnchor, PopoverContent };
