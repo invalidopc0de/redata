@@ -14,6 +14,11 @@ export interface SavedView {
 
 const STORAGE_KEY = 'redata.savedViews.v1';
 
+// Hidden preset names ride their own key: the views key holds SavedView
+// objects, and one key carrying two shapes would only muddy the
+// corrupt-payload fallbacks.
+const HIDDEN_PRESETS_KEY = 'redata.hiddenPresets.v1';
+
 /** Code-defined presets (D6): they render alongside user-saved ones.
  * "This month" maps to the 30d quick-range — the segmented control's
  * windows are all/7d/30d, and 30d is the closest standing window. */
@@ -71,6 +76,36 @@ export function saveView(name: string, params: URLSearchParams): SavedView[] {
 export function deleteView(name: string): SavedView[] {
   const views = loadSavedViews().filter((v) => v.name !== name);
   return store(views);
+}
+
+/** The hidden preset names ([] when absent or corrupt — the same
+ *  tolerance as the views list). */
+export function loadHiddenPresets(): string[] {
+  try {
+    const raw = window.localStorage.getItem(HIDDEN_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((name): name is string => typeof name === 'string');
+  } catch {
+    return [];
+  }
+}
+
+/** Hide a preset by name; returns the updated hidden list. Hiding is
+ *  one-way in v1 — there is no restore UI, so a hidden preset stays
+ *  hidden until the browser's storage is cleared. */
+export function hidePreset(name: string): string[] {
+  const hidden = loadHiddenPresets();
+  if (hidden.includes(name)) return hidden;
+  const next = [...hidden, name];
+  try {
+    window.localStorage.setItem(HIDDEN_PRESETS_KEY, JSON.stringify(next));
+  } catch {
+    // Same degradation as the views list: a full/blocked storage hides
+    // the preset for this session only.
+  }
+  return next;
 }
 
 /** True when `name` collides with a preset view's name. Saving under it

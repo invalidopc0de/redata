@@ -350,7 +350,7 @@ test.describe('US-runb.inspect — inspect a run in place', () => {
 });
 
 test.describe('US-runb.saved-views + the URL contract', () => {
-  test('a saved view applies, clears, and survives a round trip', async ({
+  test('a saved view applies, clears, round trips, and deletes', async ({
     page,
   }) => {
     const errors = watchConsoleErrors(page);
@@ -360,9 +360,10 @@ test.describe('US-runb.saved-views + the URL contract', () => {
       seeds.push(await seedRun(page, `${tag} hitl`, { program: 'HITL' }));
       await page.goto('/');
 
-      // Presets render alongside user-saved ones.
+      // Presets render alongside user-saved ones. (exact: the preset's
+      // hide button's name contains the preset's.)
       await expect(
-        page.getByRole('button', { name: 'HITL — this month' }),
+        page.getByRole('button', { name: 'HITL — this month', exact: true }),
       ).toBeVisible();
 
       // Set a filter, save it under a name.
@@ -390,9 +391,48 @@ test.describe('US-runb.saved-views + the URL contract', () => {
       await expect(
         page.getByRole('group', { name: 'Active filters' }),
       ).toHaveCount(0);
+
+      // The × deletes the saved view, and the deletion sticks: after a
+      // reload the chip is gone for good.
+      await page
+        .getByRole('button', { name: `Delete saved view ${tag} view` })
+        .click();
+      await expect(chip).toHaveCount(0);
+      await page.reload();
+      await expect(chip).toHaveCount(0);
     } finally {
       await cleanup(page, seeds);
     }
+    expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
+  });
+
+  test('a preset chip hides, and the hide persists across reloads', async ({
+    page,
+  }) => {
+    const errors = watchConsoleErrors(page);
+    await page.goto('/');
+
+    // (exact: the hide button's name contains the preset's.)
+    const preset = page.getByRole('button', {
+      name: 'Vehicle V42',
+      exact: true,
+    });
+    await expect(preset).toBeVisible();
+
+    // The × hides the preset — no confirm, and v1 has no restore UI.
+    await page
+      .getByRole('button', { name: 'Hide preset Vehicle V42' })
+      .click();
+    await expect(preset).toHaveCount(0);
+    // The other preset is untouched.
+    await expect(
+      page.getByRole('button', { name: 'HITL — this month', exact: true }),
+    ).toBeVisible();
+
+    // The hide is persisted: a reload keeps it hidden.
+    await page.reload();
+    await expect(preset).toHaveCount(0);
+
     expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
   });
 
@@ -415,7 +455,10 @@ test.describe('US-runb.saved-views + the URL contract', () => {
 
       // Apply a preset whose filter the run does NOT match. Applying it
       // must still keep the selection — the run param rides along.
-      await page.getByRole('button', { name: 'Vehicle V42' }).click();
+      // (exact: the preset's hide button's name contains the preset's.)
+      await page
+        .getByRole('button', { name: 'Vehicle V42', exact: true })
+        .click();
       await expect(page).toHaveURL(new RegExp(`run=${seed.runId}`));
       await expect(
         page.getByRole('heading', { name: `${tag} run`, level: 2 }),

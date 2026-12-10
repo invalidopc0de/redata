@@ -14,6 +14,8 @@ import type { MatchableRun } from '@/lib/runMatch';
 import {
   collidesWithPreset,
   deleteView,
+  hidePreset,
+  loadHiddenPresets,
   loadSavedViews,
   paramsMatchView,
   PRESET_VIEWS,
@@ -156,13 +158,22 @@ export function DiscoveryPane({
   const [savedViews, setSavedViews] = useState<SavedView[]>(() =>
     loadSavedViews(),
   );
+  // Presets the user hid (persisted; v1 has no restore UI — hiding a
+  // preset is one-way until the browser's storage is cleared).
+  const [hiddenPresets, setHiddenPresets] = useState<string[]>(() =>
+    loadHiddenPresets(),
+  );
   const [savingOpen, setSavingOpen] = useState(false);
   const [saveName, setSaveName] = useState('');
   const [saveError, setSaveError] = useState<string | null>(null);
   // Origin-tagged so a saved view and a preset can never share a chip key
   // (and the delete button hangs off the origin, not a name lookup).
+  // Hidden presets drop out of the list entirely — v1 has no restore UI.
   const allViews: (SavedView & { origin: 'preset' | 'saved' })[] = [
-    ...PRESET_VIEWS.map((v) => ({ ...v, origin: 'preset' as const })),
+    ...PRESET_VIEWS.filter((v) => !hiddenPresets.includes(v.name)).map((v) => ({
+      ...v,
+      origin: 'preset' as const,
+    })),
     ...savedViews.map((v) => ({ ...v, origin: 'saved' as const })),
   ];
   const activeView = allViews.find((v) => v.name === state.view) ?? null;
@@ -225,7 +236,9 @@ export function DiscoveryPane({
       </div>
 
       {/* 2. Saved-view chips (D6): presets + user-saved; clicking the
-          active chip clears it, a drifted set shows "modified". */}
+          active chip clears it, a drifted set shows "modified". Every
+          chip carries its removal affordance: a preset's × hides it
+          (persisted), a saved view's × deletes it. */}
       <div
         role="group"
         aria-label="Saved views"
@@ -268,6 +281,17 @@ export function DiscoveryPane({
                   aria-label={`Delete saved view ${view.name}`}
                   title={`Delete saved view ${view.name}`}
                   onClick={() => setSavedViews(deleteView(view.name))}
+                  className="ml-0.5 grid size-4 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
+                >
+                  <XIcon aria-hidden="true" className="size-3" />
+                </button>
+              )}
+              {view.origin === 'preset' && (
+                <button
+                  type="button"
+                  aria-label={`Hide preset ${view.name}`}
+                  title={`Hide preset ${view.name}`}
+                  onClick={() => setHiddenPresets(hidePreset(view.name))}
                   className="ml-0.5 grid size-4 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
                 >
                   <XIcon aria-hidden="true" className="size-3" />
