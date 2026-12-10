@@ -593,10 +593,29 @@ test.describe('row stack (row-plot)', () => {
     const reloadButton = plot.getByRole('button', {
       name: 'Refresh',
     });
-    // The drag's settle may have started a re-query of its own — the button
-    // disables while any row loads; clicking once the plot settles keeps the
-    // busy guard's "try again shortly" out of the journey.
-    await expect(reloadButton).toBeEnabled();
+    // The drag's settle lands a frame after the release (item 20) and may
+    // start its own re-query — the per-row deadband's call. Wait for the
+    // stack to QUIESCE before marking: the query count stable across a
+    // settle window and the button enabled (the landing marker — the
+    // deep-zoom journey's idiom). The mark then sits after every
+    // settle-driven query, whatever the deadband decided, and the reload
+    // click rides a clear busy guard.
+    await expect
+      .poll(
+        async () => {
+          const count = seriesInputs.length;
+          await page.waitForTimeout(600);
+          return (
+            seriesInputs.length === count &&
+            (await reloadButton.isEnabled())
+          );
+        },
+        {
+          timeout: 15_000,
+          message: 'the stack quiesces after the drag settle',
+        },
+      )
+      .toBe(true);
     const mark = seriesInputs.length;
     await reloadButton.click();
     await expect(status).toContainText('Plot re-queried at the current range');
