@@ -1488,10 +1488,11 @@ HITL run I need in one glance instead of the list → details → back loop.
     names, and property values (try "V42").
   - Given date quick-ranges (all / 7d / 30d), when one is picked, then
     only runs created in that window show.
-  - Given property facets (vehicle, test type, status), when a value is
-    clicked, then it toggles as a filter and every other facet's count
-    reflects it (cross-filter semantics); selected values show in the
-    active-filter bar with removable chips and a Clear all.
+  - Property facets are DEFERRED (amendment A3, 2026-12-10): the
+    cross-filtered facet wall is removed from the pane; property
+    filtering stays reachable through search and through saved-view
+    chips in the active-filter bar. The facet journey (click a value,
+    every other count cross-filters) returns with the re-add slice.
   - Given the fetch cap truncates the filtered set, then the pane says
     so ("showing first N — narrow to see more"), never silently.
   - Given no runs match, then an empty state offers Clear filters.

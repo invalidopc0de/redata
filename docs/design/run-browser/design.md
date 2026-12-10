@@ -255,6 +255,47 @@ suites pin it, and the slice's full e2e run (after this commit) is the
 safety net for both trees. Any behavior change needed to fit the scaffold
 is a stop-and-report, not a silent change.
 
+## Amendment A2 — implementation-filled gaps (2026-12-10)
+
+Two gaps in the frozen design, filled additively at implementation
+(register: `review.md`, dispositions 1-3):
+
+1. D2 gains `snapshotCitations(runId): Int!` — the review-document
+   citation count US-runb.inspect requires had no named surface. Additive
+   field over a JSONB scan (`CountCitingRun`); no existing caller
+   affected.
+2. D4's group/system click semantics were unspecified: a row click sets
+   the browse scope AND expands (file-browser drill-in), via a pure
+   `scopeForest` pruning to the selected branch; the `group`/`system`
+   URL params carry the scope.
+
+Also noted: the server's `name`/`propertyKey`/`propertyValue` filters
+are implemented and Go-tested per D2 but API-only for the browser —
+D3's cross-filter facet model computes q and property selections
+client-side over the bounded metadata fetch, because cross-filtered
+counts and value-level matching cannot ride a single server query.
+
+## Amendment A3 — discovery-pane scope cuts (live test-drive, 2026-12-10)
+
+Mark test-drove the landed browser and cut two things out of the
+discovery pane (register: `review.md`):
+
+1. **Property facets removed for now.** The facet wall (discovered keys
+   to value chips with cross-filtered counts) degenerates on the demo
+   data: property values are free-text notes ("1 ns cadence
+   stamped...", "LFM chirp 20->400 MH..."), so the chips truncate into
+   noise. Cross-filtered facets over discovered keys pay off only when
+   values are short enums; they are a re-add candidate once deploy data
+   shows the value shape warrants, or as their own slice. Kept: search
+   (property-value matching included — typed intent stays calm), saved
+   views (a preset may still carry property pairs; the active-filter
+   bar shows them as removable chips so nothing is invisible), date
+   quick-ranges, recents, tree.
+2. **The visible "Runs" page heading removed.** It duplicates the nav
+   tab and is inconsistent with Explore, which carries its page name as
+   an sr-only h1. The browser's page name becomes an sr-only h1 like
+   Explore's; the discovery pane keeps its accessible label.
+
 ## PDR checklist
 
 - [x] Data model settled (D1) — one-to-many, per-parent uniqueness,
