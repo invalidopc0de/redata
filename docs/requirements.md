@@ -177,6 +177,16 @@ expectations.
   reData stays agnostic by design — every company's solution differs;
   integrations bring their own truth and record results back
   (REQ-arch.config-agnostic).
+- Channel *type* story (discussion queued by Mark, 2026-12-09, to happen
+  after the row-plot slice closes): Iceberg storage IS typed per channel
+  from the uploaded Parquet (integers stay integers, decimals preserved —
+  ingest/parquet.go sqlTypeOf), but the plot/stat read path casts every
+  value to double, the Postgres channel catalog records no type, and
+  ingest rejects non-numeric value columns ("telemetry = numbers").
+  Consequences to discuss: int64 channels lose precision past 2^53 in the
+  read path; and what enum/log/bus row types (the row-plot row-kind
+  discriminator) and annotation key/values need from storage. Until that
+  discussion lands, the frontend treats every channel as a float.
 - Special log handling (parsing/indexing/search) and video: deferred until
   raw-file artifacts (REQ-artifact.manage) exist; until then raw files are
   the carrier for both.
