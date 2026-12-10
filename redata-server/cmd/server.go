@@ -79,16 +79,17 @@ func main() {
 
 	srv := handler.New(graph.NewExecutableSchema(graph.Config{
 		Resolvers: &graph.Resolver{
-			SystemStore:   db,
-			GroupStore:    db,
-			RunStore:      db,
-			PropertyStore: db,
-			ChannelStore:  db,
-			StreamStore:   db,
-			IngestStore:   db,
-			SnapshotStore: db,
-			Plot:          seriesService,
-			Stats:         statsService,
+			SystemStore:     db,
+			GroupStore:      db,
+			RunStore:        db,
+			PropertyStore:   db,
+			ChannelStore:    db,
+			StreamStore:     db,
+			IngestStore:     db,
+			SnapshotStore:   db,
+			AnnotationStore: db,
+			Plot:            seriesService,
+			Stats:           statsService,
 		},
 	}))
 

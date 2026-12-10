@@ -326,3 +326,45 @@ func toModelPlotSnapshotChannel(ch store.PlotSnapshotChannel) *model.PlotSnapsho
 	}
 	return m
 }
+
+// toStoreKeyValues maps the wire's key/value pairs to the store shape.
+// The result is always non-nil: an absent metadata list and an empty one
+// both store as the empty JSONB array (the column's default).
+func toStoreKeyValues(kvs []*model.KeyValueInput) []store.AnnotationKeyValue {
+	out := make([]store.AnnotationKeyValue, 0, len(kvs))
+	for _, kv := range kvs {
+		out = append(out, store.AnnotationKeyValue{Key: kv.Key, Value: kv.Value})
+	}
+	return out
+}
+
+// toModelAnnotation maps a store tag (annotations design D2). The anchor
+// times render at the shared six-digit microsecond layout (store.
+// TsBoundLayout) in UTC — the same shape the catalog bounds and the
+// snapshot payload carry, so the UI's epoch parser is one function.
+// createdAt/updatedAt stay at the second-precision display convention
+// (they are labels, not query parameters). Metadata is always a non-nil
+// slice because the schema field is a non-null list.
+func toModelAnnotation(a store.Annotation) *model.Annotation {
+	m := &model.Annotation{
+		ID:        a.ID.String(),
+		RunID:     a.RunID.String(),
+		Start:     a.TStart.UTC().Format(store.TsBoundLayout),
+		Name:      a.Name,
+		Metadata:  make([]*model.KeyValue, 0, len(a.Metadata)),
+		CreatedAt: a.CreatedAt.Format(time.RFC3339),
+		UpdatedAt: a.UpdatedAt.Format(time.RFC3339),
+	}
+	if a.ChannelID != nil {
+		channelID := a.ChannelID.String()
+		m.ChannelID = &channelID
+	}
+	if a.TEnd != nil {
+		end := a.TEnd.UTC().Format(store.TsBoundLayout)
+		m.End = &end
+	}
+	for _, kv := range a.Metadata {
+		m.Metadata = append(m.Metadata, &model.KeyValue{Key: kv.Key, Value: kv.Value})
+	}
+	return m
+}

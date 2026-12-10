@@ -12,6 +12,27 @@ type BlobParent interface {
 	IsBlobParent()
 }
 
+type Annotation struct {
+	ID        string      `json:"id"`
+	RunID     string      `json:"runId"`
+	ChannelID *string     `json:"channelId,omitempty"`
+	Start     string      `json:"start"`
+	End       *string     `json:"end,omitempty"`
+	Name      string      `json:"name"`
+	Metadata  []*KeyValue `json:"metadata"`
+	CreatedAt string      `json:"createdAt"`
+	UpdatedAt string      `json:"updatedAt"`
+}
+
+type AnnotationInput struct {
+	RunID     string           `json:"runId"`
+	Start     string           `json:"start"`
+	End       *string          `json:"end,omitempty"`
+	ChannelID *string          `json:"channelId,omitempty"`
+	Name      string           `json:"name"`
+	Metadata  []*KeyValueInput `json:"metadata,omitempty"`
+}
+
 type Blob struct {
 	ID           string     `json:"id"`
 	Parent       BlobParent `json:"parent"`
@@ -33,6 +54,16 @@ type IngestJob struct {
 	SessionID        *string         `json:"sessionId,omitempty"`
 	CreatedAt        string          `json:"createdAt"`
 	UpdatedAt        string          `json:"updatedAt"`
+}
+
+type KeyValue struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+type KeyValueInput struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 type Mutation struct {
