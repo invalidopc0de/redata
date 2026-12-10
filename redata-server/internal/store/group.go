@@ -2,21 +2,22 @@ package store
 
 import (
 	"context"
-
-	"github.com/google/uuid"
 )
 
 // listGroupsQuery returns every group with its subtree rollups: the
 // recursive CTE maps each group to every group at or below it (its
 // "subtree"), and the two aggregates count the subtree's systems and
 // those systems' runs. A group with no systems under it counts zero —
-// the counts are rollups, not membership flags. Parameter-free: at
-// group-tree scale (tens of nodes) one cheap aggregate per query.
+// the counts are rollups, not membership flags. The recursive term uses
+// UNION, not UNION ALL: its dedup terminates a cycle if the manually-
+// seeded tree (D5) ever has one, instead of recursing forever.
+// Parameter-free: at group-tree scale (tens of nodes) one cheap
+// aggregate per query.
 const listGroupsQuery = `
 	WITH RECURSIVE subtree AS (
 		SELECT group_id AS ancestor_id, group_id AS member_id
 		FROM redata_system_groups
-		UNION ALL
+		UNION
 		SELECT s.ancestor_id, g.group_id
 		FROM redata_system_groups g
 		JOIN subtree s ON g.parent_id = s.member_id
@@ -63,40 +64,4 @@ func (p *Postgres) ListGroups(ctx context.Context) ([]SystemGroup, error) {
 		return nil, mapErr(err)
 	}
 	return groups, nil
-}
-
-// subtreeSystemIDsQuery walks the group tree downward from the requested
-// group and collects the systems hanging off any node of the subtree.
-const subtreeSystemIDsQuery = `
-	WITH RECURSIVE subtree AS (
-		SELECT group_id FROM redata_system_groups WHERE group_id = $1
-		UNION ALL
-		SELECT g.group_id FROM redata_system_groups g
-		JOIN subtree s ON g.parent_id = s.group_id
-	)
-	SELECT system_id FROM redata_systems
-	WHERE group_id IN (SELECT group_id FROM subtree)`
-
-// SubtreeSystemIDs returns the ids of every system in the group's subtree.
-// An unknown group yields an empty list, not an error: the filter is a
-// query, and "no systems under this group" is a valid answer.
-func (p *Postgres) SubtreeSystemIDs(ctx context.Context, groupID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := p.pool.Query(ctx, subtreeSystemIDsQuery, groupID)
-	if err != nil {
-		return nil, mapErr(err)
-	}
-	defer rows.Close()
-
-	var ids []uuid.UUID
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, mapErr(err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, mapErr(err)
-	}
-	return ids, nil
 }

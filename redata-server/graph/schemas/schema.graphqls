@@ -302,8 +302,8 @@ type Query {
   # combine with AND: systemId, groupId (subtree rollup — the runs of the
   # group's subtree's systems), name (case-insensitive substring), from/to
   # (inclusive created_at bounds, RFC3339), propertyKey+propertyValue
-  # (exact match; the value alone is ignored). limit/offset page the result,
-  # newest first.
+  # (exact match on the pair; a key with no value is ignored, not an
+  # empty-value match). limit/offset page the result, newest first.
   runs(
     limit: Int,
     offset: Int,

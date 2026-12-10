@@ -229,50 +229,6 @@ func TestListGroupsSubtreeRollups(t *testing.T) {
 	}
 }
 
-func TestSubtreeSystemIDs(t *testing.T) {
-	p := openTestStore(t)
-	ctx := context.Background()
-
-	launch := seedGroup(t, p, nil, "Launch Sites")
-	padA := seedGroup(t, p, &launch, "Pad A")
-	sysA := seedSystemWithGroup(t, p, "pad-a-rack", &padA)
-	sysRoot := seedSystemWithGroup(t, p, "launch-direct", &launch)
-	seedSystemWithGroup(t, p, "elsewhere", nil)
-
-	ids, err := p.SubtreeSystemIDs(ctx, launch)
-	if err != nil {
-		t.Fatalf("SubtreeSystemIDs: %v", err)
-	}
-	if len(ids) != 2 {
-		t.Fatalf("subtree ids = %d, want 2 (the direct system plus the child group's)", len(ids))
-	}
-	found := map[uuid.UUID]bool{}
-	for _, id := range ids {
-		found[id] = true
-	}
-	if !found[sysA] || !found[sysRoot] {
-		t.Errorf("subtree ids missing an expected system: %v", ids)
-	}
-
-	// A leaf group sees only its own systems.
-	leafIDs, err := p.SubtreeSystemIDs(ctx, padA)
-	if err != nil {
-		t.Fatalf("SubtreeSystemIDs(leaf): %v", err)
-	}
-	if len(leafIDs) != 1 || leafIDs[0] != sysA {
-		t.Errorf("leaf subtree = %v, want just %v", leafIDs, sysA)
-	}
-
-	// An unknown group yields an empty list, not an error.
-	none, err := p.SubtreeSystemIDs(ctx, uuid.New())
-	if err != nil {
-		t.Fatalf("SubtreeSystemIDs(unknown): %v", err)
-	}
-	if len(none) != 0 {
-		t.Errorf("unknown group subtree = %v, want empty", none)
-	}
-}
-
 // seedRunAt inserts a run with an explicit created_at (the date-range tests
 // need inclusive-boundary precision the server's now() default cannot give).
 func seedRunAt(t *testing.T, p *Postgres, name string, systemID *uuid.UUID, created time.Time) uuid.UUID {
@@ -429,6 +385,16 @@ func TestListRunsPropertyFilter(t *testing.T) {
 	}
 	if len(runs) != 2 {
 		t.Errorf("value-without-key filter = %d runs, want all 2", len(runs))
+	}
+
+	// The key alone (no value) is ignored too — it must not bind an empty
+	// value and match only empty-valued properties (CR-14).
+	runs, err = p.ListRuns(ctx, RunFilter{PropertyKey: "vehicle", Limit: 10})
+	if err != nil {
+		t.Fatalf("ListRuns: %v", err)
+	}
+	if len(runs) != 2 {
+		t.Errorf("key-without-value filter = %d runs, want all 2", len(runs))
 	}
 
 	// Exact match, not substring: "V4" matches nothing.

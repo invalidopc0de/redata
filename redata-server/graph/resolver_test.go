@@ -149,10 +149,6 @@ func (f *fakeGroups) ListGroups(_ context.Context) ([]store.SystemGroup, error) 
 	return f.groups, nil
 }
 
-func (f *fakeGroups) SubtreeSystemIDs(_ context.Context, _ uuid.UUID) ([]uuid.UUID, error) {
-	return nil, nil
-}
-
 type fakeProps struct {
 	props      []store.RunProperty
 	err        error

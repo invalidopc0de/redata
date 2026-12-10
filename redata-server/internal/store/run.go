@@ -164,7 +164,10 @@ func (p *Postgres) ListRuns(ctx context.Context, filter RunFilter) ([]Run, error
 		namePattern = "%" + escapeLIKE(filter.Name) + "%"
 	}
 	var propKey, propValue any
-	if filter.PropertyKey != "" {
+	// The property filter needs BOTH halves: a key with no value would
+	// bind an empty value and match only empty-valued properties, so an
+	// incomplete pair is ignored rather than silently narrowing wrong.
+	if filter.PropertyKey != "" && filter.PropertyValue != "" {
 		propKey = filter.PropertyKey
 		propValue = filter.PropertyValue
 	}
