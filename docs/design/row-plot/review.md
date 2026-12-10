@@ -1538,12 +1538,21 @@ and it contradicts itself. The punch list for the docs pass:
    promotes subgroups — never cascades to systems/runs; M2M membership
    is rejected for v1, and the cross-cutting-axis escape hatch (a system
    that is both a ground station AND in Europe) stands as system
-   properties surfaced as facets. Open questions for the
-   round: global vs per-parent name uniqueness; how much group-management
-   UI vs a migration-seeded tree (50 systems are likely configured once,
-   not daily); the GraphQL shape (nested systemTree query vs flat groups
-   + parent links); and whether the runs filter gains groupId (subtree
-   IN-filter) alongside systemId.
+   properties surfaced as facets.
+
+   **Direction round ANSWERED (Mark, 2026-12-09, all four cards):**
+   (1) group-name uniqueness is PER-PARENT; (2) the group tree is
+   MIGRATION-SEEDED ONLY — no management UI at all in v1 (the leaner
+   option; the orchestrator had leaned toward a minimal create/rename
+   dialog — Mark chose none: the real topology is deploy data, seeded
+   once, and system-to-group assignment lives with it); (3) flat GraphQL
+   groups + systems with parent/group refs, the client assembles the
+   tree; (4) YES — the runs query gains a groupId filter (subtree
+   rollup) alongside systemId. Non-carded calls stand: offset/limit
+   pagination for v1, ILIKE name search, property exact-match
+   semantics, client-side cross-filtered facet counts over the bounded
+   metadata fetch. Package drafted: REQ-runb.* + US-runb.* +
+   `docs/design/run-browser/design.md`; PDR presentation follows.
 3. **Resolve the two `TODO` use cases** (HITL, Flight Data Recording):
    draft honest short paragraphs from the campaign context or fold the
    section down — a README with TODO bodies reads abandoned. Mark's call
@@ -1560,3 +1569,24 @@ and it contradicts itself. The punch list for the docs pass:
 
 Rides the post-batch-2 docs pass (guide + test-plan updates + this), so
 the README describes the slice as shipped rather than as-in-flight.
+
+### UI density direction (Mark, 2026-12-09)
+
+Mark, after the run-browser mockup: "I really liked the small size and
+font in that mockup tree that you made - could we use more of that
+around the UI?" The mockup's compact typography (11-12px rows, mono
+run names, 10px uppercase group headers, tight chips, mono counts) is
+the target look. Direction recorded:
+
+- The run-browser slice builds at that density natively — the mockup
+  is its spec; design.md D4 carries the type scale.
+- The EXISTING surfaces (channel tree, row panels/legends, inspector,
+  run tables, dialogs) are looser than the mockup — a **UI density
+  pass** is the vehicle: audit + tighten sizes/row-heights/paddings
+  toward the mockup scale while keeping focus rings, contrast, and tap
+  targets intact. Small slice candidate; sequencing is Mark's. It
+  touches every frontend surface, so it wants a lane of its own —
+  recommendation: its own small slice after annotations (never during
+  batch work on the same files).
+- Not folded into the row slice: the CDR re-presentation is a verdict,
+  not a scope expansion.
