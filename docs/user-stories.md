@@ -1173,9 +1173,15 @@ squeezed onto one shared y-axis.
   - Given a row, its controls remove the row (and its channels) from the plot
     with no dead ends (parity with today's chip removal, including the
     confirm pattern where a loss is involved).
+  - Given a channel drag in flight over the plot area, the stack previews the
+    drop target: the row under the pointer keeps its highlight, and a drop
+    onto empty space shows a placeholder footprint where the new row will
+    land (CDR feedback, 2026-12-09).
   - Given a snapshot replay or RunInfo deep link, the captured channels seed
-    as a single row (overlay), preserving today's replay semantics until row
-    layouts persist (out of scope this slice).
+    preserving the snapshot's captured row grouping; a payload carrying no
+    grouping (captured before row layouts persisted) seeds them as a single
+    row. The payload's rows field is a server-side addition scheduled as a
+    follow-on slice (CDR feedback, 2026-12-09).
   - Given the stack, its state set is complete: stack-level empty (drop
     hint), per-row loading (previous traces stay until new ones land),
     per-row error with a retry that never kills the rest of the stack.
@@ -1183,7 +1189,7 @@ squeezed onto one shared y-axis.
 - **Entry/exit:** Explore; exits via tree changes, navbar, or snapshot /
   RunInfo deep links.
 - **Derived requirements:** REQ-ts.row-create, REQ-ts.row-query
-- **Status:** approved (PDR passed 2026-12-09)
+- **Status:** approved (PDR passed 2026-12-09; CDR feedback 2026-12-09 amended — drag preview, snapshot row grouping)
 
 ### US-ts.row-merge: Related signals share a lane
 
@@ -1208,17 +1214,21 @@ while the rest of the stack stays out of the way.
 
 ### US-ts.row-cursor: One instant across every lane
 
-As a test engineer, I want a single shared cursor and one shared zoom lens
-across all rows, so that I can compare signals at the same instant and the
-whole stack re-queries to the visible range together.
+As a test engineer, I want one shared zoom lens across all rows, and a
+cursor that reads the hovered row at the pointer's exact time while every
+other row shows a second, distinctly colored cursor snapped down to its own
+data, so that I can see what every channel was doing at a given instant and
+the whole stack re-queries to the visible range together.
 
 - **Priority:** 1 (must ship)
 - **Interface:** the row stack; the `series` query (one per row, shared
   range); the legend values read from the returned buckets.
 - **Acceptance criteria:**
-  - Given any row, when the pointer hovers, then a crosshair at the cursor
-    time draws on every row and each row's legend shows its channels' value
-    at that time (null where the bucket is empty).
+  - Given any row, when the pointer hovers, then that row's crosshair tracks
+    the pointer's own time, every other row draws a second cursor in a
+    distinct color snapped down in time to its latest data point at or before
+    the pointer time, and each row's legend shows its channels' value at
+    that row's cursor time (null where the bucket is empty).
   - Given any row, when a zoom or pan gesture settles, then every row
     re-queries at the shared visible window under the existing settle /
     deadband rules — a row that cannot resolve a finer window burns no query
@@ -1229,7 +1239,7 @@ whole stack re-queries to the visible range together.
 - **States:** per-row loading during a shared re-query.
 - **Entry/exit:** within Explore.
 - **Derived requirements:** REQ-ts.row-cursor, REQ-ts.row-query
-- **Status:** approved (PDR passed 2026-12-09)
+- **Status:** approved (PDR passed 2026-12-09; cursor model amended at CDR feedback, 2026-12-09 — dual cursor)
 
 ### US-ts.row-expand: Focus one group at full height
 
