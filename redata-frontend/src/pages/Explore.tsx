@@ -1447,6 +1447,30 @@ function Explore() {
     [rows],
   );
 
+  // The run navigator (CDR item 14) rides the SAME shared zoom path: its
+  // per-event writes are the interim broadcast — every row takes the
+  // window live during a brush gesture (the navigator is no row, so no
+  // row is skipped); its commit IS applyZoomWindow (broadcast + lens +
+  // the triggering-set re-query — one path, no parallel zoom logic). The
+  // lens state — and with it the axis strip and the navigator's own brush
+  // — catches up at the commit, exactly like a row's gesture (item 13).
+  const handleNavigatorInterim = useCallback(
+    (range: [number, number]) => {
+      if (rows.length === 0) return;
+      for (const [, handle] of rowHandlesRef.current) {
+        handle?.setXWindow(range[0], range[1]);
+      }
+    },
+    [rows],
+  );
+
+  const handleNavigatorCommit = useCallback(
+    (range: [number, number]) => {
+      applyZoomWindow(range[0], range[1], { width: measuredPlotWidth() });
+    },
+    [applyZoomWindow, measuredPlotWidth],
+  );
+
   // The stack's current visible window (epoch ms) — after the lens
   // broadcast every row shares it, so the first registered row speaks for
   // the stack (the reloadAtRange idiom). Null before any plot exists.
@@ -2127,6 +2151,8 @@ function Explore() {
               initialDateWindow={seededZoom}
               newRowWindows={newRowWindows}
               axisRange={axisRange}
+              onNavigatorInterim={handleNavigatorInterim}
+              onNavigatorCommit={handleNavigatorCommit}
               onCursor={handleCursor}
               onToggleExpand={toggleRowExpand}
               onRemoveRow={removeRow}

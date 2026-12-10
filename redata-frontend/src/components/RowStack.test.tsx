@@ -119,6 +119,8 @@ const renderStack = (overrides: Partial<Parameters<typeof RowStack>[0]> = {}) =>
       onRetryRow={() => {}}
       registerHandle={() => {}}
       onReorder={() => {}}
+      onNavigatorInterim={() => {}}
+      onNavigatorCommit={() => {}}
       {...overrides}
     />,
   );
@@ -153,6 +155,8 @@ const axisStackElement = (rowsData: Record<string, RowData>) => (
     onRetryRow={() => {}}
     registerHandle={() => {}}
     onReorder={() => {}}
+    onNavigatorInterim={() => {}}
+    onNavigatorCommit={() => {}}
   />
 );
 
@@ -316,6 +320,19 @@ describe('RowStack', () => {
     expect(screen.getByTestId('stack-time-axis')).toBeInTheDocument();
   });
 
+  it('shows the run navigator with a plotted window, and hides it without one (item 14)', () => {
+    // Present: rows + a window for the brush to rest on.
+    const { unmount } = renderStack({ axisRange: [0, 100_000] });
+    expect(screen.getByTestId('run-navigator')).toBeInTheDocument();
+    unmount();
+    // Hidden on an empty stack: no plotted range to navigate.
+    renderStack({ rows: [], axisRange: [0, 100_000] });
+    expect(screen.queryByTestId('run-navigator')).toBeNull();
+    // Hidden before a window exists (the axis strip hides with it).
+    renderStack();
+    expect(screen.queryByTestId('run-navigator')).toBeNull();
+  });
+
   it('lays every tick label within the plot area x-range (item 15)', () => {
     // The inset is measured from the RENDERED rows: the plot area's left
     // edge relative to the stack root. jsdom reports zero rects, so the
@@ -382,6 +399,8 @@ describe('RowStack', () => {
         onRetryRow={() => {}}
         registerHandle={() => {}}
         onReorder={() => {}}
+        onNavigatorInterim={() => {}}
+        onNavigatorCommit={() => {}}
       />
     );
     plotChannelsSeen.seen.length = 0;
