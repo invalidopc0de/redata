@@ -1852,3 +1852,20 @@ lands inside the popover, never on the overlay, and markers, bands,
 and cluster badges stay out of the tab order. The Cmd+drag case is a
 special instance of the same rule. All queue with the round-2
 follow-up dispatch.
+
+### Round-2 landing (morning 2026-12-11)
+
+| Commit | Item |
+|--------|------|
+| `f63797b` | tree density unified on the run-browser metrics and tightened: uniform 24px rows, 11px labels, 0 v-padding, 0 gap via TREE_TOKENS.row; caret rows -4px with the >=22px floor respected and the caret kept 24x24 for axe; run leaves normalized 20.5 to 24px |
+| `6f2674f` | every saved-view chip gains a removal affordance: presets hide under `redata.hiddenPresets.v1` (one-way in v1, noted in the hidePreset doc), user views delete; no confirm — a view is a recreatable chip; active-chip removal leaves the URL untouched |
+| `e3e75a0` | the tag-mode toggle moves to the main toolbar as "Annotate": genuinely global mode, snapshot seeding resets it, disabled with zero rows |
+| `0421866` | the navigator brush pan inverts — drag right pans LATER, the bar follows the pointer; row-content pan, resize handles, and track-jump untouched |
+| `6b65e84` | New Run moves to the nav's left group after Explore; right-justification survives (ml-auto rides ShortcutGuide) |
+| `16060c7` | the navigator ruler's labels thin on measured glyph widths (thinTickLabels + measureLabelPx move RowStack to timeAxis to avoid a circular import); the regression pin builds Mark's fused shape |
+| `f43f99b` | the chip removal x gets a 24px hit box — e2e-caught: three axe scans failed on the new 16px hide x; the pre-existing 16px delete x fixed alongside; the active-filter bar's FilterChip x keeps its 16px box, noted in the commit body |
+
+Gates per commit: tsc, vitest 450 to 461, lint at baseline. Final full
+e2e after docker rebuild: **66/66** (65 baseline + the preset-hide pin).
+Orchestrator independent re-runs at landing: fast gates (461/461, tsc,
+lint); full e2e in flight at record time.
