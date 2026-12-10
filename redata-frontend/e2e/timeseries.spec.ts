@@ -900,7 +900,7 @@ test.describe('explore', () => {
       .getByRole('button', { name: 'Collapse this row to a header strip' })
       .click();
     const restoreButton = egoRow.getByRole('button', {
-      name: /Restore .* to the stack$/,
+      name: /Expand .* from the strip$/,
     });
     await expect(restoreButton).toBeVisible();
     await restoreButton.click();
