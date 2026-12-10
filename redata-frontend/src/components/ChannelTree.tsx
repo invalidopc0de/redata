@@ -801,7 +801,7 @@ function RunRows({
         onFocusRow={() => handlers.onSelect(runEntry)}
         onRowClick={() => handlers.onSelect(runEntry)}
         className={cn(
-          'cursor-default text-sm',
+          'cursor-default',
           runSelected && 'bg-accent font-medium',
         )}
       >
@@ -970,7 +970,6 @@ function NodeRow({
           }
         }}
         className={cn(
-          'text-sm',
           isChannel
             ? 'cursor-grab select-none active:cursor-grabbing'
             : 'cursor-default',

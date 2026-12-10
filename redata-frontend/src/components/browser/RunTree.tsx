@@ -285,7 +285,7 @@ function RunRow({
       onFocusRow={() => ctx.setActiveKey(key)}
       onRowClick={() => ctx.onSelectRun(run.id)}
       className={cn(
-        'cursor-default font-mono text-[11px]',
+        'cursor-default font-mono',
         selected && 'bg-accent font-semibold',
       )}
     >
@@ -340,7 +340,7 @@ function SystemRow({
           ctx.onToggleExpand(key);
         }}
         className={cn(
-          'cursor-default text-[11px]',
+          'cursor-default',
           scoped && 'bg-accent font-medium',
         )}
       >
@@ -417,7 +417,7 @@ function GroupRow({
           if (structural) ctx.onToggleExpand(key);
         }}
         className={cn(
-          'cursor-default text-[11px]',
+          'cursor-default',
           scoped && 'bg-accent font-medium',
         )}
       >
