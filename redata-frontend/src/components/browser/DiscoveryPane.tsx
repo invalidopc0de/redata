@@ -10,6 +10,10 @@ import {
   type BrowserState,
   type DateRange,
 } from '@/lib/browserState';
+import {
+  loadFavoriteSystems,
+  toggleFavoriteSystem,
+} from '@/lib/favoriteSystems';
 import type { MatchableRun } from '@/lib/runMatch';
 import {
   collidesWithPreset,
@@ -163,6 +167,25 @@ export function DiscoveryPane({
   const [hiddenPresets, setHiddenPresets] = useState<string[]>(() =>
     loadHiddenPresets(),
   );
+  // Favorite systems: the pinned systems that mirror into the tree's top
+  // section. localStorage, like saved views and hidden presets — v1 has
+  // no auth model for server-side favorites.
+  const [favoriteSystems, setFavoriteSystems] = useState<string[]>(() =>
+    loadFavoriteSystems(),
+  );
+  const toggleFavorite = (systemId: string) => {
+    const next = toggleFavoriteSystem(systemId);
+    setFavoriteSystems(next);
+    // Starring opens the Favorites section, so the system appears at the
+    // top at once. The section's own default stays collapsed (Recent's
+    // idiom — one `?? false` toggle base everywhere); unstar to the empty
+    // hides it, and the next star reopens it.
+    if (next.includes(systemId)) {
+      setExpanded((prev) =>
+        prev.favorites ? prev : { ...prev, favorites: true },
+      );
+    }
+  };
   const [savingOpen, setSavingOpen] = useState(false);
   const [saveName, setSaveName] = useState('');
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -459,6 +482,8 @@ export function DiscoveryPane({
         ungrouped={ungrouped}
         runsBySystem={runsBySystem}
         recent={recent}
+        favoriteSystems={favoriteSystems}
+        onToggleFavorite={toggleFavorite}
         filtering={filtering}
         selectedGroup={selectedGroup}
         selectedSystem={selectedSystem}

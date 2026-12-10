@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { RunTree, type RunTreeProps } from './RunTree';
 import type { MatchableRun } from '@/lib/runMatch';
 import type { GroupNode, SystemNode } from '@/lib/treeModel';
@@ -54,6 +55,8 @@ function renderTree(overrides: Partial<RunTreeProps> = {}) {
       ungrouped={[SYSTEM]}
       runsBySystem={runsBySystem}
       recent={[makeRun('r9', 'lone run')]}
+      favoriteSystems={[]}
+      onToggleFavorite={vi.fn()}
       filtering
       selectedGroup=""
       selectedSystem=""
@@ -97,12 +100,17 @@ describe('RunTree tiers (amendment A4)', () => {
   it('renders the leaf spacer, not a dead caret, under forced expansion', () => {
     // Filtering force-expands, so a disclosure caret would be a control that
     // does nothing (CR-4): the row shows the leaf spacer and drops
-    // aria-expanded instead of claiming to expand.
+    // aria-expanded instead of claiming to expand. (The favorite star is
+    // no caret — it stays a live control either way.)
     renderTree();
     const system = item(/pad one/);
     expect(system).toHaveAttribute('data-expandable', 'false');
     expect(system).not.toHaveAttribute('aria-expanded');
-    expect(system.querySelector('button')).toBeNull();
+    expect(
+      within(system).queryByRole('button', {
+        name: /^(Expand|Collapse) pad one$/,
+      }),
+    ).toBeNull();
   });
 
   it('gives a user-controlled system its caret back while browsing', () => {
@@ -217,5 +225,147 @@ describe('RunTree review-round pins', () => {
       onClearFilters: vi.fn(),
     });
     expect(screen.getByText('Nothing under this scope.')).toBeVisible();
+  });
+});
+
+describe('RunTree favorite systems', () => {
+  /** A tree with s1 favorited, browsing mode, the section open. */
+  const favTree = (overrides: Partial<RunTreeProps> = {}) =>
+    renderTree({
+      favoriteSystems: ['s1'],
+      filtering: false,
+      expanded: { favorites: true },
+      ...overrides,
+    });
+
+  const nodeKeys = () =>
+    [...document.querySelectorAll('[data-node-key]')].map((el) =>
+      el.getAttribute('data-node-key'),
+    );
+
+  it('puts the favorited system at the very top, mirrored above Recent', () => {
+    favTree();
+    const keys = nodeKeys();
+    // The section is the tree's first row; the mirror copy sits inside it,
+    // above Recent and above the system's own position in the forest.
+    expect(keys[0]).toBe('favorites');
+    expect(keys.indexOf('fav-system:s1')).toBeLessThan(keys.indexOf('recent'));
+    expect(keys.indexOf('fav-system:s1')).toBeLessThan(
+      keys.indexOf('system:s1'),
+    );
+    // The mirror is the section's child: one tier under it, in its group.
+    const mirror = document.querySelector('[data-node-key="fav-system:s1"]');
+    expect(mirror).toHaveAttribute('aria-level', '2');
+    expect(mirror?.closest('[role="group"]')?.id).toBe('tree-group-favorites');
+  });
+
+  it('orders the section in star order', () => {
+    const s2: SystemNode = {
+      systemId: 's2',
+      name: 'pad two',
+      groupId: null,
+      runCount: 0,
+    };
+    renderTree({
+      ungrouped: [SYSTEM, s2],
+      favoriteSystems: ['s2', 's1'],
+      filtering: false,
+      expanded: { favorites: true },
+    });
+    const group = document.querySelector('#tree-group-favorites');
+    expect(group).not.toBeNull();
+    const names = within(group as HTMLElement)
+      .getAllByRole('treeitem')
+      .map((t) => t.textContent ?? '');
+    expect(names[0]).toContain('pad two');
+    expect(names[1]).toContain('pad one');
+  });
+
+  it('has no Favorites section at all when nothing is favorited', () => {
+    renderTree();
+    expect(
+      screen.queryByRole('treeitem', { name: 'Favorites' }),
+    ).toBeNull();
+    expect(document.querySelector('#tree-group-favorites')).toBeNull();
+  });
+
+  it('keeps both copies under distinct node keys (the CR-3 idiom)', () => {
+    // Filtering force-expands, so both copies' runs render: the tree's
+    // `run:<id>` and the mirror's `fav-run:<id>` — a run shown in both
+    // never renders twice under one node key.
+    renderTree({ favoriteSystems: ['s1'], expanded: { favorites: true } });
+    const copies = screen.getAllByRole('treeitem', { name: /flight a/ });
+    expect(copies).toHaveLength(2);
+    const keys = copies
+      .map((c) => c.getAttribute('data-node-key'))
+      .sort();
+    expect(keys).toEqual(['fav-run:r1', 'run:r1']);
+    expect(
+      document.querySelectorAll('[data-node-key="system:s1"]'),
+    ).toHaveLength(1);
+    expect(
+      document.querySelectorAll('[data-node-key="fav-system:s1"]'),
+    ).toHaveLength(1);
+  });
+
+  it('keeps the star a sibling of the caret, never nested in it', () => {
+    renderTree({ filtering: false, expanded: {} });
+    const star = screen.getByRole('button', { name: 'Favorite pad one' });
+    const caret = screen.getByRole('button', { name: 'Expand pad one' });
+    expect(caret.contains(star)).toBe(false);
+    expect(star.contains(caret)).toBe(false);
+    // Both live in the row (the treeitem).
+    expect(star.closest('[role="treeitem"]')).toBe(
+      caret.closest('[role="treeitem"]'),
+    );
+  });
+
+  it('offers the star on every copy, pressed for the favorited system', async () => {
+    const onToggleFavorite = vi.fn();
+    favTree({ onToggleFavorite });
+    // Both copies carry the star, pressed alike — the same system.
+    const stars = screen.getAllByRole('button', {
+      name: 'Unfavorite pad one',
+    });
+    expect(stars).toHaveLength(2);
+    for (const star of stars) {
+      expect(star).toHaveAttribute('aria-pressed', 'true');
+    }
+    await userEvent.click(stars[0]);
+    expect(onToggleFavorite).toHaveBeenCalledWith('s1');
+  });
+
+  it('names the star on an unfavorited system "Favorite <name>"', () => {
+    renderTree({ filtering: false, expanded: {} });
+    const star = screen.getByRole('button', { name: 'Favorite pad one' });
+    expect(star).toHaveAttribute('aria-pressed', 'false');
+    expect(
+      screen.queryByRole('button', { name: 'Unfavorite pad one' }),
+    ).toBeNull();
+  });
+
+  it('treats both copies as the same system: selection marks them alike', async () => {
+    const onSelectSystem = vi.fn();
+    // Filtering (not browsing) keeps the forced expansion on the
+    // filtered-rows path — the mirror's lazy fetch (and its urql
+    // provider, absent in this harness) never mounts.
+    favTree({
+      onSelectSystem,
+      selectedSystem: 's1',
+      filtering: true,
+      expanded: { favorites: true },
+    });
+    const rows = screen.getAllByRole('treeitem', { name: /pad one/ });
+    expect(rows).toHaveLength(2);
+    // The drill-in scope (selectedSystem) marks BOTH copies — the
+    // selection is the system, not the copy.
+    for (const row of rows) {
+      expect(row.className).toContain('bg-accent');
+    }
+    // And either copy's click selects the same system.
+    await userEvent.click(rows[0]);
+    await userEvent.click(rows[1]);
+    expect(onSelectSystem).toHaveBeenNthCalledWith(1, 's1');
+    expect(onSelectSystem).toHaveBeenNthCalledWith(2, 's1');
   });
 });

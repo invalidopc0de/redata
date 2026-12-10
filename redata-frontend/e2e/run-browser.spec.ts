@@ -1,5 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
-import { gql, uniqueName, watchConsoleErrors } from './helpers';
+import {
+  expectNoViolations,
+  gql,
+  uniqueName,
+  watchConsoleErrors,
+} from './helpers';
 
 // The run-browser journeys (docs/user-stories.md "Stories — run browser"):
 // US-runb.find, US-runb.tree, US-runb.inspect, US-runb.saved-views, plus the
@@ -529,5 +534,79 @@ test.describe('failure states', () => {
     await expect(
       page.getByRole('searchbox', { name: SEARCH }),
     ).toBeVisible();
+  });
+});
+
+test.describe('favorite systems', () => {
+  test('starring a system puts it at the top; unstarring restores it', async ({
+    page,
+  }) => {
+    const errors = watchConsoleErrors(page);
+    const tag = uniqueName('fav');
+    const seeds: Seed[] = [];
+    try {
+      const seed = await seedRun(page, `${tag} flight`, {}, `${tag} pad`);
+      seeds.push(seed);
+      await page.goto('/');
+      const tree = page.getByRole('tree', { name: 'Systems and runs' });
+
+      // No Favorites section while nothing is favorited; the system sits
+      // once, under its own position.
+      await expect(
+        page.getByRole('treeitem', { name: 'Favorites' }),
+      ).toHaveCount(0);
+      const systemItem = page.getByRole('treeitem', { name: `${tag} pad` });
+      await expect(systemItem).toHaveCount(1);
+
+      // Star it: the star is a sibling button in the system row.
+      await page.getByRole('button', { name: `Favorite ${tag} pad` }).click();
+
+      // The section appears at the very top — above Recent and the groups —
+      // with the system mirrored into it, and the system ALSO stays under
+      // its own position (the mirror).
+      await expect(
+        page.getByRole('treeitem', { name: 'Favorites' }),
+      ).toBeVisible();
+      await expect(systemItem).toHaveCount(2);
+      const order = await tree.evaluate((el) =>
+        [...el.querySelectorAll('[data-node-key]')].map((n) =>
+          n.getAttribute('data-node-key'),
+        ),
+      );
+      expect(order[0]).toBe('favorites');
+      const favKey = `fav-system:${seed.systemId}`;
+      expect(order).toContain(favKey);
+      expect(order.indexOf(favKey)).toBeLessThan(
+        order.indexOf(`system:${seed.systemId}`),
+      );
+
+      // The mirror expands like the tree's copy and lazy-loads the same
+      // runs under its own namespace.
+      const mirror = tree.locator(`[data-node-key="${favKey}"]`);
+      await mirror.getByRole('button', { name: /^Expand/ }).click();
+      await expect(
+        tree.locator(`[data-node-key="fav-run:${seed.runId}"]`),
+      ).toBeVisible();
+
+      // The new markup is axe-clean with the section in view.
+      await expectNoViolations(page, 'run browser with favorites');
+
+      // Unstar (either copy toggles the same system): the section goes
+      // away entirely, and the system is back to its single copy.
+      await page
+        .getByRole('button', { name: `Unfavorite ${tag} pad` })
+        .first()
+        .click();
+      await expect(
+        page.getByRole('treeitem', { name: 'Favorites' }),
+      ).toHaveCount(0);
+      await expect(systemItem).toHaveCount(1);
+      await expect(
+        tree.locator(`[data-node-key="fav-run:${seed.runId}"]`),
+      ).toHaveCount(0);
+    } finally {
+      await cleanup(page, seeds);
+    }
+    expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
   });
 });

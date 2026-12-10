@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CubeIcon, FolderIcon, WarningOctagonIcon } from '@phosphor-icons/react';
+import { CubeIcon, FolderIcon, StarIcon, WarningOctagonIcon } from '@phosphor-icons/react';
 import { useQuery } from 'urql';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Spinner } from '@/components/ui/spinner';
@@ -40,6 +40,11 @@ export interface RunTreeProps {
   runsBySystem: Map<string, MatchableRun[]>;
   /** The recent-runs smart list (top 5 by created, filter-respecting). */
   recent: MatchableRun[];
+  /** The favorited system ids, in star order: they mirror into the
+   *  tree's top Favorites section. */
+  favoriteSystems: string[];
+  /** Toggle a system's favorite (the star's handler). */
+  onToggleFavorite: (systemId: string) => void;
   /** True when a search or property filter is active. */
   filtering: boolean;
   /** The drilled-in scope (D4's group/system params): clicking a group or
@@ -123,6 +128,11 @@ interface RowCtx {
   onToggleExpand: (key: string) => void;
   isOpen: (key: string) => boolean;
   matchedSystems: Set<string> | null;
+  /** The favorited systems' ids — the star's pressed state (both copies
+   * of a favorited system show the same pressed state). */
+  favoriteIds: Set<string>;
+  /** The star's handler (either copy toggles the same system). */
+  onToggleFavorite: (systemId: string) => void;
   groupVisible: (node: GroupNode) => boolean;
   runsBySystem: Map<string, MatchableRun[]>;
   fromIso?: string;
@@ -148,12 +158,15 @@ function SystemRuns({
   systemId,
   level,
   parentKey,
+  runNs = 'run',
   onLoaded,
 }: {
   ctx: RowCtx;
   systemId: string;
   level: number;
   parentKey: string;
+  /** The run leaves' key namespace (see RunKeyNs). */
+  runNs?: RunKeyNs;
   onLoaded: (runs: MatchableRun[]) => void;
 }) {
   const [state] = useQuery({
@@ -194,6 +207,7 @@ function SystemRuns({
         days={groupRunsByDay(runs, ctx.now)}
         level={level}
         parentKey={parentKey}
+        runNs={runNs}
       />
       {/* This system's own fetch hit the cap: say so here, not only at the
           pane level — the per-system load truncates independently (D3). */}
@@ -216,11 +230,15 @@ function DaySections({
   days,
   level,
   parentKey,
+  runNs = 'run',
 }: {
   ctx: RowCtx;
   days: ReturnType<typeof groupRunsByDay>;
   level: number;
   parentKey: string;
+  /** The run leaves' key namespace (see RunKeyNs) — the mirror copies
+   * carry theirs so a run in both never shares one node key. */
+  runNs?: RunKeyNs;
 }) {
   return (
     <>
@@ -242,6 +260,7 @@ function DaySections({
                 run={run}
                 level={level + 1}
                 selected={run.id === ctx.selectedRunId}
+                ns={runNs}
               />
             ))}
           </TreeGroup>
@@ -251,6 +270,13 @@ function DaySections({
   );
 }
 
+/** A run leaf's key namespace: the tree's runs are `run:<id>`, the Recent
+ * mirror's are `recent-run:<id>`, the Favorites mirror's are `fav-run:<id>`
+ * — namespaces apart, a run shown in two places never renders twice under
+ * one node key (two tabIndex=0 rows; the walk would resolve the first copy
+ * and strand the other — the CR-3 lesson, generalized to every mirror). */
+type RunKeyNs = 'run' | 'recent-run' | 'fav-run';
+
 /** A run leaf: a scaffold row with no caret column (it aligns under the day
  * headers), the run name in mono, and selection conveyed beyond color. */
 function RunRow({
@@ -258,29 +284,22 @@ function RunRow({
   run,
   level,
   selected,
-  mirror = false,
+  ns = 'run',
 }: {
   ctx: RowCtx;
   run: MatchableRun;
   level: number;
   selected: boolean;
-  /** The Recent smart-list mirror. Its keys are namespaced apart from the
-   * tree's, so a run shown both here and under its system branch does not
-   * render twice under one node key (two tabIndex=0 rows; the walk would
-   * resolve the first copy and strand the other). */
-  mirror?: boolean;
+  /** The key namespace of the copy's home section (see RunKeyNs). */
+  ns?: RunKeyNs;
 }) {
-  const key = mirror ? `recent-run:${run.id}` : `run:${run.id}`;
+  const key = `${ns}:${run.id}`;
   return (
     <TreeRow
       nodeKey={key}
       level={level}
       selected={selected}
-      labelId={
-        mirror
-          ? `tree-recent-run-name-${run.id}`
-          : `tree-run-name-${run.id}`
-      }
+      labelId={`tree-${ns}-name-${run.id}`}
       isActive={ctx.activeNodeKey === key}
       onFocusRow={() => ctx.setActiveKey(key)}
       onRowClick={() => ctx.onSelectRun(run.id)}
@@ -294,21 +313,82 @@ function RunRow({
   );
 }
 
+/** The favorite toggle: a sibling button inside the system row — never
+ *  nested in the expand caret — tabIndex -1 like the other row buttons
+ *  (the row is the tree's tab stop). The pressed
+ *  state rides aria-pressed plus the filled glyph; the row's accessible
+ *  name stays the system's (the star labels itself). */
+function FavoriteToggle({
+  system,
+  favorited,
+  onToggle,
+}: {
+  system: SystemNode;
+  favorited: boolean;
+  onToggle: (systemId: string) => void;
+}) {
+  const label = favorited
+    ? `Unfavorite ${system.name}`
+    : `Favorite ${system.name}`;
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-pressed={favorited}
+      aria-label={label}
+      title={label}
+      onClick={(event) => {
+        // Never drill into the system being starred.
+        event.stopPropagation();
+        onToggle(system.systemId);
+      }}
+      className={cn(
+        'grid size-6 shrink-0 cursor-default place-items-center',
+        favorited
+          ? 'text-foreground'
+          : 'text-muted-foreground hover:text-foreground',
+      )}
+    >
+      <StarIcon
+        aria-hidden="true"
+        weight={favorited ? 'fill' : 'regular'}
+        className="size-3.5"
+      />
+    </button>
+  );
+}
+
 /** One system row + its expanded children (the lazy fetch or the filtered
  * rows, per mode). */
 function SystemRow({
   ctx,
   system,
   level,
+  mirror = false,
 }: {
   ctx: RowCtx;
   system: SystemNode;
   level: number;
+  /** The Favorites section's copy. Its keys are namespaced apart from the
+   * tree's (CR-3's idiom), so a favorited system shown in both renders
+   * without two rows under one node key; its runs carry their own
+   * namespace too (`fav-run:` vs `run:`). */
+  mirror?: boolean;
 }) {
-  const key = `system:${system.systemId}`;
+  const key = mirror
+    ? `fav-system:${system.systemId}`
+    : `system:${system.systemId}`;
   const open = ctx.isOpen(key);
-  const groupId = `tree-group-${system.systemId}`;
-  const countId = `tree-system-count-${system.systemId}`;
+  const groupId = mirror
+    ? `tree-fav-group-${system.systemId}`
+    : `tree-group-${system.systemId}`;
+  const countId = mirror
+    ? `tree-fav-count-${system.systemId}`
+    : `tree-system-count-${system.systemId}`;
+  const labelId = mirror
+    ? `tree-fav-system-name-${system.systemId}`
+    : `tree-system-name-${system.systemId}`;
+  const runNs: RunKeyNs = mirror ? 'fav-run' : 'run';
   const scoped = ctx.selectedSystem === system.systemId;
   return (
     <Fragment>
@@ -320,7 +400,7 @@ function SystemRow({
         leafSpacer={ctx.forced}
         ownsId={groupId}
         selected={false}
-        labelId={`tree-system-name-${system.systemId}`}
+        labelId={labelId}
         nameExtraIds={countId}
         isActive={ctx.activeNodeKey === key}
         caretLabel={system.name}
@@ -331,7 +411,16 @@ function SystemRow({
             className={cn(TREE_TOKENS.glyph, 'text-muted-foreground')}
           />
         }
-        trailing={<Count value={system.runCount} id={countId} />}
+        trailing={
+          <>
+            <Count value={system.runCount} id={countId} />
+            <FavoriteToggle
+              system={system}
+              favorited={ctx.favoriteIds.has(system.systemId)}
+              onToggle={ctx.onToggleFavorite}
+            />
+          </>
+        }
         onFocusRow={() => ctx.setActiveKey(key)}
         onRowClick={() => {
           // Drill-in (D4): the row scopes the browser to this system AND
@@ -354,6 +443,7 @@ function SystemRow({
               days={groupRunsByDay(ctx.runsBySystem.get(system.systemId) ?? [], ctx.now)}
               level={level + 1}
               parentKey={key}
+              runNs={runNs}
             />
           ) : (
             <SystemRuns
@@ -362,6 +452,7 @@ function SystemRow({
               systemId={system.systemId}
               level={level + 1}
               parentKey={key}
+              runNs={runNs}
               onLoaded={(runs) => ctx.onSystemRunsLoaded(system.systemId, runs)}
             />
           )}
@@ -446,6 +537,8 @@ export function RunTree({
   ungrouped,
   runsBySystem,
   recent,
+  favoriteSystems,
+  onToggleFavorite,
   filtering,
   selectedGroup,
   selectedSystem,
@@ -495,16 +588,48 @@ export function RunTree({
     return node.children.some(groupVisible);
   };
 
+  // The favorited systems, in star order, looked up in the current forest
+  // (a drill-in prunes the forest — a favorite outside the branch has no
+  // node to mirror, and the section follows what is in scope, like the
+  // tree). Filtering hides the favorites the filter drops out, the rule
+  // every system row already follows.
+  const favorites = useMemo<SystemNode[]>(() => {
+    if (favoriteSystems.length === 0) return [];
+    const byId = new Map<string, SystemNode>();
+    const collect = (node: GroupNode): void => {
+      for (const s of node.systems) byId.set(s.systemId, s);
+      for (const child of node.children) collect(child);
+    };
+    for (const root of roots) collect(root);
+    for (const s of ungrouped) byId.set(s.systemId, s);
+    const nodes: SystemNode[] = [];
+    for (const id of favoriteSystems) {
+      const node = byId.get(id);
+      if (node && (!matchedSystems || matchedSystems.has(node.systemId))) {
+        nodes.push(node);
+      }
+    }
+    return nodes;
+  }, [roots, ungrouped, favoriteSystems, matchedSystems]);
+  const favoriteIds = useMemo(
+    () => new Set(favoriteSystems),
+    [favoriteSystems],
+  );
+
   // The drilled-in scope (D4's group/system params): the pruned forest is
   // one branch, so force-expand it — the selected system's runs show.
   const scoped = Boolean(selectedGroup || selectedSystem);
   // Filtering force-expands every visible node (matched paths must show
-  // their runs); browsing follows the user's expansion state. The recent
-  // list is exempt: it is a shortcut mirror of the tree, so force-expanding
-  // it alongside the matched paths would render each run twice. It stays
-  // user-controlled (collapsed by default).
+  // their runs); browsing follows the user's expansion state. The Recent
+  // and Favorites sections are exempt: they are shortcut mirrors of the
+  // tree, so force-expanding them alongside the matched paths would render
+  // each run twice. They stay user-controlled (collapsed by default —
+  // starring a system opens the Favorites section, so the system appears
+  // at the top at once).
   const isOpen = (key: string): boolean => {
-    if (key === 'recent') return expanded[key] ?? false;
+    if (key === 'recent' || key === 'favorites') {
+      return expanded[key] ?? false;
+    }
     return filtering || scoped ? true : (expanded[key] ?? false);
   };
   // Forced expansion (filtering or a drill-in scope) pins every node open,
@@ -536,9 +661,11 @@ export function RunTree({
     const walkSystem = (
       system: SystemNode,
       parentKey: string | null,
+      ns = 'system',
+      runNs: RunKeyNs = 'run',
     ) => {
       if (matchedSystems && !matchedSystems.has(system.systemId)) return;
-      const key = `system:${system.systemId}`;
+      const key = `${ns}:${system.systemId}`;
       const open = isOpen(key);
       list.push({
         key,
@@ -548,13 +675,13 @@ export function RunTree({
       });
       if (!open) return;
       if (filtering) {
-        walkRuns(runsBySystem.get(system.systemId) ?? [], key);
+        walkRuns(runsBySystem.get(system.systemId) ?? [], key, runNs);
       } else {
         // Browsing: the lazy load's rows, in the DOM's day-section order.
         const loaded = loadedRuns.get(system.systemId);
         if (loaded) {
           for (const day of groupRunsByDay(loaded, now)) {
-            walkRuns(day.runs, key);
+            walkRuns(day.runs, key, runNs);
           }
         }
       }
@@ -579,6 +706,18 @@ export function RunTree({
       }
     };
 
+    const favoritesOpen = isOpen('favorites');
+    list.push({
+      key: 'favorites',
+      parentKey: null,
+      expandable: favorites.length > 0,
+      expanded: favoritesOpen,
+    });
+    if (favoritesOpen) {
+      for (const system of favorites) {
+        walkSystem(system, 'favorites', 'fav-system', 'fav-run');
+      }
+    }
     const recentOpen = isOpen('recent');
     list.push({
       key: 'recent',
@@ -596,15 +735,17 @@ export function RunTree({
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roots, ungrouped, recent, filtering, runsBySystem, expanded, matchedSystems, now, loadedRuns, selectedGroup, selectedSystem, forced]);
+  }, [roots, ungrouped, recent, favorites, filtering, runsBySystem, expanded, matchedSystems, now, loadedRuns, selectedGroup, selectedSystem, forced]);
 
   // The selected run's node key. The tree copy (`run:<id>`) wins when the
-  // run is walked there; a run that lives only in the Recent mirror falls
-  // back to its namespaced key, keeping the pre-namespacing Tab stop.
+  // run is walked there; a run that lives only in a mirror falls back to
+  // its namespaced key (Recent's, then Favorites'), keeping the Tab stop
+  // on the copy the walk actually shows.
   const selectionKey = selectedRunId
-    ? focusable.some((n) => n.key === `run:${selectedRunId}`)
-      ? `run:${selectedRunId}`
-      : `recent-run:${selectedRunId}`
+    ? (['run', 'recent-run', 'fav-run'] as const)
+        .map((ns) => `${ns}:${selectedRunId}`)
+        .find((key) => focusable.some((n) => n.key === key)) ??
+      `fav-run:${selectedRunId}`
     : null;
 
   // The shared keyboard model (Amendment A1): roving tabindex, arrows,
@@ -637,6 +778,8 @@ export function RunTree({
     onToggleExpand,
     isOpen,
     matchedSystems,
+    favoriteIds,
+    onToggleFavorite,
     groupVisible,
     runsBySystem,
     fromIso,
@@ -650,6 +793,7 @@ export function RunTree({
   };
 
   const recentOpen = isOpen('recent');
+  const favoritesOpen = isOpen('favorites');
   // The empty slot's message, in precedence order (CR-13): a filter with no
   // matches offers the way out; a stale drill-in scope — the pruned forest
   // came back empty — says so and offers Clear all, even while Recent still
@@ -708,6 +852,45 @@ export function RunTree({
         onKeyUp={nav.handleKeyUp}
         className="min-h-full"
       >
+        {/* Favorites: the pinned systems,
+            at the very top of the tree. Each favorited system ALSO stays
+            under its group — the mirror carries namespaced keys (CR-3's
+            idiom), so the DOM and the focus walk stay 1:1. The section
+            exists only while something is favorited. */}
+        {favorites.length > 0 && (
+          <Fragment>
+            <TreeRow
+              nodeKey="favorites"
+              level={1}
+              expandable
+              expanded={favoritesOpen}
+              ownsId="tree-group-favorites"
+              selected={false}
+              labelId="tree-favorites-name"
+              isActive={nav.activeNodeKey === 'favorites'}
+              caretLabel="Favorites"
+              onToggle={() => onToggleExpand('favorites')}
+              onFocusRow={() => nav.setActiveKey('favorites')}
+              onRowClick={() => onToggleExpand('favorites')}
+              className="cursor-default text-[10px] font-semibold tracking-wide text-muted-foreground uppercase"
+            >
+              Favorites
+            </TreeRow>
+            {favoritesOpen && (
+              <TreeGroup id="tree-group-favorites">
+                {favorites.map((system) => (
+                  <SystemRow
+                    key={system.systemId}
+                    ctx={rowCtx}
+                    system={system}
+                    level={2}
+                    mirror
+                  />
+                ))}
+              </TreeGroup>
+            )}
+          </Fragment>
+        )}
         {/* Recent runs: the smart list (top 5 by created, filter-respecting). */}
         {recent.length > 0 && (
           <Fragment>
@@ -738,7 +921,7 @@ export function RunTree({
                     run={run}
                     level={2}
                     selected={run.id === selectedRunId}
-                    mirror
+                    ns="recent-run"
                   />
                 ))}
               </TreeGroup>
