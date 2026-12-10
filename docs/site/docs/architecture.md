@@ -128,8 +128,8 @@ tree is a single-tab-stop roving-focus tree).
   details, property CRUD, rename, delete-with-confirmation, and the Telemetry
   section — collapsible job columns, the upload dialog, the channel list, and
   the "Explore channels" jump), and Explore (session-scoped channel tree with
-  stream boundaries and qualified paths, plotting with wheel zoom + range
-  re-query + crosshair, snapshot capture/replay, run-selector dialog).
+  stream boundaries and qualified paths, plotting with gesture zoom/pan +
+  range re-query + crosshair, snapshot capture/replay, run-selector dialog).
 
 ## Deployment
 

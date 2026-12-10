@@ -68,9 +68,9 @@ scoped and expanded in the [Explore](exploring-and-plotting.md) tree.
 
 1. Drag a channel's row onto the plot — it starts its own row (or focus the
    row and press **Enter**, or use the inspector's **Add to plot**).
-2. Scroll to zoom or drag-select a range — the stack re-queries the visible
-   window on its own; hover for the snapped crosshair, with every row's
-   legend showing its values at the cursor.
+2. Wheel-pans along time; Ctrl/Cmd+wheel or drag-select zooms — the stack
+   re-queries the visible window on its own; hover for the snapped
+   crosshair, with every row's legend showing its values at the cursor.
 3. Choose **Snapshot** → **Copy link** to freeze the current plot's
    definition as a shareable short-code URL.
 
