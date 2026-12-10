@@ -22,7 +22,7 @@ func (p *Postgres) CreateSystem(ctx context.Context, name string) (System, error
 // ListSystems returns all systems ordered by name.
 func (p *Postgres) ListSystems(ctx context.Context) ([]System, error) {
 	rows, err := p.pool.Query(ctx,
-		`SELECT system_id, name FROM redata_systems ORDER BY name`)
+		`SELECT system_id, name, group_id FROM redata_systems ORDER BY name`)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -31,7 +31,7 @@ func (p *Postgres) ListSystems(ctx context.Context) ([]System, error) {
 	var systems []System
 	for rows.Next() {
 		var s System
-		if err := rows.Scan(&s.ID, &s.Name); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &s.GroupID); err != nil {
 			return nil, mapErr(err)
 		}
 		systems = append(systems, s)
@@ -46,8 +46,8 @@ func (p *Postgres) ListSystems(ctx context.Context) ([]System, error) {
 func (p *Postgres) loadSystem(ctx context.Context, id uuid.UUID) (System, error) {
 	var s System
 	err := p.pool.QueryRow(ctx,
-		`SELECT system_id, name FROM redata_systems WHERE system_id = $1`,
-		id).Scan(&s.ID, &s.Name)
+		`SELECT system_id, name, group_id FROM redata_systems WHERE system_id = $1`,
+		id).Scan(&s.ID, &s.Name, &s.GroupID)
 	if err != nil {
 		return System{}, mapErr(err)
 	}

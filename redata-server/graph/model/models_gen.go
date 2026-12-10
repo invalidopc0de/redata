@@ -155,11 +155,20 @@ type Stream struct {
 }
 
 type System struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	GroupID *string `json:"groupId,omitempty"`
 }
 
 func (System) IsBlobParent() {}
+
+type SystemGroup struct {
+	GroupID     string  `json:"groupId"`
+	Name        string  `json:"name"`
+	ParentID    *string `json:"parentId,omitempty"`
+	SystemCount int32   `json:"systemCount"`
+	RunCount    int32   `json:"runCount"`
+}
 
 type UpdateRun struct {
 	ID   string `json:"id"`

@@ -4,6 +4,21 @@ scalar Int64
 type System {
   id: ID!
   name: String!
+  # The system's owning SystemGroup (run-browser D1); null = implicit root.
+  groupId: ID
+}
+
+# Recursive grouping node over systems (run-browser D1): a location, a type
+# ("Launch Sites"), etc. Names are unique per parent (roots too — a partial
+# unique index covers them). The wire shape is FLAT: the client assembles
+# the tree from parentId (direction-round card 3). Counts are subtree
+# rollups over the group's descendants' systems and their runs.
+type SystemGroup {
+  groupId: ID!
+  name: String!
+  parentId: ID # null = root
+  systemCount: Int! # subtree rollup
+  runCount: Int! # subtree rollup
 }
 
 type Run {
@@ -217,8 +232,28 @@ input UpdateRunProperty {
 
 type Query {
   systems: [System!]!
+  # The group tree, flat; the client assembles the hierarchy from parentId
+  # (direction-round card 3). Read-only in v1 — the tree is migration-seeded
+  # deploy data (card 2).
+  groups: [SystemGroup!]!
   run(id: ID!): Run
-  runs(limit: Int, offset: Int): [Run!]!
+  # Faceted run listing (run-browser D2). Every filter is optional and they
+  # combine with AND: systemId, groupId (subtree rollup — the runs of the
+  # group's subtree's systems), name (case-insensitive substring), from/to
+  # (inclusive created_at bounds, RFC3339), propertyKey+propertyValue
+  # (exact match; the value alone is ignored). limit/offset page the result,
+  # newest first.
+  runs(
+    limit: Int,
+    offset: Int,
+    systemId: ID,
+    groupId: ID,
+    name: String,
+    from: String,
+    to: String,
+    propertyKey: String,
+    propertyValue: String
+  ): [Run!]!
   runProperties(runId: ID!): [RunProperty!]!
   # The run's streams, implicit '' first (label order), each with its
   # channel count; streams with no channels are not listed. An unknown
@@ -235,6 +270,10 @@ type Query {
   # The frozen definition by short code; null when unknown (run-not-found
   # convention -> the view's not-found state).
   plotSnapshot(code: String!): PlotSnapshot
+  # The run's citation count: how many plot snapshots' frozen channels
+  # carry the run's id (review documents cite runs through snapshots —
+  # run-browser's "Found via" provenance). Unknown runs count zero.
+  snapshotCitations(runId: ID!): Int!
 }
 
 type Mutation {

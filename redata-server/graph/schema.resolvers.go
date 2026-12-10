@@ -279,6 +279,19 @@ func (r *queryResolver) Systems(ctx context.Context) ([]*model.System, error) {
 	return models, nil
 }
 
+// Groups is the resolver for the groups field.
+func (r *queryResolver) Groups(ctx context.Context) ([]*model.SystemGroup, error) {
+	groups, err := r.GroupStore.ListGroups(ctx)
+	if err != nil {
+		return nil, internalError("groups", err)
+	}
+	models := make([]*model.SystemGroup, 0, len(groups))
+	for _, group := range groups {
+		models = append(models, toModelSystemGroup(group))
+	}
+	return models, nil
+}
+
 // Run is the resolver for the run field.
 func (r *queryResolver) Run(ctx context.Context, id string) (*model.Run, error) {
 	runID, err := parseID(id, "id")
@@ -296,8 +309,11 @@ func (r *queryResolver) Run(ctx context.Context, id string) (*model.Run, error) 
 	return toModelRun(run), nil
 }
 
-// Runs is the resolver for the runs field.
-func (r *queryResolver) Runs(ctx context.Context, limit *int32, offset *int32) ([]*model.Run, error) {
+// Runs is the resolver for the runs field: the faceted listing (run-browser
+// D2). Every filter is optional; malformed ids and timestamps are client
+// errors with a field-named message, and the limit/offset clamp stays (an
+// unbounded list is a footgun).
+func (r *queryResolver) Runs(ctx context.Context, limit *int32, offset *int32, systemID *string, groupID *string, name *string, from *string, to *string, propertyKey *string, propertyValue *string) ([]*model.Run, error) {
 	l := int32(defaultRunLimit)
 	if limit != nil {
 		l = *limit
@@ -313,7 +329,46 @@ func (r *queryResolver) Runs(ctx context.Context, limit *int32, offset *int32) (
 		o = *offset
 	}
 
-	runs, err := r.RunStore.ListRuns(ctx, int(l), int(o))
+	filter := store.RunFilter{Limit: int(l), Offset: int(o)}
+	if systemID != nil {
+		id, err := parseID(*systemID, "systemId")
+		if err != nil {
+			return nil, err
+		}
+		filter.SystemID = &id
+	}
+	if groupID != nil {
+		id, err := parseID(*groupID, "groupId")
+		if err != nil {
+			return nil, err
+		}
+		filter.GroupID = &id
+	}
+	if name != nil {
+		filter.Name = strings.TrimSpace(*name)
+	}
+	if from != nil {
+		t, err := parseTime(*from, "from")
+		if err != nil {
+			return nil, err
+		}
+		filter.From = &t
+	}
+	if to != nil {
+		t, err := parseTime(*to, "to")
+		if err != nil {
+			return nil, err
+		}
+		filter.To = &t
+	}
+	if propertyKey != nil {
+		filter.PropertyKey = strings.TrimSpace(*propertyKey)
+		if propertyValue != nil {
+			filter.PropertyValue = *propertyValue
+		}
+	}
+
+	runs, err := r.RunStore.ListRuns(ctx, filter)
 	if err != nil {
 		return nil, internalError("runs", err)
 	}
@@ -607,6 +662,21 @@ func (r *queryResolver) PlotSnapshot(ctx context.Context, code string) (*model.P
 		return nil, internalError("plotSnapshot", err)
 	}
 	return toModelPlotSnapshot(snap), nil
+}
+
+// SnapshotCitations is the resolver for the snapshotCitations field: the
+// run's citation count (how many snapshots' frozen channels carry its id).
+// An unknown run counts zero — the count is a query, not a loud reference.
+func (r *queryResolver) SnapshotCitations(ctx context.Context, runID string) (int32, error) {
+	id, err := parseID(runID, "runId")
+	if err != nil {
+		return 0, err
+	}
+	count, err := r.SnapshotStore.CountCitingRun(ctx, id)
+	if err != nil {
+		return 0, internalError("snapshotCitations", err)
+	}
+	return int32(count), nil
 }
 
 // The RunChannel stats fields (timestamp-precision D9) share one path —

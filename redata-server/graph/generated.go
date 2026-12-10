@@ -106,16 +106,18 @@ type ComplexityRoot struct {
 	}
 
 	Query struct {
-		IngestJob     func(childComplexity int, id string) int
-		IngestJobs    func(childComplexity int, runID string) int
-		PlotSnapshot  func(childComplexity int, code string) int
-		Run           func(childComplexity int, id string) int
-		RunChannels   func(childComplexity int, runID string, streamID *string) int
-		RunProperties func(childComplexity int, runID string) int
-		RunStreams    func(childComplexity int, runID string) int
-		Runs          func(childComplexity int, limit *int32, offset *int32) int
-		Series        func(childComplexity int, input model.SeriesInput) int
-		Systems       func(childComplexity int) int
+		Groups            func(childComplexity int) int
+		IngestJob         func(childComplexity int, id string) int
+		IngestJobs        func(childComplexity int, runID string) int
+		PlotSnapshot      func(childComplexity int, code string) int
+		Run               func(childComplexity int, id string) int
+		RunChannels       func(childComplexity int, runID string, streamID *string) int
+		RunProperties     func(childComplexity int, runID string) int
+		RunStreams        func(childComplexity int, runID string) int
+		Runs              func(childComplexity int, limit *int32, offset *int32, systemID *string, groupID *string, name *string, from *string, to *string, propertyKey *string, propertyValue *string) int
+		Series            func(childComplexity int, input model.SeriesInput) int
+		SnapshotCitations func(childComplexity int, runID string) int
+		Systems           func(childComplexity int) int
 	}
 
 	Run struct {
@@ -176,8 +178,17 @@ type ComplexityRoot struct {
 	}
 
 	System struct {
-		ID   func(childComplexity int) int
-		Name func(childComplexity int) int
+		GroupID func(childComplexity int) int
+		ID      func(childComplexity int) int
+		Name    func(childComplexity int) int
+	}
+
+	SystemGroup struct {
+		GroupID     func(childComplexity int) int
+		Name        func(childComplexity int) int
+		ParentID    func(childComplexity int) int
+		RunCount    func(childComplexity int) int
+		SystemCount func(childComplexity int) int
 	}
 }
 
@@ -193,8 +204,9 @@ type MutationResolver interface {
 }
 type QueryResolver interface {
 	Systems(ctx context.Context) ([]*model.System, error)
+	Groups(ctx context.Context) ([]*model.SystemGroup, error)
 	Run(ctx context.Context, id string) (*model.Run, error)
-	Runs(ctx context.Context, limit *int32, offset *int32) ([]*model.Run, error)
+	Runs(ctx context.Context, limit *int32, offset *int32, systemID *string, groupID *string, name *string, from *string, to *string, propertyKey *string, propertyValue *string) ([]*model.Run, error)
 	RunProperties(ctx context.Context, runID string) ([]*model.RunProperty, error)
 	RunStreams(ctx context.Context, runID string) ([]*model.Stream, error)
 	RunChannels(ctx context.Context, runID string, streamID *string) ([]*model.RunChannel, error)
@@ -202,6 +214,7 @@ type QueryResolver interface {
 	IngestJob(ctx context.Context, id string) (*model.IngestJob, error)
 	Series(ctx context.Context, input model.SeriesInput) ([]*model.Series, error)
 	PlotSnapshot(ctx context.Context, code string) (*model.PlotSnapshot, error)
+	SnapshotCitations(ctx context.Context, runID string) (int32, error)
 }
 type RunChannelResolver interface {
 	SampleRateHz(ctx context.Context, obj *model.RunChannel) (*float64, error)
@@ -563,6 +576,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.PlotSnapshotChannel.Unit(childComplexity), true
 
+	case "Query.groups":
+		if e.complexity.Query.Groups == nil {
+			break
+		}
+
+		return e.complexity.Query.Groups(childComplexity), true
+
 	case "Query.ingestJob":
 		if e.complexity.Query.IngestJob == nil {
 			break
@@ -657,7 +677,7 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 			return 0, false
 		}
 
-		return e.complexity.Query.Runs(childComplexity, args["limit"].(*int32), args["offset"].(*int32)), true
+		return e.complexity.Query.Runs(childComplexity, args["limit"].(*int32), args["offset"].(*int32), args["systemId"].(*string), args["groupId"].(*string), args["name"].(*string), args["from"].(*string), args["to"].(*string), args["propertyKey"].(*string), args["propertyValue"].(*string)), true
 
 	case "Query.series":
 		if e.complexity.Query.Series == nil {
@@ -670,6 +690,18 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Query.Series(childComplexity, args["input"].(model.SeriesInput)), true
+
+	case "Query.snapshotCitations":
+		if e.complexity.Query.SnapshotCitations == nil {
+			break
+		}
+
+		args, err := ec.field_Query_snapshotCitations_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Query.SnapshotCitations(childComplexity, args["runId"].(string)), true
 
 	case "Query.systems":
 		if e.complexity.Query.Systems == nil {
@@ -951,6 +983,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.Stream.Run(childComplexity), true
 
+	case "System.groupId":
+		if e.complexity.System.GroupID == nil {
+			break
+		}
+
+		return e.complexity.System.GroupID(childComplexity), true
+
 	case "System.id":
 		if e.complexity.System.ID == nil {
 			break
@@ -964,6 +1003,41 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.System.Name(childComplexity), true
+
+	case "SystemGroup.groupId":
+		if e.complexity.SystemGroup.GroupID == nil {
+			break
+		}
+
+		return e.complexity.SystemGroup.GroupID(childComplexity), true
+
+	case "SystemGroup.name":
+		if e.complexity.SystemGroup.Name == nil {
+			break
+		}
+
+		return e.complexity.SystemGroup.Name(childComplexity), true
+
+	case "SystemGroup.parentId":
+		if e.complexity.SystemGroup.ParentID == nil {
+			break
+		}
+
+		return e.complexity.SystemGroup.ParentID(childComplexity), true
+
+	case "SystemGroup.runCount":
+		if e.complexity.SystemGroup.RunCount == nil {
+			break
+		}
+
+		return e.complexity.SystemGroup.RunCount(childComplexity), true
+
+	case "SystemGroup.systemCount":
+		if e.complexity.SystemGroup.SystemCount == nil {
+			break
+		}
+
+		return e.complexity.SystemGroup.SystemCount(childComplexity), true
 
 	}
 	return 0, false
@@ -1495,6 +1569,41 @@ func (ec *executionContext) field_Query_runs_args(ctx context.Context, rawArgs m
 		return nil, err
 	}
 	args["offset"] = arg1
+	arg2, err := ec.field_Query_runs_argsSystemID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["systemId"] = arg2
+	arg3, err := ec.field_Query_runs_argsGroupID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["groupId"] = arg3
+	arg4, err := ec.field_Query_runs_argsName(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["name"] = arg4
+	arg5, err := ec.field_Query_runs_argsFrom(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["from"] = arg5
+	arg6, err := ec.field_Query_runs_argsTo(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["to"] = arg6
+	arg7, err := ec.field_Query_runs_argsPropertyKey(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["propertyKey"] = arg7
+	arg8, err := ec.field_Query_runs_argsPropertyValue(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["propertyValue"] = arg8
 	return args, nil
 }
 func (ec *executionContext) field_Query_runs_argsLimit(
@@ -1523,6 +1632,97 @@ func (ec *executionContext) field_Query_runs_argsOffset(
 	return zeroVal, nil
 }
 
+func (ec *executionContext) field_Query_runs_argsSystemID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (*string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("systemId"))
+	if tmp, ok := rawArgs["systemId"]; ok {
+		return ec.unmarshalOID2ᚖstring(ctx, tmp)
+	}
+
+	var zeroVal *string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_runs_argsGroupID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (*string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("groupId"))
+	if tmp, ok := rawArgs["groupId"]; ok {
+		return ec.unmarshalOID2ᚖstring(ctx, tmp)
+	}
+
+	var zeroVal *string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_runs_argsName(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (*string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("name"))
+	if tmp, ok := rawArgs["name"]; ok {
+		return ec.unmarshalOString2ᚖstring(ctx, tmp)
+	}
+
+	var zeroVal *string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_runs_argsFrom(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (*string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("from"))
+	if tmp, ok := rawArgs["from"]; ok {
+		return ec.unmarshalOString2ᚖstring(ctx, tmp)
+	}
+
+	var zeroVal *string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_runs_argsTo(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (*string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("to"))
+	if tmp, ok := rawArgs["to"]; ok {
+		return ec.unmarshalOString2ᚖstring(ctx, tmp)
+	}
+
+	var zeroVal *string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_runs_argsPropertyKey(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (*string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("propertyKey"))
+	if tmp, ok := rawArgs["propertyKey"]; ok {
+		return ec.unmarshalOString2ᚖstring(ctx, tmp)
+	}
+
+	var zeroVal *string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_runs_argsPropertyValue(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (*string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("propertyValue"))
+	if tmp, ok := rawArgs["propertyValue"]; ok {
+		return ec.unmarshalOString2ᚖstring(ctx, tmp)
+	}
+
+	var zeroVal *string
+	return zeroVal, nil
+}
+
 func (ec *executionContext) field_Query_series_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -1543,6 +1743,29 @@ func (ec *executionContext) field_Query_series_argsInput(
 	}
 
 	var zeroVal model.SeriesInput
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_snapshotCitations_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Query_snapshotCitations_argsRunID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["runId"] = arg0
+	return args, nil
+}
+func (ec *executionContext) field_Query_snapshotCitations_argsRunID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("runId"))
+	if tmp, ok := rawArgs["runId"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
 	return zeroVal, nil
 }
 
@@ -2433,6 +2656,8 @@ func (ec *executionContext) fieldContext_Mutation_createSystem(ctx context.Conte
 				return ec.fieldContext_System_id(ctx, field)
 			case "name":
 				return ec.fieldContext_System_name(ctx, field)
+			case "groupId":
+				return ec.fieldContext_System_groupId(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type System", field.Name)
 		},
@@ -3695,8 +3920,66 @@ func (ec *executionContext) fieldContext_Query_systems(_ context.Context, field 
 				return ec.fieldContext_System_id(ctx, field)
 			case "name":
 				return ec.fieldContext_System_name(ctx, field)
+			case "groupId":
+				return ec.fieldContext_System_groupId(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type System", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_groups(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Query_groups(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Query().Groups(rctx)
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]*model.SystemGroup)
+	fc.Result = res
+	return ec.marshalNSystemGroup2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐSystemGroupᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Query_groups(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "groupId":
+				return ec.fieldContext_SystemGroup_groupId(ctx, field)
+			case "name":
+				return ec.fieldContext_SystemGroup_name(ctx, field)
+			case "parentId":
+				return ec.fieldContext_SystemGroup_parentId(ctx, field)
+			case "systemCount":
+				return ec.fieldContext_SystemGroup_systemCount(ctx, field)
+			case "runCount":
+				return ec.fieldContext_SystemGroup_runCount(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type SystemGroup", field.Name)
 		},
 	}
 	return fc, nil
@@ -3782,7 +4065,7 @@ func (ec *executionContext) _Query_runs(ctx context.Context, field graphql.Colle
 	}()
 	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
 		ctx = rctx // use context from middleware stack in children
-		return ec.resolvers.Query().Runs(rctx, fc.Args["limit"].(*int32), fc.Args["offset"].(*int32))
+		return ec.resolvers.Query().Runs(rctx, fc.Args["limit"].(*int32), fc.Args["offset"].(*int32), fc.Args["systemId"].(*string), fc.Args["groupId"].(*string), fc.Args["name"].(*string), fc.Args["from"].(*string), fc.Args["to"].(*string), fc.Args["propertyKey"].(*string), fc.Args["propertyValue"].(*string))
 	})
 	if err != nil {
 		ec.Error(ctx, err)
@@ -4358,6 +4641,61 @@ func (ec *executionContext) fieldContext_Query_plotSnapshot(ctx context.Context,
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_snapshotCitations(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Query_snapshotCitations(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Query().SnapshotCitations(rctx, fc.Args["runId"].(string))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int32)
+	fc.Result = res
+	return ec.marshalNInt2int32(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Query_snapshotCitations(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_snapshotCitations_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query___type(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_Query___type(ctx, field)
 	if err != nil {
@@ -4617,6 +4955,8 @@ func (ec *executionContext) fieldContext_Run_system(_ context.Context, field gra
 				return ec.fieldContext_System_id(ctx, field)
 			case "name":
 				return ec.fieldContext_System_name(ctx, field)
+			case "groupId":
+				return ec.fieldContext_System_groupId(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type System", field.Name)
 		},
@@ -6377,6 +6717,264 @@ func (ec *executionContext) fieldContext_System_name(_ context.Context, field gr
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _System_groupId(ctx context.Context, field graphql.CollectedField, obj *model.System) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_System_groupId(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.GroupID, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOID2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_System_groupId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "System",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _SystemGroup_groupId(ctx context.Context, field graphql.CollectedField, obj *model.SystemGroup) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_SystemGroup_groupId(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.GroupID, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNID2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_SystemGroup_groupId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "SystemGroup",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _SystemGroup_name(ctx context.Context, field graphql.CollectedField, obj *model.SystemGroup) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_SystemGroup_name(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Name, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_SystemGroup_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "SystemGroup",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _SystemGroup_parentId(ctx context.Context, field graphql.CollectedField, obj *model.SystemGroup) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_SystemGroup_parentId(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ParentID, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOID2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_SystemGroup_parentId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "SystemGroup",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _SystemGroup_systemCount(ctx context.Context, field graphql.CollectedField, obj *model.SystemGroup) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_SystemGroup_systemCount(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.SystemCount, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int32)
+	fc.Result = res
+	return ec.marshalNInt2int32(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_SystemGroup_systemCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "SystemGroup",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _SystemGroup_runCount(ctx context.Context, field graphql.CollectedField, obj *model.SystemGroup) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_SystemGroup_runCount(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.RunCount, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int32)
+	fc.Result = res
+	return ec.marshalNInt2int32(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_SystemGroup_runCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "SystemGroup",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
 		},
 	}
 	return fc, nil
@@ -9053,6 +9651,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "groups":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_groups(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "run":
 			field := field
 
@@ -9233,6 +9853,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_plotSnapshot(ctx, field)
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "snapshotCitations":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_snapshotCitations(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
 				return res
 			}
 
@@ -9787,6 +10429,64 @@ func (ec *executionContext) _System(ctx context.Context, sel ast.SelectionSet, o
 			}
 		case "name":
 			out.Values[i] = ec._System_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "groupId":
+			out.Values[i] = ec._System_groupId(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var systemGroupImplementors = []string{"SystemGroup"}
+
+func (ec *executionContext) _SystemGroup(ctx context.Context, sel ast.SelectionSet, obj *model.SystemGroup) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, systemGroupImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("SystemGroup")
+		case "groupId":
+			out.Values[i] = ec._SystemGroup_groupId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._SystemGroup_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "parentId":
+			out.Values[i] = ec._SystemGroup_parentId(ctx, field, obj)
+		case "systemCount":
+			out.Values[i] = ec._SystemGroup_systemCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "runCount":
+			out.Values[i] = ec._SystemGroup_runCount(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -10829,6 +11529,60 @@ func (ec *executionContext) marshalNSystem2ᚖgithubᚗcomᚋinvalidopc0deᚋred
 		return graphql.Null
 	}
 	return ec._System(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNSystemGroup2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐSystemGroupᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.SystemGroup) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNSystemGroup2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐSystemGroup(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNSystemGroup2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐSystemGroup(ctx context.Context, sel ast.SelectionSet, v *model.SystemGroup) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._SystemGroup(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalNUpdateRun2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐUpdateRun(ctx context.Context, v any) (model.UpdateRun, error) {

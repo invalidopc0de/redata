@@ -18,6 +18,7 @@ import (
 // queryResolver.Systems method inside that method).
 type Resolver struct {
 	SystemStore   store.SystemStore
+	GroupStore    store.GroupStore
 	RunStore      store.RunStore
 	PropertyStore store.PropertyStore
 	ChannelStore  store.TsChannelStore

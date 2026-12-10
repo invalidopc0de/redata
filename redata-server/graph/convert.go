@@ -16,10 +16,13 @@ import (
 // gqlgen rewrites that file and comments out any non-resolver code it finds.
 
 // Run list bounds: unbounded lists are a footgun, so clamp instead of
-// failing. Callers paging past the end get an empty list.
+// failing. Callers paging past the end get an empty list. The cap is the
+// run browser's bounded metadata fetch (run-browser D3: 5000 rows ≈ a few
+// hundred KB — the client-side facet universe); existing callers pass
+// smaller limits and are untouched.
 const (
 	defaultRunLimit = 50
-	maxRunLimit     = 500
+	maxRunLimit     = 5000
 )
 
 // Plot-snapshot bounds (design D10). The channel cap is the series query's
@@ -74,7 +77,26 @@ func (r *Resolver) parentRunModel(ctx context.Context, runID uuid.UUID) (*model.
 }
 
 func toModelSystem(s store.System) *model.System {
-	return &model.System{ID: s.ID.String(), Name: s.Name}
+	m := &model.System{ID: s.ID.String(), Name: s.Name}
+	if s.GroupID != nil {
+		groupID := s.GroupID.String()
+		m.GroupID = &groupID
+	}
+	return m
+}
+
+func toModelSystemGroup(g store.SystemGroup) *model.SystemGroup {
+	m := &model.SystemGroup{
+		GroupID:     g.ID.String(),
+		Name:        g.Name,
+		SystemCount: int32(g.SystemCount),
+		RunCount:    int32(g.RunCount),
+	}
+	if g.ParentID != nil {
+		parentID := g.ParentID.String()
+		m.ParentID = &parentID
+	}
+	return m
 }
 
 func toModelProperty(p store.RunProperty) *model.RunProperty {
