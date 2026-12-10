@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   emptyBrowserState,
+  fetchTruncated,
   hasActiveFilters,
   parseBrowserState,
   rangeFrom,
@@ -84,5 +85,17 @@ describe('rangeFrom', () => {
   it('subtracts the window for 7d and 30d', () => {
     expect(rangeFrom('7d', now)).toBe('2026-12-03T12:00:00.000Z');
     expect(rangeFrom('30d', now)).toBe('2026-11-10T12:00:00.000Z');
+  });
+});
+
+describe('fetchTruncated', () => {
+  it('is true exactly when the returned count reaches the cap (G4)', () => {
+    expect(fetchTruncated(4999, 5000)).toBe(false);
+    expect(fetchTruncated(5000, 5000)).toBe(true);
+    expect(fetchTruncated(5001, 5000)).toBe(true);
+  });
+
+  it('is false for an empty result under any positive cap', () => {
+    expect(fetchTruncated(0, 5000)).toBe(false);
   });
 });

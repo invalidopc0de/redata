@@ -13,6 +13,7 @@ import {
 } from '../api/operations';
 import { Button } from '@/components/ui/button';
 import {
+  fetchTruncated,
   parseBrowserState,
   rangeFrom,
   serializeBrowserState,
@@ -142,7 +143,7 @@ function RunBrowser() {
     () => recentRuns(filteredRuns, RECENT_LIMIT),
     [filteredRuns],
   );
-  const truncated = fetchedRuns.length >= METADATA_FETCH_LIMIT;
+  const truncated = fetchTruncated(fetchedRuns.length, METADATA_FETCH_LIMIT);
 
   const groupName = (groupId: string) =>
     groups.find((g) => g.groupId === groupId)?.name ?? '—';
@@ -173,18 +174,36 @@ function RunBrowser() {
     update({ q: '', range: 'all', props: [], group: '', system: '', view: '' });
   const saveViewWithName = (name: string) => update({ view: name });
 
-  // The New Run action lives in the nav (creating a run is reachable from
-  // every page); a created run refreshes this page's bounded fetch so the
-  // tree and the Recent list show it without a reload.
+  // Run mutations happen in the detail pane (rename/delete) and the nav's
+  // New Run action. The tree's lazy per-system fetches are separate queries
+  // the page's own refetch never touches, so a mutation refreshes BOTH: the
+  // bounded fetch (the tree counts and Recent) and metaRev, which keys the
+  // open branches' lazy fetches so they refetch too.
+  const [metaRev, setMetaRev] = useState(0);
   useEffect(() => {
-    const onRunCreated = () => {
+    const onRunChanged = () => {
       void refetchMetadata();
+      setMetaRev((rev) => rev + 1);
     };
-    window.addEventListener('redata:run-created', onRunCreated);
+    window.addEventListener('redata:run-created', onRunChanged);
+    window.addEventListener('redata:run-changed', onRunChanged);
     return () => {
-      window.removeEventListener('redata:run-created', onRunCreated);
+      window.removeEventListener('redata:run-created', onRunChanged);
+      window.removeEventListener('redata:run-changed', onRunChanged);
     };
   }, [refetchMetadata]);
+
+  // One alert for the pane: the metadata, groups, and systems queries all
+  // feed this page, and swallowing any of their errors would hide a real
+  // failure behind a healthy-looking tree.
+  const loadError =
+    [
+      metadataState.error?.message,
+      groupsState.error?.message,
+      systemsState.error?.message,
+    ]
+      .filter(Boolean)
+      .join('; ') || undefined;
 
   // Narrow screens (D4): the list and the details never share the screen —
   // a selection opens the details full-width with a back control.
@@ -226,11 +245,12 @@ function RunBrowser() {
             onSelectGroup={selectGroup}
             onSelectSystem={selectSystem}
             fromIso={fromIso}
+            metaRev={metaRev}
             now={now}
             truncated={truncated}
             fetchedCount={fetchedRuns.length}
             loading={metadataState.fetching && !metadataState.data}
-            error={metadataState.error?.message}
+            error={loadError}
             onApplyView={applyView}
             onClearView={clearView}
             onSaveView={saveViewWithName}

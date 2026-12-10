@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  collidesWithPreset,
   deleteView,
   loadSavedViews,
   paramsMatchView,
@@ -94,6 +95,18 @@ describe('presets', () => {
     expect(PRESET_VIEWS.length).toBeGreaterThan(0);
     expect(PRESET_VIEWS.some((v) => v.name.includes('HITL'))).toBe(true);
     expect(PRESET_VIEWS.some((v) => v.name.includes('V42'))).toBe(true);
+  });
+
+  it('collidesWithPreset flags a preset name and nothing else (CR-8)', () => {
+    for (const preset of PRESET_VIEWS) {
+      expect(collidesWithPreset(preset.name)).toBe(true);
+    }
+    expect(collidesWithPreset('my view')).toBe(false);
+    expect(collidesWithPreset('')).toBe(false);
+    // Case matters: the chips key on the exact name.
+    expect(collidesWithPreset(PRESET_VIEWS[0].name.toLowerCase())).toBe(
+      PRESET_VIEWS[0].name === PRESET_VIEWS[0].name.toLowerCase(),
+    );
   });
 });
 

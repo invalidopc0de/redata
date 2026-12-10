@@ -73,6 +73,13 @@ export function deleteView(name: string): SavedView[] {
   return store(views);
 }
 
+/** True when `name` collides with a preset view's name. Saving under it
+ * would render two same-named chips (and, before the chip keys were
+ * origin-namespaced, collide their React keys), so the save is rejected. */
+export function collidesWithPreset(name: string): boolean {
+  return PRESET_VIEWS.some((v) => v.name === name);
+}
+
 /** A view's params parsed back (for applying + for the active check). */
 export function viewParams(view: SavedView): URLSearchParams {
   return new URLSearchParams(view.params);

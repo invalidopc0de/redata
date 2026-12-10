@@ -12,6 +12,7 @@ import {
 } from '@/lib/browserState';
 import type { MatchableRun } from '@/lib/runMatch';
 import {
+  collidesWithPreset,
   deleteView,
   loadSavedViews,
   paramsMatchView,
@@ -48,7 +49,8 @@ interface DiscoveryPaneProps {
   onSelectGroup: (groupId: string) => void;
   onSelectSystem: (systemId: string) => void;
   fromIso?: string;
-  toIso?: string;
+  /** Bumped on a run create/rename/delete; keys the tree's lazy fetches. */
+  metaRev: number;
   now: Date;
   /** The bounded fetch hit its cap — the truncation is surfaced, never
    * silent (D3/US-runb.find). */
@@ -107,7 +109,7 @@ export function DiscoveryPane({
   onSelectGroup,
   onSelectSystem,
   fromIso,
-  toIso,
+  metaRev,
   now,
   truncated,
   fetchedCount,
@@ -129,7 +131,13 @@ export function DiscoveryPane({
   );
   const [savingOpen, setSavingOpen] = useState(false);
   const [saveName, setSaveName] = useState('');
-  const allViews = [...PRESET_VIEWS, ...savedViews];
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // Origin-tagged so a saved view and a preset can never share a chip key
+  // (and the delete button hangs off the origin, not a name lookup).
+  const allViews: (SavedView & { origin: 'preset' | 'saved' })[] = [
+    ...PRESET_VIEWS.map((v) => ({ ...v, origin: 'preset' as const })),
+    ...savedViews.map((v) => ({ ...v, origin: 'saved' as const })),
+  ];
   const activeView = allViews.find((v) => v.name === state.view) ?? null;
   // Rebuild the address's filter params (sans the view name) for the
   // active/modified check.
@@ -147,6 +155,13 @@ export function DiscoveryPane({
   const submitSaveView = () => {
     const name = saveName.trim();
     if (!name) return;
+    // A preset already owns the name: saving under it would duplicate the
+    // chip (and, before the keys were origin-namespaced, its React key).
+    if (collidesWithPreset(name)) {
+      setSaveError('A preset view already uses that name.');
+      return;
+    }
+    setSaveError(null);
     setSavedViews(saveView(name, addressParams));
     onSaveView(name);
     setSavingOpen(false);
@@ -185,9 +200,11 @@ export function DiscoveryPane({
       >
         {allViews.map((view) => {
           const isActive = view.name === state.view;
-          const isUserView = savedViews.some((v) => v.name === view.name);
           return (
-            <span key={view.name} className="inline-flex items-center">
+            <span
+              key={`${view.origin}:${view.name}`}
+              className="inline-flex items-center"
+            >
               <button
                 type="button"
                 aria-pressed={isActive}
@@ -212,7 +229,7 @@ export function DiscoveryPane({
                   <span className="sr-only">modified</span>
                 )}
               </button>
-              {isUserView && (
+              {view.origin === 'saved' && (
                 <button
                   type="button"
                   aria-label={`Delete saved view ${view.name}`}
@@ -232,7 +249,10 @@ export function DiscoveryPane({
               aria-label="View name"
               placeholder="View name"
               value={saveName}
-              onChange={(e) => setSaveName(e.target.value)}
+              onChange={(e) => {
+                setSaveName(e.target.value);
+                setSaveError(null);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') submitSaveView();
               }}
@@ -253,10 +273,16 @@ export function DiscoveryPane({
               onClick={() => {
                 setSavingOpen(false);
                 setSaveName('');
+                setSaveError(null);
               }}
             >
               Cancel
             </Button>
+            {saveError && (
+              <span role="alert" className="text-[11px] text-destructive">
+                {saveError}
+              </span>
+            )}
           </span>
         ) : (
           <Button
@@ -379,7 +405,7 @@ export function DiscoveryPane({
         onSelectGroup={onSelectGroup}
         onSelectSystem={onSelectSystem}
         fromIso={fromIso}
-        toIso={toIso}
+        metaRev={metaRev}
         now={now}
         selectedRunId={state.run}
         onSelectRun={onSelectRun}
