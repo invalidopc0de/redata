@@ -12,8 +12,12 @@ import type {
   DeleteRunMutationVariables,
   DeleteRunPropertyMutation,
   DeleteRunPropertyMutationVariables,
+  GroupsQuery,
+  GroupsQueryVariables,
   IngestJobsQuery,
   IngestJobsQueryVariables,
+  MetadataRunsQuery,
+  MetadataRunsQueryVariables,
   PlotSnapshotQuery,
   PlotSnapshotQueryVariables,
   RunChannelsQuery,
@@ -28,6 +32,8 @@ import type {
   SeriesQueryVariables,
   SetRunPropertyMutation,
   SetRunPropertyMutationVariables,
+  SnapshotCitationsQuery,
+  SnapshotCitationsQueryVariables,
   SystemsQuery,
   SystemsQueryVariables,
   UpdateRunMutation,
@@ -44,9 +50,88 @@ export const systemsQuery: TypedDocumentNode<
     systems {
       id
       name
+      groupId
     }
   }
 `;
+
+// The group tree, flat (run-browser D2, direction-round card 3): the
+// client assembles the hierarchy from parentId. Counts are the server's
+// subtree rollups. Read-only in v1 — the tree is migration-seeded deploy
+// data (card 2).
+export const groupsQuery: TypedDocumentNode<
+  GroupsQuery,
+  GroupsQueryVariables
+> = gql`
+  query Groups {
+    groups {
+      groupId
+      name
+      parentId
+      systemCount
+      runCount
+    }
+  }
+`;
+
+// The browser's bounded metadata fetch (run-browser D3): id, name, system,
+// created, properties — no telemetry — for the filtered set, capped at
+// METADATA_FETCH_LIMIT rows. This is the facet/search/tree-count universe;
+// the server applies the scope filters (system, group subtree, date range),
+// the client applies search and property selections over what came back.
+export const metadataRunsQuery: TypedDocumentNode<
+  MetadataRunsQuery,
+  MetadataRunsQueryVariables
+> = gql`
+  query MetadataRuns(
+    $limit: Int
+    $offset: Int
+    $systemId: ID
+    $groupId: ID
+    $from: String
+    $to: String
+  ) {
+    runs(
+      limit: $limit
+      offset: $offset
+      systemId: $systemId
+      groupId: $groupId
+      from: $from
+      to: $to
+    ) {
+      id
+      name
+      createdAt
+      system {
+        id
+        name
+      }
+      properties {
+        id
+        name
+        value
+      }
+    }
+  }
+`;
+
+// The run's citation count: how many plot snapshots' frozen channels carry
+// its id (the browser's "Found via" provenance — review documents cite runs
+// through snapshots).
+export const snapshotCitationsQuery: TypedDocumentNode<
+  SnapshotCitationsQuery,
+  SnapshotCitationsQueryVariables
+> = gql`
+  query SnapshotCitations($runId: ID!) {
+    snapshotCitations(runId: $runId)
+  }
+`;
+
+// The browser's metadata-fetch cap (run-browser D3): 5000 rows ≈ a few
+// hundred KB. Hitting it TRUNCATES the facet universe — the pane surfaces
+// that ("showing first N — narrow to see more"); silent truncation is
+// forbidden.
+export const METADATA_FETCH_LIMIT = 5000;
 
 export const runsQuery: TypedDocumentNode<RunsQuery, RunsQueryVariables> = gql`
   query Runs($limit: Int, $offset: Int) {
