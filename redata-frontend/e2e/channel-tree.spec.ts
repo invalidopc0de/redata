@@ -11,6 +11,7 @@ import {
   createRun,
   deleteRunById,
   expectNoViolations,
+  rowWithLegend,
   scopeRuns,
   uniqueName,
   uploadAndWaitComplete,
@@ -363,17 +364,18 @@ test.describe('explore channel tree (stream hierarchy)', () => {
     await imu.getByRole('button', { name: 'Expand imu' }).click();
     await expectNoViolations(page, 'tree: channel leaves at depth 4');
 
-    // Selecting and plotting a leaf (the row's plotted indicator + the
-    // inspector's channel sheet at depth).
+    // Selecting and plotting a leaf (the row stack's new row + the
+    // inspector's channel sheet at depth). The tree's plotted indicator
+    // and per-row + button are gone with the chips — the row IS the
+    // plotted surface, and Enter on the focused row is the keyboard add
+    // path (the click above already focused it).
     const accel = tree.getByRole('treeitem', { name: /^accel$/ });
     await accel.click();
     await expectNoViolations(page, 'tree: channel selected');
-    await accel.getByRole('button', { name: 'Add accel to plot' }).click();
+    await page.keyboard.press('Enter');
     await expect(
-      page
-        .getByRole('region', { name: 'Plot' })
-        .getByRole('button', { name: 'Remove accel from plot' }),
-    ).toBeVisible();
+      rowWithLegend(page.getByRole('region', { name: 'Plot' }), 'accel'),
+    ).toHaveCount(1);
     await expectNoViolations(page, 'tree: channel plotted');
   });
 });
