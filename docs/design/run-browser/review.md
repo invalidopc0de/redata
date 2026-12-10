@@ -180,3 +180,68 @@ Judgment calls recorded (implementer-flagged, orchestrator accepted):
   state machine, boolean valves, boolean limit switches, int64
   timestamps, int64 config-hash).
 - Then: CDR with the verdict held for Mark.
+
+### Code review, round 1 (subagent reviewer, overnight 2026-12-10/11)
+
+No blockers, no majors. Fifteen findings, all minor or nit, plus five
+gaps. The reviewer re-ran the gates independently (go build/vet, vitest
+400/400, tsc, lint) and matched the register's claims.
+
+Fix round — scheduled once the in-flight implementation streams land
+(the tree must be quiet; the overlap with the annotations and
+channel-types work is `schema.resolvers.go` and RowPanel):
+
+- CR-1 rename/delete never invalidate the tree (only `redata:run-created`
+  bridges the bounded fetch) and CR-2 the lifecycle assertion passes
+  vacuously because of it: extend the event bridge; assert the
+  currently displayed name is gone.
+- CR-3 the Recent mirror and an expanded branch can render the same run
+  twice under one node key (two tabIndex=0 rows; the walk resolves the
+  first copy): namespace the mirror's keys.
+- CR-4 carets are dead controls under forced expansion: render the leaf
+  spacer in that mode.
+- CR-5 the lazy per-system fetch hides truncation at the 5000 cap (D3
+  forbids silent truncation): surface the note at cap.
+- CR-6 the recursive CTEs are UNION ALL with no cycle guard (seed data
+  is manual SQL by D5's own account): UNION, whose dedup terminates
+  cycles.
+- CR-7 `SubtreeSystemIDs` is dead production code, called only by its own
+  test: delete the method and its test.
+- CR-8 preset-name collisions duplicate chips and React keys: reject or
+  auto-rename on save; namespace the chip keys.
+- CR-9 two comments describe memoization that is not in the code: rewrite
+  them to match reality.
+- CR-10 "run-browser D11" cites a section that does not exist: fix the
+  citation.
+- CR-12 the dead `toIso` parameter chain: remove until an end-bound
+  filter exists.
+- CR-13 a stale drill-in scope shows a misleading empty state: a
+  scope-specific empty state offering Clear all.
+- CR-14 propertyKey without propertyValue binds an empty value: ignore
+  the filter when the value is empty.
+- CR-15 groups/systems query errors are swallowed: surface them alongside
+  the metadata alert.
+- G4 the truncation AC is untestable as written: extract a pure
+  predicate and unit-test it.
+
+Disposition-only:
+
+- CR-11 decision-date attributions in new comments: the flagged instance
+  loses its date; the repo-wide idiom is pre-existing and pervasive —
+  recorded as a sweep candidate, since the policy-vs-convention tension
+  is Mark's to settle, not ours to enforce unilaterally overnight.
+- G5 the group-row drill-in click is untested (D5 ships an empty tree):
+  recorded as a known untested seam; scopeForest is unit-tested and
+  system drill-in is e2e-tested.
+
+Resolved in the orchestrator docs this round:
+
+- G1 test-plan carried no run-browser row: the matrix row is added with
+  the real Go test names.
+- G2 US-runs.browse and US-runs.inspect carry superseded markers.
+- G3 US-runb.inspect's AC over-specified a run "status" the model never
+  had: the AC is corrected.
+
+Gate semantics: no blockers and no majors, so CDR may proceed on the
+findings alone; the fix round lands before the slice's CDR presentation
+so Mark reviews fixed code.
