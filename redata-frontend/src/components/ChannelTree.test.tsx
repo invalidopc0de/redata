@@ -796,6 +796,29 @@ describe('ChannelTree', () => {
     expect(cb.onAddRun).toHaveBeenCalled();
   });
 
+  it('the header is a titled bar — "Run Data" carrying the Add-run control — with the filter below it', () => {
+    harness();
+    // The titled bar: the pane's name and the Add-run control (today's "+").
+    const title = screen.getByRole('heading', { name: 'Run Data' });
+    const addRun = screen.getByRole('button', { name: 'Add run to explore' });
+    expect(title.closest('div')).toContainElement(addRun);
+    // The filter sits BELOW the title bar, always visible, and keeps its
+    // search semantics (the native clear × rides type="search").
+    const filter = screen.getByLabelText('Filter runs and channels');
+    expect(filter).toHaveAttribute('type', 'search');
+    expect(
+      title.compareDocumentPosition(filter) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // …and above the tree itself.
+    const tree = screen.getByRole('tree', {
+      name: 'Runs and telemetry channels',
+    });
+    expect(
+      filter.compareDocumentPosition(tree) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it('the run row’s × removes the run from scope — and never selects it first', async () => {
     const user = userEvent.setup();
     const onRemoveRun = vi.fn();

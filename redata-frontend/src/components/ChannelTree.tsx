@@ -670,7 +670,28 @@ export function ChannelTree({
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-1.5 border-b p-2">
+      {/* The pane's titled bar — the title and the Add-run control. Same
+          padding and control height as the plot toolbar's and the
+          inspector's title bars, so the three panes' borders align
+          horizontally. */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b px-2 py-1.5">
+        <h2 className="text-xs font-medium text-muted-foreground">Run Data</h2>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Add run to explore"
+          title="Add a run to the tree"
+          onClick={onAddRun}
+        >
+          <PlusIcon aria-hidden="true" />
+        </Button>
+      </div>
+      {/* The channel filter below the title: always visible, and
+          type="search" keeps its native clear (×). The filter narrows the
+          loaded tree, never fetches; a matched boundary shows its loaded
+          subtree. */}
+      <div className="flex shrink-0 items-center gap-1.5 px-2 py-1.5">
         <Input
           ref={filterInputRef}
           type="search"
@@ -680,16 +701,6 @@ export function ChannelTree({
           onChange={(event) => onFilterChange(event.target.value)}
           className="h-7 flex-1 text-xs"
         />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label="Add run to explore"
-          title="Add a run to the tree"
-          onClick={onAddRun}
-        >
-          <PlusIcon aria-hidden="true" />
-        </Button>
       </div>
       {/* `relative` is load-bearing: the rows' sr-only spans are
           position:absolute, and with no positioned ancestor their

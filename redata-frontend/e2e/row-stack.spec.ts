@@ -793,6 +793,60 @@ test.describe('row stack (row-plot)', () => {
     ).toEqual([]);
   });
 
+  // --- CDR item 9: the three panes' header borders align ---------------------
+
+  test('the plot toolbar, the inspector title, and the tree header share one height — their borders align', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page);
+    await expandRun(page, runA);
+    const plot = page.getByRole('region', { name: 'Plot' });
+
+    // The three header bars, each anchored by a stable child and measured
+    // at its bar (the closest div): the tree's titled bar ("Run Data"),
+    // the inspector's title, and the plot toolbar (anchored on Snapshot —
+    // right-aligned since the toolbar rework, stable across it).
+    const barBox = async (anchor: Locator) =>
+      anchor.evaluate((el) => {
+        const bar = el.closest('div');
+        if (!(bar instanceof HTMLElement)) throw new Error('no header bar');
+        const r = bar.getBoundingClientRect();
+        return { top: r.top, height: r.height };
+      });
+    const treeBar = await barBox(
+      page.getByRole('heading', { name: 'Run Data' }),
+    );
+    const inspectorBar = await barBox(
+      page.getByText('Inspector', { exact: true }),
+    );
+    const toolbarBar = await barBox(
+      plot.getByRole('button', { name: 'Snapshot', exact: true }),
+    );
+
+    // One header height across the three panes: the tops coincide and the
+    // heights match, so the borders run horizontally through all three.
+    expect(inspectorBar.top).toBeCloseTo(treeBar.top, 0);
+    expect(toolbarBar.top).toBeCloseTo(treeBar.top, 0);
+    expect(inspectorBar.height).toBeCloseTo(treeBar.height, 0);
+    expect(toolbarBar.height).toBeCloseTo(treeBar.height, 0);
+
+    // The tree header is a titled bar carrying the Add-run control, and the
+    // filter sits below it, always visible (type="search" keeps the native
+    // clear ×).
+    await expect(
+      page.getByRole('button', { name: 'Add run to explore' }),
+    ).toBeVisible();
+    await expect(
+      page.getByLabel('Filter runs and channels'),
+    ).toBeVisible();
+
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
   // --- row-expand: focus mode (D6) -------------------------------------------
 
   test('expand fills a row and collapses the others; restore returns the stack; axe in focus mode', async ({

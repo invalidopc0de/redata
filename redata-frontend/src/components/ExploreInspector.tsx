@@ -55,7 +55,7 @@ export function ExploreInspector({
       )}
       style={{ width }}
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b px-2 py-1">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b px-2 py-1.5">
         <span className="text-xs font-medium text-muted-foreground">
           Inspector
         </span>
