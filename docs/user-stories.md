@@ -195,7 +195,7 @@ jump to the campaign I'm reviewing without remembering URLs.
 - **States:** empty / loading (spinner) / error (callout) / success (table).
 - **Entry/exit:** app entry; exits via row links, New Run dialog, navbar.
 - **Derived requirements:** REQ-runs.list, REQ-frontend.wired
-- **Status:** implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
+- **Status:** superseded by US-runb.* (the run browser replaces the home list, 2026-12-10); was implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
 
 ### US-runs.create: Register a new run
 
@@ -241,7 +241,7 @@ key/value properties so that I can review what was recorded for a test.
 - **Entry/exit:** Home links, Search results, deep links; exits via navbar,
   back link, or run mutations.
 - **Derived requirements:** REQ-runs.list, REQ-frontend.wired
-- **Status:** implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
+- **Status:** superseded by US-runb.inspect (the browser's detail pane lifts this view whole, 2026-12-10); was implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
 
 ### US-props.manage: Record and maintain run properties
 
@@ -1540,7 +1540,7 @@ so that I never leave the browse flow to answer "what is this run?"
 - **Screen(s):** the browser's detail pane (right).
 - **Acceptance criteria:**
   - Given a selected run, then the pane shows its system/group crumb,
-    name, created time, status, the properties table, the telemetry
+    name, created time, the properties table, the telemetry
     summary (streams, channels, size, jobs), and the Explore-channels
     jump + run deep link — RunInfo's content lifted whole.
   - The "Found via" provenance block is REMOVED (amendment A4,
