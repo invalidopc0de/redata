@@ -1761,3 +1761,45 @@ temp dir, findings frozen into `cdr.md`.
 - **Harness note:** the canvas-fraction → time mapping carries a small
   offset (the gap-zoom loop measures and corrects it); e2e drag-zoom
   assertions are relative and unaffected.
+
+### Post-closure follow-up: navigator ends + visual batch (2026-12-10)
+
+Mark's test-drive after the closure: the navigator's end reads as the
+last sample's stamp rather than a run end; panning right stops dead at
+it; the navigator's range reads as "the loaded window". Traced with a
+live repro against the kept stack: all three are the design as coded.
+The navigator's track, the zoom clamps and Zoom to Fit all anchor to
+`fullRunBounds` — the union of the plotted channels' CATALOG bounds —
+and the run model carries no declared time range, so the run's
+navigable extent IS its data (rf-1msps-burst: 22:54:02.000000 ->
+22:54:02.999999, 1e6 samples per channel). Repro: zoom in + pan right
+pins the brush's right edge pixel-exact on the track's right edge,
+stamp 02.999 UTC.
+
+Decision (Mark, decision card 2026-12-10): the data-range anchor
+STANDS; the ends get labeled so the wall reads as a boundary, not a
+truncation. The visual batch lands with it:
+
+1. Navigator ends labeled — the tick ladder gains edge ticks at the
+   range's min/max (the ladder currently stops short: last tick :02.8
+   against a 02.999999 end).
+2. One "Begin:End" window stamp replacing the brush's two in-brush
+   stamps — absorbs the edge-chip collision the visual pass recorded
+   (the garbled bracket at narrow brush widths).
+3. The track gets a highlight color (bg-muted/40 is near-invisible on
+   the dark theme) so the bar reads as interactive.
+4. Placement and the right-offset from the inspector resizer: pending
+   Mark's clarification of "between the two timelines"; the offset is
+   read as leaving a gutter between the navigator's right edge and the
+   resizer's grab zone.
+5. The per-channel visibility toggle swaps the disclosure carets for an
+   open/closed eye — collapsing hides the trace, it does not fold a
+   list, so the caret misdescribes the control.
+
+One unexplained observation from the repro, deferred: a synthetic wheel
+sequence left the window's START 1ms short of the data start (stamp
+01.999 against tsMin 02.000) with the brush narrower than its stamps'
+window. The wheel pan's clamp is provably edge-safe (from < clampLo
+pins both edges; the pinned-edge early return holds), so this is not
+the wheel path; not user-reported; investigate with the batch if it
+recurs.
