@@ -96,6 +96,14 @@ rendered as one undifferentiated list (single indent, carets on every
 row, aria-level flat at 1) against the groups -> systems -> day groups
 -> runs model. Both land in the same follow-up round.
 
+Third item, same day (Mark: "why not put new run in the navbar?"): the
+"+ New Run" entry point moves from the browser's left pane to the
+navbar's right cluster, before the theme toggle — creation is a global
+action (reachable from Explore too), and the dense discovery pane starts
+at search instead. The dialog and lifecycle flow are unchanged; this
+amends at-risk disposition 4's pane placement (the button stays, its
+home moves). Lands as commit 10 of the follow-up round.
+
 ### Commit 5 — shared tree scaffold (amendment A1), 2026-12-10
 
 `c18ea7c` feat(tree): the shared tree scaffold both trees ride — new
