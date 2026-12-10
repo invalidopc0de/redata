@@ -1809,3 +1809,29 @@ window. The wheel pan's clamp is provably edge-safe (from < clampLo
 pins both edges; the pinned-edge early return holds), so this is not
 the wheel path; not user-reported; investigate with the batch if it
 recurs.
+
+### Morning test-drive, round 2 (2026-12-11)
+
+Mark's morning notes, eight items. Six dispatched the moment they
+arrived (the round carries them): tree density unified to the run
+browser's metrics and tightened slightly; saved-view chips gain a
+remove affordance (presets hide, user views delete, both persisted);
+the tag-mode toggle moves to the main toolbar beside Refresh as
+"Annotate"; the navigator brush pan inverts (the bar follows the
+pointer — drag right = later — while the row content pan keeps the
+grab-the-paper metaphor); New Run moves to the left group beside
+Explore; and the navigator ladder's fused labels at deep zoom (visible
+in his screenshot: "13:58:12" touching "13:59:00") get the measured
+minimum gap the shared axis already has.
+
+Two more answered on decision cards and queued behind the running
+round — same files (RowPanel, RunNavigator), so they wait for it:
+
+1. The Begin:End pill sits STATIC, right-aligned to the track's LEFT
+   edge, in the strip's left gutter, overflowing left as needed —
+   never on top of the track; the track keeps its alignment with the
+   rows' data region in every reading.
+2. The fold glyph SWAPS BY STATE: an expanded row shows double-up with
+   a "collapse" label; a collapsed strip shows double-down with an
+   "expand" label — today the glyph and label stay double-down in both
+   states, which reads backwards relative to where the row collapses.
