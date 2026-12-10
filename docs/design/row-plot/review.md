@@ -1868,4 +1868,4 @@ follow-up dispatch.
 Gates per commit: tsc, vitest 450 to 461, lint at baseline. Final full
 e2e after docker rebuild: **66/66** (65 baseline + the preset-hide pin).
 Orchestrator independent re-runs at landing: fast gates (461/461, tsc,
-lint); full e2e in flight at record time.
+lint); full e2e independently re-run at record time: 66/66 passed.
