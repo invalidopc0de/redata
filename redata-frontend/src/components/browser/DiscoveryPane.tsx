@@ -10,7 +10,7 @@ import {
   type BrowserState,
   type DateRange,
 } from '@/lib/browserState';
-import type { MatchableRun, PropPair } from '@/lib/runMatch';
+import type { MatchableRun } from '@/lib/runMatch';
 import {
   deleteView,
   loadSavedViews,
@@ -24,7 +24,6 @@ import {
   type SystemNode,
 } from '@/lib/treeModel';
 import { cn } from '@/lib/utils';
-import { PropertyFacets } from './PropertyFacets';
 import { RunTree } from './RunTree';
 
 interface DiscoveryPaneProps {
@@ -41,8 +40,6 @@ interface DiscoveryPaneProps {
   ungrouped: SystemNode[];
   runsBySystem: Map<string, MatchableRun[]>;
   recent: MatchableRun[];
-  /** The bounded fetched set — the facet counts compute over it (D3). */
-  fetchedRuns: MatchableRun[];
   /** A search or property filter is active (the tree's filtering mode). */
   filtering: boolean;
   /** Drill-in scope (D4's group/system params). */
@@ -63,8 +60,6 @@ interface DiscoveryPaneProps {
   onApplyView: (view: SavedView) => void;
   onClearView: () => void;
   onSaveView: (name: string) => void;
-  /** Toggle one property facet value (the page folds it into the URL). */
-  onToggleProp: (prop: PropPair) => void;
 }
 
 /** One removable chip in the active-filter bar. */
@@ -93,8 +88,7 @@ function FilterChip({
 /**
  * The discovery pane (run-browser D4, the approved search-first ordering):
  * search → saved-view chips → date quick-ranges → active-filter bar →
- * property facets → the tree (recent runs, then groups → systems → day
- * groups → runs).
+ * the tree (recent runs, then groups → systems → day groups → runs).
  */
 export function DiscoveryPane({
   state,
@@ -107,7 +101,6 @@ export function DiscoveryPane({
   ungrouped,
   runsBySystem,
   recent,
-  fetchedRuns,
   filtering,
   selectedGroup,
   selectedSystem,
@@ -123,7 +116,6 @@ export function DiscoveryPane({
   onApplyView,
   onClearView,
   onSaveView,
-  onToggleProp,
 }: DiscoveryPaneProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const toggleExpand = (key: string) =>
@@ -353,18 +345,8 @@ export function DiscoveryPane({
         </div>
       )}
 
-      {/* 5. Property facets: keys discovered from the data, values with
-          cross-filtered counts (D3). Hidden when the set carries none. */}
-      <PropertyFacets
-        runs={fetchedRuns}
-        q={state.q}
-        props={state.props}
-        onToggleProp={onToggleProp}
-      />
-
       {/* Truncation: the filtered set hit the fetch cap — say so, never
-          silently (a facet count lying about the whole is worse than an
-          honest partial). */}
+          silently (an honest partial beats a quiet lie about the whole). */}
       {truncated && (
         <p className="shrink-0 px-2 pt-2 text-[11px] text-muted-foreground">
           Showing first {fetchedCount} — narrow to see more.
@@ -384,7 +366,7 @@ export function DiscoveryPane({
         </div>
       )}
 
-      {/* 6. The tree (scrollable): recent runs, then groups → systems →
+      {/* 5. The tree (scrollable): recent runs, then groups → systems →
           day groups → runs. */}
       <RunTree
         roots={roots}

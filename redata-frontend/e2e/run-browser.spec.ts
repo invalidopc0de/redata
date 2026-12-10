@@ -6,7 +6,7 @@ import { gql, uniqueName, watchConsoleErrors } from './helpers';
 // URL/deep-link contract (REQ-runb.deeplink) and the failure states. The
 // group tree ships EMPTY (D5: the real topology is deploy data, and v1 has
 // no group mutation), so these journeys drive the reachable surface —
-// ungrouped systems, their runs, facets, saved views, and the detail pane.
+// ungrouped systems, their runs, saved views, and the detail pane.
 // Server-side subtree rollups are covered by the Go integration tests and
 // the client-side assembly by treeModel's unit tests.
 
@@ -125,37 +125,47 @@ test.describe('US-runb.find — find a recent run fast', () => {
     expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
   });
 
-  test('facet toggle applies a filter with cross-filtered counts', async ({
+  test('a saved view carrying property pairs shows them as removable chips', async ({
     page,
   }) => {
     const errors = watchConsoleErrors(page);
-    const tag = uniqueName('facet');
+    const tag = uniqueName('propview');
     const seeds: Seed[] = [];
     try {
-      seeds.push(await seedRun(page, `${tag} a`, { vehicle: 'V42' }));
-      seeds.push(await seedRun(page, `${tag} b`, { vehicle: 'V42' }));
-      seeds.push(await seedRun(page, `${tag} c`, { vehicle: 'V43' }));
+      // Two runs sharing vehicle=V42. The facet wall is gone (amendment
+      // A3), so the property pair enters through the detail pane's
+      // Found-via association — the shipped path that applies one.
+      const a = await seedRun(page, `${tag} a`, { vehicle: 'V42' });
+      const b = await seedRun(page, `${tag} b`, { vehicle: 'V42' });
+      seeds.push(a, b);
 
-      await page.goto('/');
-      const facets = page.getByRole('group', { name: 'Property facets' });
-      const v42 = facets.getByRole('button', { name: /^V42/ });
-      // Cross-filtered count: two runs carry V42.
-      await expect(v42).toContainText('2');
+      await page.goto(`/run/${a.runId}`);
+      await page.getByRole('button', { name: 'View them' }).click();
+      const bar = page.getByRole('group', { name: 'Active filters' });
+      await expect(bar).toContainText('vehicle=V42');
 
-      await v42.click();
-      await expect(v42).toHaveAttribute('aria-pressed', 'true');
-      await expect(
-        page.getByRole('group', { name: 'Active filters' }),
-      ).toContainText('vehicle=V42');
-      // The selected value's own key does not hide the others: V43 still
-      // shows its (cross-filtered) count.
-      await expect(facets.getByRole('button', { name: /^V43/ })).toContainText('1');
+      // Save the property selection as a view, then clear it away.
+      await page.getByRole('button', { name: 'Save view' }).click();
+      await page.getByLabel('View name').fill(`${tag} propview`);
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.getByRole('button', { name: 'Clear all' }).click();
+      await expect(bar).toHaveCount(0);
 
-      // Toggle off.
-      await v42.click();
-      await expect(
-        page.getByRole('group', { name: 'Active filters' }),
-      ).toHaveCount(0);
+      // Re-applying the view brings the property pair back as a chip —
+      // nothing rides in invisible state — and survives a refresh.
+      await page
+        .getByRole('button', { name: `${tag} propview`, exact: true })
+        .click();
+      await expect(bar).toContainText('vehicle=V42');
+      await page.reload();
+      await expect(bar).toContainText('vehicle=V42');
+
+      // The chip removes its pair; with the last filter gone the bar
+      // folds away.
+      await page
+        .getByRole('button', { name: 'Remove filter vehicle=V42' })
+        .click();
+      await expect(bar).toHaveCount(0);
     } finally {
       await cleanup(page, seeds);
     }
