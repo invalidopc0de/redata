@@ -1169,3 +1169,56 @@ Design (carried at risk, flagged for veto):
 
 Queued with items 6-12 for the dispatch after the item 1/5 rework; one
 rebuild carries everything.
+
+### Product direction (Mark, 2026-12-09) — the run navigator (item 14)
+
+Mark wants an e-charts dataZoom-slider-style widget at the bottom of the
+screen — a strip showing the FULL run's time range with the current view
+as a draggable/resizable brush (his screenshot: full-range tick labels
+above, the selection strip below with time labels at the brush edges) —
+"minus the data overview" (no single-series preview inside the strip:
+the stack spans multiple rows, and one preview line would misrepresent
+them).
+
+Design (carried at risk, flagged for veto):
+
+- **A new bottom strip below the stack** (e.g. `RunNavigator`): the
+  full-run range (the union of the plotted channels' bounds — the same
+  range plotRange computes), tick labels from the existing timeAxis
+  ladder, and a brush marking the current window
+  (`lensWindow ?? queriedRange`). NO series preview — per Mark's note.
+- **Brush-edge time labels** (the screenshot's tooltips): the window's
+  start/end read at the handles, so absolute times stay readable even
+  though the rows carry no x-axis text.
+- **Interactions ride the shared zoom/pan action path** (items 8/12/13's
+  module — no parallel logic): dragging the brush body pans (constant
+  span, clamped at the full-run bounds); dragging a handle resizes
+  (zooms); clicking the track outside the brush jumps the window there
+  (centred). Every change dispatches into the same broadcast/settle/
+  escape machinery, so the rows follow live (item 13) and the re-query
+  keeps the deadband discipline.
+- **The brush tracks the lens live** during gestures — it is the
+  "where am I" indicator; its liveness ties into item 13's strip-liveness
+  call (if that lands as live state, the brush is live for free).
+- **Placement (the flagged decision):** the navigator sits BELOW the
+  existing shared time-axis strip (which keeps the lens tick ladder —
+  the rows carry no x-axis text, so the bottom labels are the only axis
+  chrome). Cost: ~30px of vertical space the rows give up. The
+  alternative — the navigator REPLACING the lens-tick strip (full-range
+  ticks + brush + edge labels only) — is leaner but loses the zoom-depth
+  tick ladder; Mark's call at the reworked CDR.
+- **Empty stack: the navigator hides** (no plotted range to navigate).
+  Seeded snapshots/deep links work the same (the union of the seeded
+  channels).
+- Keyboard: the handles are NOT a keyboard path this round — zoom keeps
+  its key set (item 10); pan has no keyboard path yet (flagged earlier
+  as not adopted). With the navigator existing, arrow-key pan ON THE
+  FOCUSED BRUSH becomes eligible under Mark's rule (the interaction
+  would exist) — candidate, not adopted unasked.
+- Tests: unit (brush position/clamp math, drag→action dispatch, live
+  tracking) + e2e (brush-body drag pans the rows; handle drag zooms;
+  track click jumps; the brush follows a wheel gesture live).
+
+**Dependency:** the navigator dispatches into items 8/12/13's shared
+zoom/pan actions and their liveness — it cannot land before them. Queued
+for the dispatch AFTER the 6-13 batch; not part of it.
