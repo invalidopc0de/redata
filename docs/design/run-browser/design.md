@@ -1,0 +1,232 @@
+# Run browser — design proposal
+
+Status: proposed (PDR pending). Direction round answered by Mark
+2026-12-09 (chat + four cards). Implementation queued after the
+annotations slice. Requirements: REQ-runb.*; stories: US-runb.*.
+
+## Context
+
+The runs surface today is a flat list (Home) + a details page
+(`/run/:runId`) + a back loop. Mark's discoverability challenge: a
+company with 50+ systems (test racks, launch sites, test sites, ground
+stations) and 1000s of runs — "how do you make runs discoverable?" His
+answer shape, approved via a live mockup: a two-pane browser — left, a
+discovery pane (search, saved views, date ranges, property facets,
+recents, a group tree); right, run details.
+
+Two facts ground the design:
+
+1. **The scale is a query-surface problem, not a database problem.**
+   Run metadata is relational and small — Postgres holds 1000s (even
+   100k) of runs with properties in milliseconds. The GraphQL surface
+   today is `runs(limit, offset)` — no server-side filtering; the 500
+   cap and all filtering are client-side. Layer 1 is the server-side
+   faceted query. No Elasticsearch-class infrastructure: the trap is
+   over-engineering, not under-indexing.
+2. **The grouping axis is SystemGroup** (Mark's concept): recursive
+   groups — a location, a type ("Launch Sites") — containing systems
+   and/or other groups. One-to-many membership (a system in at most one
+   group): clear ownership, which the RBAC slice's per-system roles and
+   possible group-tier role inheritance need; the browse tree stays
+   unambiguous (each run appears exactly once).
+
+## Approved direction (the record)
+
+- **Mockup (approved as drawn):** the two-pane shell — left: search →
+  saved-view chips → date quick-ranges → property facets with
+  cross-filtered counts → recent-runs smart list → group tree with
+  counts; right: RunInfo lifted whole + a "Found via" provenance block
+  whose association links APPLY the shared-property filter. Search-first
+  ordering (recents + facets above the tree).
+- **Direction-round cards (Mark, 2026-12-09):** (1) group-name
+  uniqueness PER-PARENT; (2) the group tree MIGRATION-SEEDED ONLY — no
+  management UI in v1; (3) flat GraphQL groups + systems, client
+  assembles; (4) YES — groupId subtree-rollup filter on the runs query.
+- **Non-carded (orchestrator's calls, flagged for veto — none cast):**
+  offset/limit pagination for v1; ILIKE name search; property
+  exact-match semantics; client-side cross-filtered facet counts over
+  the bounded metadata fetch.
+
+## D1 — Data model
+
+```sql
+CREATE TABLE redata_system_groups (
+    group_id   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    parent_id  uuid REFERENCES redata_system_groups(group_id),  -- null = root
+    name       varchar(255) NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (parent_id, name)
+);
+ALTER TABLE redata_systems ADD COLUMN group_id uuid
+    REFERENCES redata_system_groups(group_id) ON DELETE SET NULL;
+```
+
+- **Per-parent uniqueness** (card 1). Postgres treats NULLs as distinct
+  in unique constraints, so root-level duplicate names would slip
+  through `UNIQUE (parent_id, name)` — a partial unique index on
+  `parent_id IS NULL` names closes that hole.
+- **One-to-many membership**: `systems.group_id` is the whole story —
+  no join table. A system with `group_id NULL` sits at the implicit
+  root (the backfill for the existing systems).
+- **Deletion semantics — orphan, never cascade**: dropping a group sets
+  its systems' `group_id` to NULL (the FK's `ON DELETE SET NULL`) and
+  promotes its child groups to the dropped group's parent (an
+  app-layer step in the same transaction). v1 has no delete path at all
+  (card 2) — the semantics are recorded so the deferred management
+  slice inherits them.
+- **Runs stay attached to systems, never to groups**: single attribution
+  chain; group views are rollups over the subtree's systems.
+- **Cross-cutting axes escape hatch** (a station that is also in Europe,
+  also on the V42 program): system key/value properties surfaced as
+  facets — deferred; the tree is one axis by design.
+
+## D2 — GraphQL surface (flat; card 3)
+
+```graphql
+type SystemGroup {
+  groupId: ID!
+  name: String!
+  parentId: ID            # null = root
+  systemCount: Int!       # subtree rollup
+  runCount: Int!          # subtree rollup
+}
+
+type System {
+  systemId: ID!
+  name: String!
+  groupId: ID             # null = implicit root
+}
+
+type Query {
+  groups: [SystemGroup!]!          # flat; the client assembles the tree
+  systems: [System!]!              # gains groupId
+  runs(
+    limit: Int, offset: Int,
+    systemId: ID,
+    groupId: ID,                   # subtree rollup (card 4)
+    name: String,                  # ILIKE substring
+    from: String, to: String,      # created_at range
+    propertyKey: String, propertyValue: String   # exact match
+  ): [Run!]!
+}
+```
+
+- Counts (`systemCount`/`runCount`) are subtree rollups via a recursive
+  CTE (`WITH RECURSIVE` over `parent_id`) — at group-tree scale (tens of
+  nodes) one cheap aggregate per query.
+- `groupId` filter = the subtree's system ids, IN-filtered — same CTE.
+- No group mutations in v1 (card 2): the tree is seeded data. Mutations
+  (create/rename/move/delete with the D1 orphan semantics) are a
+  deferred follow-on slice.
+- Additive wire: existing `runs(limit, offset)` callers (the Python
+  client) are untouched; its v1 surface doesn't change.
+
+## D3 — Query & facet strategy (the honest scale story)
+
+- The browser fetches **run metadata** (id, name, system, group,
+  created, properties — no telemetry) for the filtered set, bounded by
+  a raised metadata cap (design value: 5000 rows ≈ a few hundred KB;
+  the existing 500 cap stays for the old surface until it's replaced).
+- **Facet counts and tree counts are computed client-side** over the
+  fetched set with cross-filter semantics: a facet value's count
+  reflects every other active filter (search, range, other properties,
+  group) but not its own key's selection. This is what makes "browsing
+  become triage" work, and it's trivial at thousands of rows.
+- **Truncation is surfaced**: when the filtered set hits the cap, the
+  pane shows "showing first N — narrow to see more" (US-runb.find).
+  Silent truncation is forbidden — a facet count lying about the whole
+  is worse than an honest partial.
+- Server-side aggregation (a `runFacets` query) is deferred until scale
+  demands it — the named trigger: metadata fetches hitting the cap
+  routinely. At 1000s of runs it won't.
+
+## D4 — UI shell & routes (the approved mockup, specified)
+
+- **Routes**: the browser owns `/` (replacing the flat list);
+  `/run/:runId` renders the browser with that run selected (deep links
+  and snapshot-cited runs keep working — REQ-runb.deeplink). The
+  standalone RunInfo page goes away; its content lifts into the pane.
+  The Explore jump stays — full-screen Explore is untouched; the
+  browser replaces the *runs* surface, not Explore.
+- **Left pane, top to bottom** (the approved search-first ordering):
+  1. Search input (name + system + property values; live).
+  2. Saved-view chips (presets + user-saved; see D6).
+  3. Date quick-ranges (all / 7d / 30d segmented).
+  4. Active-filter bar (removable chips + Clear all; hidden when empty).
+  5. Property facets (collapsible; keys discovered from data; values
+     with cross-filtered counts; cap + "more").
+  6. Tree (scrollable): recent-runs smart list (top 5,
+     filter-respecting), then groups (subtree counts) → systems (counts,
+     lazy per-system load on expand) → day groups (Today / Yesterday /
+     date) → runs.
+- **Right pane**: crumb (group · system), run name, created/status,
+  actions (Explore channels, open run deep link, snapshot chip),
+  properties table, telemetry summary (streams/channels/size/jobs),
+  "Found via" provenance (shared-property association → applies the
+  filter; review-doc reference counts).
+- **URL state**: every filter piece serializes to query params (the
+  runs page's existing URL-driven-filter idiom extends: `q`, `range`,
+  `prop` pairs, `group`, `system`, `run`, `view`). Shareable, survives
+  refresh; filter tweaks `replaceState`, selection pushes.
+- **Type scale — the mockup's density is the look** (Mark, 2026-12-09:
+  "I really liked the small size and font in that mockup tree... could
+  we use more of that around the UI?"): 11–12px rows, mono run names,
+  10px uppercase group headers, tight chips, mono counts. The existing
+  surfaces' density pass is recorded as a separate direction (row-plot
+  register, "UI density direction") — a future small slice, not folded
+  into this one or the row slice's CDR.
+- **Narrow screens**: the left pane collapses to a list; selection opens
+  the detail full-width with a back control. (Direction-round detail;
+  the mockup drew the wide layout.)
+- **Accessibility**: native focus rings, tree semantics (the
+  ChannelTree precedent), status conveyed by more than color (dot +
+  label/tooltip), keyboard navigation of the tree.
+
+## D5 — The seeded tree (card 2: no UI, no CRUD)
+
+- The slice's migration creates the structure (D1) and ships **empty** —
+  the real topology (the 50+ systems and their groups) is deploy data:
+  a seed migration per deployment or manual SQL, never hardcoded in the
+  repo's migration (every company's world differs — the
+  REQ-arch.config-agnostic principle).
+- System → group assignment lives with the same deploy data.
+- Consequence, accepted: adding a group or reassigning a system is a
+  migration/SQL operation until a management slice lands. The tree is
+  read-only in v1 by decision.
+
+## D6 — Saved views
+
+- A saved view = a named filter combination; the URL is the source of
+  truth (D4's params). v1 persistence: localStorage (name → param set).
+  Presets (code-defined: "HITL — this month", "Vehicle V42", …) render
+  alongside user-saved ones.
+- Server-side saved views (shared across users) are a deferred
+  follow-on — they'd want the auth slice's identity to mean anything.
+
+## D7 — Rollout & migration
+
+1. Additive goose migration: `redata_system_groups` + `systems.group_id`
+   (nullable; backfill NULL = implicit root). No data movement.
+2. GraphQL: `groups` query, `systems.groupId`, runs filter inputs —
+   additive; existing callers untouched.
+3. Frontend: the browser replaces Home's list; RunInfo lifts into the
+   pane; `/run/:id` deep link re-points; URL state extends.
+4. The old flat list + details-page navigation disappear with the
+   browser (the merge IS the point).
+- **Risk**: the runs-surface rework touches Home/RunInfo heavily — but
+  not the row-plot files (Explore's row stack is untouched); the slice
+  sequences after annotations partly to keep frontend lanes separate.
+
+## PDR checklist
+
+- [x] Data model settled (D1) — one-to-many, per-parent uniqueness,
+      orphan-not-cascade, runs-on-systems.
+- [x] API shape settled (D2) — flat, additive, groupId rollup.
+- [x] Scale story honest (D3) — metadata fetch + client-side facets +
+      surfaced truncation; no ES; aggregation deferred with a named
+      trigger.
+- [x] UI shell = the approved mockup, specified incl. routes, URL
+      state, density, narrow screens, a11y (D4).
+- [x] Seeding = deploy data, no hardcoded topology (D5).
+- [ ] Verdict: pending Mark's PDR review.
