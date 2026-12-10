@@ -677,7 +677,7 @@ describe('legend alignment (CR-1-3)', () => {
 
 describe('per-channel collapse (item 17)', () => {
   // A two-channel row with ch-b collapsed: the legend entry becomes a
-  // dimmed pill (value hidden), the header counts "N of M", and the plot
+  // dimmed pill (value hidden), the header counts "N/M", and the plot
   // receives the row's collapsed set (the query shape is unchanged —
   // the hiding is view-side).
   const ROW_2CH: Row = {
@@ -710,7 +710,7 @@ describe('per-channel collapse (item 17)', () => {
       ...overrides,
     });
 
-  it('dims the collapsed entry to a pill with its value hidden, and counts "N of M"', () => {
+  it('dims the collapsed entry to a pill with its value hidden, and counts "N/M"', () => {
     render2ch();
     const row = document.querySelector<HTMLElement>('[data-row-id="r9"]')!;
     const items = [...row.querySelectorAll('li')];
@@ -720,7 +720,7 @@ describe('per-channel collapse (item 17)', () => {
     expect(items[1].querySelector('.font-mono')).toBeNull();
     expect(items[0].textContent).toContain('20');
     // The header counts the visible channels while any are collapsed.
-    expect(row.textContent).toContain('1 of 2 channels');
+    expect(row.textContent).toContain('1/2');
     // The expand-all control is present while any are collapsed.
     within(row).getByRole('button', { name: 'Expand all channels' });
   });
