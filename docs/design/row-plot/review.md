@@ -1336,3 +1336,46 @@ reads [restore][×]. The icons themselves are the item-19 pair
 chevrons for fold / restore).
 
 Queued with items 14-15 for the dispatch after the 6-13 batch.
+
+### Test-drive feedback (Mark, 2026-12-09) — the settle debounce is for
+wheel gestures only (item 20)
+
+Mark, after test-driving the pan/zoom rework: "could we add it only for
+scrolling events, but not when other types of zooming (like button
+presses or control-select) those seem like they have a more deliberate
+intended action where the user wants the zoom to start."
+
+The principle: the 500ms quiet-debounce exists to coalesce ACCUMULATING
+gestures — a wheel burst spans many notches with natural pauses, and a
+mid-gesture pause must not fire a query. A single deliberate act (a
+button press, a drag-select release) has no such accumulation: the user
+expects the zoom to land now.
+
+Current state (verified in code):
+
+- Toolbar buttons + hotkeys (zoomIn/zoomOut/fit, Explore.tsx) ALREADY
+  commit synchronously through applyZoomWindow — no debounce on those
+  paths; nothing to change, and the spec must not regress them.
+- Wheel notches (plain pan, Ctrl/Cmd+wheel zoom): KEEP the debounce.
+- Drag-select release (onPointerUp): the window is final at pointer-up —
+  settle IMMEDIATELY (fire the report synchronously, clear any pending
+  wheel timer) instead of waiting out ZOOM_SETTLE_MS. The visual half
+  already rides at once via reportInterim; this moves the re-query/lens
+  commit up to match.
+- Middle-drag pan release: same principle — onPanUp fires the settle
+  immediately. Keep the per-move scheduleSettle as the safety net for
+  the release-outside-the-container case (pointerup never lands; the
+  buttons-mask check ends and settles the pan).
+
+Guards already in place make the immediate report safe: applyZoomWindow
+runs its visual half ahead of the busy gate, the deadband + two-trigger
+gates decide whether a query is actually owed, and lensBroadcastGenRef
+keeps a newer settle from being clobbered. An immediate report is the
+same code path minus the timer.
+
+This also settles the 500ms watch-item: the debounce stays for wheel
+(the dominant accumulating gesture) and the deliberate-action lag
+disappears, so no retune is expected.
+
+Queued with items 14-19 for the dispatch after the 6-13 batch (the
+batch owns TimeseriesPlot.tsx's gesture code right now).
