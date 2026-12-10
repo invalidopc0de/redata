@@ -406,7 +406,7 @@ function RowStack({
             // stack scrolls as a list instead of crushing the charts.
             <div
               key={row.id}
-              className="flex min-h-0 flex-1"
+              className="flex flex-1"
               style={{ minHeight: ROW_MIN_HEIGHT[row.kind] }}
             >
               {panelFor(row)}

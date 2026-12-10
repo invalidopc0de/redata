@@ -19,9 +19,9 @@ import {
 import { timeAxisSplits, timeAxisValues } from './timeAxis';
 import {
   BAND_ALPHA,
-  PALETTE,
   formatValue,
   hexToRgba,
+  seriesColor,
 } from './seriesStyle';
 
 /**
@@ -596,7 +596,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
       const seriesDefs: uPlot.Series[] = [{}];
       const bands: uPlot.Band[] = [];
       channels.forEach((_c, i) => {
-        const color = PALETTE[i % PALETTE.length];
+        const color = seriesColor(i);
         const minIdx = 1 + 3 * i;
         const maxIdx = minIdx + 1;
         seriesDefs.push(
@@ -1085,7 +1085,7 @@ const TimeseriesPlot = forwardRef<TimeseriesPlotHandle, TimeseriesPlotProps>(
                       <span
                         className="inline-block size-2 rounded-[2px]"
                         style={{
-                          backgroundColor: PALETTE[i % PALETTE.length],
+                          backgroundColor: seriesColor(i),
                         }}
                       />
                     </td>

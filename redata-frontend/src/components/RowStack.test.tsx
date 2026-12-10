@@ -348,3 +348,47 @@ describe('RowStack arrangement (REQ-ts.row-arrange)', () => {
     expect(container.querySelector('[data-reorder-handle]')).toBeNull();
   });
 });
+
+describe('legend alignment (CR-1-3)', () => {
+  // valuesAtCursorTime returns values parallel to the SERIES array; the
+  // legend must key them by channel id — a reordered or partial series
+  // must never shift values onto the wrong channel's row.
+  it('keys values by channel id even when the series order differs', () => {
+    const a = seriesFor('ch-a', [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+    const b = seriesFor('ch-b', [0, 2, 5, 7, 9, 11, 13, 15, 17, 19, 21]);
+    renderStack({
+      rows: [{ id: 'r9', kind: 'numeric', channelIds: ['ch-a', 'ch-b'] }],
+      rowsData: {
+        r9: {
+          // Reversed relative to the row's channel order: position-based
+          // alignment would swap the two legend values.
+          series: [b[0], a[0]],
+          status: 'ok',
+          error: null,
+          buckets: 11,
+        },
+      },
+      cursorTime: 20_000,
+      sourceRowId: 'r9',
+    });
+    const items = [...document.querySelectorAll('[data-row-id="r9"] li')];
+    // Bucket idx 2 (20 s): alpha reads 20, beta reads 5.
+    expect(items[0].textContent).toContain('20');
+    expect(items[1].textContent).toContain('5');
+  });
+
+  it('reads a channel missing from the series as an em dash', () => {
+    const a = seriesFor('ch-a', [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+    renderStack({
+      rows: [{ id: 'r9', kind: 'numeric', channelIds: ['ch-a', 'ch-b'] }],
+      rowsData: {
+        r9: { series: [a[0]], status: 'ok', error: null, buckets: 11 },
+      },
+      cursorTime: 20_000,
+      sourceRowId: 'r9',
+    });
+    const items = [...document.querySelectorAll('[data-row-id="r9"] li')];
+    expect(items[0].textContent).toContain('20');
+    expect(items[1].textContent).toContain('—');
+  });
+});
