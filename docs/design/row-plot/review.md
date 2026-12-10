@@ -1520,14 +1520,21 @@ and it contradicts itself. The punch list for the docs pass:
    read for the direction round: v1 = self-referential
    `redata_system_groups` (parent_id, nullable root; recursive CTE for
    subtree rollups) + `redata_systems.group_id` (nullable; backfill =
-   implicit root) — ONE membership path per system; runs stay attached
-   to systems, never to groups (single attribution chain; group views
-   = rollups over the subtree's systems); group deletion orphans its
-   systems to root and promotes subgroups — never cascades to
-   systems/runs; the tree-vs-facet tension (a system that is both a
-   ground station AND in Europe) resolves later via system properties
-   as facets if one-axis trees prove too rigid — M2M membership is the
-   heavier alternative, not recommended for v1. Open questions for the
+   implicit root). **Membership RESOLVED — one-to-many (Mark,
+   2026-12-09): a system belongs to exactly one SystemGroup.** His
+   rationale: ownership of a system stays clear, which the RBAC slice
+   (REQ-auth.rbac's per-system roles) will want — an unambiguous owning
+   group also makes group-tier role inheritance possible later (a role
+   granted at a group reaches its subtree's systems), where M2M would
+   leave role resolution ambiguous. One membership keeps the browse tree
+   unambiguous too: each run appears exactly once, under its system's
+   group path. Consequences kept: runs stay attached to systems, never
+   to groups (single attribution chain; group views = rollups over the
+   subtree's systems); group deletion orphans its systems to root and
+   promotes subgroups — never cascades to systems/runs; M2M membership
+   is rejected for v1, and the cross-cutting-axis escape hatch (a system
+   that is both a ground station AND in Europe) stands as system
+   properties surfaced as facets. Open questions for the
    round: global vs per-parent name uniqueness; how much group-management
    UI vs a migration-seeded tree (50 systems are likely configured once,
    not daily); the GraphQL shape (nested systemTree query vs flat groups
