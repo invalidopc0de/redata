@@ -16,7 +16,7 @@ function Nav() {
     <RouterTopBar
       brand={
         <Link to="/" className={brandClasses}>
-          reData
+          re:Data
         </Link>
       }
       navItems={[
