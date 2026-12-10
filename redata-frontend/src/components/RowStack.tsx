@@ -158,6 +158,15 @@ interface RowStackProps {
   /** The seeded snapshot's frozen window (the seeded single row). */
   initialDateWindow?: [number, number] | null;
   /**
+   * The open-window hints for the rows the latest add created (CDR item
+   * 7): the stack's view window at the add's commit, keyed by row id. A
+   * hinted row's plot opens at the hint instead of the queried extent —
+   * the new row matches the zoom of the rows already on screen. Rows
+   * without a hint (everything but the latest add's fresh rows) read
+   * `initialDateWindow` as before.
+   */
+  newRowWindows?: Record<string, [number, number]> | null;
+  /**
    * The shared lens (epoch ms) for the stack-bottom time axis (D5); null
    * hides the axis (an empty stack has no lens to speak for).
    */
@@ -197,6 +206,7 @@ function RowStack({
   dropHover,
   hoverRowId,
   initialDateWindow,
+  newRowWindows,
   axisRange,
   onCursor,
   onToggleExpand,
@@ -359,7 +369,7 @@ function RowStack({
       expanded={expandedRow?.id === row.id}
       pointerTime={pointerTime}
       isCursorSource={sourceRowId === row.id}
-      initialDateWindow={initialDateWindow}
+      initialDateWindow={newRowWindows?.[row.id] ?? initialDateWindow}
       busy={busy}
       dropHovered={hoverRowId === row.id}
       onCursor={onCursor}

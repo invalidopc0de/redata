@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { StrictMode } from 'react';
+import { StrictMode, act } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
@@ -379,6 +379,20 @@ function rowFor(label: string): HTMLElement {
     throw new Error(`no row found for legend ${label}`);
   }
   return row;
+}
+
+/**
+ * The row's CURRENT plot stub. Graph indexes lie: a recreation builds a
+ * new stub into the same container (the in-place swap keeps it, a layout
+ * change replaces it), so the row's live plot is the LATEST stub created
+ * in its container.
+ */
+function currentPlotFor(row: HTMLElement): PlotStub {
+  const match = [...mocks.graphs]
+    .reverse()
+    .find((g) => g.container != null && row.contains(g.container));
+  if (!match) throw new Error('no plot found for the row');
+  return match;
 }
 
 /** The row's × control (every row carries the same label). */
@@ -1010,7 +1024,7 @@ describe('Explore snapshot mode', () => {
     ]);
   });
 
-  it('clears the seeded zoom after a user operation — the frozen window is a one-shot initial viewport (CR-6-1)', async () => {
+  it('the seeded zoom is one-shot for existing rows; a row the add creates inherits the stack view (CR-6-1 + CDR item 7)', async () => {
     mocks.snapshot = {
       ...FROZEN,
       code: 'zoomclear',
@@ -1026,24 +1040,30 @@ describe('Explore snapshot mode', () => {
       Date.parse('2026-12-01T00:04:00Z'),
     ]);
 
-    // A user operation commits with the prop cleared: the fresh plot
-    // opens unzoomed — uPlot's window is per-creation, and the parent's
-    // onCommit discipline means no later recreation ever re-applies the
-    // frozen window (no stale zoom). The operation: add ego through the
-    // tree — it is already in the seeded row, so the move takes it out to
-    // its own row, and the seeded row's layout change recreates its plot.
-    // (The seed scopes run A but leaves the tree collapsed — expand it
-    // first, through the lazy path.)
-    const graphsBefore = mocks.graphs.length;
+    // The operation: add ego through the tree — it is already in the
+    // seeded row, so the move takes it out to its own row, and the seeded
+    // row's layout change recreates its plot. (The seed scopes run A but
+    // leaves the tree collapsed — expand it first, through the lazy path.)
     await user.click(
       screen.getByRole('button', { name: `Expand ${RUN_A.name}` }),
     );
     await screen.findByRole('treeitem', { name: 'ego' });
     await addChannelViaTree(user, 'ego');
-    await waitFor(() =>
-      expect(mocks.graphs.length).toBeGreaterThan(graphsBefore),
-    );
-    expect(mocks.graphs[mocks.graphs.length - 1].seedWindow).toBeNull();
+    await expectPlotted('ego');
+
+    // The seeded row's OWN recreation opens unzoomed: the frozen window
+    // is a one-shot initial viewport — no later recreation of an existing
+    // row ever re-applies it (no stale zoom, CR-6-1).
+    expect(currentPlotFor(rowFor('thrust (lbf)')).seedWindow).toBeNull();
+
+    // …but the row the ADD creates opens at the stack's view (CDR item
+    // 7): no zoom has settled since the seed, so the view IS the seeded
+    // window — the new row matches what the stack was showing instead of
+    // dropping to the queried extent.
+    expect(currentPlotFor(rowFor('ego')).seedWindow).toEqual([
+      Date.parse('2026-12-01T00:02:00Z'),
+      Date.parse('2026-12-01T00:04:00Z'),
+    ]);
   });
 
   it('replays an echoed sub-second range unchanged — the full-precision round trip', async () => {
@@ -1715,6 +1735,91 @@ describe('Explore map-zoom re-query (amendment A1)', () => {
     expect(Date.parse(widened[1].to)).toBeGreaterThan(
       Date.parse(committed[1].to),
     );
+  });
+});
+
+describe('Explore add-matches-zoom (CDR item 7)', () => {
+  /**
+   * Drive the shared axis strip's ResizeObserver with a width so it renders
+   * the lens's labels. The drivable resize fires EMPTY entries (O7), which
+   * leaves the strip at width 0 and label-less; the strip is the lens's
+   * only consumer, so its labels are the observable for "the lens state".
+   * The plot observers ignore the entry (they read clientWidth), so firing
+   * them all is safe.
+   */
+  const driveStrip = () =>
+    act(() => {
+      for (const observer of observers) {
+        observer.callback(
+          [{ contentRect: { width: 800 } } as unknown as ResizeObserverEntry],
+          observer,
+        );
+      }
+    });
+  const stripLabels = () =>
+    screen.getByTestId('stack-time-axis').textContent ?? '';
+
+  it('a row added onto a zoomed stack opens at the settled lens window, and the lens survives the add', async () => {
+    const user = userEvent.setup();
+    renderExplore();
+    await expandRunA(user);
+    // ONE saturated row: ego's ~1 Hz data cannot resolve a deeper window,
+    // so a deep zoom on it burns no re-query — the settle's visual half
+    // activates the lens while the queried range stays the full run. That
+    // lens ≠ range state is exactly what the add must respect (the defect:
+    // the new row opened at the queried extent while the others kept the
+    // settled window).
+    await addChannelViaTree(user, 'ego');
+    await expectPlotted('ego');
+    resizeTo(900);
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(1));
+
+    driveStrip();
+    await waitFor(() => expect(stripLabels()).not.toBe(''));
+    const fullRunLabels = stripLabels();
+
+    // Ten notches on the ego row: the window shrinks to ~22% of the span,
+    // anchored at the plot center. The settle (half a second) broadcasts the
+    // lens — and no row triggers (ego saturates), so the queried range stays.
+    const egoPlot = currentPlotFor(rowFor('ego'));
+    const container = egoPlot.container!;
+    for (let i = 0; i < 10; i++) {
+      container.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: -100,
+          deltaMode: 0,
+          clientX: 450,
+          clientY: 100,
+          cancelable: true,
+          bubbles: true,
+        }),
+      );
+    }
+    // The settle's lens lands: the strip now speaks the notched window.
+    await waitFor(() => expect(stripLabels()).not.toBe(fullRunLabels), {
+      timeout: 3000,
+    });
+    const lensWindow = { ...egoPlot.scales.x };
+    expect(mocks.fetchSeries).toHaveBeenCalledTimes(1); // no re-query triggered
+
+    // Add thrust onto the zoomed stack: the fan-out re-queries both rows at
+    // the union (thrust's bounds sit inside the full run — no widening).
+    await addChannelViaTree(user, 'thrust (lbf)');
+    await expectPlotted('thrust (lbf)');
+    await waitFor(() => expect(mocks.fetchSeries).toHaveBeenCalledTimes(3));
+
+    // The new row opened at the SETTLED LENS window, not the queried extent.
+    const thrustPlot = currentPlotFor(rowFor('thrust (lbf)'));
+    expect(thrustPlot.seedWindow).toEqual([lensWindow.min, lensWindow.max]);
+
+    // The existing row kept its window through the landing's in-place swap.
+    expect(egoPlot.scales.x).toEqual(lensWindow);
+
+    // …and the lens SURVIVED the add: the strip still speaks the notched
+    // window (a cleared lens would drop it back to the full-run labels) —
+    // rows, lens, and axis agree after the commit.
+    driveStrip();
+    expect(stripLabels()).not.toBe(fullRunLabels);
   });
 });
 

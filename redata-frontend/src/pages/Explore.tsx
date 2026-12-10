@@ -287,6 +287,24 @@ function Explore() {
   // and the capture's zoom field. Null while no zoom has settled since the
   // last range commit (the axis then speaks the queried range).
   const [lensWindow, setLensWindow] = useState<[number, number] | null>(null);
+  // The lens's synchronous mirror: the add path's onCommit reads the CURRENT
+  // lens at commit time (a settle that broadcast during the load owns a
+  // newer window), and the lens changes on settles without any dep of the
+  // add callback changing — the closure would go stale (the rowsDataRef
+  // pattern).
+  const lensWindowRef = useRef(lensWindow);
+  lensWindowRef.current = lensWindow;
+  // The open-window hints for the rows THIS add created (CDR item 7): the
+  // window the stack was showing when the add committed, keyed by the new
+  // row ids — the new rows' plots open at the stack's view instead of the
+  // queried extent, while the already-created rows keep their live windows
+  // (the in-place swap preserves them). Only freshly created rows read it:
+  // an existing row's hint is absent, so its creation prop never changes
+  // and its plot is never disturbed. Replaced wholesale per add; cleared
+  // with the plot.
+  const [newRowWindows, setNewRowWindows] = useState<
+    Record<string, [number, number]> | null
+  >(null);
   // Counts the settles that broadcast a lens. A range commit clears the
   // lens only while its own broadcast is still the newest one: a gesture
   // that settled during the load broadcast a newer window, and that window
@@ -444,6 +462,12 @@ function Explore() {
   // normal Explore (the plot's reset-zoom returns to the queried range —
   // the plot's own range).
   const [seededZoom, setSeededZoom] = useState<[number, number] | null>(null);
+  // The synchronous mirror: the seed's onCommit sets this in a batch that
+  // carries no rows/queriedRange change, so the add callback's closure
+  // would capture the PRE-commit value — the add path's view fallback
+  // (the stack's window when no zoom has settled) reads it at commit time.
+  const seededZoomRef = useRef(seededZoom);
+  seededZoomRef.current = seededZoom;
 
   // Clear-then-set so repeated identical messages still announce (live
   // regions only fire on DOM changes); the small delay avoids colliding
@@ -602,6 +626,7 @@ function Explore() {
     setQueriedRange(null);
     setLensWindow(null);
     setSeededZoom(null);
+    setNewRowWindows(null);
     setExpandedId(null);
     setPointerTime(null);
     setSourceRowId(null);
@@ -889,6 +914,11 @@ function Explore() {
       // guard, now the model's identity return).
       if (next === rows) return;
       if (rejected !== null) announce(rejected);
+      // The rows THIS add creates (a drop on empty space starts one row per
+      // channel; a merge onto an existing row creates none).
+      const addedIds = next
+        .filter((r) => !rows.some((old) => old.id === r.id))
+        .map((r) => r.id);
       const range = plotRange(
         flattenRows(next)
           .map((id) => channelsByIdRef.current[id])
@@ -919,12 +949,29 @@ function Explore() {
           setRows(next);
           setQueriedRange(range);
           // A user operation: the session is a normal Explore from here —
-          // the seeded frozen zoom must not ride the graph recreation, and
-          // the lens is the new queried range's business now — unless a
-          // settle broadcast a newer lens during the load; that one owns
-          // the lens.
+          // the seeded frozen zoom must not ride the graph recreation.
           setSeededZoom(null);
-          if (lensBroadcastGenRef.current === lensGen) setLensWindow(null);
+          // The add preserves the stack's view (CDR item 7): the view is
+          // the window the stack is showing — the live lens (a settle that
+          // broadcast a newer window during the load owns it), else the
+          // seeded window before this commit clears it; both mirrors read
+          // the CURRENT values at commit time. The new rows open at it,
+          // and the lens keeps speaking it, so rows, lens, and the axis
+          // strip agree after the commit. The DATA range is the union
+          // (`range` above) — the view is the lens, the data is the
+          // committed range.
+          const view = lensWindowRef.current ?? seededZoomRef.current;
+          setNewRowWindows(
+            view === null || addedIds.length === 0
+              ? null
+              : Object.fromEntries(addedIds.map((id) => [id, view])),
+          );
+          // A settle that broadcast during the load owns the lens (the
+          // generation guard); otherwise the lens SURVIVES the add — the
+          // existing rows keep their windows through the in-place swap, so
+          // clearing it would leave the strip speaking the queried range
+          // over rows still showing the zoom.
+          if (lensBroadcastGenRef.current === lensGen) setLensWindow(view);
         },
       });
     },
@@ -1895,6 +1942,7 @@ function Explore() {
               dropHover={dropHover}
               hoverRowId={hoverRowId}
               initialDateWindow={seededZoom}
+              newRowWindows={newRowWindows}
               axisRange={axisRange}
               onCursor={handleCursor}
               onToggleExpand={toggleRowExpand}
