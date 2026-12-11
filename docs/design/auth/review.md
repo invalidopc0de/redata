@@ -170,5 +170,5 @@ e2e independently re-run at record time: 77/77 passed.
   cleaned.
 
 Orchestrator independent re-runs at record time: fast gates 488/488,
-tsc, lint at baseline, go build/vet clean; full e2e in flight at record
-time.
+tsc, lint at baseline, go build/vet clean; full e2e independently re-run
+at record time: 81/81 passed.
