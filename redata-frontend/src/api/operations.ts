@@ -44,8 +44,8 @@ import type {
   ReviewQueryVariables,
   ReviewsQuery,
   ReviewsQueryVariables,
-  RunningReviewsQuery,
-  RunningReviewsQueryVariables,
+  AllReviewsQuery,
+  AllReviewsQueryVariables,
   RunChannelsQuery,
   RunChannelsQueryVariables,
   RunQuery,
@@ -658,16 +658,17 @@ export const putStateDocument: TypedDocumentNode<
 // Reviews (the reviews slice)
 //
 
-// Column 1 of the board (D5): every running review, oldest first, each
-// carrying its run — the grouping header. The board polls this while any
-// review runs (D4). Verifications are not selected: column 1 lists
-// reviews; the detail query carries the derived set (D2).
-export const runningReviewsQuery: TypedDocumentNode<
-  RunningReviewsQuery,
-  RunningReviewsQueryVariables
+// Column 1 of the board (D5, amendment A4): EVERY review — running and
+// complete — newest first, each carrying its run, the grouping header.
+// The board polls this while any review runs (D4). Verifications are not
+// selected: column 1 lists reviews; the detail query carries the derived
+// set (D2).
+export const allReviewsQuery: TypedDocumentNode<
+  AllReviewsQuery,
+  AllReviewsQueryVariables
 > = gql`
-  query RunningReviews {
-    runningReviews {
+  query AllReviews {
+    reviews {
       id
       runId
       run {

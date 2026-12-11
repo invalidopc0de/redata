@@ -549,17 +549,17 @@ type Query {
   # The run's tags, ordered by start then name (annotations design D2).
   # An unknown run is a "run not found" error (the runChannels convention).
   annotations(runId: ID!): [Annotation!]!
-  # Every running review (reviews design D4/D5 — the board's column 1),
-  # oldest first. The board polls this while any review runs (D4).
-  runningReviews: [Review!]!
   # One review with its derived verifications and their checks; null when
   # unknown (the plotSnapshot not-found convention — the board's deep link
   # lands on a not-found state).
   review(id: ID!): Review
-  # Every review of one run — running and finished — newest first (reviews
-  # design D6: the Run info section groups them by status). An unknown run
-  # is a "run not found" error (the annotations convention).
-  reviews(runId: ID!): [Review!]!
+  # Every review, newest first. With runId: that run's reviews — running
+  # and finished (reviews design D6: the Run info section groups them by
+  # status); an unknown run is a "run not found" error (the annotations
+  # convention). Without: every review on the instance — the board's
+  # column 1 lists them all (amendment A4), the board polls while any
+  # review runs (D4).
+  reviews(runId: ID): [Review!]!
   # The run's artifacts, newest upload first (artifacts design D2: the
   # list is GraphQL; upload and download are REST, D2). An unknown run is
   # a "run not found" error (the annotations convention).

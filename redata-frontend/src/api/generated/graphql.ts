@@ -323,10 +323,10 @@ export type PutStateMutationVariables = Exact<{
 
 export type PutStateMutation = { putState: { favorites: Array<string>, hiddenPresets: Array<string>, views: Array<{ name: string, params: string }> } };
 
-export type RunningReviewsQueryVariables = Exact<{ [key: string]: never; }>;
+export type AllReviewsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type RunningReviewsQuery = { runningReviews: Array<{ id: string, runId: string, name: string, status: ReviewStatus, verdict: ReviewVerdict | null, startedAt: string, finishedAt: string | null, schemaVersion: number, run: { id: string, name: string } }> };
+export type AllReviewsQuery = { reviews: Array<{ id: string, runId: string, name: string, status: ReviewStatus, verdict: ReviewVerdict | null, startedAt: string, finishedAt: string | null, schemaVersion: number, run: { id: string, name: string } }> };
 
 export type ReviewQueryVariables = Exact<{
   id: string | number;

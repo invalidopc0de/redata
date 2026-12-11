@@ -176,13 +176,12 @@ type ComplexityRoot struct {
 		Me                func(childComplexity int) int
 		PlotSnapshot      func(childComplexity int, code string) int
 		Review            func(childComplexity int, id string) int
-		Reviews           func(childComplexity int, runID string) int
+		Reviews           func(childComplexity int, runID *string) int
 		Roles             func(childComplexity int, subject string) int
 		Run               func(childComplexity int, id string) int
 		RunChannels       func(childComplexity int, runID string, streamID *string) int
 		RunProperties     func(childComplexity int, runID string) int
 		RunStreams        func(childComplexity int, runID string) int
-		RunningReviews    func(childComplexity int) int
 		Runs              func(childComplexity int, limit *int32, offset *int32, systemID *string, groupID *string, name *string, from *string, to *string, propertyKey *string, propertyValue *string) int
 		Series            func(childComplexity int, input model.SeriesInput) int
 		SnapshotCitations func(childComplexity int, runID string) int
@@ -359,9 +358,8 @@ type QueryResolver interface {
 	PlotSnapshot(ctx context.Context, code string) (*model.PlotSnapshot, error)
 	SnapshotCitations(ctx context.Context, runID string) (int32, error)
 	Annotations(ctx context.Context, runID string) ([]*model.Annotation, error)
-	RunningReviews(ctx context.Context) ([]*model.Review, error)
 	Review(ctx context.Context, id string) (*model.Review, error)
-	Reviews(ctx context.Context, runID string) ([]*model.Review, error)
+	Reviews(ctx context.Context, runID *string) ([]*model.Review, error)
 	Artifacts(ctx context.Context, runID string) ([]*model.Artifact, error)
 	APITokens(ctx context.Context) ([]*model.APIToken, error)
 	Me(ctx context.Context) (*model.Me, error)
@@ -1162,7 +1160,7 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 			return 0, false
 		}
 
-		return e.complexity.Query.Reviews(childComplexity, args["runId"].(string)), true
+		return e.complexity.Query.Reviews(childComplexity, args["runId"].(*string)), true
 
 	case "Query.roles":
 		if e.complexity.Query.Roles == nil {
@@ -1223,13 +1221,6 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Query.RunStreams(childComplexity, args["runId"].(string)), true
-
-	case "Query.runningReviews":
-		if e.complexity.Query.RunningReviews == nil {
-			break
-		}
-
-		return e.complexity.Query.RunningReviews(childComplexity), true
 
 	case "Query.runs":
 		if e.complexity.Query.Runs == nil {
@@ -2756,13 +2747,13 @@ func (ec *executionContext) field_Query_reviews_args(ctx context.Context, rawArg
 func (ec *executionContext) field_Query_reviews_argsRunID(
 	ctx context.Context,
 	rawArgs map[string]any,
-) (string, error) {
+) (*string, error) {
 	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("runId"))
 	if tmp, ok := rawArgs["runId"]; ok {
-		return ec.unmarshalNID2string(ctx, tmp)
+		return ec.unmarshalOID2ᚖstring(ctx, tmp)
 	}
 
-	var zeroVal string
+	var zeroVal *string
 	return zeroVal, nil
 }
 
@@ -8138,74 +8129,6 @@ func (ec *executionContext) fieldContext_Query_annotations(ctx context.Context, 
 	return fc, nil
 }
 
-func (ec *executionContext) _Query_runningReviews(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	fc, err := ec.fieldContext_Query_runningReviews(ctx, field)
-	if err != nil {
-		return graphql.Null
-	}
-	ctx = graphql.WithFieldContext(ctx, fc)
-	defer func() {
-		if r := recover(); r != nil {
-			ec.Error(ctx, ec.Recover(ctx, r))
-			ret = graphql.Null
-		}
-	}()
-	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
-		ctx = rctx // use context from middleware stack in children
-		return ec.resolvers.Query().RunningReviews(rctx)
-	})
-	if err != nil {
-		ec.Error(ctx, err)
-		return graphql.Null
-	}
-	if resTmp == nil {
-		if !graphql.HasFieldError(ctx, fc) {
-			ec.Errorf(ctx, "must not be null")
-		}
-		return graphql.Null
-	}
-	res := resTmp.([]*model.Review)
-	fc.Result = res
-	return ec.marshalNReview2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐReviewᚄ(ctx, field.Selections, res)
-}
-
-func (ec *executionContext) fieldContext_Query_runningReviews(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "id":
-				return ec.fieldContext_Review_id(ctx, field)
-			case "runId":
-				return ec.fieldContext_Review_runId(ctx, field)
-			case "run":
-				return ec.fieldContext_Review_run(ctx, field)
-			case "name":
-				return ec.fieldContext_Review_name(ctx, field)
-			case "status":
-				return ec.fieldContext_Review_status(ctx, field)
-			case "verdict":
-				return ec.fieldContext_Review_verdict(ctx, field)
-			case "startedAt":
-				return ec.fieldContext_Review_startedAt(ctx, field)
-			case "finishedAt":
-				return ec.fieldContext_Review_finishedAt(ctx, field)
-			case "metadata":
-				return ec.fieldContext_Review_metadata(ctx, field)
-			case "schemaVersion":
-				return ec.fieldContext_Review_schemaVersion(ctx, field)
-			case "verifications":
-				return ec.fieldContext_Review_verifications(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type Review", field.Name)
-		},
-	}
-	return fc, nil
-}
-
 func (ec *executionContext) _Query_review(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_Query_review(ctx, field)
 	if err != nil {
@@ -8296,7 +8219,7 @@ func (ec *executionContext) _Query_reviews(ctx context.Context, field graphql.Co
 	}()
 	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
 		ctx = rctx // use context from middleware stack in children
-		return ec.resolvers.Query().Reviews(rctx, fc.Args["runId"].(string))
+		return ec.resolvers.Query().Reviews(rctx, fc.Args["runId"].(*string))
 	})
 	if err != nil {
 		ec.Error(ctx, err)
@@ -16551,28 +16474,6 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_annotations(ctx, field)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
-			}
-
-			rrm := func(ctx context.Context) graphql.Marshaler {
-				return ec.OperationContext.RootResolverMiddleware(ctx,
-					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
-		case "runningReviews":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Query_runningReviews(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}

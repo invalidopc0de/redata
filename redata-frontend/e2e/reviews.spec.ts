@@ -10,15 +10,16 @@ import {
 } from './helpers';
 
 // The reviews slice's journeys (reviews design D4-D6, D11-D12, amendment
-// A1): the two-pane board (running reviews grouped by run in the left
-// pane; the selected review's header — status badge, stamp, chip counts,
-// client properties — over collapsible verification sections with their
-// checks nested inside one scroll), the deep-linked finished review
-// joining its run's group, the Run info section's grouping and deep
-// links, the polling loop (a check recorded through the API lands on an
-// open board without a manual refresh), the anonymous wall on /reviews,
-// and axe on the three surfaces. A1 also retires the page title: the
-// nav tab is the only place marker, pinned as an absence.
+// A1, column 1 amended by A4): the two-pane board (EVERY review — running
+// and complete — grouped by run, newest first, with a live name filter in
+// the left pane; the selected review's header — status badge, stamp, chip
+// counts, client properties — over collapsible verification sections with
+// their checks nested inside one scroll), the Run info section's grouping
+// and deep links, the polling loop (a check recorded through the API
+// lands on an open board without a manual refresh), the anonymous wall on
+// /reviews, and axe on the three surfaces. A1 also retires the page title:
+// the nav tab is the only place marker, pinned as an absence — and A4 the
+// section title with it.
 //
 // The fixture creates its reviews through GraphQL (D12: no pyreviewer
 // dependency in the suite) — one running review whose check rows exercise
@@ -94,6 +95,11 @@ test.describe('reviews board', () => {
   let run: { id: string; name: string };
   let liveReviewId: string;
   let finishedReviewId: string;
+  // The live review's started_at, captured at creation: under A4's
+  // newest-first list the auto-selection lands on the most recently
+  // started RUNNING review, and the fixture's is deterministically it
+  // (created now; the demo review seeded earlier; the suite runs serial).
+  let liveStartedAt: string;
 
   test.beforeAll(async ({ playwright }) => {
     const api = await playwright.request.newContext({
@@ -107,16 +113,14 @@ test.describe('reviews board', () => {
 
       // The running review: four verifications, one per aggregate path
       // (D3) — an error-severity fail, an error status, a warning-severity
-      // fail, and a pass. Its started_at is pinned to the past so the
-      // fixture's review sorts FIRST among the stack's running reviews
-      // (the seeded demo review included): the auto-selection pin below
-      // then names a deterministic target regardless of stack state.
-      // The client metadata pins the header's properties grid.
+      // fail, and a pass. The client metadata pins the header's properties
+      // grid.
+      liveStartedAt = `${new Date().toISOString().slice(0, 19)}Z`;
       const liveReview = await createReviewViaApi(
         api,
         id,
         'live review',
-        '2026-12-10T00:00:00Z',
+        liveStartedAt,
         { operator: 'e2e pilot', campaign: 'fixture-run' },
       );
       liveReviewId = liveReview;
@@ -216,29 +220,40 @@ test.describe('reviews board', () => {
     }
   });
 
-  test('the board carries no page title; the left pane groups running reviews by run and auto-selects the first', async ({
+  test('the board carries no title or section heading; the list groups every review by run and auto-selects the most recent running one', async ({
     page,
   }) => {
     const consoleErrors = watchConsoleErrors(page);
     await page.goto('/reviews');
 
     // A1: the nav tab is the only place marker — the board renders no
-    // page title (the old h1 is pinned absent).
+    // page title (the old h1 is pinned absent). A4 retires the visible
+    // "Running reviews" section title too: the list carries complete
+    // reviews, and the runs page carries no section title; the region
+    // keeps its accessible name and the filter box is the list's chrome.
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
     await expect(
       page.getByRole('heading', { name: 'Running reviews' }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('searchbox', { name: 'Filter reviews' }),
     ).toBeVisible();
 
-    // The running review appears under its run's group.
+    // Every review appears under its run's group (A4) — running AND
+    // complete — with the complete row carrying its verdict chip so it
+    // does not read as stalled.
     await expect(page.getByText(run.name)).toBeVisible();
     const live = page.getByRole('button', { name: /live review/ });
     await expect(live).toBeVisible();
     await expect(live).toContainText('running');
+    const finished = page.getByRole('button', { name: /finished review/ });
+    await expect(finished).toBeVisible();
+    await expect(finished).toContainText('fail');
 
-    // The board's landing state (US-review.board's AC): with no ?review=
-    // in the address, the pane selects the first running review — the
-    // fixture's, whose started_at pins it first regardless of what else
-    // runs on the stack — and the selection lands in the URL WITHOUT any
+    // The board's landing state (US-review.board's AC, under A4): with no
+    // ?review= in the address, the pane selects the most recently started
+    // RUNNING review — the fixture's, deterministically the newest running
+    // review on the stack — and the selection lands in the URL WITHOUT any
     // click (CR-r1-1's pin: the auto-selection, not a prompt, is the
     // regression signal). The detail pane renders the review: its first
     // failing verification (structural) opens by default (A1), listing
@@ -254,11 +269,34 @@ test.describe('reviews board', () => {
     ).toBeVisible();
     await expect(page.getByText('Select a review.')).toHaveCount(0);
 
-    // The finished review is NOT on the board without a deep link (D5:
-    // it joins the group only when selected).
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('the filter narrows the list live and says so when nothing matches', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await page.goto('/reviews');
+    const filter = page.getByRole('searchbox', { name: 'Filter reviews' });
+    await expect(page.getByRole('button', { name: /live review/ })).toBeVisible();
+
+    // A review-name substring: the other row collapses out.
+    await filter.fill('finished');
     await expect(
       page.getByRole('button', { name: /finished review/ }),
-    ).toHaveCount(0);
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: /live review/ })).toHaveCount(0);
+
+    // A run-name substring brings the run's rows back (case-insensitive).
+    await filter.fill(run.name.toUpperCase().slice(0, 12));
+    await expect(page.getByRole('button', { name: /live review/ })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: /finished review/ }),
+    ).toBeVisible();
+
+    // Nothing matching says so.
+    await filter.fill('no-such-review-zzz');
+    await expect(page.getByText('No reviews match "no-such-review-zzz".')).toBeVisible();
 
     expect(consoleErrors).toEqual([]);
   });
@@ -271,12 +309,11 @@ test.describe('reviews board', () => {
     const detail = page.getByRole('region', { name: 'Review detail' });
 
     // The status badge and the started/running/schema stamp (the fixture
-    // review's started_at is pinned; the elapsed leg varies with the
-    // clock, so it stays unpinned).
+    // review's started_at is captured at creation; the elapsed leg varies
+    // with the clock, so it stays unpinned).
     await expect(detail.getByText('Running', { exact: true })).toBeVisible();
-    await expect(
-      detail.getByText(/started 2026-12-10 00:00:00 UTC/),
-    ).toBeVisible();
+    const startedStamp = `${liveStartedAt.slice(0, 19).replace('T', ' ')} UTC`;
+    await expect(detail.getByText(new RegExp(`started ${startedStamp}`))).toBeVisible();
     await expect(detail.getByText(/schema v1/)).toBeVisible();
 
     // The chip row's counts partition the check rows (D3's split: fail
@@ -373,8 +410,9 @@ test.describe('reviews board', () => {
     const consoleErrors = watchConsoleErrors(page);
     await page.goto(`/reviews?review=${finishedReviewId}`);
 
-    // The finished review appears under its run's group — marked complete
-    // with its verdict — so the detail pane is never orphaned (D5).
+    // A4: the complete review is simply in the list — under its run's
+    // group, marked complete with its verdict — and the deep link selects
+    // it (D5's join is gone with the list's cutoff).
     const finished = page.getByRole('button', { name: /finished review/ });
     await expect(finished).toBeVisible();
     await expect(finished).toHaveAttribute('aria-current', 'true');
@@ -461,7 +499,7 @@ test.describe('reviews board', () => {
     await expect(page).toHaveURL(/\/login\?target=%2Freviews/);
 
     const res = await context.request.post('/query', {
-      data: { query: '{ runningReviews { id } }' },
+      data: { query: '{ reviews { id } }' },
     });
     expect(res.status()).toBe(401);
 
@@ -472,10 +510,11 @@ test.describe('reviews board', () => {
     page,
   }) => {
     // The board (D11: axe clean on the board, the review detail, and the
-    // Run info section).
+    // Run info section). A4: no section title; the filter box is the
+    // list's chrome.
     await page.goto('/reviews');
     await expect(
-      page.getByRole('heading', { name: 'Running reviews' }),
+      page.getByRole('searchbox', { name: 'Filter reviews' }),
     ).toBeVisible();
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
     await expect(page.getByText(run.name)).toBeVisible();
