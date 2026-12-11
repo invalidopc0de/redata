@@ -19,6 +19,7 @@ import {
   type TimeseriesPlotHandle,
 } from './TimeseriesPlot';
 import type { OffenseMark } from './OffenseMarks';
+import type { OffenseSpanView } from '@/api/offenses';
 import { ROW_MIN_HEIGHT, type Row, type RowData } from './rowModel';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -199,6 +200,11 @@ interface RowStackProps {
   /** The offending-instant marks per row id (reviews amendment A2's D2):
    * the jumped row's anchor spans, bands and ticks over its lane. */
   marksByRow?: Record<string, readonly OffenseMark[]>;
+  /** The inspected run's review offense spans (amendment A3), merged and
+   * already filtered by the session's cleared set and the inspector's
+   * section toggle. Each row plots the bands whose channel it carries; the
+   * stack matches each span to a row by (runId, channel name). */
+  offenseSpans?: readonly OffenseSpanView[];
   /**
    * The run navigator's per-event window write during a brush gesture
    * (CDR item 14): the interim broadcast — every row takes the window
@@ -287,6 +293,7 @@ function RowStack({
   newRowWindows,
   axisRange,
   marksByRow,
+  offenseSpans,
   onNavigatorInterim,
   onNavigatorCommit,
   onCursor,
@@ -409,6 +416,27 @@ function RowStack({
     }
     return map;
   }, [rows, channelsByRow, tagsByRun]);
+
+  // The offense bands per row (amendment A3): the inspected run's offense
+  // spans a row's channels carry, matched by (runId, channel name) — an
+  // offense span belongs to a run, and a row may span several runs, so the
+  // run is part of the match. Rows keep a stable identity per
+  // (rows, channelsByRow, offenseSpans) so the overlay's memo deps do not
+  // churn on cursor steps.
+  const offenseBandsByRow = useMemo(() => {
+    const map = new Map<string, readonly OffenseSpanView[]>();
+    if (offenseSpans === undefined) return map;
+    for (const row of rows) {
+      const chans = channelsByRow.get(row.id) ?? [];
+      map.set(
+        row.id,
+        offenseSpans.filter((s) =>
+          chans.some((c) => c.runId === s.runId && c.name === s.channel),
+        ),
+      );
+    }
+    return map;
+  }, [rows, channelsByRow, offenseSpans]);
 
   // The navigator's full range (CDR item 14): the union of the plotted
   // channels' bounds — the same source fullRunBounds anchors the zoom
@@ -644,6 +672,7 @@ function RowStack({
       tags={tagsByRow.get(row.id) ?? NO_TAGS}
       tagWindow={axisRange ?? null}
       offenseMarks={marksByRow?.[row.id]}
+      offenseBands={offenseBandsByRow.get(row.id)}
       selectedTagId={selectedTagId}
       canTag={canTag}
       tagMode={tagMode}

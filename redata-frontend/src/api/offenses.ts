@@ -130,3 +130,97 @@ export function offenseJumpHref(
   });
   return `/explore?${params.toString()}`;
 }
+
+//
+// Amendment A3 — the inspector's Offenses section and the lane bands.
+//
+
+/** One merged span carrying its provenance: the merged geometry (channel,
+ * from, to, count — the same mergeOffenses output the board's chips use,
+ * so the list and the chips can never disagree) plus where it came from
+ * (review, check) and the run it belongs to. */
+export interface OffenseSpanView extends OffenseSpan {
+  reviewId: string;
+  reviewName: string;
+  verification: string;
+  checkName: string;
+  params: string;
+  runId: string;
+}
+
+/** The structural shape mergeReviewOffenses reads off the reviews query —
+ * declared here so this module stays independent of the generated
+ * document types (and unit-testable without them). */
+export interface OffenseReviewInput {
+  id: string;
+  name: string;
+  verifications: readonly {
+    checks: readonly {
+      verification: string;
+      check: string;
+      params: string;
+      offenses: readonly OffenseAnchor[];
+    }[];
+  }[];
+}
+
+/**
+ * The run's review offenses, merged per check with the SAME mergeOffenses
+ * the board's chips call (A3: "the merged spans come from the same
+ * mergeOffenses call the chips use, so the list and the chips can never
+ * disagree"). Each check's anchors merge into spans; every span carries
+ * its check's provenance and the run. Checks without offenses contribute
+ * nothing.
+ */
+export function mergeReviewOffenses(
+  reviews: readonly OffenseReviewInput[],
+  runId: string,
+): OffenseSpanView[] {
+  const spans: OffenseSpanView[] = [];
+  for (const review of reviews) {
+    for (const verification of review.verifications) {
+      for (const check of verification.checks) {
+        if (check.offenses.length === 0) continue;
+        for (const span of mergeOffenses(check.offenses)) {
+          spans.push({
+            ...span,
+            reviewId: review.id,
+            reviewName: review.name,
+            verification: check.verification,
+            checkName: check.check,
+            params: check.params,
+            runId,
+          });
+        }
+      }
+    }
+  }
+  return spans;
+}
+
+/**
+ * The stable identity of a merged span within a run's cleared-state set:
+ * the check it came from (the check's natural key — review, verification,
+ * check, params) plus the span's own geometry. JSON-encoded so no field
+ * (params is arbitrary JSON) can collide with a separator; stable across
+ * remounts because it is derived purely from the stored record.
+ */
+export function offenseSpanKey(span: {
+  reviewId: string;
+  verification: string;
+  checkName: string;
+  params: string;
+  channel: string;
+  from: string;
+  to: string | null;
+}): string {
+  return JSON.stringify([
+    span.reviewId,
+    span.verification,
+    span.checkName,
+    span.params,
+    span.channel,
+    span.from,
+    span.to,
+  ]);
+}

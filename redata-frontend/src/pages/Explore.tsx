@@ -19,6 +19,7 @@ import {
   createPlotSnapshotDocument,
   plotSnapshotQuery,
   annotationsQuery,
+  runReviewOffensesQuery,
 } from '@/api/operations';
 import { client } from '@/api/client';
 import {
@@ -60,7 +61,12 @@ import { jumpedWindow } from '@/lib/brush';
 import { zoomedWindow } from '@/lib/zoom';
 import RowStack from '@/components/RowStack';
 import type { OffenseMark } from '@/components/OffenseMarks';
-import { POINT_JUMP_WINDOW_MS } from '@/api/offenses';
+import {
+  POINT_JUMP_WINDOW_MS,
+  mergeReviewOffenses,
+  offenseSpanKey,
+  type OffenseSpanView,
+} from '@/api/offenses';
 import {
   ROW_CHANNEL_CAP,
   flattenRows,
@@ -107,6 +113,63 @@ const PLOT_BUSY_NOTICE = 'Plot is updating — try again shortly';
 // (amendment A2's D2): dismissal survives a reload inside the session,
 // and a NEW jump (a different check) re-arms the line.
 const JUMP_PROVENANCE_KEY = 'redata:explore-jump-provenance';
+
+// The inspector's Offenses section view state (amendment A3): the cleared
+// span keys (per run, per check) and the show/hide-all toggle. Both live in
+// sessionStorage — the provenance-dismissal idiom — so a remount or a reload
+// inside the session cannot resurrect a cleared span, and neither crosses
+// into a new session. Clearing is a VIEW decision only: it hides the band,
+// it never touches the recorded check (a review is history; the offense
+// stays). Both maps are keyed by run id under one sessionStorage key each.
+const OFFENSES_CLEARED_KEY = 'redata:explore-offenses-cleared';
+const OFFENSES_BANDS_HIDDEN_KEY = 'redata:explore-offense-bands-hidden';
+
+/** Read a { [runId]: value } map out of sessionStorage; a malformed or
+ * absent payload reads as empty (the view degrades to its default). */
+function readRunMap(key: string): Record<string, unknown> {
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (raw === null) return {};
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === 'object' && parsed !== null
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeRunMap(key: string, runId: string, value: unknown): void {
+  try {
+    const map = readRunMap(key);
+    map[runId] = value;
+    window.sessionStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    // Storage unavailable or full: the view state lives in memory for this
+    // mount alone. The recorded check is untouched either way.
+  }
+}
+
+function loadClearedSpans(runId: string): Set<string> {
+  const list = readRunMap(OFFENSES_CLEARED_KEY)[runId];
+  return Array.isArray(list) ? new Set(list as string[]) : new Set();
+}
+
+function saveClearedSpans(runId: string, keys: ReadonlySet<string>): void {
+  writeRunMap(OFFENSES_CLEARED_KEY, runId, [...keys]);
+}
+
+function loadBandsHidden(runId: string): boolean {
+  return readRunMap(OFFENSES_BANDS_HIDDEN_KEY)[runId] === true;
+}
+
+function saveBandsHidden(runId: string, hidden: boolean): void {
+  writeRunMap(OFFENSES_BANDS_HIDDEN_KEY, runId, hidden);
+}
+
+/** A stable empty cleared-set identity (the memo deps stay put when no
+ * span is cleared — a fresh `new Set()` each render would recompute them). */
+const NO_OFFENSES_CLEARED: ReadonlySet<string> = new Set();
 
 /** The anchor instant as epoch ms: parseEpochUs keeps the stored
  * fraction's microseconds; the jump's window works in milliseconds. */
@@ -2509,6 +2572,140 @@ function Explore() {
     inspectorRunId !== null &&
     !frozenRunIds.has(inspectorRunId);
 
+  //
+  // Review offenses (amendment A3): the inspected run's review offenses,
+  // merged with the SAME mergeOffenses the board's chips call, driving both
+  // the inspector's Offenses section and the lane bands. Toggle and clear
+  // are session view state (sessionStorage, the provenance-dismissal idiom)
+  // — clearing hides a band, it never mutates the recorded check.
+  //
+
+  // The inspected run's reviews and their offense anchors. Paused while no
+  // run is inspected; a single fetch per inspected run (no polling — the
+  // offenses are recorded history, not a live feed).
+  const [offensesState] = useQuery({
+    query: runReviewOffensesQuery,
+    variables: { runId: inspectorRunId ?? '' },
+    pause: inspectorRunId === null,
+  });
+
+  // The run's merged offense spans: each check's anchors merge through the
+  // board chips' mergeOffenses (so the list and the chips can never
+  // disagree), each span carrying its check's provenance and the run.
+  const offenseSpans = useMemo<readonly OffenseSpanView[]>(() => {
+    if (inspectorRunId === null) return [];
+    const reviews = offensesState.data?.reviews;
+    if (reviews === undefined) return [];
+    return mergeReviewOffenses(reviews, inspectorRunId);
+  }, [inspectorRunId, offensesState.data]);
+
+  // The session view state for the inspected run: the cleared span keys and
+  // the show/hide-all toggle. Loaded when the inspected run changes; the
+  // runId guard below keeps a run transition from briefly showing the wrong
+  // run's state.
+  const [offenseSession, setOffenseSession] = useState<{
+    runId: string;
+    cleared: Set<string>;
+    bandsHidden: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (inspectorRunId === null) {
+      setOffenseSession(null);
+      return;
+    }
+    setOffenseSession({
+      runId: inspectorRunId,
+      cleared: loadClearedSpans(inspectorRunId),
+      bandsHidden: loadBandsHidden(inspectorRunId),
+    });
+  }, [inspectorRunId]);
+
+  const offenseCleared =
+    offenseSession !== null && offenseSession.runId === inspectorRunId
+      ? offenseSession.cleared
+      : NO_OFFENSES_CLEARED;
+  const offenseBandsHidden =
+    offenseSession !== null && offenseSession.runId === inspectorRunId
+      ? offenseSession.bandsHidden
+      : false;
+
+  // The bands the lanes draw: every span except the cleared ones, and none
+  // at all while the section toggle hides them. The inspector's list shows
+  // all spans (cleared ones dimmed) — the list is the authoritative
+  // surface, the bands only its picture.
+  const rowOffenseSpans = useMemo<readonly OffenseSpanView[]>(() => {
+    if (offenseBandsHidden) return [];
+    if (offenseCleared.size === 0) return offenseSpans;
+    return offenseSpans.filter((s) => !offenseCleared.has(offenseSpanKey(s)));
+  }, [offenseSpans, offenseBandsHidden, offenseCleared]);
+
+  // The session base the handlers mutate: the loaded state for the
+  // inspected run, or a fresh default when it has not loaded yet (the
+  // section renders only once offenses resolve, by which time the load
+  // effect has run — the fallback keeps the handlers total). A mutable copy
+  // (the cleared set cloned) so a handler never mutates state in place.
+  const offenseSessionBase = useCallback(() => {
+    if (
+      offenseSession !== null &&
+      offenseSession.runId === inspectorRunId &&
+      inspectorRunId !== null
+    ) {
+      return {
+        runId: inspectorRunId,
+        cleared: new Set(offenseSession.cleared),
+        bandsHidden: offenseSession.bandsHidden,
+      };
+    }
+    if (inspectorRunId === null) return null;
+    return {
+      runId: inspectorRunId,
+      cleared: new Set<string>(),
+      bandsHidden: false,
+    };
+  }, [offenseSession, inspectorRunId]);
+
+  const handleToggleOffenseBands = useCallback(() => {
+    if (inspectorRunId === null) return;
+    const base = offenseSessionBase();
+    if (base === null) return;
+    const bandsHidden = !base.bandsHidden;
+    setOffenseSession({ ...base, bandsHidden });
+    saveBandsHidden(inspectorRunId, bandsHidden);
+  }, [inspectorRunId, offenseSessionBase]);
+
+  const handleClearOffenseSpan = useCallback(
+    (span: OffenseSpanView) => {
+      if (inspectorRunId === null) return;
+      const base = offenseSessionBase();
+      if (base === null) return;
+      base.cleared.add(offenseSpanKey(span));
+      setOffenseSession(base);
+      saveClearedSpans(inspectorRunId, base.cleared);
+    },
+    [inspectorRunId, offenseSessionBase],
+  );
+
+  const handleRestoreOffenseSpan = useCallback(
+    (span: OffenseSpanView) => {
+      if (inspectorRunId === null) return;
+      const base = offenseSessionBase();
+      if (base === null) return;
+      base.cleared.delete(offenseSpanKey(span));
+      setOffenseSession(base);
+      saveClearedSpans(inspectorRunId, base.cleared);
+    },
+    [inspectorRunId, offenseSessionBase],
+  );
+
+  const handleRestoreAllOffenses = useCallback(() => {
+    if (inspectorRunId === null) return;
+    const base = offenseSessionBase();
+    if (base === null) return;
+    base.cleared = new Set();
+    setOffenseSession(base);
+    saveClearedSpans(inspectorRunId, base.cleared);
+  }, [inspectorRunId, offenseSessionBase]);
+
   // The feed set: every plotted run plus the inspected run (the
   // inspector shows tags for a run that may not be plotted). One
   // subscription per run, shared by every surface that needs it.
@@ -2911,6 +3108,7 @@ function Explore() {
               initialDateWindow={seededZoom}
               newRowWindows={newRowWindows}
               marksByRow={marksByRow ?? undefined}
+              offenseSpans={rowOffenseSpans}
               axisRange={axisRange}
               onNavigatorInterim={handleNavigatorInterim}
               onNavigatorCommit={handleNavigatorCommit}
@@ -2962,6 +3160,19 @@ function Explore() {
           onDeleteTag={handleDeleteTag}
           tagsReadOnly={frozenTags !== null}
           tagsUnavailable={inspectorTagsUnavailable}
+          offenses={
+            inspectorRunId !== null && offenseSpans.length > 0
+              ? {
+                  spans: offenseSpans,
+                  clearedKeys: offenseCleared,
+                  bandsHidden: offenseBandsHidden,
+                  onToggleBands: handleToggleOffenseBands,
+                  onClearSpan: handleClearOffenseSpan,
+                  onRestoreSpan: handleRestoreOffenseSpan,
+                  onRestoreAll: handleRestoreAllOffenses,
+                }
+              : null
+          }
         />
         {!inspectorOpen && (
           <InspectorRail onOpen={() => setInspectorOpen(true)} />

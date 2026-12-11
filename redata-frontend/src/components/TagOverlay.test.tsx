@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { TagOverlay } from './TagOverlay';
 import type { PlotChannel } from '@/api/timeseries';
 import type { Tag } from '@/api/tags';
+import type { OffenseSpanView } from '@/api/offenses';
 
 // The overlay's rendering and gesture contracts (annotations design D4/D5):
 // markers and bands position from the lens window (the geometry rides a
@@ -70,9 +71,26 @@ const tag = (over: Partial<Tag> & Pick<Tag, 'id'>): Tag => ({
   ...over,
 });
 
+// A merged offense span (amendment A3): channel + from are the identity,
+// to null marks a lone point (a tick), to > from a band.
+const band = (
+  over: Partial<OffenseSpanView> & Pick<OffenseSpanView, 'channel' | 'from'>,
+): OffenseSpanView => ({
+  to: null,
+  count: 1,
+  reviewId: 'r1',
+  reviewName: 'rev',
+  verification: 'v',
+  checkName: 'c',
+  params: '{}',
+  runId: 'run-1',
+  ...over,
+});
+
 function harness(
   over: {
     tags?: Tag[];
+    offenseBands?: readonly OffenseSpanView[];
     hiddenChannelIds?: string[];
     tagMode?: boolean;
     frozen?: boolean;
@@ -91,6 +109,7 @@ function harness(
     <TagOverlay
       channels={[CHANNEL]}
       tags={over.tags ?? []}
+      offenseBands={over.offenseBands}
       window={over.window === undefined ? WIN : over.window}
       hiddenChannelIds={over.hiddenChannelIds ?? []}
       tagMode={over.tagMode ?? false}
@@ -155,6 +174,81 @@ describe('TagOverlay (markers)', () => {
   it('renders nothing without a lens', () => {
     harness({ tags: [tag({ id: 't1', name: 'max Q' })], window: null });
     expect(document.querySelector('[data-tag-layer]')).toBeNull();
+  });
+});
+
+// Amendment A3: the offense bands ride the same annotation band path as the
+// tag spans — positioned from the lens, clipped to the window — but as a
+// distinct, decorative layer source (aria-hidden, never in the img tree,
+// untouched by tagMode).
+describe('TagOverlay (offense bands)', () => {
+  it('renders a span band at the anchor times', () => {
+    harness({
+      offenseBands: [
+        band({
+          channel: 'thrust',
+          from: '2026-12-01T00:00:25.000000Z',
+          to: '2026-12-01T00:01:15.000000Z',
+        }),
+      ],
+    });
+    const marks = document.querySelectorAll('[data-offense-band]');
+    expect(marks).toHaveLength(1);
+    const el = marks[0] as HTMLElement;
+    expect(el).toHaveAttribute('data-offense-channel', 'thrust');
+    expect(el).toHaveStyle({ left: '150px', width: '300px' });
+  });
+
+  it('renders a lone point as a tick at its instant', () => {
+    harness({
+      offenseBands: [
+        band({ channel: 'thrust', from: '2026-12-01T00:00:50.000000Z' }),
+      ],
+    });
+    const marks = document.querySelectorAll('[data-offense-band]');
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toHaveStyle({ left: '300px' });
+  });
+
+  it('keeps the bands decorative — aria-hidden, out of the img tree', () => {
+    harness({
+      offenseBands: [
+        band({ channel: 'thrust', from: '2026-12-01T00:00:50.000000Z' }),
+      ],
+    });
+    // No tags here, so the only decorations are the offense bands — and
+    // they are aria-hidden, leaving the accessible img tree empty.
+    expect(screen.queryAllByRole('img')).toHaveLength(0);
+    for (const el of document.querySelectorAll('[data-offense-band]')) {
+      expect(el).toHaveAttribute('aria-hidden', 'true');
+    }
+  });
+
+  it('is untouched by tag mode (a distinct layer source)', () => {
+    harness({
+      offenseBands: [
+        band({ channel: 'thrust', from: '2026-12-01T00:00:50.000000Z' }),
+      ],
+      tagMode: true,
+    });
+    // The band still renders; tag mode captures the layer for placement but
+    // does not alter or hide the offense bands.
+    expect(document.querySelectorAll('[data-offense-band]')).toHaveLength(1);
+    expect(document.querySelector('[data-tag-layer]')).toHaveAttribute(
+      'data-tag-overlay',
+      'placing',
+    );
+  });
+
+  it('renders nothing without a lens', () => {
+    harness({
+      offenseBands: [
+        band({ channel: 'thrust', from: '2026-12-01T00:00:50.000000Z' }),
+      ],
+      window: null,
+    });
+    expect(document.querySelector('[data-tag-layer]')).toBeNull();
+    expect(document.querySelectorAll('[data-offense-band]')).toHaveLength(0);
   });
 });
 

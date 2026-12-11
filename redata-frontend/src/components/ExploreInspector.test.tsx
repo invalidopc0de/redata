@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { ExploreInspector } from './ExploreInspector';
+import { ExploreInspector, type OffensesView } from './ExploreInspector';
 import type { TreeChannel } from './ChannelTree';
+import { offenseSpanKey, type OffenseSpanView } from '@/api/offenses';
 
 // A real tree selection carries the catalog row's hierarchy fields (the
 // inspector reads only the PlotChannel subset — TreeChannel is the superset
@@ -35,6 +36,7 @@ function harness(
     onDeleteTag?: ReturnType<typeof vi.fn>;
     tagsReadOnly?: boolean;
     tagsUnavailable?: boolean;
+    offenses?: Parameters<typeof ExploreInspector>[0]['offenses'];
   } = {},
 ) {
   const onAddToPlot = vi.fn();
@@ -64,6 +66,7 @@ function harness(
         onDeleteTag={onDeleteTag}
         tagsReadOnly={over.tagsReadOnly ?? false}
         tagsUnavailable={over.tagsUnavailable ?? false}
+        offenses={over.offenses ?? null}
       />
     </MemoryRouter>,
   );
@@ -182,5 +185,145 @@ describe('ExploreInspector (Tags section)', () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText('No tags yet.')).not.toBeInTheDocument();
+  });
+});
+
+// Amendment A3: the inspector's Offenses section — the merged spans, the
+// per-row clear/restore, the section toggle, and the restore-all footer.
+describe('ExploreInspector (Offenses section)', () => {
+  const SPAN_A: OffenseSpanView = {
+    channel: 'thrust',
+    from: '2026-12-01T00:05:00.000000Z',
+    to: '2026-12-01T00:05:10.000000Z',
+    count: 1,
+    reviewId: 'r1',
+    reviewName: 'post-flight',
+    verification: 'structural',
+    checkName: 'NeverAbove(thrust, 120)',
+    params: '{}',
+    runId: 'run-1',
+  };
+  const SPAN_B: OffenseSpanView = {
+    ...SPAN_A,
+    channel: 'voltage',
+    from: '2026-12-01T00:08:14.000000Z',
+    to: null,
+    checkName: 'InRange(voltage, 22..29)',
+  };
+
+  function offensesView(over: Partial<OffensesView> = {}): OffensesView {
+    return {
+      spans: [SPAN_A, SPAN_B],
+      clearedKeys: new Set(),
+      bandsHidden: false,
+      onToggleBands: vi.fn(),
+      onClearSpan: vi.fn(),
+      onRestoreSpan: vi.fn(),
+      onRestoreAll: vi.fn(),
+      ...over,
+    };
+  }
+
+  it('lists the merged spans with time, channel, and check, and the review provenance', () => {
+    harness({ offenses: offensesView() });
+    expect(screen.getByTestId('offense-list')).toBeInTheDocument();
+    expect(screen.getByText(/Offenses \(2\)/)).toBeInTheDocument();
+    expect(screen.getByText('review: post-flight')).toBeInTheDocument();
+    // The span's label: a range for SPAN_A, a lone instant for SPAN_B.
+    expect(screen.getByText('00:05:00 → 00:05:10')).toBeInTheDocument();
+    expect(screen.getByText('00:08:14')).toBeInTheDocument();
+    expect(screen.getByText('voltage')).toBeInTheDocument();
+    expect(
+      screen.getByText('NeverAbove(thrust, 120)'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('InRange(voltage, 22..29)'),
+    ).toBeInTheDocument();
+  });
+
+  it('carries the merged count on a multi-anchor span', () => {
+    harness({
+      offenses: offensesView({
+        spans: [{ ...SPAN_A, count: 23 }],
+      }),
+    });
+    expect(
+      screen.getByText('00:05:00 → 00:05:10 · 23 offenses'),
+    ).toBeInTheDocument();
+  });
+
+  it('clear hands the span to onClearSpan', async () => {
+    const user = userEvent.setup();
+    const onClearSpan = vi.fn();
+    harness({ offenses: offensesView({ onClearSpan }) });
+    const clears = screen.getAllByRole('button', { name: /^Clear offense/ });
+    await user.click(clears[0]!);
+    expect(onClearSpan).toHaveBeenCalledWith(SPAN_A);
+  });
+
+  it('the toggle is a switch that hands the click to onToggleBands', async () => {
+    const user = userEvent.setup();
+    const onToggleBands = vi.fn();
+    harness({ offenses: offensesView({ onToggleBands }) });
+    const toggle = screen.getByRole('switch', {
+      name: /Show offense bands/,
+    });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await user.click(toggle);
+    expect(onToggleBands).toHaveBeenCalled();
+  });
+
+  it('a hidden-bands switch reads unchecked', () => {
+    harness({ offenses: offensesView({ bandsHidden: true }) });
+    expect(
+      screen.getByRole('switch', { name: /Show offense bands/ }),
+    ).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('a cleared span dims and offers restore', async () => {
+    const user = userEvent.setup();
+    const onRestoreSpan = vi.fn();
+    harness({
+      offenses: offensesView({
+        clearedKeys: new Set([offenseSpanKey(SPAN_A)]),
+        onRestoreSpan,
+      }),
+    });
+    // Only SPAN_A is cleared: one restore button, no clear for it.
+    const restore = screen.getByRole('button', { name: 'restore' });
+    expect(
+      screen.queryAllByRole('button', { name: /^Clear offense/ }),
+    ).toHaveLength(1); // only SPAN_B's clear remains
+    await user.click(restore);
+    expect(onRestoreSpan).toHaveBeenCalledWith(SPAN_A);
+  });
+
+  it('the footer counts the cleared spans and restores all', async () => {
+    const user = userEvent.setup();
+    const onRestoreAll = vi.fn();
+    harness({
+      offenses: offensesView({
+        clearedKeys: new Set([
+          offenseSpanKey(SPAN_A),
+          offenseSpanKey(SPAN_B),
+        ]),
+        onRestoreAll,
+      }),
+    });
+    const footer = screen.getByRole('button', {
+      name: /Restore all cleared \(2\)/,
+    });
+    expect(
+      screen.getByText(/clearing hides the band; the check keeps its offense/),
+    ).toBeInTheDocument();
+    await user.click(footer);
+    expect(onRestoreAll).toHaveBeenCalled();
+  });
+
+  it('no footer while nothing is cleared', () => {
+    harness({ offenses: offensesView() });
+    expect(
+      screen.queryByRole('button', { name: /Restore all cleared/ }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -17,6 +17,7 @@ import type { Tag } from '@/api/tags';
 import TimeseriesPlot, { type TimeseriesPlotHandle } from './TimeseriesPlot';
 import { TagOverlay } from './TagOverlay';
 import { OffenseMarks, type OffenseMark } from './OffenseMarks';
+import type { OffenseSpanView } from '@/api/offenses';
 import { formatValue, seriesColor } from './seriesStyle';
 import { valuesAtCursorTime, type Row, type RowData } from './rowModel';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -99,6 +100,12 @@ interface RowPanelProps {
    * positioned off the same lens as the tag markers. Empty (or absent)
    * for every row but the jumped one. */
   offenseMarks?: readonly OffenseMark[];
+  /** The run's review offense bands this row plots (amendment A3): merged
+   * spans for this row's channels, already filtered by the session's
+   * cleared set and the inspector's section toggle. Rendered through the
+   * tag overlay's band path as a distinct layer source. Empty (or absent)
+   * for rows without the inspected run's offense channels. */
+  offenseBands?: readonly OffenseSpanView[];
   /** The tag selected on the plot (marker click or list selection). */
   selectedTagId: string | null;
   /** False in snapshot replay: the frozen set renders, but placement
@@ -152,6 +159,7 @@ function RowPanel({
   tags,
   tagWindow,
   offenseMarks,
+  offenseBands,
   selectedTagId,
   canTag,
   tagMode,
@@ -430,6 +438,7 @@ function RowPanel({
           <TagOverlay
             channels={channels}
             tags={tags}
+            offenseBands={offenseBands}
             window={tagWindow}
             hiddenChannelIds={row.collapsedChannelIds}
             tagMode={tagMode}
