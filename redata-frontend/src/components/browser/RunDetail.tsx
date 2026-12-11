@@ -12,6 +12,7 @@ import { Link } from 'react-router';
 import type { RunQuery } from '@/api/generated/graphql';
 import { useInertBackground } from '@/a11y/useInertBackground';
 import { TelemetrySection } from '@/components/TelemetrySection';
+import { ArtifactsSection } from '@/components/ArtifactsSection';
 import { ReviewsSection } from '@/components/ReviewsSection';
 import { UploadTelemetryDialog } from '@/components/UploadTelemetryDialog';
 import {
@@ -370,6 +371,8 @@ export function RunDetail({ run, onRunChanged, onRunDeleted }: RunDetailProps) {
         onUpload={() => setUploadOpen(true)}
         refreshSignal={uploadCount}
       />
+
+      <ArtifactsSection runId={run.id} />
 
       <ReviewsSection runId={run.id} />
 

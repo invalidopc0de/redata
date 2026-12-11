@@ -207,6 +207,13 @@ export type IngestJobsQueryVariables = Exact<{
 
 export type IngestJobsQuery = { ingestJobs: Array<{ id: string, filename: string, sizeBytes: number, status: IngestJobStatus, error: string | null, channelCount: number | null, timeColumn: string | null, createdAt: string, updatedAt: string }> };
 
+export type ArtifactsQueryVariables = Exact<{
+  runId: string | number;
+}>;
+
+
+export type ArtifactsQuery = { artifacts: Array<{ id: string, name: string, sizeBytes: number, sha256: string, contentType: string | null, uploadedBy: string, uploadedAt: string }> };
+
 export type SeriesQueryVariables = Exact<{
   input: SeriesInput;
 }>;

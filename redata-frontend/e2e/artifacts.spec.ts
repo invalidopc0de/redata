@@ -7,6 +7,7 @@ import {
   COPILOT,
   createRun,
   deleteRunById,
+  expectNoViolations,
   gql,
   uniqueName,
 } from './helpers';
@@ -281,5 +282,89 @@ test.describe('artifacts', () => {
     } finally {
       await api.dispose();
     }
+  });
+});
+
+// The section's own pins (artifacts design D7 — the mockup's shape in
+// the run details pane, after Telemetry): the header count, the empty
+// state, the rows with the uploader resolved to an email, the download
+// link, the drop zone, and axe on the surface.
+test.describe('artifacts section', () => {
+  let run: { id: string; name: string };
+
+  test.beforeAll(async ({ playwright }) => {
+    const api = await playwright.request.newContext({
+      baseURL,
+      storageState: AUTH_STATE,
+    });
+    try {
+      const name = uniqueName('e2e artifacts section');
+      const id = await createRun(api, name);
+      run = { id, name };
+    } finally {
+      await api.dispose();
+    }
+  });
+
+  test.afterAll(async ({ playwright }) => {
+    const api = await playwright.request.newContext({
+      baseURL,
+      storageState: AUTH_STATE,
+    });
+    try {
+      if (run) await deleteRunById(api, run.id);
+    } finally {
+      await api.dispose();
+    }
+  });
+
+  test('the section shows its rows, hint, and drop zone; an upload lands a row', async ({
+    page,
+  }) => {
+    await page.goto(`/run/${run.id}`);
+    const section = page.getByRole('region', { name: 'Artifacts' });
+    await expect(section).toBeVisible();
+
+    // The empty state names what artifacts are for; the hint and the
+    // drop zone sit beside the Upload button.
+    await expect(
+      section.getByText(
+        'No artifacts yet — upload reports, videos, or test data to keep them with the run.',
+      ),
+    ).toBeVisible();
+    await expect(
+      section.getByText(
+        'report files, videos, test data — raw files kept with the run',
+      ),
+    ).toBeVisible();
+    await expect(
+      section.getByRole('region', { name: 'Artifact drop zone' }),
+    ).toBeVisible();
+
+    // Upload through the section's button: the picker is the keyboard
+    // path the drop zone stands beside.
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      section.getByRole('button', { name: 'Upload artifact' }).click(),
+    ]);
+    await chooser.setFiles({
+      name: 'section-pin.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('section pin\n'),
+    });
+
+    // The row lands with the mockup's anatomy: name, size, uploader
+    // email, download link; the header carries the count and total.
+    const row = section.getByRole('listitem').filter({ hasText: 'section-pin.txt' });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('12 B');
+    await expect(row).toContainText('pilot@redata.example');
+    await expect(row.getByRole('link', { name: 'Download' })).toHaveAttribute(
+      'href',
+      /\/api\/v1\/artifacts\//,
+    );
+    await expect(section.getByText('1 file · 12 B')).toBeVisible();
+
+    await expectNoViolations(page, 'artifacts section');
   });
 });

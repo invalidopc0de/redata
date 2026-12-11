@@ -8,6 +8,8 @@ import type {
   AnnotationsQueryVariables,
   ApiTokensQuery,
   ApiTokensQueryVariables,
+  ArtifactsQuery,
+  ArtifactsQueryVariables,
   CreateAnnotationMutation,
   CreateAnnotationMutationVariables,
   CreatePlotSnapshotMutation,
@@ -317,6 +319,26 @@ export const ingestJobsQuery: TypedDocumentNode<
       timeColumn
       createdAt
       updatedAt
+    }
+  }
+`;
+
+// Artifacts list (artifacts design D2): the section's rows. Upload and
+// download ride REST (D2 — binary does not belong in the GraphQL body),
+// so the section's writes are fetches and the list refetches after them.
+export const artifactsQuery: TypedDocumentNode<
+  ArtifactsQuery,
+  ArtifactsQueryVariables
+> = gql`
+  query Artifacts($runId: ID!) {
+    artifacts(runId: $runId) {
+      id
+      name
+      sizeBytes
+      sha256
+      contentType
+      uploadedBy
+      uploadedAt
     }
   }
 `;
