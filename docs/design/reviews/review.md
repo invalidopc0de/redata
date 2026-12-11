@@ -186,3 +186,49 @@ The two-pane shape of the approved mockup, built and gated:
 Orchestrator independent re-runs at record time: fast gates 511/511,
 tsc, lint at baseline; full e2e independently re-run at record time:
 96/96 passed.
+
+## Offense-anchors round (amendment A2 + addendum): `8bd6650`, `08f2985`, `724d0f2`, `13ff7c6`, `3189b94`
+
+- **Gates:** unit **535/535**; tsc; lint at baseline; e2e **106/106,
+  0 skipped** (102 + 4 new) on the rebuilt image; go and client pytest
+  untouched since their green runs at `8bd6650`.
+- **`8bd6650` (server + client):** the offenses jsonb column with the
+  overflow count, recordCheckResult accepting offenses, the review
+  query returning them per check row; the client's record_check param
+  with the author guidance in its docstring; the sink adapter reading
+  the documented details key.
+- **`08f2985` (board + jump):** chips on check rows (collapsed count
+  with the raw total, show-all past 8), the Explore jump with additive
+  params, point anchors widened ±30 s and clamped to the run, the
+  dismissible provenance line.
+- **`724d0f2` (two e2e-caught defects):** the mark layer's
+  ResizeObserver keyed on the window alone — but marks arrive after the
+  window (rows commit first), so the lane stayed empty; and the chip
+  clock's text used `--primary` (a button-background token that fails
+  4.5:1 on the pale tint in both themes), moved to the app's
+  accessible-text `--link` token.
+- **`13ff7c6` (seed):** the demo review's bad-channel check carries 40
+  anchors in six merged bursts plus four lone points, offsets resolved
+  against the channel's tsMin at seed time; the old review replaced via
+  recorded SQL (in the commit message); the new review verified at 40
+  anchors with offensesTruncated 0.
+- **`3189b94` (e2e):** offenses.spec — collapsed raw total + show-all,
+  chip jump landing (URL params verbatim, row present, first axis label
+  at the span start, lane band, provenance dismissal), the wall over
+  the params surface, axe with chips open.
+- **Constants and homes:** `OFFENSE_MERGE_GAP_MS = 5000` in
+  `src/api/offenses.ts`, configurable via the mergeOffenses parameter
+  (a test pins widening to 30 s without touching callers);
+  `POINT_JUMP_WINDOW_MS = 60_000`; provenance dismissal lives in
+  sessionStorage keyed by check name, chosen over per-mount so a
+  remount cannot resurrect a dismissed line.
+- **What resisted:** Explore's jump params versus the existing `?run=`
+  effect (additive coexistence works, but addChannels' view fallback
+  reads the synchronous seededZoom mirror at commit time — forcing a
+  two-pass set-window-then-add); Strict-mode text collisions on the
+  provenance and chip locators (scoped to span filters and accessible
+  names); docker serving a stale container until `--force-recreate`
+  preceded `--build`.
+
+Orchestrator independent re-runs at record time: fast gates 535/535,
+tsc, go build/vet clean; full e2e in flight at record time.
