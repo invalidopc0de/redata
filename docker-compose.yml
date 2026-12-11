@@ -88,6 +88,17 @@ services:
   redata:
     build:
       context: .
+      args:
+        # Build stamps (REQ-ops.version): scripts/build-image.sh computes
+        # them from the host's git and exports these; a bare
+        # `docker compose build` leaves them empty and the server
+        # reports its buildinfo defaults (the image carries no git
+        # metadata to look up).
+        REDATA_VERSION: ${REDATA_VERSION:-}
+        REDATA_GIT_COMMIT: ${REDATA_GIT_COMMIT:-}
+        REDATA_GIT_BRANCH: ${REDATA_GIT_BRANCH:-}
+        REDATA_BUILT_AT: ${REDATA_BUILT_AT:-}
+        REDATA_DIRTY: ${REDATA_DIRTY:-}
     environment:
       PORT: "8080"
       REDATA_POSTGRES_HOST: postgres

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/invalidopc0de/redata-server/internal/buildinfo"
 )
 
 // NewRouter builds the server's HTTP handler:
@@ -22,6 +24,8 @@ import (
 //     GET /api/v1/artifacts/{id} (streaming download), and
 //     DELETE /api/v1/artifacts/{id}; pass artifacts.UnavailableHandler
 //     when the object store is unconfigured
+//   - GET /api/v1/version reports the running build's identity
+//     (REQ-ops.version) — behind the wall with the rest of the API
 //   - docsDir, when set and a directory, is served at /docs: the Docusaurus
 //     build ships inside the image (REDATA_DOCS_DIR), same-origin with the
 //     app. It is a separate static app, not part of the SPA: unknown paths
@@ -42,6 +46,10 @@ func NewRouter(graphql, playground, upload, artifacts http.Handler, staticDir, d
 	mux.Handle("POST /api/v1/artifacts/{runId}", artifacts)
 	mux.Handle("GET /api/v1/artifacts/{id}", artifacts)
 	mux.Handle("DELETE /api/v1/artifacts/{id}", artifacts)
+	// The version endpoint (REQ-ops.version): the build identity resolves
+	// once, at router construction — a dev run's startup git lookup happens
+	// here and caches for the server's life.
+	mux.Handle("GET /api/v1/version", VersionHandler(buildinfo.Resolve()))
 
 	if docsDir != "" && isDir(docsDir) {
 		// The bare /docs redirects into the mount, so the docs app's own
