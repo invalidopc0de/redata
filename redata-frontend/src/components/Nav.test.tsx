@@ -5,9 +5,9 @@ import { MemoryRouter } from 'react-router';
 import Nav from './Nav';
 
 // The New Run action (in the nav) queries the systems list and mutates the
-// createRun document, and the account menu queries and mutates the API
-// tokens; the urql hooks are stubbed here — the flows themselves are pinned
-// by their own tests and the browser e2e.
+// createRun document; the urql hooks are stubbed here — the flow itself is
+// pinned by its own tests and the browser e2e. The account menu is
+// navigation now (settings + sign out), so it queries nothing.
 vi.mock('urql', () => ({
   useQuery: () => [
     { data: { systems: [], apiTokens: [] }, fetching: false },
@@ -36,16 +36,11 @@ describe('Nav', () => {
     // plain anchor with the mount's trailing slash.
     expect(screen.getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs/');
 
-    // Sign out is a full navigation too: the server revokes the session
-    // and lands on the login page.
-    expect(screen.getByRole('link', { name: 'Sign out' })).toHaveAttribute(
-      'href',
-      '/auth/logout',
-    );
-
-    // The account menu (API tokens) sits in the right cluster, beside
-    // sign-out — the nav only renders inside the walled app, so it is an
+    // Sign out is no longer a direct nav link — it lives inside the account
+    // menu (the identity dropdown), so the right cluster ends at the user
+    // icon. The nav only renders inside the walled app, so the menu is an
     // authenticated-only surface.
+    expect(screen.queryByRole('link', { name: 'Sign out' })).toBeNull();
     expect(
       screen.getByRole('button', { name: 'Account' }),
     ).toBeTruthy();

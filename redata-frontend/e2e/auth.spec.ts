@@ -26,6 +26,12 @@ test.describe('login wall', () => {
       page.getByRole('link', { name: 'Sign in' }),
     ).toBeVisible();
 
+    // The settings route sits behind the wall like every app route: an
+    // anonymous navigation is parked at the login landing too (the page
+    // inherits the wall — it re-implements no guard of its own).
+    await page.goto('/settings');
+    await expect(page).toHaveURL(/\/login\?target=%2Fsettings/);
+
     // An API call gets 401 — never a redirect (a client can't follow one).
     const res = await context.request.post('/query', {
       data: { query: '{ runs { id } }' },
@@ -52,7 +58,7 @@ test.describe('login wall', () => {
     // The callback lands on the remembered target, session established.
     await expect(page).toHaveURL(/\/explore$/);
     await expect(
-      page.getByRole('link', { name: 'Sign out' }),
+      page.getByRole('button', { name: 'Account' }),
     ).toBeVisible();
 
     await context.close();
@@ -72,7 +78,7 @@ test.describe('login wall', () => {
     await authed.fill('#password', COPILOT.password);
     await authed.click('#kc-login');
     await expect(
-      authed.getByRole('link', { name: 'Sign out' }),
+      authed.getByRole('button', { name: 'Account' }),
     ).toBeVisible();
 
     // Logout: the server revokes the session and lands on the login page.

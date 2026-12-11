@@ -128,9 +128,8 @@ test.describe('API tokens', () => {
     }
   });
 
-  test('the account menu issues and revokes', async ({ page }) => {
-    await page.goto('/');
-    await page.getByRole('button', { name: 'Account' }).click();
+  test('the settings page issues and revokes', async ({ page }) => {
+    await page.goto('/settings');
     await expect(
       page.getByRole('heading', { name: 'API tokens' }),
     ).toBeVisible();
@@ -153,13 +152,9 @@ test.describe('API tokens', () => {
     await page.getByRole('button', { name: 'Dismiss the new token' }).click();
     await expect(page.getByTestId('issued-token')).toHaveCount(0);
 
-    // …and it never comes back: a fresh list render carries the metadata
-    // only (the store keeps only the hash).
-    await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Account' }).click();
-    await expect(
-      page.getByRole('heading', { name: 'API tokens' }),
-    ).toBeVisible();
+    // …and it never comes back: a fresh render of the page carries the
+    // metadata only (the store keeps only the hash).
+    await page.reload();
     await expect(page.getByText(plaintext)).toHaveCount(0);
     await expect(page.getByText(name)).toBeVisible();
 

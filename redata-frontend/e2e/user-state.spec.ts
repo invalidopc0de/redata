@@ -66,7 +66,7 @@ test.describe('per-user state', () => {
     await page.fill('#password', COPILOT.password);
     await page.click('#kc-login');
     await expect(
-      page.getByRole('link', { name: 'Sign out' }),
+      page.getByRole('button', { name: 'Account' }),
     ).toBeVisible();
     const copilotApi = await playwright.request.newContext({
       baseURL,

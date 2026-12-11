@@ -78,7 +78,7 @@ const test = base.extend<RbacEnv>({
     await copilotPage.fill('#password', COPILOT.password);
     await copilotPage.click('#kc-login');
     await expect(
-      copilotPage.getByRole('link', { name: 'Sign out' }),
+      copilotPage.getByRole('button', { name: 'Account' }),
     ).toBeVisible();
 
     // The second actor's roles are set e2e-side, via the admin's setRole:

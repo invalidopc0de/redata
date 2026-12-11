@@ -5,11 +5,7 @@ import { NewRunAction } from './NewRunAction';
 import ShortcutGuide from './ShortcutGuide';
 
 import { RouterTopBar } from '@/components/shell/router-top-bar';
-import {
-  brandClasses,
-  DocsLink,
-  navLinkClasses,
-} from '@/components/shell/top-bar';
+import { brandClasses, DocsLink } from '@/components/shell/top-bar';
 
 // Dense canonical app bar: brand + primary navigation, left-justified across
 // the full screen width (no centered max-width column). Links keep the
@@ -22,13 +18,16 @@ import {
 // Explore link: creating a run is reachable from every page.
 function Nav() {
   // The tab title and the bar's active link say where you are: /explore
-  // (and the snapshot share that renders it) reads Explore, every other
-  // route — the runs surface and the redirects that land on it — reads Runs.
+  // (and the snapshot share that renders it) reads Explore, /settings reads
+  // User Settings, and every other route — the runs surface and the
+  // redirects that land on it — reads Runs.
   const { pathname } = useLocation();
   useEffect(() => {
     document.title = pathname.startsWith('/explore')
       ? 'Explore — re:Data'
-      : 'Runs — re:Data';
+      : pathname.startsWith('/settings')
+        ? 'User Settings — re:Data'
+        : 'Runs — re:Data';
   }, [pathname]);
 
   return (
@@ -65,15 +64,11 @@ function Nav() {
         <>
           <DocsLink href="/docs/" />
           <ShortcutGuide />
-          {/* The account menu (API tokens) sits beside sign-out: both are
-              identity actions, and the nav only renders inside the walled
-              app, so the menu is an authenticated-only surface. */}
+          {/* The account menu (the identity dropdown): settings and sign-out
+              live inside it, so the right cluster ends at the user icon. The
+              nav only renders inside the walled app, so the menu is an
+              authenticated-only surface. */}
           <AccountMenu />
-          {/* Sign out is a full navigation: the server revokes the session,
-              ends the IdP session, and returns to the login page. */}
-          <a href="/auth/logout" className={navLinkClasses}>
-            Sign out
-          </a>
         </>
       }
     />

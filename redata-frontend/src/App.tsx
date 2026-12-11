@@ -11,6 +11,7 @@ import {
 } from 'react-router';
 import Explore from './pages/Explore.tsx';
 import LoginPage from './pages/LoginPage.tsx';
+import SettingsPage from './pages/SettingsPage.tsx';
 
 // The standalone Search page merged into the runs surface; keep old
 // bookmarks and shared links working by mapping /search?q=… onto the
@@ -47,6 +48,10 @@ function App() {
           {/* The wall's landing: anonymous UI navigations park here with
               their target; the sign-in handoff starts the OIDC round trip. */}
           <Route path={'login'} element={<LoginPage />} />
+          {/* User settings (the settings round): a real route behind the
+              wall like every app route — API tokens today, the home for
+              future user settings. */}
+          <Route path={'settings'} element={<SettingsPage />} />
         </Routes>
       </BrowserRouter>
     </Provider>
