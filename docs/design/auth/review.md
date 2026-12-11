@@ -113,3 +113,62 @@ at record time: 73/73 passed.
 Orchestrator independent re-runs at record time: fast gates 485/485,
 tsc, lint at baseline, client pytest 90/90, go build/vet clean; full
 e2e independently re-run at record time: 77/77 passed.
+
+## Commit 3 (2026-12-11): RBAC enforcement + Roles panel — `e49a45f`
+
+- **Gates:** go build/vet/test (role/authorship integration tests +
+  migration 00015 against a throwaway postgres); tsc; unit 488/488
+  (+3 RolesPanel); lint at baseline; client pytest not run — client
+  code did not move; full e2e **81/81, 0 skipped** (77 + 4 RBAC pins).
+- **Resolution:** `store.resolveScope` is a pure function — system row
+  wins, else nearest ancestor group's row, else the instance row, else
+  none — unit-pinned for all four outcomes and integration-pinned
+  against a real two-level tree. No caching: it runs per write; the
+  table is small and writes rare, so correctness beats a staleness-prone
+  cache.
+- **Placement:** resolvers. The wall answers authentication (401);
+  authorization depends on the write's target (the run's system, the
+  tag's author), which only the resolver knows after loading it. The
+  one REST write endpoint (timeseries upload) carries the same check and
+  answers a literal HTTP 403; GraphQL rejections ride the response as
+  errors whose message IS the reason, consumed verbatim by the existing
+  UI idiom and the python client's error path.
+- **Matrix interpretations (delegated, recorded in the commit body):**
+  snapshot capture and system creation — writes the matrix never lists —
+  fall to the admin tier (conservative reading); cross-run snapshots
+  require admin on every captured run's system. Tag update/delete is
+  author-or-admin with the author role-independent; pre-RBAC tags
+  (NULL author, migration 00015) are admin-only. Role management
+  (roles/users queries, setRole, panel visibility) is
+  instance-admin-only; scoped role management is a deferred refinement.
+  The bootstrap subject is exempt from every check (a role row for it
+  would collide with first-admin seeding).
+- **Additions beyond the named GraphQL surface:** `me { subject
+  isAdmin }` (the fixture reads the actor's own subject because email
+  matching breaks when realm recreations churn subjects), a `users`
+  query with User/RoleState/Role/RoleScope types, and GetProperty /
+  GetAnnotation / GetSystem store reads for scoping.
+- **What resisted:** duplicate auth subjects from Keycloak recreations
+  — the dev DB held two pilots and two copilots and the instance-admin
+  row sat on a STALE pilot, which would have made every write journey
+  fail as viewer-equivalent; fixed by wiping non-bootstrap users
+  (re-provisioned at login). It recurred mid-session (Keycloak
+  externally recreated at 10:44 UTC), which validated the `me.subject`
+  fixture design. Existing Go tests hit the new pre-checks and were
+  updated with rationale; gqlgen emitted duplicate panic stubs for the
+  new fields; the Playwright fixture's `use` param tripped
+  rules-of-hooks; jsdom needed hasPointerCapture polyfills for radix
+  Select.
+- **Pinned, not e2e'd:** group-tier inheritance and override have no
+  e2e rows because the tree ships empty and v1 has no group mutation
+  (run-browser D5) — they are unit-pinned; e2e proves system-scope
+  rows, viewer-equivalent denial, author-or-admin, and the panel.
+- **Environment findings (not the slice's doing):** a stray
+  `redata-test-pg` container (port 55432, up 4 days) is running and is
+  NOT the child's; Keycloak was externally recreated mid-session; each
+  KC recreation orphans user rows, so the users table grows until
+  cleaned.
+
+Orchestrator independent re-runs at record time: fast gates 488/488,
+tsc, lint at baseline, go build/vet clean; full e2e in flight at record
+time.
