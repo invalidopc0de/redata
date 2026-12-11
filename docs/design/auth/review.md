@@ -214,5 +214,5 @@ at record time: 81/81 passed.
   and it stays.
 
 Orchestrator independent re-runs at record time: fast gates 484/484,
-tsc, lint at baseline, go build/vet clean; full e2e in flight at record
-time.
+tsc, lint at baseline, go build/vet clean; full e2e independently re-run
+at record time: 84/84 passed.
