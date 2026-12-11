@@ -32,6 +32,15 @@ independently by the orchestrator at each landing; the register
 - State isolation between pilot and copilot pinned in e2e; a planted
   pre-cutover localStorage payload changes nothing (fresh start).
 
+## Addendum: the post-packet UI round
+
+`d2d8a47` (night, 2026-12-11) lands inside this packet's scope: the
+user icon grew to a 32px hit target, Sign out moved into the icon's
+popover menu, and API tokens moved onto a real `/settings` page whose
+guard is inherited from the server wall. Gates at landing: unit 488/488,
+e2e 87/87, independently re-run by the orchestrator. See review.md's
+"Post-packet UI round" section.
+
 ## For the verdict
 
 1. The slice verdict itself.

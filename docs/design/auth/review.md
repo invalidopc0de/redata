@@ -216,3 +216,44 @@ at record time: 81/81 passed.
 Orchestrator independent re-runs at record time: fast gates 484/484,
 tsc, lint at baseline, go build/vet clean; full e2e independently re-run
 at record time: 84/84 passed.
+
+## Post-packet UI round (2026-12-11 night): `d2d8a47`
+
+Mark's three items after the CDR packet was drafted (verdict still
+held; the round lands inside the packet's scope):
+
+- **The user icon grew:** icon-sm (24px hit / 12px glyph) → icon-lg
+  (32px hit / 16px glyph), clearing the WCAG 2.2 AA 24px floor with
+  room. The e2e pins the RENDERED bounding box > 24px — it captures
+  "bigger than the old icon" and the a11y floor without over-specifying
+  the class.
+- **Sign out moved into the icon's menu:** the app's plain radix
+  Popover idiom (the same non-modal popup CapturePopover and
+  ShortcutGuide use) rather than a new Menu primitive — radix already
+  supplies the keyboard story (aria-expanded on the trigger, click-away
+  and Escape dismiss, focus return). Two items: a Settings route link
+  and a Sign out anchor. Menu content is role="dialog" with an
+  accessible name and named link items (the axe scan of the OPEN menu
+  demanded both).
+- **API tokens moved onto a real settings page:** `/settings` →
+  SettingsPage (Nav + "User Settings" heading + an API-tokens card as
+  its only section, section-based for future settings). The guard is
+  inherited from the server wall, not re-implemented: publicPath
+  excludes /settings, the spaHandler serves the route, wallFetch
+  redirects an expired session; an anonymous e2e row pins the wall on
+  the route.
+
+Gates: tsc; unit 488/488 (484 + 4: AccountMenu +1, SettingsPage +3);
+lint at baseline; full e2e **87/87, 0 skipped** (84 + 3 account-menu
+pins), re-run clean post-commit. Client code untouched.
+
+What resisted: the signed-in signal rippled into five e2e sites
+including auth.setup.ts (the suite-gating project) — all now read the
+Account button; the token pin migrated from the menu to the settings
+page flow (issue → plaintext once → dismiss → reload → list without
+plaintext → revoke); the settings guard is a server behavior no vitest
+can exercise, so the unit test pins the route's surface and the e2e
+pins the guard anonymous-side.
+
+Orchestrator independent re-runs at record time: fast gates 488/488,
+tsc, lint at baseline; full e2e in flight at record time.
