@@ -272,4 +272,5 @@ tsc, go build/vet clean; full e2e independently re-run at record time:
   that cleared on re-run.
 
 Orchestrator independent re-runs at record time: fast gates 555/555,
-tsc, go build/vet clean; full e2e in flight at record time.
+tsc, go build/vet clean; full e2e independently re-run at record time:
+110/110 passed.
