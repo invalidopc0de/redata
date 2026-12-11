@@ -1,6 +1,14 @@
 # RBAC redesign — CDR/PDR packet
 
-Verdict HELD as of 2026-12-12. Nothing implements until it passes.
+**PASSED** — Mark, 2026-12-12 ("I'm pretty good with that RBAC design
+if you want to add it to the queue to start building"). All four
+conditions met: the design is his model plus the confirmed tier
+semantics; the delegated list stood unvetoed (artifact delete on the
+authorship axis, untagged admin-only writes, migration safe-drop,
+group-claim mirroring, union semantics); the REQ-rbac.* capture signs
+off with it; the sequencing condition (page + enforcement swap +
+migration in one round, pins flipping in the same round) is carried
+into the dispatch. Build queues behind the offense-anchors round.
 
 ## Conditions
 
