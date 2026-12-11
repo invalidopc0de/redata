@@ -182,3 +182,9 @@ channel and the range where the failures are."
 - **Out of scope:** offense anchors inside review DETAILS blocks beyond
   the chips; auto-plotted channel state persisted from the jump (the
   jump is navigation, not session state).
+
+Mockup: `mockups/offense-anchors-v1.html` (self-contained, the approved
+look — Mark, 2026-12-12: "ooo I like that! yeah let's queue that"). Two
+frames: the chips on collapsed and expanded check rows, and the Explore
+landing with the offending instants marked. Queue position: behind the
+artifacts implementation, behind the board redesign round.
