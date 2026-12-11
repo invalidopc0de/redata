@@ -269,7 +269,10 @@ class ReviewCheck:
     natural key — review, verification, check, params, recorded_at — so a
     retried recording cannot duplicate it (design D8). ``params``/
     ``details`` are parsed from the server's JSON strings (None when the
-    server omitted them)."""
+    server omitted them). ``offenses`` are the offending anchors the
+    check reported (reviews amendment A2): the raw ``{channel, from, to}``
+    dicts, None when the server omitted them; ``offenses_truncated`` is
+    the record-time cap's overflow count (0 when under the cap)."""
 
     verification: str
     check: str
@@ -279,3 +282,5 @@ class ReviewCheck:
     message: str
     details: dict | None
     recorded_at: datetime
+    offenses: list[dict] | None = None
+    offenses_truncated: int = 0

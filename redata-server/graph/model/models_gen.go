@@ -119,6 +119,18 @@ type NewSystem struct {
 	Name string `json:"name"`
 }
 
+type OffenseAnchor struct {
+	Channel string  `json:"channel"`
+	From    string  `json:"from"`
+	To      *string `json:"to,omitempty"`
+}
+
+type OffenseAnchorInput struct {
+	Channel string  `json:"channel"`
+	From    string  `json:"from"`
+	To      *string `json:"to,omitempty"`
+}
+
 type PlotSnapshot struct {
 	Code      string                 `json:"code"`
 	CreatedAt string                 `json:"createdAt"`
@@ -156,15 +168,16 @@ type Query struct {
 }
 
 type RecordCheckResultInput struct {
-	ReviewID     string         `json:"reviewId"`
-	Verification string         `json:"verification"`
-	Check        string         `json:"check"`
-	Params       *string        `json:"params,omitempty"`
-	Status       CheckStatus    `json:"status"`
-	Severity     *CheckSeverity `json:"severity,omitempty"`
-	Message      string         `json:"message"`
-	Details      *string        `json:"details,omitempty"`
-	RecordedAt   *string        `json:"recordedAt,omitempty"`
+	ReviewID     string                `json:"reviewId"`
+	Verification string                `json:"verification"`
+	Check        string                `json:"check"`
+	Params       *string               `json:"params,omitempty"`
+	Status       CheckStatus           `json:"status"`
+	Severity     *CheckSeverity        `json:"severity,omitempty"`
+	Message      string                `json:"message"`
+	Details      *string               `json:"details,omitempty"`
+	Offenses     []*OffenseAnchorInput `json:"offenses,omitempty"`
+	RecordedAt   *string               `json:"recordedAt,omitempty"`
 }
 
 type Review struct {
@@ -182,14 +195,16 @@ type Review struct {
 }
 
 type ReviewCheck struct {
-	Verification string        `json:"verification"`
-	Check        string        `json:"check"`
-	Params       string        `json:"params"`
-	Status       CheckStatus   `json:"status"`
-	Severity     CheckSeverity `json:"severity"`
-	Message      string        `json:"message"`
-	Details      *string       `json:"details,omitempty"`
-	RecordedAt   string        `json:"recordedAt"`
+	Verification      string           `json:"verification"`
+	Check             string           `json:"check"`
+	Params            string           `json:"params"`
+	Status            CheckStatus      `json:"status"`
+	Severity          CheckSeverity    `json:"severity"`
+	Message           string           `json:"message"`
+	Details           *string          `json:"details,omitempty"`
+	RecordedAt        string           `json:"recordedAt"`
+	Offenses          []*OffenseAnchor `json:"offenses"`
+	OffensesTruncated int32            `json:"offensesTruncated"`
 }
 
 type ReviewVerification struct {

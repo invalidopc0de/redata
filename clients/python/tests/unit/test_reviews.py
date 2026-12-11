@@ -166,6 +166,39 @@ def test_record_check_omits_absent_optionals() -> None:
     }
 
 
+def test_record_check_sends_and_parses_offenses() -> None:
+    # Offense anchors (reviews amendment A2): the input carries the
+    # ordered anchor list as-is; the answer's offenses and the record-time
+    # cap's overflow count parse back onto the result.
+    payload = {
+        **CHECK_PAYLOAD,
+        "offenses": [
+            {
+                "channel": "eng.thrust",
+                "from": "2026-12-11T03:04:59.904000Z",
+                "to": None,
+            },
+        ],
+        "offensesTruncated": 3,
+    }
+    router = _router(recordCheckResult=lambda body: {"recordCheckResult": payload})
+    c = make_client(router)
+    review = c.create_review(_run(c), "post-flight-v7")
+
+    offenses = [
+        {"channel": "eng.thrust", "from": "2026-12-11T03:04:59.904Z"},
+    ]
+    check = c.record_check(
+        review, "structural", "thrust-in-range",
+        status=CheckStatus.FAIL, message="thrust out of band",
+        offenses=offenses,
+    )
+    variables = router.bodies[1]["variables"]["input"]
+    assert variables["offenses"] == offenses
+    assert check.offenses == payload["offenses"]
+    assert check.offenses_truncated == 3
+
+
 def test_record_check_parses_minimal_payload() -> None:
     # The server always sends params (NOT NULL) but details can be null.
     minimal = {k: v for k, v in CHECK_PAYLOAD.items() if k not in ("params", "details")}

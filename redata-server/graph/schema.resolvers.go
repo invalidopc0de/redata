@@ -6,6 +6,7 @@ package graph
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -633,6 +634,24 @@ func (r *mutationResolver) RecordCheckResult(ctx context.Context, input model.Re
 			return nil, err
 		}
 	}
+	// Offense anchors (reviews amendment A2): validated and normalized
+	// here, capped before the store, so the stored list and the overflow
+	// count always agree.
+	var offenses []byte
+	var offensesTruncated int
+	if len(input.Offenses) > 0 {
+		anchors, aerr := parseOffenseAnchors(input.Offenses)
+		if aerr != nil {
+			return nil, aerr
+		}
+		kept, truncated := applyOffenseCap(anchors)
+		offensesTruncated = truncated
+		encoded, merr := json.Marshal(kept)
+		if merr != nil {
+			return nil, internalError("recordCheckResult", merr)
+		}
+		offenses = encoded
+	}
 	// D8: recordedAt is part of the natural key — the sink adapter always
 	// supplies the event's timestamp, so a retried mutation resends the
 	// same value and cannot duplicate the row. Absent, the store stamps
@@ -645,15 +664,17 @@ func (r *mutationResolver) RecordCheckResult(ctx context.Context, input model.Re
 		}
 	}
 	check, err := r.ReviewStore.RecordCheckResult(ctx, store.ReviewCheckCreate{
-		ReviewID:     reviewID,
-		Verification: verification,
-		Check:        checkName,
-		Params:       params,
-		Status:       checkStatus,
-		Severity:     severity,
-		Message:      input.Message,
-		Details:      details,
-		RecordedAt:   recordedAt,
+		ReviewID:          reviewID,
+		Verification:      verification,
+		Check:             checkName,
+		Params:            params,
+		Status:            checkStatus,
+		Severity:          severity,
+		Message:           input.Message,
+		Details:           details,
+		RecordedAt:        recordedAt,
+		Offenses:          offenses,
+		OffensesTruncated: offensesTruncated,
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {

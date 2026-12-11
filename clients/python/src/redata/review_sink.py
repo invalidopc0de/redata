@@ -143,6 +143,16 @@ class ReDataSink(*_bases):
     def _record_result(self, event: Any) -> None:
         result = event.result
         review = self._review_for(event.review_id)
+        # Offense anchors (reviews amendment A2): pyreviewer carries no
+        # first-class field today, so the documented details key feeds
+        # them; when upstream grows one, this prefers it — the additive
+        # path pyreviewer's schema_version is the seam for.
+        offenses = getattr(result, "offenses", None)
+        if offenses is None:
+            details = result.details or {}
+            candidate = details.get("offenses")
+            if isinstance(candidate, list):
+                offenses = candidate
         # The event's own timestamp rides as recorded_at: the natural key
         # (design D8) makes a retried recording idempotent.
         self._client.record_check(
@@ -154,6 +164,7 @@ class ReDataSink(*_bases):
             params=result.params,
             severity=CheckSeverity[_enum_name(result.severity)],
             details=result.details,
+            offenses=offenses,
             recorded_at=result.timestamp,
         )
 
