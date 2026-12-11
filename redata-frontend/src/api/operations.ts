@@ -32,6 +32,8 @@ import type {
   MetadataRunsQueryVariables,
   PlotSnapshotQuery,
   PlotSnapshotQueryVariables,
+  PutStateMutation,
+  PutStateMutationVariables,
   RevokeApiTokenMutation,
   RevokeApiTokenMutationVariables,
   RolesQuery,
@@ -58,6 +60,8 @@ import type {
   UpdateRunMutationVariables,
   UpdateRunPropertyMutation,
   UpdateRunPropertyMutationVariables,
+  UserStateQuery,
+  UserStateQueryVariables,
   UsersQuery,
   UsersQueryVariables,
 } from './generated/graphql';
@@ -585,5 +589,37 @@ export const setRoleDocument: TypedDocumentNode<
       scopeId: $scopeId
       role: $role
     )
+  }
+`;
+
+export const userStateQuery: TypedDocumentNode<
+  UserStateQuery,
+  UserStateQueryVariables
+> = gql`
+  query UserState {
+    state {
+      favorites
+      views {
+        name
+        params
+      }
+      hiddenPresets
+    }
+  }
+`;
+
+export const putStateDocument: TypedDocumentNode<
+  PutStateMutation,
+  PutStateMutationVariables
+> = gql`
+  mutation PutState($input: StateInput!) {
+    putState(input: $input) {
+      favorites
+      views {
+        name
+        params
+      }
+      hiddenPresets
+    }
   }
 `;

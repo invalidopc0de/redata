@@ -52,11 +52,22 @@ export type RoleScope =
   | 'INSTANCE'
   | 'SYSTEM';
 
+export type SavedViewInput = {
+  name: string;
+  params: string;
+};
+
 export type SeriesInput = {
   buckets?: number | null | undefined;
   channelIds: Array<string | number>;
   from: string;
   to: string;
+};
+
+export type StateInput = {
+  favorites: Array<string>;
+  hiddenPresets: Array<string>;
+  views: Array<SavedViewInput>;
 };
 
 export type UpdateRun = {
@@ -266,3 +277,15 @@ export type SetRoleMutationVariables = Exact<{
 
 
 export type SetRoleMutation = { setRole: boolean };
+
+export type UserStateQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type UserStateQuery = { state: { favorites: Array<string>, hiddenPresets: Array<string>, views: Array<{ name: string, params: string }> } };
+
+export type PutStateMutationVariables = Exact<{
+  input: StateInput;
+}>;
+
+
+export type PutStateMutation = { putState: { favorites: Array<string>, hiddenPresets: Array<string>, views: Array<{ name: string, params: string }> } };

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -2309,5 +2310,82 @@ func TestMeReportsThePosture(t *testing.T) {
 	me, err = r.Query().Me(subjectCtx(auth.BootstrapSubject))
 	if err != nil || !me.IsAdmin {
 		t.Fatalf("Me(bootstrap) = (%v, %v), want isAdmin true", me, err)
+	}
+}
+
+// ---- Per-user state (auth design: "Per-user state") ----
+
+// fakeAuthState is the state-bundle seam's test double: one canned
+// bundle, and PutAuthState records what was written.
+type fakeAuthState struct {
+	state store.AuthState
+	err   error
+
+	got      store.AuthState
+	gotCalls int
+}
+
+func (f *fakeAuthState) GetAuthState(context.Context, string) (store.AuthState, error) {
+	return f.state, f.err
+}
+
+func (f *fakeAuthState) PutAuthState(_ context.Context, _ string, st store.AuthState) error {
+	f.gotCalls++
+	f.got = st
+	f.state = st
+	return f.err
+}
+
+func TestStateReadsTheEmptyBundle(t *testing.T) {
+	r := &Resolver{AuthStateStore: &fakeAuthState{}}
+	st, err := r.Query().State(subjectCtx("alice"))
+	if err != nil {
+		t.Fatalf("State: %v", err)
+	}
+	if len(st.Favorites) != 0 || len(st.Views) != 0 || len(st.HiddenPresets) != 0 {
+		t.Errorf("State = %+v, want the empty bundle", st)
+	}
+	// The schema's lists are non-null: never-written reads as empty, not
+	// null.
+	if st.Favorites == nil || st.Views == nil || st.HiddenPresets == nil {
+		t.Error("State lists = nil, want empty (non-null contract)")
+	}
+}
+
+func TestPutStateReplacesTheBundle(t *testing.T) {
+	seed := &fakeAuthState{state: store.AuthState{
+		Favorites:     []string{"old"},
+		Views:         []store.AuthStateView{{Name: "old view", Params: "q=old"}},
+		HiddenPresets: []string{"old preset"},
+	}}
+	r := &Resolver{AuthStateStore: seed}
+	st, err := r.Mutation().PutState(subjectCtx("alice"), model.StateInput{
+		Favorites:     []string{"s1", "s2"},
+		Views:         []*model.SavedViewInput{{Name: "my view", Params: "q=HITL"}},
+		HiddenPresets: []string{"Vehicle V42"},
+	})
+	if err != nil {
+		t.Fatalf("PutState: %v", err)
+	}
+	if len(st.Favorites) != 2 || len(st.Views) != 1 || len(st.HiddenPresets) != 1 {
+		t.Fatalf("PutState answer = %+v, want the written bundle", st)
+	}
+	if st.Views[0].Name != "my view" || st.Views[0].Params != "q=HITL" {
+		t.Errorf("view = %+v, want the written view", st.Views[0])
+	}
+	// The whole bundle replaced — the old rows are gone, not merged.
+	if seed.gotCalls != 1 {
+		t.Fatalf("PutAuthState called %d times, want 1", seed.gotCalls)
+	}
+	if len(seed.got.Favorites) != 2 || len(seed.got.Views) != 1 || len(seed.got.HiddenPresets) != 1 {
+		t.Errorf("stored bundle = %+v, want the replacement only", seed.got)
+	}
+	// The read reflects what was written.
+	after, err := r.Query().State(subjectCtx("alice"))
+	if err != nil {
+		t.Fatalf("State after put: %v", err)
+	}
+	if !reflect.DeepEqual(after.Favorites, st.Favorites) {
+		t.Errorf("State favorites = %v, want %v", after.Favorites, st.Favorites)
 	}
 }

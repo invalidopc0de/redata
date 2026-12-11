@@ -189,6 +189,16 @@ type RunTag struct {
 	Value string `json:"value"`
 }
 
+type SavedView struct {
+	Name   string `json:"name"`
+	Params string `json:"params"`
+}
+
+type SavedViewInput struct {
+	Name   string `json:"name"`
+	Params string `json:"params"`
+}
+
 type Series struct {
 	Channel      *RunChannel `json:"channel"`
 	Timestamps   []float64   `json:"timestamps"`
@@ -203,6 +213,12 @@ type SeriesInput struct {
 	From       string   `json:"from"`
 	To         string   `json:"to"`
 	Buckets    *int32   `json:"buckets,omitempty"`
+}
+
+type StateInput struct {
+	Favorites     []string          `json:"favorites"`
+	Views         []*SavedViewInput `json:"views"`
+	HiddenPresets []string          `json:"hiddenPresets"`
 }
 
 type Stream struct {
@@ -243,6 +259,12 @@ type User struct {
 	Subject string `json:"subject"`
 	Email   string `json:"email"`
 	Name    string `json:"name"`
+}
+
+type UserState struct {
+	Favorites     []string     `json:"favorites"`
+	Views         []*SavedView `json:"views"`
+	HiddenPresets []string     `json:"hiddenPresets"`
 }
 
 type IngestJobStatus string

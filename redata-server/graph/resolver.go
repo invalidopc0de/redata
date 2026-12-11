@@ -28,6 +28,7 @@ type Resolver struct {
 	AnnotationStore store.AnnotationStore
 	TokenStore      store.AuthTokenStore
 	RoleStore       store.RoleStore
+	AuthStateStore  store.AuthStateStore
 
 	// Plot is nil when the server has no timeseries configuration; the
 	// series query then reports that plainly instead of failing obscurely.

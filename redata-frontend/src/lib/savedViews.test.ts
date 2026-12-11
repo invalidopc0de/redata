@@ -1,10 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   collidesWithPreset,
   deleteView,
   hidePreset,
-  loadHiddenPresets,
-  loadSavedViews,
   paramsMatchView,
   PRESET_VIEWS,
   saveView,
@@ -12,83 +10,40 @@ import {
   type SavedView,
 } from './savedViews';
 
-// This jsdom build ships no localStorage; install an in-memory stand-in so
-// the persistence path is exercised (the module itself tolerates a missing
-// localStorage — that fallback is covered by the corrupt-payload test).
-function installLocalStorageStub(): Storage {
-  let store: Record<string, string> = {};
-  const stub = {
-    getItem: (key: string) => (key in store ? store[key] : null),
-    setItem: (key: string, value: string) => {
-      store[key] = String(value);
-    },
-    removeItem: (key: string) => {
-      delete store[key];
-    },
-    clear: () => {
-      store = {};
-    },
-    key: (index: number) => Object.keys(store)[index] ?? null,
-    get length() {
-      return Object.keys(store).length;
-    },
-  } as Storage;
-  Object.defineProperty(window, 'localStorage', {
-    value: stub,
-    configurable: true,
-    writable: true,
-  });
-  return stub;
-}
+// The saved-view list updates (run-browser D6): the views and hidden
+// presets ride the per-user state bundle (auth design: "Per-user state");
+// the helpers are the pure list updates the pane applies optimistically.
 
-beforeEach(() => {
-  installLocalStorageStub().clear();
-});
-
-describe('saved views persistence', () => {
-  it('starts empty (presets are code-defined, not stored)', () => {
-    expect(loadSavedViews()).toEqual([]);
-  });
-
-  it('saves and reloads a view', () => {
-    saveView('my view', new URLSearchParams('q=HITL&range=30d'));
-    const views = loadSavedViews();
+describe('saveView', () => {
+  it('adds a view with its param set', () => {
+    const views = saveView([], 'my view', new URLSearchParams('q=HITL&range=30d'));
     expect(views).toHaveLength(1);
     expect(views[0].name).toBe('my view');
     expect(views[0].params).toBe('q=HITL&range=30d');
   });
 
   it('never stores the view param itself', () => {
-    saveView('x', new URLSearchParams('q=HITL&view=x'));
-    expect(loadSavedViews()[0].params).toBe('q=HITL');
+    const views = saveView([], 'x', new URLSearchParams('q=HITL&view=x'));
+    expect(views[0].params).toBe('q=HITL');
   });
 
   it('overwrites a same-named view and keeps the list sorted', () => {
-    saveView('b', new URLSearchParams('q=1'));
-    saveView('a', new URLSearchParams('q=2'));
-    saveView('b', new URLSearchParams('q=3'));
-    const views = loadSavedViews();
+    let views = saveView([], 'b', new URLSearchParams('q=1'));
+    views = saveView(views, 'a', new URLSearchParams('q=2'));
+    views = saveView(views, 'b', new URLSearchParams('q=3'));
     expect(views.map((v) => v.name)).toEqual(['a', 'b']);
     expect(views[1].params).toBe('q=3');
   });
 
-  it('deletes a view', () => {
-    saveView('keep', new URLSearchParams('q=1'));
-    saveView('drop', new URLSearchParams('q=2'));
-    deleteView('drop');
-    expect(loadSavedViews().map((v) => v.name)).toEqual(['keep']);
-  });
-
   it('ignores a blank name', () => {
-    saveView('   ', new URLSearchParams('q=1'));
-    expect(loadSavedViews()).toEqual([]);
+    const views = saveView([], '   ', new URLSearchParams('q=1'));
+    expect(views).toEqual([]);
   });
 
-  it('a corrupt payload degrades to empty, never throws', () => {
-    window.localStorage.setItem('redata.savedViews.v1', '{not json');
-    expect(loadSavedViews()).toEqual([]);
-    window.localStorage.setItem('redata.savedViews.v1', '[1,2,3]');
-    expect(loadSavedViews()).toEqual([]);
+  it('deletes a view', () => {
+    let views = saveView([], 'keep', new URLSearchParams('q=1'));
+    views = saveView(views, 'drop', new URLSearchParams('q=2'));
+    expect(deleteView(views, 'drop').map((v) => v.name)).toEqual(['keep']);
   });
 });
 
@@ -112,27 +67,14 @@ describe('presets', () => {
   });
 });
 
-describe('hidden presets', () => {
-  it('starts empty (nothing hidden by default)', () => {
-    expect(loadHiddenPresets()).toEqual([]);
-  });
-
-  it('hides a preset and reloads the hidden list', () => {
-    hidePreset('HITL — this month');
-    expect(loadHiddenPresets()).toEqual(['HITL — this month']);
+describe('hidePreset', () => {
+  it('hides a preset by name', () => {
+    expect(hidePreset([], 'HITL — this month')).toEqual(['HITL — this month']);
   });
 
   it('hiding the same preset twice keeps one entry', () => {
-    hidePreset('a');
-    hidePreset('a');
-    expect(loadHiddenPresets()).toEqual(['a']);
-  });
-
-  it('a corrupt payload degrades to empty, never throws', () => {
-    window.localStorage.setItem('redata.hiddenPresets.v1', '{not json');
-    expect(loadHiddenPresets()).toEqual([]);
-    window.localStorage.setItem('redata.hiddenPresets.v1', '[1,2]');
-    expect(loadHiddenPresets()).toEqual([]);
+    const hidden = hidePreset(hidePreset([], 'a'), 'a');
+    expect(hidden).toEqual(['a']);
   });
 });
 

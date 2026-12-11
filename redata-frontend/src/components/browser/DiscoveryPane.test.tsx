@@ -1,48 +1,55 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { DiscoveryPane } from './DiscoveryPane';
+import { putStateDocument, userStateQuery } from '@/api/operations';
 import { emptyBrowserState, type BrowserState } from '@/lib/browserState';
-import {
-  loadHiddenPresets,
-  loadSavedViews,
-  PRESET_VIEWS,
-  saveView,
-} from '@/lib/savedViews';
+import { PRESET_VIEWS } from '@/lib/savedViews';
+import { DiscoveryPane } from './DiscoveryPane';
 
-// The saved-view chips' removal affordances: a preset's × hides it
-// (persisted — v1 has no restore UI), a saved view's × deletes it.
-// Removing either leaves the applied filters in place — the pane never
-// touches the URL itself. The tree is empty here, so RunTree's lazy
-// per-system fetches never fire and no urql provider is needed.
+// The discovery pane's per-user state surface (auth design: "Per-user
+// state"): saved-view chips' removal affordances and the save dialog,
+// against the state bundle. The urql hooks are stubbed over an in-memory
+// fake server — putState writes the bundle, the state query reads it
+// back — so a fresh mount sees what the write stored (the persistence
+// path the old localStorage harness exercised). The tree is empty here,
+// so RunTree's lazy per-system fetches never fire.
 
-// This jsdom build ships no localStorage; the in-memory stand-in mirrors
-// the one savedViews.test.ts installs — the persistence path is part of
-// the subject here too.
-function installLocalStorageStub(): void {
-  let store: Record<string, string> = {};
-  const stub = {
-    getItem: (key: string) => (key in store ? store[key] : null),
-    setItem: (key: string, value: string) => {
-      store[key] = String(value);
-    },
-    removeItem: (key: string) => {
-      delete store[key];
-    },
-    clear: () => {
-      store = {};
-    },
-    key: (index: number) => Object.keys(store)[index] ?? null,
-    get length() {
-      return Object.keys(store).length;
-    },
-  } as Storage;
-  Object.defineProperty(window, 'localStorage', {
-    value: stub,
-    configurable: true,
-    writable: true,
-  });
-}
+const fake = vi.hoisted(() => ({
+  state: {
+    favorites: [] as string[],
+    views: [] as { name: string; params: string }[],
+    hiddenPresets: [] as string[],
+  },
+}));
+
+vi.mock('urql', () => ({
+  useQuery: (opts: { query: unknown }) => {
+    if (opts.query === userStateQuery) {
+      return [{ data: { state: fake.state }, fetching: false }, vi.fn()];
+    }
+    return [{ data: undefined, fetching: false }, vi.fn()];
+  },
+  useMutation: (doc: unknown) =>
+    doc === putStateDocument
+      ? [
+          { fetching: false },
+          async (vars: {
+            input: {
+              favorites: string[];
+              views: { name: string; params: string }[];
+              hiddenPresets: string[];
+            };
+          }) => {
+            fake.state = {
+              favorites: vars.input.favorites,
+              views: vars.input.views,
+              hiddenPresets: vars.input.hiddenPresets,
+            };
+            return { data: { putState: fake.state }, error: undefined };
+          },
+        ]
+      : [{ fetching: false }, vi.fn()],
+}));
 
 /** The chip's accessible name is exactly the view name; the removal
  *  buttons' names merely contain it, so an anchored regex tells them
@@ -85,11 +92,11 @@ function renderPane(state: Partial<BrowserState> = {}) {
 }
 
 beforeEach(() => {
-  installLocalStorageStub();
+  fake.state = { favorites: [], views: [], hiddenPresets: [] };
 });
 
 describe('DiscoveryPane saved-view chips', () => {
-  it('hides a preset, persists the hide, and spares the other presets', async () => {
+  it('hides a preset, writes the hide, and spares the other presets', async () => {
     const user = userEvent.setup();
     const [first, second] = PRESET_VIEWS;
     const { unmount } = renderPane();
@@ -101,16 +108,20 @@ describe('DiscoveryPane saved-view chips', () => {
     await user.click(
       screen.getByRole('button', { name: `Hide preset ${first.name}` }),
     );
+    // Optimistic: the chip is gone at once, and the whole bundle rides
+    // the write.
     expect(
       screen.queryByRole('button', { name: chipName(first.name) }),
     ).not.toBeInTheDocument();
-    expect(loadHiddenPresets()).toEqual([first.name]);
+    await waitFor(() =>
+      expect(fake.state.hiddenPresets).toEqual([first.name]),
+    );
     // The other preset is untouched.
     expect(
       screen.getByRole('button', { name: chipName(second.name) }),
     ).toBeInTheDocument();
 
-    // The hide persists: a fresh mount still omits the hidden preset.
+    // The hide persists: a fresh mount reads the server bundle back.
     unmount();
     renderPane();
     expect(
@@ -118,9 +129,9 @@ describe('DiscoveryPane saved-view chips', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('deletes a saved view and persists the deletion', async () => {
+  it('deletes a saved view and writes the deletion', async () => {
     const user = userEvent.setup();
-    saveView('my view', new URLSearchParams('q=HITL'));
+    fake.state.views = [{ name: 'my view', params: 'q=HITL' }];
     renderPane();
 
     expect(
@@ -132,12 +143,12 @@ describe('DiscoveryPane saved-view chips', () => {
     expect(
       screen.queryByRole('button', { name: chipName('my view') }),
     ).not.toBeInTheDocument();
-    expect(loadSavedViews()).toEqual([]);
+    await waitFor(() => expect(fake.state.views).toEqual([]));
   });
 
   it('removing the active view leaves the applied filters in place', async () => {
     const user = userEvent.setup();
-    saveView('active view', new URLSearchParams('q=HITL'));
+    fake.state.views = [{ name: 'active view', params: 'q=HITL' }];
     const { handlers } = renderPane({ view: 'active view', q: 'HITL' });
 
     const chip = screen.getByRole('button', {
@@ -155,5 +166,34 @@ describe('DiscoveryPane saved-view chips', () => {
     // touches the URL on removal, so the filters stay applied.
     expect(handlers.onChange).not.toHaveBeenCalled();
     expect(handlers.onClearView).not.toHaveBeenCalled();
+  });
+
+  it('saves a view through the dialog and the write lands', async () => {
+    const user = userEvent.setup();
+    const { handlers } = renderPane({ q: 'HITL' });
+
+    await user.click(screen.getByRole('button', { name: 'Save view' }));
+    await user.type(screen.getByLabelText('View name'), 'my view');
+    await user.click(
+      screen.getByRole('button', { name: /^Save$/ }),
+    );
+
+    await screen.findByRole('button', { name: chipName('my view') });
+    await waitFor(() =>
+      expect(fake.state.views).toEqual([{ name: 'my view', params: 'q=HITL' }]),
+    );
+    expect(handlers.onSaveView).toHaveBeenCalledWith('my view');
+  });
+});
+
+describe('DiscoveryPane state surface', () => {
+  it('never touches localStorage — the bundle rides the server state', () => {
+    // This jsdom build ships no localStorage; a pane that still read the
+    // pre-cutover keys would throw here instead of rendering.
+    expect(window.localStorage).toBeUndefined();
+    renderPane();
+    expect(
+      screen.getByRole('button', { name: chipName(PRESET_VIEWS[0].name) }),
+    ).toBeInTheDocument();
   });
 });
