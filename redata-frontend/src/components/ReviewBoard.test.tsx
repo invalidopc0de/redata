@@ -77,7 +77,7 @@ function runningReview(
   };
 }
 
-function check(status: string, name: string, severity = 'error') {
+function check(status: string, name: string, severity = 'ERROR') {
   return {
     verification: 'structural',
     check: name,
@@ -85,7 +85,7 @@ function check(status: string, name: string, severity = 'error') {
     status,
     severity,
     message: `${name} message`,
-    details: severity === 'warning' ? null : '{"evidence": 1}',
+    details: severity === 'WARNING' ? null : '{"evidence": 1}',
     recordedAt: '2026-12-11T03:05:00.123000Z',
   };
 }
@@ -147,7 +147,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('ReviewBoard column 1', () => {
+describe('ReviewBoard left pane', () => {
   it('groups running reviews by run', () => {
     mocks.runningState = goodRunning([
       runningReview('r1', 'run-a', 'Alpha'),
@@ -168,13 +168,13 @@ describe('ReviewBoard column 1', () => {
   it('shows the empty state when no review runs', () => {
     render(board());
     expect(screen.getByText('No running reviews.')).toBeTruthy();
-    // Columns 2 and 3 both prompt for a selection.
-    expect(screen.getAllByText('Select a review.')).toHaveLength(2);
+    // The detail pane prompts for a selection.
+    expect(screen.getByText('Select a review.')).toBeTruthy();
   });
 
   it('auto-selects the first running review when the address carries no selection', () => {
-    // US-review.board's AC: column 1 "groups them by run and selects the
-    // first" — the oldest, the column's first row — with no click, and
+    // US-review.board's AC: the left pane "groups them by run and selects
+    // the first" — the oldest, the pane's first row — with no click, and
     // the selection lands in the address (shareable landing state).
     mocks.runningState = goodRunning([
       runningReview('r1', 'run-a', 'Alpha'),
@@ -204,7 +204,7 @@ describe('ReviewBoard column 1', () => {
       'aria-current',
     );
     expect(screen.getByTestId('loc').textContent).toContain('review=r1');
-    // Column 2 renders the auto-selected review's verifications.
+    // The detail pane renders the auto-selected review's sections.
     expect(screen.getByRole('button', { name: /structural/ })).toBeTruthy();
   });
 
@@ -241,8 +241,8 @@ describe('ReviewBoard column 1', () => {
   });
 
   it('a deep-linked finished review joins its run group marked complete', () => {
-    // The deep link names a FINISHED review: column 1 must show it (under
-    // its run's group) so the detail columns are never orphaned (D5).
+    // The deep link names a FINISHED review: the left pane must show it
+    // (under its run's group) so the detail pane is never orphaned (D5).
     mocks.runningState = goodRunning([runningReview('r1', 'run-a', 'Alpha')]);
     mocks.detailState = goodDetail(
       detailReview(
@@ -275,7 +275,7 @@ describe('ReviewBoard column 1', () => {
   });
 });
 
-describe('ReviewBoard columns 2 and 3', () => {
+describe('ReviewBoard detail pane', () => {
   const twoVerifications = [
     {
       name: 'structural',
@@ -283,7 +283,7 @@ describe('ReviewBoard columns 2 and 3', () => {
       firstRecordedAt: startedAt,
       checks: [
         check('FAIL', 'thrust-in-range'),
-        check('PASS', 'boom-separator', 'warning'),
+        check('PASS', 'boom-separator', 'WARNING'),
       ],
     },
     {
@@ -301,20 +301,64 @@ describe('ReviewBoard columns 2 and 3', () => {
     );
   });
 
-  it('selection updates column 3 with the verification checks', async () => {
+  it('opens the first failing verification and folds the rest (A1 default)', () => {
+    // A1's recorded choice: the first verification whose aggregate is
+    // fail or error opens by default — here `structural` (FAIL) — with
+    // every other section folded until clicked.
+    render(board(['/reviews?review=r1']));
+
+    const structural = screen.getByRole('button', { name: /structural/ });
+    const thermal = screen.getByRole('button', { name: /thermal/ });
+    expect(structural).toHaveAttribute('aria-expanded', 'true');
+    expect(thermal).toHaveAttribute('aria-expanded', 'false');
+    // The open section lists its checks; the folded one does not.
+    expect(screen.getByRole('button', { name: /thrust-in-range/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /skin-temp/ })).toBeNull();
+  });
+
+  it('with no fail or error, opens the first verification (A1 default)', () => {
+    mocks.detailState = goodDetail(
+      detailReview('r1', 'run-a', 'Alpha', [
+        {
+          name: 'structural',
+          status: 'PASS',
+          firstRecordedAt: startedAt,
+          checks: [check('PASS', 'thrust-in-range')],
+        },
+        {
+          name: 'thermal',
+          status: 'PASS',
+          firstRecordedAt: startedAt,
+          checks: [check('PASS', 'skin-temp')],
+        },
+      ]),
+    );
+    render(board(['/reviews?review=r1']));
+
+    expect(
+      screen.getByRole('button', { name: /structural/ }),
+    ).toHaveAttribute('aria-expanded', 'true');
+    expect(
+      screen.getByRole('button', { name: /thermal/ }),
+    ).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: /thrust-in-range/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /skin-temp/ })).toBeNull();
+  });
+
+  it('a section folds and unfolds on its header, keeping check state', async () => {
     const user = userEvent.setup();
     render(board(['/reviews?review=r1']));
 
-    // The first verification auto-selects; its checks are listed.
-    expect(screen.getByRole('button', { name: /thrust-in-range/ })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /skin-temp/ })).toBeNull();
-
-    await user.click(screen.getByRole('button', { name: /thermal/ }));
-    expect(
-      screen.getByRole('button', { name: /thermal/ }),
-    ).toHaveAttribute('aria-current', 'true');
+    const thermal = screen.getByRole('button', { name: /thermal/ });
+    await user.click(thermal);
+    expect(thermal).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: /skin-temp/ })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /thrust-in-range/ })).toBeNull();
+
+    // Folding again hides the region (kept mounted, `hidden` when folded).
+    await user.click(thermal);
+    expect(thermal).toHaveAttribute('aria-expanded', 'false');
+    const regionId = thermal.getAttribute('aria-controls');
+    expect(document.getElementById(regionId!)!.hidden).toBe(true);
   });
 
   it('a check expands to its message and details, and folds again', async () => {
@@ -325,18 +369,96 @@ describe('ReviewBoard columns 2 and 3', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     const regionId = toggle.getAttribute('aria-controls');
     expect(regionId).toBeTruthy();
-    expect(document.getElementById(regionId!)).toBeTruthy();
     expect(document.getElementById(regionId!)!.hidden).toBe(true);
 
     await user.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(document.getElementById(regionId!)!.hidden).toBe(false);
-    expect(screen.getByText('thrust-in-range message')).toBeTruthy();
-    expect(screen.getByText(/"evidence": 1/)).toBeTruthy();
+    const region = document.getElementById(regionId!);
+    expect(region!.hidden).toBe(false);
+    // The full message and the pretty-printed details live in the region
+    // (the row's truncated message is a sibling, not the region's text).
+    expect(within(region!).getByText('thrust-in-range message')).toBeTruthy();
+    expect(within(region!).getByText(/"evidence": 1/)).toBeTruthy();
 
     await user.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(document.getElementById(regionId!)!.hidden).toBe(true);
+  });
+
+  it('the header carries the stamp, the running badge, and the chip counts', () => {
+    // The chips partition the check rows: fail counts error-severity
+    // fails, warning counts warning-severity fails (D3's split); here
+    // 2 pass, 1 fail, 1 warning-severity fail, 1 error, 1 skip = 6.
+    mocks.detailState = goodDetail(
+      detailReview(
+        'r1',
+        'run-a',
+        'Alpha',
+        [
+          {
+            name: 'structural',
+            status: 'FAIL',
+            firstRecordedAt: startedAt,
+            checks: [
+              check('PASS', 'a-pass'),
+              check('PASS', 'b-pass'),
+              check('FAIL', 'c-fail'),
+              check('FAIL', 'd-warn', 'WARNING'),
+              check('ERROR', 'e-error'),
+              check('SKIP', 'f-skip'),
+            ],
+          },
+        ],
+        { metadata: '{"vehicle": "pf07", "stage": "6"}' },
+      ),
+    );
+    render(board(['/reviews?review=r1']));
+
+    // The running badge and the started/running/schema stamp.
+    expect(screen.getByText('Running')).toBeTruthy();
+    expect(screen.getByText(/schema v1/)).toBeTruthy();
+    // The chip row's arithmetic (zero-count chips stay hidden).
+    const chips = screen.getAllByRole('generic').filter((el) =>
+      /^\d+ (checks|pass|fail|error|warning|skip)$/.test(
+        (el.textContent ?? '').trim(),
+      ),
+    );
+    const chipText = chips.map((el) => el.textContent!.trim());
+    expect(chipText).toContain('6 checks');
+    expect(chipText).toContain('2 pass');
+    expect(chipText).toContain('1 fail');
+    expect(chipText).toContain('1 error');
+    expect(chipText).toContain('1 warning');
+    expect(chipText).toContain('1 skip');
+    // The client metadata renders as the properties grid (scoped to the
+    // grid: the chip row's bold digits would collide otherwise).
+    const grid = document.querySelector('dl')!;
+    expect(within(grid).getByText('vehicle')).toBeTruthy();
+    expect(within(grid).getByText('pf07')).toBeTruthy();
+    expect(within(grid).getByText('stage')).toBeTruthy();
+    expect(within(grid).getByText('6')).toBeTruthy();
+  });
+
+  it('a finished review carries its verdict badge, not the running one', () => {
+    mocks.detailState = goodDetail(
+      detailReview('r1', 'run-a', 'Alpha', twoVerifications, {
+        status: 'COMPLETE',
+        verdict: 'FAIL',
+        finishedAt: '2026-12-11T04:30:00.000000Z',
+      }),
+    );
+    render(board(['/reviews?review=r1']));
+
+    expect(screen.queryByText('Running')).toBeNull();
+    // The verdict badge in the header (scoped to the destructive variant:
+    // the fail chip's direct text also reads "fail").
+    const header = document.querySelector('header')!;
+    expect(
+      within(header).getByText('fail', {
+        selector: '[data-variant="destructive"]',
+      }),
+    ).toBeTruthy();
+    expect(within(header).getByText(/ran 1h 30m/)).toBeTruthy();
   });
 
   it('renders each aggregate status with its own icon mapping', () => {
@@ -373,9 +495,10 @@ describe('ReviewBoard columns 2 and 3', () => {
       expect(
         within(button).getByText(label, { exact: true }).textContent,
       ).toBe(label);
-      // ...and the icon's tone (the visual half of the mapping).
-      const svg = button.querySelector('svg');
-      expect(svg?.getAttribute('class')).toContain(tone);
+      // ...and the icon's tone (the visual half of the mapping). The
+      // caret is the button's first svg; the status icon is the second.
+      const svgs = button.querySelectorAll('svg');
+      expect(svgs[1]?.getAttribute('class')).toContain(tone);
     }
   });
 
@@ -462,7 +585,7 @@ describe('ReviewBoard polling (D4)', () => {
       vi.advanceTimersByTime(3000);
     });
     expect(mocks.runningRefetch).toHaveBeenCalledTimes(2);
-    // The column still lists the last good review.
+    // The pane still lists the last good review.
     expect(screen.getByRole('button', { name: /review r1/ })).toBeTruthy();
   });
 });

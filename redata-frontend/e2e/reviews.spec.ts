@@ -9,13 +9,16 @@ import {
   watchConsoleErrors,
 } from './helpers';
 
-// The reviews slice's journeys (reviews design D4-D6, D11-D12): the
-// three-column board (running reviews grouped by run; the selected
-// review's derived verifications; the selected verification's checks),
-// the deep-linked finished review joining its run's group, the Run info
-// section's grouping and deep links, the polling loop (a check recorded
-// through the API lands on an open board without a manual refresh), the
-// anonymous wall on /reviews, and axe on the three surfaces.
+// The reviews slice's journeys (reviews design D4-D6, D11-D12, amendment
+// A1): the two-pane board (running reviews grouped by run in the left
+// pane; the selected review's header — status badge, stamp, chip counts,
+// client properties — over collapsible verification sections with their
+// checks nested inside one scroll), the deep-linked finished review
+// joining its run's group, the Run info section's grouping and deep
+// links, the polling loop (a check recorded through the API lands on an
+// open board without a manual refresh), the anonymous wall on /reviews,
+// and axe on the three surfaces. A1 also retires the page title: the
+// nav tab is the only place marker, pinned as an absence.
 //
 // The fixture creates its reviews through GraphQL (D12: no pyreviewer
 // dependency in the suite) — one running review whose check rows exercise
@@ -35,9 +38,11 @@ async function createReviewViaApi(
   runId: string,
   name: string,
   startedAt?: string,
+  metadata?: Record<string, string>,
 ): Promise<string> {
   const input: Record<string, unknown> = { runId, name };
   if (startedAt !== undefined) input.startedAt = startedAt;
+  if (metadata !== undefined) input.metadata = JSON.stringify(metadata);
   const data = await gql<{ createReview: { id: string } }>(
     api,
     'mutation($input: CreateReviewInput!) { createReview(input: $input) { id } }',
@@ -106,11 +111,13 @@ test.describe('reviews board', () => {
       // fixture's review sorts FIRST among the stack's running reviews
       // (the seeded demo review included): the auto-selection pin below
       // then names a deterministic target regardless of stack state.
+      // The client metadata pins the header's properties grid.
       const liveReview = await createReviewViaApi(
         api,
         id,
         'live review',
         '2026-12-10T00:00:00Z',
+        { operator: 'e2e pilot', campaign: 'fixture-run' },
       );
       liveReviewId = liveReview;
       await recordCheckViaApi(
@@ -209,13 +216,17 @@ test.describe('reviews board', () => {
     }
   });
 
-  test('column 1 groups running reviews by run and auto-selects the first; finished reviews stay hidden without a deep link', async ({
+  test('the board carries no page title; the left pane groups running reviews by run and auto-selects the first', async ({
     page,
   }) => {
     const consoleErrors = watchConsoleErrors(page);
     await page.goto('/reviews');
+
+    // A1: the nav tab is the only place marker — the board renders no
+    // page title (the old h1 is pinned absent).
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
     await expect(
-      page.getByRole('heading', { name: 'Reviews', level: 1 }),
+      page.getByRole('heading', { name: 'Running reviews' }),
     ).toBeVisible();
 
     // The running review appears under its run's group.
@@ -225,15 +236,18 @@ test.describe('reviews board', () => {
     await expect(live).toContainText('running');
 
     // The board's landing state (US-review.board's AC): with no ?review=
-    // in the address, column 1 selects the first running review — the
+    // in the address, the pane selects the first running review — the
     // fixture's, whose started_at pins it first regardless of what else
-    // runs on the stack — and its verifications render in column 2
-    // WITHOUT any click (CR-r1-1's pin: the auto-selection, not a prompt,
-    // is the regression signal).
+    // runs on the stack — and the selection lands in the URL WITHOUT any
+    // click (CR-r1-1's pin: the auto-selection, not a prompt, is the
+    // regression signal). The detail pane renders the review: its first
+    // failing verification (structural) opens by default (A1), listing
+    // its checks.
     await expect(live).toHaveAttribute('aria-current', 'true');
+    await expect(page).toHaveURL(new RegExp(`review=${liveReviewId}`));
     await expect(
       page.getByRole('button', { name: /structural/ }),
-    ).toHaveAttribute('aria-current', 'true');
+    ).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByRole('button', { name: /recovery/ })).toBeVisible();
     await expect(
       page.getByRole('button', { name: /thrust-in-range/ }),
@@ -249,36 +263,74 @@ test.describe('reviews board', () => {
     expect(consoleErrors).toEqual([]);
   });
 
-  test('verification selection updates column 3', async ({ page }) => {
+  test('the header carries the stamp, the running badge, the chip counts, and the client properties', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await page.goto(`/reviews?review=${liveReviewId}`);
+    const detail = page.getByRole('region', { name: 'Review detail' });
+
+    // The status badge and the started/running/schema stamp (the fixture
+    // review's started_at is pinned; the elapsed leg varies with the
+    // clock, so it stays unpinned).
+    await expect(detail.getByText('Running', { exact: true })).toBeVisible();
+    await expect(
+      detail.getByText(/started 2026-12-10 00:00:00 UTC/),
+    ).toBeVisible();
+    await expect(detail.getByText(/schema v1/)).toBeVisible();
+
+    // The chip row's counts partition the check rows (D3's split: fail
+    // counts error-severity fails, warning counts warning-severity
+    // fails). The fixture's seven checks: 2 pass, 1 error-severity fail,
+    // 3 warning-severity fails, 1 error status. Declared BEFORE the poll
+    // test, which adds an eighth check to this review.
+    await expect(detail.getByText('7 checks', { exact: true })).toBeVisible();
+    await expect(detail.getByText('2 pass', { exact: true })).toBeVisible();
+    await expect(detail.getByText('1 fail', { exact: true })).toBeVisible();
+    await expect(detail.getByText('1 error', { exact: true })).toBeVisible();
+    await expect(detail.getByText('3 warning', { exact: true })).toBeVisible();
+
+    // The client metadata renders as the properties grid.
+    await expect(detail.getByText('operator')).toBeVisible();
+    await expect(detail.getByText('e2e pilot')).toBeVisible();
+    await expect(detail.getByText('campaign')).toBeVisible();
+    await expect(detail.getByText('fixture-run')).toBeVisible();
+
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('sections follow the A1 default expansion and fold/unfold on their header', async ({
+    page,
+  }) => {
     const consoleErrors = watchConsoleErrors(page);
     await page.goto(`/reviews?review=${liveReviewId}`);
 
-    // The review is selected in column 1 and its verifications derived
-    // (D2) with the aggregate icons (D3): the first verification
-    // (first-recorded) auto-selects and column 3 lists its checks.
-    await expect(
-      page.getByRole('button', { name: /live review/ }),
-    ).toHaveAttribute('aria-current', 'true');
+    // A1's recorded choice: the first verification whose aggregate is
+    // fail or error opens by default — the fixture's structural (FAIL,
+    // first recorded) — with every other section folded until clicked.
     await expect(
       page.getByRole('button', { name: /structural/ }),
-    ).toHaveAttribute('aria-current', 'true');
+    ).toHaveAttribute('aria-expanded', 'true');
+    const thermal = page.getByRole('button', { name: /thermal/ });
+    await expect(thermal).toHaveAttribute('aria-expanded', 'false');
     await expect(
-      page.getByRole('button', { name: /thrust-in-range/ }),
-    ).toBeVisible();
-
-    // Selecting another verification swaps column 3.
-    await page.getByRole('button', { name: /thermal/ }).click();
-    await expect(page.getByRole('button', { name: /thermal/ })).toHaveAttribute(
-      'aria-current',
-      'true',
-    );
-    await expect(page.getByRole('button', { name: /skin-temp/ })).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: /thrust-in-range/ }),
+      page.getByRole('button', { name: /skin-temp/ }),
     ).toHaveCount(0);
 
-    // And back.
-    await page.getByRole('button', { name: /structural/ }).click();
+    // Clicking a folded section opens it; clicking again folds it.
+    await thermal.click();
+    await expect(thermal).toHaveAttribute('aria-expanded', 'true');
+    await expect(
+      page.getByRole('button', { name: /skin-temp/ }),
+    ).toBeVisible();
+
+    await thermal.click();
+    await expect(thermal).toHaveAttribute('aria-expanded', 'false');
+    await expect(
+      page.getByRole('button', { name: /skin-temp/ }),
+    ).toHaveCount(0);
+
+    // The default-open section still lists its checks.
     await expect(
       page.getByRole('button', { name: /thrust-in-range/ }),
     ).toBeVisible();
@@ -294,16 +346,23 @@ test.describe('reviews board', () => {
 
     const toggle = page.getByRole('button', { name: /thrust-in-range/ });
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const regionId = await toggle.getAttribute('aria-controls');
+    expect(regionId).toBeTruthy();
+    const region = page.locator(`[id="${regionId}"]`);
+    await expect(region).toBeHidden();
+
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByText('Thrust out of band at T+42 s')).toBeVisible();
-    await expect(page.getByText(/"peak_lbf": 950/)).toBeVisible();
+    await expect(region).toBeVisible();
+    // The full message and the pretty-printed details live in the region
+    // (the row's truncated message is a sibling, so scoping to the
+    // region is what pins the expansion).
+    await expect(region).toContainText('Thrust out of band at T+42 s');
+    await expect(region).toContainText('"peak_lbf": 950');
 
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(
-      page.getByText('Thrust out of band at T+42 s'),
-    ).toBeHidden();
+    await expect(region).toBeHidden();
 
     expect(consoleErrors).toEqual([]);
   });
@@ -315,7 +374,7 @@ test.describe('reviews board', () => {
     await page.goto(`/reviews?review=${finishedReviewId}`);
 
     // The finished review appears under its run's group — marked complete
-    // with its verdict — so the detail columns are never orphaned (D5).
+    // with its verdict — so the detail pane is never orphaned (D5).
     const finished = page.getByRole('button', { name: /finished review/ });
     await expect(finished).toBeVisible();
     await expect(finished).toHaveAttribute('aria-current', 'true');
@@ -324,10 +383,11 @@ test.describe('reviews board', () => {
     await expect(page.getByRole('button', { name: /live review/ })).toBeVisible();
     await expect(page.getByText(run.name)).toBeVisible();
 
-    // The detail columns carry the finished review's verifications.
+    // The detail pane carries the finished review's verifications: the
+    // failing final-state section opens by default (A1), its check listed.
     await expect(
       page.getByRole('button', { name: /final-state/ }),
-    ).toBeVisible();
+    ).toHaveAttribute('aria-expanded', 'true');
     await expect(
       page.getByRole('button', { name: /vehicle-state/ }),
     ).toBeVisible();
@@ -340,7 +400,8 @@ test.describe('reviews board', () => {
   }) => {
     const consoleErrors = watchConsoleErrors(page);
     await page.goto(`/reviews?review=${liveReviewId}`);
-    await page.getByRole('button', { name: /structural/ }).click();
+    // The structural section is open by default (A1) — the new check
+    // lands inside it without any click.
     await expect(
       page.getByRole('button', { name: /thrust-in-range/ }),
     ).toBeVisible();
@@ -414,13 +475,17 @@ test.describe('reviews board', () => {
     // Run info section).
     await page.goto('/reviews');
     await expect(
-      page.getByRole('heading', { name: 'Reviews', level: 1 }),
+      page.getByRole('heading', { name: 'Running reviews' }),
     ).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
     await expect(page.getByText(run.name)).toBeVisible();
     await expectNoViolations(page, 'reviews board');
 
-    // The review detail: a selection loads columns 2 and 3.
+    // The review detail: a selection loads the header and the sections.
     await page.goto(`/reviews?review=${liveReviewId}`);
+    await expect(
+      page.getByRole('region', { name: 'Review detail' }),
+    ).toBeVisible();
     await expect(
       page.getByRole('button', { name: /structural/ }),
     ).toBeVisible();
