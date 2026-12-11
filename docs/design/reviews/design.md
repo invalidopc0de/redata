@@ -249,3 +249,46 @@ inspector (making them into a type of annotation)?"
   edit, or delete them as tags.
 - Queue: a follow-up round on the offense-anchors child right after its
   landing verifies — before the version micro-slice and the RBAC build.
+
+## Amendment A4 — the board lists every review, sorted and filterable (Mark, 2026-12-12)
+
+Mark: "on the reviews page, could we also show all of the reviews
+(including the completed ones), still grouped by run and sorted by most
+recently run? also add a filter text box please."
+
+- **Column 1 lists every review**, running and complete, still grouped
+  by run. This resolves open question Q2 (the trailing finished window)
+  by direction: there is no window because there is no cutoff.
+- **Sort:** review rows sort most-recently-run first — proposed
+  reading: `started_at` descending, newest start on top — and run
+  groups order by their newest review, so a group with a fresh run
+  leads. Flagged for veto: if "most recently run" means most recently
+  ACTIVE (last check recorded / finished), the sort key changes to that.
+- **Filter:** a text box above the list, live as typed, matching
+  review name or run name, case-insensitive substring; groups with no
+  match collapse out of the list; an empty result says so. Flagged:
+  matching check names or status in v1 is deferred unless asked.
+- **Polling and deep links carry over unchanged**: the poll still
+  refreshes while any review runs (complete rows are static data in the
+  same query), and the deep-link join from D5 becomes trivial — the
+  linked review is simply in the list.
+- Completing rows get their verdict visible in the row (pass/fail/
+  incomplete chip) so a finished review does not read as a stalled one.
+- Queue: a combined micro-round with the version endpoint right after
+  the A3 follow-up — two commits, one child, tree discipline intact.
+
+## A4 addendum — cap and density (Mark, 2026-12-12)
+
+Mark, after A4: "maybe cap the limit to like 100 runs or something, and
+make the density match that of the other two pages."
+
+- **Cap:** the list shows at most 100 review rows, most-recent first,
+  with a footer when truncated ("showing 100 of N — refine with the
+  filter") so the cap is never silent. Flagged reading: he said "100
+  runs"; the cap applies to review ROWS, since a run group without a
+  visible review carries no information — say the word and it becomes
+  run groups.
+- **Density:** column 1 adopts the unified tree metrics from the
+  density round (24px rows, 11px labels, the shared row tokens), so the
+  board's list reads at the same density as the run-browser and explore
+  trees instead of its own scale.
