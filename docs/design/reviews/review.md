@@ -231,4 +231,5 @@ tsc, lint at baseline; full e2e independently re-run at record time:
   preceded `--build`.
 
 Orchestrator independent re-runs at record time: fast gates 535/535,
-tsc, go build/vet clean; full e2e in flight at record time.
+tsc, go build/vet clean; full e2e independently re-run at record time:
+106/106 passed.
