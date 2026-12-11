@@ -1718,3 +1718,49 @@ learning GraphQL.
     knowing reData exists beyond the protocol.
 - **Derived requirements:** REQ-review.report, REQ-review.model
 - **Status:** proposed (at-risk build 2026-12-11 night)
+
+## Stories — artifacts
+
+### US-artifact.upload
+
+As an engineer I want to attach report files, videos, and test data to
+a run so the evidence lives with the data it describes.
+
+- **ACs:**
+  - Given a signed-in user with editor-or-admin on the run's system,
+    when a file is uploaded (button or drag-drop), then it appears in
+    the run's Artifacts section with its name, size, stamp, and uploader.
+  - Given an over-cap file, when the upload is attempted, then it is
+    refused before buffering with the server's reason in the row's error
+    state.
+  - Given a viewer-tier user, when they attempt an upload, then the
+    write is rejected and the surface says why.
+- **Derived requirements:** REQ-artifact.manage, REQ-artifact.gating
+- **Status:** proposed (design drafted 2026-12-12)
+
+### US-artifact.browse
+
+As any engineer I want to download a run's artifacts so I can read the
+report or replay the video away from the UI.
+
+- **ACs:**
+  - Given a signed-in user, when a download is clicked, then the bytes
+    stream with the original filename and the downloaded bytes hash to
+    the stored sha256.
+  - Given the section with no files, then the empty state names what
+    artifacts are for.
+- **Derived requirements:** REQ-artifact.manage, REQ-artifact.integrity
+- **Status:** proposed (design drafted 2026-12-12)
+
+### US-artifact.manage
+
+As the uploader or an admin I want to delete an artifact I attached by
+mistake.
+
+- **ACs:**
+  - Given a file's uploader (or an admin), when they delete it, then
+    the row and the stored object are gone and the list reflects it.
+  - Given any other user, when they attempt deletion, then it is
+    rejected and the surface says why.
+- **Derived requirements:** REQ-artifact.manage
+- **Status:** proposed (design drafted 2026-12-12)
