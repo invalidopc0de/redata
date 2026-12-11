@@ -134,6 +134,42 @@ func (r *Resolver) authorizeTagManagement(ctx context.Context, ann store.Annotat
 	return nil
 }
 
+// authorizeReviewDeletion enforces the reviews design A5 gate: the
+// creator may always delete their own review; admins delete reviews on
+// the review's run's system; nobody else. Reviews with no creator (created
+// before authorship existed) are admin-deletable only — the safe reading
+// of a missing author.
+func (r *Resolver) authorizeReviewDeletion(ctx context.Context, review store.Review, action string) error {
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return errors.New("unauthenticated")
+	}
+	if review.CreatedBy != nil && *review.CreatedBy == subject {
+		return nil
+	}
+	if subject == auth.BootstrapSubject {
+		return nil
+	}
+	run, err := r.RunStore.GetRun(ctx, review.RunID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// The review's run cannot disappear under it (ON DELETE CASCADE);
+			// a not-found here means the review was deleted in the race.
+			return errors.New("review not found")
+		}
+		return internalError("getRun", err)
+	}
+	target := targetForRun(run)
+	role, err := r.RoleStore.ResolveRole(ctx, subject, target.SystemID, target.GroupID)
+	if err != nil {
+		return internalError("resolveRole", err)
+	}
+	if role.Rank() < store.RoleAdmin.Rank() {
+		return fmt.Errorf("%s requires being its creator or the admin role%s", action, target.phrase())
+	}
+	return nil
+}
+
 // userExists reports whether the subject has signed in at least once (the
 // loud-reference convention for setRole and the roles query).
 func (r *Resolver) userExists(ctx context.Context, subject string) (bool, error) {

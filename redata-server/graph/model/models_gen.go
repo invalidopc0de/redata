@@ -191,6 +191,7 @@ type Review struct {
 	FinishedAt    *string               `json:"finishedAt,omitempty"`
 	Metadata      string                `json:"metadata"`
 	SchemaVersion int32                 `json:"schemaVersion"`
+	CreatedBy     *string               `json:"createdBy,omitempty"`
 	Verifications []*ReviewVerification `json:"verifications"`
 }
 

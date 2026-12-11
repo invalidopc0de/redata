@@ -359,3 +359,62 @@ func TestReviewCascadeOnRunDelete(t *testing.T) {
 		t.Errorf("ListReviewChecks after cascade = (%v, %v), want empty", checks, err)
 	}
 }
+
+func TestReviewDeleteCascadesAndStampsAuthor(t *testing.T) {
+	// reviews design A5: the creator rides the row, and deleting a review
+	// takes its check rows — and with them their offenses — with it.
+	p := openTestStore(t)
+	ctx := context.Background()
+	run, err := p.CreateRun(ctx, "review delete run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	base := time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC)
+	author := "subject-delete-test"
+	created, err := p.CreateReview(ctx, ReviewCreate{
+		RunID: run.ID, Name: "doomed", StartedAt: base, CreatedBy: &author,
+	})
+	if err != nil {
+		t.Fatalf("CreateReview: %v", err)
+	}
+	got, err := p.GetReview(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetReview: %v", err)
+	}
+	if got.CreatedBy == nil || *got.CreatedBy != author {
+		t.Errorf("createdBy = %v, want the stamped author", got.CreatedBy)
+	}
+
+	if _, err := p.RecordCheckResult(ctx, ReviewCheckCreate{
+		ReviewID: created.ID, Verification: "structural", Check: "thrust",
+		Status: CheckStatusPass, Message: "m", RecordedAt: base,
+	}); err != nil {
+		t.Fatalf("RecordCheckResult: %v", err)
+	}
+	if err := p.DeleteReview(ctx, created.ID); err != nil {
+		t.Fatalf("DeleteReview: %v", err)
+	}
+	if _, err := p.GetReview(ctx, created.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetReview after delete = %v, want ErrNotFound", err)
+	}
+	checks, err := p.ListReviewChecks(ctx, created.ID)
+	if err != nil || len(checks) != 0 {
+		t.Errorf("ListReviewChecks after delete = (%v, %v), want empty (cascade)", checks, err)
+	}
+
+	// A review created without an author reads back nil — the NULL-backfill
+	// shape pre-authorship reviews carry.
+	plain, err := p.CreateReview(ctx, ReviewCreate{
+		RunID: run.ID, Name: "plain", StartedAt: base,
+	})
+	if err != nil {
+		t.Fatalf("CreateReview(plain): %v", err)
+	}
+	if plain.CreatedBy != nil {
+		t.Errorf("createdBy = %v, want nil without an author", plain.CreatedBy)
+	}
+
+	if err := p.DeleteReview(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
+		t.Errorf("DeleteReview(unknown) = %v, want ErrNotFound", err)
+	}
+}

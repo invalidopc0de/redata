@@ -1,22 +1,36 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { ReviewsSection } from './ReviewsSection';
 
 // urql's useQuery is the section's only data source: mocked to drive the
-// grouping and the deep links (D6).
+// grouping and the deep links (D6). useMutation serves the delete dialog
+// (A5), which the section renders shut until a row's delete control opens
+// it.
 const mocks = vi.hoisted(() => ({
   doc: { kind: 'reviews' },
+  deleteDoc: { kind: 'delete-review' },
+  detailDoc: { kind: 'review-detail' },
   refetch: vi.fn(),
+  deleteMock: vi.fn(),
   state: null as unknown,
 }));
 
 vi.mock('urql', () => ({
   useQuery: () => [mocks.state, mocks.refetch],
+  useMutation: (doc: unknown) => {
+    if (doc === mocks.deleteDoc) return [null, mocks.deleteMock];
+    return [null, vi.fn()];
+  },
 }));
 
 vi.mock('@/api/operations', () => ({
   reviewsQuery: mocks.doc,
+  // The delete dialog (A5) renders inside the section: its documents
+  // dispatch the mocks by identity above.
+  deleteReviewDocument: mocks.deleteDoc,
+  reviewQuery: mocks.detailDoc,
 }));
 
 const startedAt = '2026-12-11T03:00:00.000000Z';
@@ -101,5 +115,54 @@ describe('ReviewsSection', () => {
     };
     render(section());
     expect(screen.getByRole('alert')).toHaveTextContent('run not found');
+  });
+
+  it('every row carries a delete control (A5)', () => {
+    mocks.state = good([
+      review('rev-1', 'post-flight-v7', 'RUNNING', null),
+      review('rev-3', 'static-fire-1', 'COMPLETE', 'FAIL'),
+    ]);
+    render(section());
+
+    // The control is not client-gated (the tag idiom): the server's
+    // creator-or-admin gate refuses with a reason in the dialog.
+    expect(
+      screen.getByRole('button', { name: 'Delete review post-flight-v7' }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Delete review static-fire-1' }),
+    ).toBeTruthy();
+  });
+
+  it('the delete control opens the confirmation and cancel closes it', async () => {
+    const user = userEvent.setup();
+    mocks.state = good([review('rev-1', 'post-flight-v7', 'RUNNING', null)]);
+    render(section());
+
+    await user.click(
+      screen.getByRole('button', { name: 'Delete review post-flight-v7' }),
+    );
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog.textContent).toContain('post-flight-v7');
+
+    await user.click(screen.getByRole('button', { name: /^Cancel$/ }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(mocks.deleteMock).not.toHaveBeenCalled();
+  });
+
+  it('a confirmed delete refetches the list', async () => {
+    const user = userEvent.setup();
+    mocks.deleteMock.mockResolvedValue({ error: undefined });
+    mocks.state = good([review('rev-1', 'post-flight-v7', 'RUNNING', null)]);
+    render(section());
+
+    await user.click(
+      screen.getByRole('button', { name: 'Delete review post-flight-v7' }),
+    );
+    await user.click(screen.getByRole('button', { name: /^Delete$/ }));
+
+    await vi.waitFor(() => expect(mocks.refetch).toHaveBeenCalledTimes(1));
+    expect(mocks.deleteMock).toHaveBeenCalledWith({ id: 'rev-1' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });

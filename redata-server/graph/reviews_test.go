@@ -176,6 +176,7 @@ func (f *fakeReviewStore) CreateReview(_ context.Context, in store.ReviewCreate)
 		ID: uuid.New(), RunID: in.RunID, Name: in.Name,
 		Status: store.ReviewStatusRunning, StartedAt: in.StartedAt,
 		Metadata: in.Metadata, SchemaVersion: in.SchemaVersion,
+		CreatedBy: in.CreatedBy,
 	}
 	if rv.Metadata == nil {
 		rv.Metadata = []byte("{}")
@@ -185,6 +186,19 @@ func (f *fakeReviewStore) CreateReview(_ context.Context, in store.ReviewCreate)
 	}
 	f.reviews = append(f.reviews, rv)
 	return rv, nil
+}
+
+func (f *fakeReviewStore) DeleteReview(_ context.Context, id uuid.UUID) error {
+	if f.err != nil {
+		return f.err
+	}
+	for i, rv := range f.reviews {
+		if rv.ID == id {
+			f.reviews = append(f.reviews[:i], f.reviews[i+1:]...)
+			return nil
+		}
+	}
+	return store.ErrNotFound
 }
 
 func (f *fakeReviewStore) GetReview(_ context.Context, id uuid.UUID) (store.Review, error) {
@@ -521,6 +535,80 @@ func TestReviewQueries(t *testing.T) {
 	}
 	if len(byRun[0].Verifications[0].Checks) != 1 {
 		t.Errorf("checks = %d, want 1", len(byRun[0].Verifications[0].Checks))
+	}
+}
+
+func TestDeleteReviewIsCreatorOrAdmin(t *testing.T) {
+	// reviews design A5: the creator may always delete their own review;
+	// admins delete reviews on the review's run's system; nobody else.
+	// Reviews with no author (created before authorship existed) are
+	// admin-deletable only.
+	runs := &fakeRuns{}
+	run, err := runs.CreateRun(testContext(), "review run", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviews := &fakeReviewStore{}
+	roles := &fakeRoles{role: store.RoleViewer}
+	r := &Resolver{
+		RunStore:    runs,
+		ReviewStore: reviews,
+		RoleStore:   roles,
+	}
+
+	alice := subjectCtx("alice")
+	created, err := r.Mutation().CreateReview(alice, model.CreateReviewInput{
+		RunID: run.ID.String(), Name: "post-flight",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The creator rides the row (A5) — the model carries the subject.
+	if created.CreatedBy == nil || *created.CreatedBy != "alice" {
+		t.Errorf("createdBy = %v, want the creator's subject", created.CreatedBy)
+	}
+
+	// A viewer who is not the creator is refused — the reason names both
+	// paths (creator, or admin on the run's system).
+	_, err = r.Mutation().DeleteReview(subjectCtx("bob"), created.ID)
+	if err == nil || !strings.Contains(err.Error(),
+		"deleting this review requires being its creator or the admin role instance-wide") {
+		t.Fatalf("DeleteReview as non-creator viewer = %v, want the creator-or-admin reason", err)
+	}
+
+	// The creator deletes their own review — role-independent.
+	if ok, err := r.Mutation().DeleteReview(alice, created.ID); err != nil || !ok {
+		t.Fatalf("DeleteReview as creator = (%v, %v), want (true, nil)", ok, err)
+	}
+
+	// An admin deletes anyone's review.
+	other, err := r.Mutation().CreateReview(alice, model.CreateReviewInput{
+		RunID: run.ID.String(), Name: "static fire",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles.role = store.RoleAdmin
+	if ok, err := r.Mutation().DeleteReview(subjectCtx("carol"), other.ID); err != nil || !ok {
+		t.Fatalf("DeleteReview as admin = (%v, %v), want (true, nil)", ok, err)
+	}
+
+	// A no-author review (the NULL backfill) is admin-deletable only, and
+	// the bootstrap subject is exempt by construction (the dev stack's
+	// headless credential).
+	legacy := store.Review{
+		ID: uuid.New(), RunID: run.ID, Name: "legacy",
+		Status: store.ReviewStatusRunning, StartedAt: time.Now().UTC(),
+		Metadata: []byte("{}"), SchemaVersion: 1,
+	}
+	reviews.reviews = append(reviews.reviews, legacy)
+	roles.role = store.RoleViewer
+	if _, err := r.Mutation().DeleteReview(subjectCtx("bob"), legacy.ID.String()); err == nil ||
+		!strings.Contains(err.Error(), "creator or the admin role") {
+		t.Fatalf("DeleteReview of a no-author review as viewer = %v, want the creator-or-admin reason", err)
+	}
+	if ok, err := r.Mutation().DeleteReview(testContext(), legacy.ID.String()); err != nil || !ok {
+		t.Fatalf("DeleteReview as bootstrap = (%v, %v), want (true, nil)", ok, err)
 	}
 }
 

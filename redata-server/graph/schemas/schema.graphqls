@@ -378,6 +378,10 @@ type Review {
   # The review's metadata object as a JSON string ("{}" when none).
   metadata: String!
   schemaVersion: Int!
+  # The creator's IdP subject (reviews design A5: the delete gate is
+  # creator-or-admin); null for reviews created before authorship existed
+  # — admin-deletable only.
+  createdBy: String
   # The review's verifications, derived from the check rows and ordered by
   # first-recorded (D2), each with its checks.
   verifications: [ReviewVerification!]!
@@ -405,7 +409,7 @@ type Artifact {
 
 # Review creation (reviews design D1): createReview ← review_started. Any
 # authenticated user may drive the lifecycle (D7 — no role gate in v1);
-# there is no delete mutation in v1.
+# the creator rides the row for the delete gate (A5).
 input CreateReviewInput {
   runId: ID!
   name: String!
@@ -606,13 +610,17 @@ type Mutation {
   deleteAnnotation(id: ID!): Boolean!
   # Review lifecycle (reviews design D1): createReview ← review_started,
   # recordCheckResult ← result_recorded, finishReview ← review_finished.
-  # Any authenticated user may drive them (D7 — no role gate in v1); there
-  # is no delete mutation in v1.
+  # Any authenticated user may drive them (D7 — no role gate in v1).
   createReview(input: CreateReviewInput!): Review!
   # Idempotent on the natural key (D8): a retried mutation cannot duplicate
   # the check row.
   recordCheckResult(input: RecordCheckResultInput!): ReviewCheck!
   finishReview(id: ID!, verdict: ReviewVerdict!, finishedAt: String): Review!
+  # Deleting a review permanently (reviews design A5): the review's check
+  # rows — and with them their offenses — are deleted with it. Gated
+  # creator-or-admin (NULL author: admin only); the UI confirms the
+  # deletion with the destructive idiom. No undo in v1.
+  deleteReview(id: ID!): Boolean!
   # API token issue (auth design "API tokens"): the plaintext rides the
   # answer ONCE — the store keeps only its sha256, and no later read
   # returns it. No scopes in v1: a token is the user's full access.
