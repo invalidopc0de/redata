@@ -20,6 +20,9 @@ import (
 
 // CreateSystem is the resolver for the createSystem field.
 func (r *mutationResolver) CreateSystem(ctx context.Context, input model.NewSystem) (*model.System, error) {
+	if err := r.requireInstanceAdmin(ctx, "creating a system"); err != nil {
+		return nil, err
+	}
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		return nil, errors.New("system name must not be empty")
@@ -48,6 +51,23 @@ func (r *mutationResolver) CreateRun(ctx context.Context, input model.NewRun) (*
 		}
 		systemID = &id
 	}
+	// RBAC (auth design: "Roles"): run creation is an editor write on the
+	// target system; a run with no system resolves against the instance
+	// tier alone.
+	target := instanceWide
+	if systemID != nil {
+		sys, err := r.SystemStore.GetSystem(ctx, *systemID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, errors.New("system not found")
+			}
+			return nil, internalError("createRun", err)
+		}
+		target = writeTarget{SystemID: &sys.ID, GroupID: sys.GroupID, SystemName: sys.Name}
+	}
+	if err := r.requireRole(ctx, target, store.RoleEditor, "creating a run"); err != nil {
+		return nil, err
+	}
 	run, err := r.RunStore.CreateRun(ctx, name, systemID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -68,20 +88,42 @@ func (r *mutationResolver) UpdateRun(ctx context.Context, input model.UpdateRun)
 	if name == "" {
 		return nil, errors.New("run name must not be empty")
 	}
-	run, err := r.RunStore.UpdateRun(ctx, id, name)
+	// RBAC: renaming is an editor write on the run's system.
+	run, err := r.RunStore.GetRun(ctx, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, errors.New("run not found")
 		}
 		return nil, internalError("updateRun", err)
 	}
-	return toModelRun(run), nil
+	if err := r.requireRole(ctx, targetForRun(run), store.RoleEditor, "renaming a run"); err != nil {
+		return nil, err
+	}
+	renamed, err := r.RunStore.UpdateRun(ctx, id, name)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("updateRun", err)
+	}
+	return toModelRun(renamed), nil
 }
 
 // DeleteRun is the resolver for the deleteRun field.
 func (r *mutationResolver) DeleteRun(ctx context.Context, id string) (bool, error) {
 	runID, err := parseID(id, "id")
 	if err != nil {
+		return false, err
+	}
+	// RBAC: run deletion is an admin write on the run's system.
+	run, err := r.RunStore.GetRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("run not found")
+		}
+		return false, internalError("deleteRun", err)
+	}
+	if err := r.requireRole(ctx, targetForRun(run), store.RoleAdmin, "deleting a run"); err != nil {
 		return false, err
 	}
 	if err := r.RunStore.DeleteRun(ctx, runID); err != nil {
@@ -102,6 +144,17 @@ func (r *mutationResolver) SetRunProperty(ctx context.Context, input model.NewRu
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		return nil, errors.New("property name must not be empty")
+	}
+	// RBAC: run properties are editor writes on the run's system.
+	run, err := r.RunStore.GetRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("setRunProperty", err)
+	}
+	if err := r.requireRole(ctx, targetForRun(run), store.RoleEditor, "setting run properties"); err != nil {
+		return nil, err
 	}
 	property, err := r.PropertyStore.SetProperty(ctx, runID, name, input.Value)
 	if err != nil {
@@ -129,7 +182,25 @@ func (r *mutationResolver) UpdateRunProperty(ctx context.Context, input model.Up
 	if err != nil {
 		return nil, err
 	}
-	property, err := r.PropertyStore.UpdateProperty(ctx, id, input.Value)
+	// RBAC: the property's run carries the system the write is scoped to.
+	property, err := r.PropertyStore.GetProperty(ctx, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("property not found")
+		}
+		return nil, internalError("updateRunProperty", err)
+	}
+	run, err := r.RunStore.GetRun(ctx, property.RunID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("updateRunProperty", err)
+	}
+	if err := r.requireRole(ctx, targetForRun(run), store.RoleEditor, "updating run properties"); err != nil {
+		return nil, err
+	}
+	property, err = r.PropertyStore.UpdateProperty(ctx, id, input.Value)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, errors.New("property not found")
@@ -151,6 +222,24 @@ func (r *mutationResolver) UpdateRunProperty(ctx context.Context, input model.Up
 func (r *mutationResolver) DeleteRunProperty(ctx context.Context, id string) (bool, error) {
 	propertyID, err := parseID(id, "id")
 	if err != nil {
+		return false, err
+	}
+	// RBAC: the property's run carries the system the write is scoped to.
+	property, err := r.PropertyStore.GetProperty(ctx, propertyID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("property not found")
+		}
+		return false, internalError("deleteRunProperty", err)
+	}
+	run, err := r.RunStore.GetRun(ctx, property.RunID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("run not found")
+		}
+		return false, internalError("deleteRunProperty", err)
+	}
+	if err := r.requireRole(ctx, targetForRun(run), store.RoleEditor, "deleting run properties"); err != nil {
 		return false, err
 	}
 	if err := r.PropertyStore.DeleteProperty(ctx, propertyID); err != nil {
@@ -239,6 +328,28 @@ func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.P
 		return nil, fmt.Errorf("channel not found: %s", strings.Join(unknown, ", "))
 	}
 
+	// RBAC: the matrix does not list snapshot capture among the editor
+	// writes; a write it does not grant falls to the admin tier (the
+	// conservative reading of "roles gate writes"). A capture can span
+	// runs — every captured run's system must grant admin.
+	seenRuns := make(map[uuid.UUID]struct{})
+	for _, ch := range resolved {
+		if _, done := seenRuns[ch.RunID]; done {
+			continue
+		}
+		seenRuns[ch.RunID] = struct{}{}
+		run, err := r.RunStore.GetRun(ctx, ch.RunID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, errors.New("run not found")
+			}
+			return nil, internalError("createPlotSnapshot", err)
+		}
+		if err := r.requireRole(ctx, targetForRun(run), store.RoleAdmin, "capturing a plot snapshot"); err != nil {
+			return nil, err
+		}
+	}
+
 	channels := make([]store.PlotSnapshotChannel, 0, len(resolved))
 	for _, ch := range resolved {
 		channels = append(channels, store.PlotSnapshotChannel{
@@ -307,11 +418,16 @@ func (r *mutationResolver) CreateAnnotation(ctx context.Context, input model.Ann
 		}
 		end = &parsed
 	}
-	if _, err := r.RunStore.GetRun(ctx, runID); err != nil {
+	run, err := r.RunStore.GetRun(ctx, runID)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, errors.New("run not found")
 		}
 		return nil, internalError("createAnnotation", err)
+	}
+	// RBAC: tag creation is an editor write on the tag's run's system.
+	if err := r.requireRole(ctx, targetForRun(run), store.RoleEditor, "creating a tag"); err != nil {
+		return nil, err
 	}
 	var channelID *uuid.UUID
 	if input.ChannelID != nil {
@@ -331,6 +447,9 @@ func (r *mutationResolver) CreateAnnotation(ctx context.Context, input model.Ann
 		}
 		channelID = &id
 	}
+	// The author rides the row (auth design: "Roles" — the author-or-admin
+	// management rule); the wall guarantees the subject.
+	subject, _ := auth.SubjectFromContext(ctx)
 	annotation, err := r.AnnotationStore.CreateAnnotation(ctx, store.AnnotationCreate{
 		RunID:     runID,
 		ChannelID: channelID,
@@ -338,6 +457,7 @@ func (r *mutationResolver) CreateAnnotation(ctx context.Context, input model.Ann
 		TEnd:      end,
 		Name:      name,
 		Metadata:  toStoreKeyValues(input.Metadata),
+		CreatedBy: &subject,
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -358,6 +478,19 @@ func (r *mutationResolver) UpdateAnnotation(ctx context.Context, id string, name
 	if err != nil {
 		return nil, err
 	}
+	// RBAC (the REQ-ann.manage amendment, auth design: "Roles"): the
+	// author may always manage their own tag; admins manage tags on the
+	// tag's run's system; nobody else.
+	annotation, err := r.AnnotationStore.GetAnnotation(ctx, tagID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("tag not found")
+		}
+		return nil, internalError("updateAnnotation", err)
+	}
+	if err := r.authorizeTagManagement(ctx, annotation, "managing this tag"); err != nil {
+		return nil, err
+	}
 	var nameParam *string
 	if name != nil {
 		trimmed := strings.TrimSpace(*name)
@@ -371,7 +504,7 @@ func (r *mutationResolver) UpdateAnnotation(ctx context.Context, id string, name
 		kvs := toStoreKeyValues(metadata)
 		metadataParam = &kvs
 	}
-	annotation, err := r.AnnotationStore.UpdateAnnotation(ctx, tagID, store.AnnotationUpdate{
+	annotation, err = r.AnnotationStore.UpdateAnnotation(ctx, tagID, store.AnnotationUpdate{
 		Name:     nameParam,
 		Metadata: metadataParam,
 	})
@@ -390,6 +523,17 @@ func (r *mutationResolver) UpdateAnnotation(ctx context.Context, id string, name
 func (r *mutationResolver) DeleteAnnotation(ctx context.Context, id string) (bool, error) {
 	tagID, err := parseID(id, "id")
 	if err != nil {
+		return false, err
+	}
+	// RBAC: the author-or-admin rule (see UpdateAnnotation).
+	annotation, err := r.AnnotationStore.GetAnnotation(ctx, tagID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("tag not found")
+		}
+		return false, internalError("deleteAnnotation", err)
+	}
+	if err := r.authorizeTagManagement(ctx, annotation, "managing this tag"); err != nil {
 		return false, err
 	}
 	if err := r.AnnotationStore.DeleteAnnotation(ctx, tagID); err != nil {
@@ -441,6 +585,86 @@ func (r *mutationResolver) RevokeAPIToken(ctx context.Context, id string) (bool,
 	}
 	if !revoked {
 		return false, errors.New("token not found")
+	}
+	return true, nil
+}
+
+// SetRole is the resolver for the setRole field (auth design: "Roles"):
+// setting or clearing one subject's role at one scope. Instance admins
+// only; the subject and the scope must exist (the loud-reference
+// convention); a null role clears the row, and clearing is idempotent.
+func (r *mutationResolver) SetRole(ctx context.Context, subject string, scopeType model.RoleScope, scopeID *string, role *model.Role) (bool, error) {
+	if err := r.requireInstanceAdmin(ctx, "managing roles"); err != nil {
+		return false, err
+	}
+	exists, err := r.userExists(ctx, subject)
+	if err != nil {
+		return false, err
+	}
+	if !exists {
+		return false, errors.New("user not found")
+	}
+	var (
+		storeScopeType store.RoleScopeType
+		storeScopeID   *uuid.UUID
+	)
+	switch scopeType {
+	case model.RoleScopeInstance:
+		if scopeID != nil {
+			return false, errors.New("the instance scope takes no scope id")
+		}
+		storeScopeType = store.RoleScopeInstance
+	case model.RoleScopeGroup:
+		if scopeID == nil {
+			return false, errors.New("scopeId is required for the GROUP scope")
+		}
+		id, err := parseID(*scopeID, "scopeId")
+		if err != nil {
+			return false, err
+		}
+		groups, err := r.GroupStore.ListGroups(ctx)
+		if err != nil {
+			return false, internalError("setRole", err)
+		}
+		found := false
+		for _, g := range groups {
+			if g.ID == id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false, errors.New("group not found")
+		}
+		storeScopeType = store.RoleScopeGroup
+		storeScopeID = &id
+	case model.RoleScopeSystem:
+		if scopeID == nil {
+			return false, errors.New("scopeId is required for the SYSTEM scope")
+		}
+		id, err := parseID(*scopeID, "scopeId")
+		if err != nil {
+			return false, err
+		}
+		if _, err := r.SystemStore.GetSystem(ctx, id); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return false, errors.New("system not found")
+			}
+			return false, internalError("setRole", err)
+		}
+		storeScopeType = store.RoleScopeSystem
+		storeScopeID = &id
+	default:
+		return false, fmt.Errorf("unknown scope type %q", scopeType)
+	}
+	if role == nil {
+		if err := r.RoleStore.ClearRole(ctx, subject, storeScopeType, storeScopeID); err != nil {
+			return false, internalError("setRole", err)
+		}
+		return true, nil
+	}
+	if err := r.RoleStore.SetRole(ctx, subject, storeScopeType, storeScopeID, fromModelRole(role)); err != nil {
+		return false, internalError("setRole", err)
 	}
 	return true, nil
 }
@@ -897,6 +1121,68 @@ func (r *queryResolver) APITokens(ctx context.Context) ([]*model.APIToken, error
 	models := make([]*model.APIToken, 0, len(tokens))
 	for _, tok := range tokens {
 		models = append(models, toModelAPIToken(tok))
+	}
+	return models, nil
+}
+
+// Me is the resolver for the me field: the caller's own authorization
+// posture (auth design: "Roles"). The bootstrap subject is exempt from
+// RBAC by construction, so it holds the instance admin's posture.
+func (r *queryResolver) Me(ctx context.Context) (*model.Me, error) {
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return nil, errors.New("unauthenticated")
+	}
+	if subject == auth.BootstrapSubject {
+		return &model.Me{Subject: subject, IsAdmin: true}, nil
+	}
+	isAdmin, err := r.RoleStore.IsInstanceAdmin(ctx, subject)
+	if err != nil {
+		return nil, internalError("isInstanceAdmin", err)
+	}
+	return &model.Me{Subject: subject, IsAdmin: isAdmin}, nil
+}
+
+// Users is the resolver for the users field (auth design: "Roles"): the
+// signed-in users for the roles panel's picker. Instance admins only —
+// there is no standalone user administration in v1.
+func (r *queryResolver) Users(ctx context.Context) ([]*model.User, error) {
+	if err := r.requireInstanceAdmin(ctx, "listing users"); err != nil {
+		return nil, err
+	}
+	users, err := r.RoleStore.ListAuthUsers(ctx)
+	if err != nil {
+		return nil, internalError("users", err)
+	}
+	models := make([]*model.User, 0, len(users))
+	for _, u := range users {
+		models = append(models, &model.User{Subject: u.Subject, Email: u.Email, Name: u.Name})
+	}
+	return models, nil
+}
+
+// Roles is the resolver for the roles field (auth design: "Roles"): one
+// subject's role state across every scope — the instance row, then each
+// group, then each system. Instance admins only; an unknown subject is a
+// "user not found" error (the loud-reference convention).
+func (r *queryResolver) Roles(ctx context.Context, subject string) ([]*model.RoleState, error) {
+	if err := r.requireInstanceAdmin(ctx, "reading roles"); err != nil {
+		return nil, err
+	}
+	exists, err := r.userExists(ctx, subject)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, errors.New("user not found")
+	}
+	states, err := r.RoleStore.RoleStates(ctx, subject)
+	if err != nil {
+		return nil, internalError("roles", err)
+	}
+	models := make([]*model.RoleState, 0, len(states))
+	for _, s := range states {
+		models = append(models, toModelRoleState(s))
 	}
 	return models, nil
 }

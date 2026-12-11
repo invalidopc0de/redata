@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/invalidopc0de/redata-server/internal/auth"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
 
@@ -49,6 +50,13 @@ type RunLookup interface {
 	GetRun(ctx context.Context, id uuid.UUID) (store.Run, error)
 }
 
+// RoleResolver is the RBAC seam the upload handler needs (auth design:
+// "Roles"): the subject's effective role on a system. The PostgreSQL
+// store's RoleStore satisfies it.
+type RoleResolver interface {
+	ResolveRole(ctx context.Context, subject string, systemID, groupID *uuid.UUID) (store.Role, error)
+}
+
 // JobWrites is the job-store slice the upload handler needs.
 type JobWrites interface {
 	CreateIngestJob(ctx context.Context, in store.IngestJobCreate) (store.IngestJob, bool, error)
@@ -81,6 +89,7 @@ type JobQueue interface {
 type UploadHandler struct {
 	runs           RunLookup
 	jobs           JobWrites
+	roles          RoleResolver
 	sink           UploadSink
 	queue          JobQueue
 	maxUploadBytes int64
@@ -89,10 +98,11 @@ type UploadHandler struct {
 
 // NewUploadHandler builds the handler; maxUploadBytes <= 0 disables the cap
 // (not recommended).
-func NewUploadHandler(runs RunLookup, jobs JobWrites, sink UploadSink, queue JobQueue, maxUploadBytes int64) *UploadHandler {
+func NewUploadHandler(runs RunLookup, jobs JobWrites, roles RoleResolver, sink UploadSink, queue JobQueue, maxUploadBytes int64) *UploadHandler {
 	return &UploadHandler{
 		runs:           runs,
 		jobs:           jobs,
+		roles:          roles,
 		sink:           sink,
 		queue:          queue,
 		maxUploadBytes: maxUploadBytes,
@@ -105,6 +115,41 @@ type uploadResponse struct {
 	Status string    `json:"status"`
 }
 
+// authorizeUpload checks the caller's effective role on the run's system
+// (the wall guarantees a subject on the API paths). It reports the HTTP
+// status and reason for a denial, or 0 when the write is granted. The
+// bootstrap subject is exempt by construction — the dev stack's headless
+// credential (the GraphQL surface's requireRole carries the same rule).
+func (h *UploadHandler) authorizeUpload(r *http.Request, run store.Run) (int, string) {
+	subject, ok := auth.SubjectFromContext(r.Context())
+	if !ok {
+		return http.StatusUnauthorized, "unauthenticated"
+	}
+	if subject == auth.BootstrapSubject {
+		return 0, ""
+	}
+	var systemID, groupID *uuid.UUID
+	systemName := ""
+	if run.System != nil {
+		systemID = &run.System.ID
+		groupID = run.System.GroupID
+		systemName = run.System.Name
+	}
+	role, err := h.roles.ResolveRole(r.Context(), subject, systemID, groupID)
+	if err != nil {
+		log.Printf("redata-server: resolving role for %v: %v", subject, err)
+		return http.StatusInternalServerError, "role lookup failed"
+	}
+	if role.Rank() < store.RoleEditor.Rank() {
+		scope := " instance-wide"
+		if systemID != nil {
+			scope = fmt.Sprintf(" on system %q", systemName)
+		}
+		return http.StatusForbidden, fmt.Sprintf("uploading to a run requires the editor role%s", scope)
+	}
+	return 0, ""
+}
+
 func (h *UploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed; use POST")
@@ -115,7 +160,8 @@ func (h *UploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid run id")
 		return
 	}
-	if _, err := h.runs.GetRun(r.Context(), runID); err != nil {
+	run, err := h.runs.GetRun(r.Context(), runID)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeJSONError(w, http.StatusNotFound, "run not found")
 		} else {
@@ -125,6 +171,14 @@ func (h *UploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			log.Printf("redata-server: checking run %v: %v", runID, err)
 			writeJSONError(w, http.StatusInternalServerError, "run lookup failed")
 		}
+		return
+	}
+	// RBAC (auth design: "Roles"): an upload is a write — the editor tier
+	// on the run's system. The REST surface answers 403 where the GraphQL
+	// surface answers an error; the reason rides the body verbatim either
+	// way.
+	if status, reason := h.authorizeUpload(r, run); status != 0 {
+		writeJSONError(w, status, reason)
 		return
 	}
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {

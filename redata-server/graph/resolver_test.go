@@ -10,10 +10,20 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/invalidopc0de/redata-server/graph/model"
+	"github.com/invalidopc0de/redata-server/internal/auth"
 	"github.com/invalidopc0de/redata-server/internal/series"
 	"github.com/invalidopc0de/redata-server/internal/stats"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
+
+// testContext is the wall's subject on a test context: these tests drive
+// the resolvers directly (no wall in front), and the bootstrap subject is
+// exempt from RBAC by construction — so they stay about what they tested
+// before roles. The enforcement pins use fake role stores with ordinary
+// subjects.
+func testContext() context.Context {
+	return auth.WithSubject(context.Background(), auth.BootstrapSubject)
+}
 
 // The fakes below implement the store interfaces in memory so resolver
 // behavior (validation, error mapping, clamping, model conversion) can be
@@ -38,6 +48,18 @@ func (f *fakeSystems) ListSystems(_ context.Context) ([]store.System, error) {
 		return nil, f.err
 	}
 	return f.systems, nil
+}
+
+func (f *fakeSystems) GetSystem(_ context.Context, id uuid.UUID) (store.System, error) {
+	if f.err != nil {
+		return store.System{}, f.err
+	}
+	for _, s := range f.systems {
+		if s.ID == id {
+			return s, nil
+		}
+	}
+	return store.System{}, store.ErrNotFound
 }
 
 type fakeRuns struct {
@@ -204,6 +226,18 @@ func (f *fakeProps) ListProperties(_ context.Context, runID uuid.UUID) ([]store.
 	return f.listFor(runID), nil
 }
 
+func (f *fakeProps) GetProperty(_ context.Context, id uuid.UUID) (store.RunProperty, error) {
+	if f.err != nil {
+		return store.RunProperty{}, f.err
+	}
+	for _, p := range f.props {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	return store.RunProperty{}, store.ErrNotFound
+}
+
 // listFor returns a run's properties ordered by insertion; mirrors the
 // store's ORDER BY name closely enough for resolver tests.
 func (f *fakeProps) listFor(runID uuid.UUID) []store.RunProperty {
@@ -235,7 +269,7 @@ func strPtr(s string) *string { return &s }
 
 func TestCreateSystemRejectsEmptyName(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
-	_, err := r.Mutation().CreateSystem(context.Background(), model.NewSystem{Name: "   "})
+	_, err := r.Mutation().CreateSystem(testContext(), model.NewSystem{Name: "   "})
 	if err == nil || !strings.Contains(err.Error(), "must not be empty") {
 		t.Fatalf("err = %v, want empty-name error", err)
 	}
@@ -244,7 +278,7 @@ func TestCreateSystemRejectsEmptyName(t *testing.T) {
 func TestCreateSystemDuplicate(t *testing.T) {
 	fake := &fakeSystems{err: store.ErrAlreadyExists}
 	r := newTestResolver(fake, &fakeRuns{}, &fakeProps{})
-	_, err := r.Mutation().CreateSystem(context.Background(), model.NewSystem{Name: "dup"})
+	_, err := r.Mutation().CreateSystem(testContext(), model.NewSystem{Name: "dup"})
 	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("err = %v, want already-exists error", err)
 	}
@@ -252,9 +286,9 @@ func TestCreateSystemDuplicate(t *testing.T) {
 
 func TestCreateRunHappyPath(t *testing.T) {
 	sysID := uuid.New()
-	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
+	r := newTestResolver(&fakeSystems{systems: []store.System{{ID: sysID, Name: "pad"}}}, &fakeRuns{}, &fakeProps{})
 
-	run, err := r.Mutation().CreateRun(context.Background(), model.NewRun{
+	run, err := r.Mutation().CreateRun(testContext(), model.NewRun{
 		Name:     "  static fire #1  ",
 		SystemID: strPtr(sysID.String()),
 	})
@@ -284,7 +318,7 @@ func TestCreateRunHappyPath(t *testing.T) {
 func TestCreateRunUnknownSystem(t *testing.T) {
 	runs := &fakeRuns{err: store.ErrNotFound}
 	r := newTestResolver(&fakeSystems{}, runs, &fakeProps{})
-	_, err := r.Mutation().CreateRun(context.Background(), model.NewRun{
+	_, err := r.Mutation().CreateRun(testContext(), model.NewRun{
 		Name:     "orphan",
 		SystemID: strPtr(uuid.New().String()),
 	})
@@ -295,7 +329,7 @@ func TestCreateRunUnknownSystem(t *testing.T) {
 
 func TestCreateRunInvalidSystemID(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
-	_, err := r.Mutation().CreateRun(context.Background(), model.NewRun{
+	_, err := r.Mutation().CreateRun(testContext(), model.NewRun{
 		Name:     "bad",
 		SystemID: strPtr("not-a-uuid"),
 	})
@@ -306,7 +340,7 @@ func TestCreateRunInvalidSystemID(t *testing.T) {
 
 func TestRunQueryMissingIsNull(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
-	run, err := r.Query().Run(context.Background(), uuid.New().String())
+	run, err := r.Query().Run(testContext(), uuid.New().String())
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -317,7 +351,7 @@ func TestRunQueryMissingIsNull(t *testing.T) {
 
 func TestRunQueryInvalidID(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
-	_, err := r.Query().Run(context.Background(), "nope")
+	_, err := r.Query().Run(testContext(), "nope")
 	if err == nil || !strings.Contains(err.Error(), "must be a UUID") {
 		t.Fatalf("err = %v, want UUID validation error", err)
 	}
@@ -339,7 +373,7 @@ func TestRunsClampLimitAndOffset(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			runs := &fakeRuns{}
 			r := newTestResolver(&fakeSystems{}, runs, &fakeProps{})
-			if _, err := r.Query().Runs(context.Background(), tt.limit, tt.offset,
+			if _, err := r.Query().Runs(testContext(), tt.limit, tt.offset,
 				nil, nil, nil, nil, nil, nil, nil); err != nil {
 				t.Fatalf("Runs: %v", err)
 			}
@@ -353,7 +387,7 @@ func TestRunsClampLimitAndOffset(t *testing.T) {
 
 func TestRunsEmptyListIsNotNull(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
-	runs, err := r.Query().Runs(context.Background(), nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	runs, err := r.Query().Runs(testContext(), nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("Runs: %v", err)
 	}
@@ -367,7 +401,7 @@ func TestRunsFilterPassThrough(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, runs, &fakeProps{})
 	sysID := uuid.New().String()
 	groupID := uuid.New().String()
-	if _, err := r.Query().Runs(context.Background(),
+	if _, err := r.Query().Runs(testContext(),
 		int32Ptr(100), int32Ptr(5),
 		strPtr(sysID), strPtr(groupID), strPtr("static fire"),
 		strPtr("2026-12-01T00:00:00Z"), strPtr("2026-12-31T23:59:59Z"),
@@ -402,7 +436,7 @@ func TestRunsFilterPassThrough(t *testing.T) {
 func TestRunsFilterEmptyNameIsNoFilter(t *testing.T) {
 	runs := &fakeRuns{}
 	r := newTestResolver(&fakeSystems{}, runs, &fakeProps{})
-	if _, err := r.Query().Runs(context.Background(),
+	if _, err := r.Query().Runs(testContext(),
 		nil, nil, nil, nil, strPtr("   "), nil, nil, nil, nil,
 	); err != nil {
 		t.Fatalf("Runs: %v", err)
@@ -426,7 +460,7 @@ func TestRunsFilterInvalidInputs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
-			_, err := r.Query().Runs(context.Background(),
+			_, err := r.Query().Runs(testContext(),
 				nil, nil, tt.systemID, tt.groupID, nil, tt.from, tt.to, nil, nil)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want a %s validation error", err, tt.want)
@@ -442,7 +476,7 @@ func TestGroupsRollups(t *testing.T) {
 		{ID: uuid.New(), ParentID: &parentID, Name: "Pad A", SystemCount: 1, RunCount: 4},
 	}}
 	r := &Resolver{GroupStore: groups}
-	got, err := r.Query().Groups(context.Background())
+	got, err := r.Query().Groups(testContext())
 	if err != nil {
 		t.Fatalf("Groups: %v", err)
 	}
@@ -462,7 +496,7 @@ func TestGroupsRollups(t *testing.T) {
 
 func TestGroupsEmptyListIsNotNull(t *testing.T) {
 	r := &Resolver{GroupStore: &fakeGroups{}}
-	groups, err := r.Query().Groups(context.Background())
+	groups, err := r.Query().Groups(testContext())
 	if err != nil {
 		t.Fatalf("Groups: %v", err)
 	}
@@ -475,7 +509,7 @@ func TestSnapshotCitations(t *testing.T) {
 	runID := uuid.New()
 	snaps := &fakeSnapshotStore{citations: map[uuid.UUID]int{runID: 3}}
 	r := &Resolver{SnapshotStore: snaps}
-	count, err := r.Query().SnapshotCitations(context.Background(), runID.String())
+	count, err := r.Query().SnapshotCitations(testContext(), runID.String())
 	if err != nil {
 		t.Fatalf("SnapshotCitations: %v", err)
 	}
@@ -484,7 +518,7 @@ func TestSnapshotCitations(t *testing.T) {
 	}
 
 	// An uncited run counts zero — the count is a query, not a loud reference.
-	zero, err := r.Query().SnapshotCitations(context.Background(), uuid.New().String())
+	zero, err := r.Query().SnapshotCitations(testContext(), uuid.New().String())
 	if err != nil {
 		t.Fatalf("SnapshotCitations uncited: %v", err)
 	}
@@ -492,7 +526,7 @@ func TestSnapshotCitations(t *testing.T) {
 		t.Errorf("uncited count = %d, want 0", zero)
 	}
 
-	if _, err := r.Query().SnapshotCitations(context.Background(), "nope"); err == nil ||
+	if _, err := r.Query().SnapshotCitations(testContext(), "nope"); err == nil ||
 		!strings.Contains(err.Error(), "runId") {
 		t.Fatalf("err = %v, want a runId validation error", err)
 	}
@@ -500,7 +534,7 @@ func TestSnapshotCitations(t *testing.T) {
 
 func TestUpdateRunNotFound(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
-	_, err := r.Mutation().UpdateRun(context.Background(), model.UpdateRun{
+	_, err := r.Mutation().UpdateRun(testContext(), model.UpdateRun{
 		ID:   uuid.New().String(),
 		Name: "x",
 	})
@@ -513,15 +547,15 @@ func TestDeleteRun(t *testing.T) {
 	runs := &fakeRuns{}
 	r := newTestResolver(&fakeSystems{}, runs, &fakeProps{})
 
-	created, err := runs.CreateRun(context.Background(), "gone soon", nil)
+	created, err := runs.CreateRun(testContext(), "gone soon", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ok, err := r.Mutation().DeleteRun(context.Background(), created.ID.String())
+	ok, err := r.Mutation().DeleteRun(testContext(), created.ID.String())
 	if err != nil || !ok {
 		t.Fatalf("DeleteRun = (%v, %v), want (true, nil)", ok, err)
 	}
-	_, err = r.Mutation().DeleteRun(context.Background(), created.ID.String())
+	_, err = r.Mutation().DeleteRun(testContext(), created.ID.String())
 	if err == nil || err.Error() != "run not found" {
 		t.Fatalf("second DeleteRun err = %v, want 'run not found'", err)
 	}
@@ -533,7 +567,7 @@ func TestSetRunProperty(t *testing.T) {
 	runID := uuid.New()
 	seedRun(r, runID, "run")
 
-	property, err := r.Mutation().SetRunProperty(context.Background(), model.NewRunProperty{
+	property, err := r.Mutation().SetRunProperty(testContext(), model.NewRunProperty{
 		RunID: runID.String(),
 		Name:  "  thrust  ",
 		Value: "12k lbf",
@@ -570,12 +604,12 @@ func TestUpdateRunPropertyPopulatesRun(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, props)
 	runID := uuid.New()
 	seedRun(r, runID, "run")
-	pr, err := props.SetProperty(context.Background(), runID, "k", "v1")
+	pr, err := props.SetProperty(testContext(), runID, "k", "v1")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := r.Mutation().UpdateRunProperty(context.Background(), model.UpdateRunProperty{
+	got, err := r.Mutation().UpdateRunProperty(testContext(), model.UpdateRunProperty{
 		ID:    pr.ID.String(),
 		Value: "v2",
 	})
@@ -597,14 +631,14 @@ func TestRunPropertiesPopulatesRun(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, props)
 	runID := uuid.New()
 	seedRun(r, runID, "run")
-	if _, err := props.SetProperty(context.Background(), runID, "a", "1"); err != nil {
+	if _, err := props.SetProperty(testContext(), runID, "a", "1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := props.SetProperty(context.Background(), runID, "b", "2"); err != nil {
+	if _, err := props.SetProperty(testContext(), runID, "b", "2"); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := r.Query().RunProperties(context.Background(), runID.String())
+	got, err := r.Query().RunProperties(testContext(), runID.String())
 	if err != nil {
 		t.Fatalf("RunProperties: %v", err)
 	}
@@ -631,11 +665,11 @@ func TestNestedRunPropertiesCarryTheirRun(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, runs, props)
 	runID := uuid.New()
 	seedRun(r, runID, "run")
-	if _, err := props.SetProperty(context.Background(), runID, "k", "v"); err != nil {
+	if _, err := props.SetProperty(testContext(), runID, "k", "v"); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := r.Query().Run(context.Background(), runID.String())
+	got, err := r.Query().Run(testContext(), runID.String())
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -664,11 +698,11 @@ func TestStampedRunNestedPropertiesCarryTheirRun(t *testing.T) {
 	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
 	r.RunStore = runs
 	runID, _ := tsChannelFixture(r)
-	if _, err := props.SetProperty(context.Background(), runID, "k", "v"); err != nil {
+	if _, err := props.SetProperty(testContext(), runID, "k", "v"); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := r.Query().RunChannels(context.Background(), runID.String(), nil)
+	got, err := r.Query().RunChannels(testContext(), runID.String(), nil)
 	if err != nil {
 		t.Fatalf("RunChannels: %v", err)
 	}
@@ -686,7 +720,7 @@ func TestStampedRunNestedPropertiesCarryTheirRun(t *testing.T) {
 func TestSetRunPropertyUnknownRun(t *testing.T) {
 	props := &fakeProps{err: store.ErrNotFound}
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, props)
-	_, err := r.Mutation().SetRunProperty(context.Background(), model.NewRunProperty{
+	_, err := r.Mutation().SetRunProperty(testContext(), model.NewRunProperty{
 		RunID: uuid.New().String(),
 		Name:  "k",
 		Value: "v",
@@ -698,7 +732,7 @@ func TestSetRunPropertyUnknownRun(t *testing.T) {
 
 func TestUpdateRunPropertyNotFound(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
-	_, err := r.Mutation().UpdateRunProperty(context.Background(), model.UpdateRunProperty{
+	_, err := r.Mutation().UpdateRunProperty(testContext(), model.UpdateRunProperty{
 		ID:    uuid.New().String(),
 		Value: "v",
 	})
@@ -711,16 +745,17 @@ func TestDeleteRunProperty(t *testing.T) {
 	props := &fakeProps{}
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, props)
 	runID := uuid.New()
+	seedRun(r, runID, "run")
 
-	pr, err := props.SetProperty(context.Background(), runID, "k", "v")
+	pr, err := props.SetProperty(testContext(), runID, "k", "v")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ok, err := r.Mutation().DeleteRunProperty(context.Background(), pr.ID.String())
+	ok, err := r.Mutation().DeleteRunProperty(testContext(), pr.ID.String())
 	if err != nil || !ok {
 		t.Fatalf("DeleteRunProperty = (%v, %v), want (true, nil)", ok, err)
 	}
-	_, err = r.Mutation().DeleteRunProperty(context.Background(), pr.ID.String())
+	_, err = r.Mutation().DeleteRunProperty(testContext(), pr.ID.String())
 	if err == nil || err.Error() != "property not found" {
 		t.Fatalf("second delete err = %v, want 'property not found'", err)
 	}
@@ -728,7 +763,7 @@ func TestDeleteRunProperty(t *testing.T) {
 
 func TestRunPropertiesEmptyForUnknownRun(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{})
-	props, err := r.Query().RunProperties(context.Background(), uuid.New().String())
+	props, err := r.Query().RunProperties(testContext(), uuid.New().String())
 	if err != nil {
 		t.Fatalf("RunProperties: %v", err)
 	}
@@ -740,7 +775,7 @@ func TestRunPropertiesEmptyForUnknownRun(t *testing.T) {
 func TestInternalErrorsDoNotLeak(t *testing.T) {
 	boom := errors.New("dial tcp 10.0.0.5:5432: connect: connection refused (internal)")
 	r := newTestResolver(&fakeSystems{err: boom}, &fakeRuns{}, &fakeProps{})
-	_, err := r.Query().Systems(context.Background())
+	_, err := r.Query().Systems(testContext())
 	if err == nil {
 		t.Fatal("err = nil, want generic internal error")
 	}
@@ -1042,7 +1077,7 @@ func TestRunChannelsListsAndErrors(t *testing.T) {
 	r := newTsTestResolver(channels, &fakeIngestStore{}, &fakeSeriesReader{})
 	runID, ch := tsChannelFixture(r)
 
-	got, err := r.Query().RunChannels(context.Background(), runID.String(), nil)
+	got, err := r.Query().RunChannels(testContext(), runID.String(), nil)
 	if err != nil {
 		t.Fatalf("RunChannels: %v", err)
 	}
@@ -1090,11 +1125,11 @@ func TestRunChannelsListsAndErrors(t *testing.T) {
 		t.Errorf("channel.stream.run = %+v, want the fixture run", got[0].Stream.Run)
 	}
 
-	unknown, err := r.Query().RunChannels(context.Background(), uuid.New().String(), nil)
+	unknown, err := r.Query().RunChannels(testContext(), uuid.New().String(), nil)
 	if err == nil || err.Error() != "run not found" {
 		t.Errorf("unknown run = (%v, %v), want 'run not found'", unknown, err)
 	}
-	if _, err := r.Query().RunChannels(context.Background(), "nope", nil); err == nil ||
+	if _, err := r.Query().RunChannels(testContext(), "nope", nil); err == nil ||
 		!strings.Contains(err.Error(), "must be a UUID") {
 		t.Errorf("bad id err = %v, want UUID validation", err)
 	}
@@ -1130,7 +1165,7 @@ func TestRunChannelValueTypeWire(t *testing.T) {
 	limitCh.ValueType = &limit
 	cs.byRun[runID] = []store.TsChannel{valveCh, limitCh}
 
-	got, err := r.Query().RunChannels(context.Background(), runID.String(), nil)
+	got, err := r.Query().RunChannels(testContext(), runID.String(), nil)
 	if err != nil {
 		t.Fatalf("RunChannels: %v", err)
 	}
@@ -1171,7 +1206,7 @@ func TestRunStreams(t *testing.T) {
 	}
 	cs.byRun[runID] = append(cs.byRun[runID], altitude)
 
-	got, err := r.Query().RunStreams(context.Background(), runID.String())
+	got, err := r.Query().RunStreams(testContext(), runID.String())
 	if err != nil {
 		t.Fatalf("RunStreams: %v", err)
 	}
@@ -1205,11 +1240,11 @@ func TestRunStreams(t *testing.T) {
 
 	// An unknown run is a loud "run not found" (the runChannels convention);
 	// a malformed id fails UUID validation.
-	if _, err := r.Query().RunStreams(context.Background(), uuid.New().String()); err == nil ||
+	if _, err := r.Query().RunStreams(testContext(), uuid.New().String()); err == nil ||
 		err.Error() != "run not found" {
 		t.Errorf("unknown run err = %v, want 'run not found'", err)
 	}
-	if _, err := r.Query().RunStreams(context.Background(), "nope"); err == nil ||
+	if _, err := r.Query().RunStreams(testContext(), "nope"); err == nil ||
 		!strings.Contains(err.Error(), "must be a UUID") {
 		t.Errorf("bad id err = %v, want UUID validation", err)
 	}
@@ -1236,7 +1271,7 @@ func TestRunChannelsStreamFilter(t *testing.T) {
 
 	// The filter is the tree's per-stream lazy load (design D6): only the
 	// stream's channels, each carrying its qualified identity.
-	got, err := r.Query().RunChannels(context.Background(), runID.String(), strPtr(gps.ID.String()))
+	got, err := r.Query().RunChannels(testContext(), runID.String(), strPtr(gps.ID.String()))
 	if err != nil {
 		t.Fatalf("RunChannels(streamId): %v", err)
 	}
@@ -1249,18 +1284,18 @@ func TestRunChannelsStreamFilter(t *testing.T) {
 
 	// An unknown (or another run's) stream id yields an empty list — the
 	// filter is a query, while the run itself stays a loud reference.
-	none, err := r.Query().RunChannels(context.Background(), runID.String(), strPtr(uuid.New().String()))
+	none, err := r.Query().RunChannels(testContext(), runID.String(), strPtr(uuid.New().String()))
 	if err != nil || len(none) != 0 {
 		t.Errorf("unknown streamId = (%v, %v), want (empty, nil)", none, err)
 	}
-	if _, err := r.Query().RunChannels(context.Background(), runID.String(), strPtr(gps.ID.String())); err != nil {
+	if _, err := r.Query().RunChannels(testContext(), runID.String(), strPtr(gps.ID.String())); err != nil {
 		t.Errorf("run-not-found precedence broken: %v", err)
 	}
-	if _, err := r.Query().RunChannels(context.Background(), uuid.New().String(), strPtr(gps.ID.String())); err == nil ||
+	if _, err := r.Query().RunChannels(testContext(), uuid.New().String(), strPtr(gps.ID.String())); err == nil ||
 		err.Error() != "run not found" {
 		t.Errorf("unknown run err = %v, want 'run not found'", err)
 	}
-	if _, err := r.Query().RunChannels(context.Background(), runID.String(), strPtr("nope")); err == nil ||
+	if _, err := r.Query().RunChannels(testContext(), runID.String(), strPtr("nope")); err == nil ||
 		!strings.Contains(err.Error(), "must be a UUID") {
 		t.Errorf("bad streamId err = %v, want UUID validation", err)
 	}
@@ -1269,7 +1304,7 @@ func TestRunChannelsStreamFilter(t *testing.T) {
 	// impossible in a healthy DB): fail loud, never a nil non-null `stream`
 	// — the S-1 discipline extended to the stream stamp.
 	r.StreamStore.(*fakeStreamStore).byRun = nil
-	if _, err := r.Query().RunChannels(context.Background(), runID.String(), nil); err == nil ||
+	if _, err := r.Query().RunChannels(testContext(), runID.String(), nil); err == nil ||
 		err.Error() != "internal server error" {
 		t.Errorf("missing stream: err = %v, want internal error", err)
 	}
@@ -1300,7 +1335,7 @@ func TestIngestJobsMapsEveryStatus(t *testing.T) {
 			CreatedAt:        time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC()},
 	}
 
-	got, err := r.Query().IngestJobs(context.Background(), runID.String())
+	got, err := r.Query().IngestJobs(testContext(), runID.String())
 	if err != nil {
 		t.Fatalf("IngestJobs: %v", err)
 	}
@@ -1339,7 +1374,7 @@ func TestIngestJobsMapsEveryStatus(t *testing.T) {
 		t.Errorf("received job deduplicatedRows = %v, want nil (no dedup path)", *got[0].DeduplicatedRows)
 	}
 
-	unknown, err := r.Query().IngestJobs(context.Background(), uuid.New().String())
+	unknown, err := r.Query().IngestJobs(testContext(), uuid.New().String())
 	if err == nil || err.Error() != "run not found" {
 		t.Errorf("unknown run = (%v, %v), want 'run not found'", unknown, err)
 	}
@@ -1347,7 +1382,7 @@ func TestIngestJobsMapsEveryStatus(t *testing.T) {
 
 func TestIngestJobUnknownIsNull(t *testing.T) {
 	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
-	job, err := r.Query().IngestJob(context.Background(), uuid.New().String())
+	job, err := r.Query().IngestJob(testContext(), uuid.New().String())
 	if err != nil || job != nil {
 		t.Errorf("IngestJob(unknown) = (%v, %v), want (nil, nil)", job, err)
 	}
@@ -1367,7 +1402,7 @@ func TestIngestJobPopulatesRun(t *testing.T) {
 	}
 	ingest.jobs = []store.IngestJob{job}
 
-	got, err := r.Query().IngestJob(context.Background(), job.ID.String())
+	got, err := r.Query().IngestJob(testContext(), job.ID.String())
 	if err != nil {
 		t.Fatalf("IngestJob: %v", err)
 	}
@@ -1392,7 +1427,7 @@ func TestIngestJobMissingRunIsInternalError(t *testing.T) {
 		CreatedAt: time.Unix(0, 0).UTC(), UpdatedAt: time.Unix(0, 0).UTC(),
 	}}
 
-	got, err := r.Query().IngestJob(context.Background(), ingest.jobs[0].ID.String())
+	got, err := r.Query().IngestJob(testContext(), ingest.jobs[0].ID.String())
 	if err == nil || err.Error() != "internal server error" {
 		t.Errorf("IngestJob(orphan) = (%v, %v), want internal error", got, err)
 	}
@@ -1404,9 +1439,11 @@ func TestIngestJobMissingRunIsInternalError(t *testing.T) {
 func TestOrphanedChildRunFailsLoud(t *testing.T) {
 	// A child row whose run is gone is data corruption — the FK cascade
 	// makes it impossible in a healthy DB (think: property set, then the
-	// run deleted concurrently). Every stamping path must fail loud as an
-	// internal error rather than return a nil non-null `run`. (The
-	// ingestJob orphan path: TestIngestJobMissingRunIsInternalError.)
+	// run deleted concurrently). The query stamping paths must fail loud
+	// as an internal error rather than return a nil non-null `run`; the
+	// property mutations read the run up front (their RBAC scope), so an
+	// orphan surfaces there as the loud "run not found". (The ingestJob
+	// orphan path: TestIngestJobMissingRunIsInternalError.)
 	orphan := uuid.New()
 
 	t.Run("series", func(t *testing.T) {
@@ -1420,7 +1457,7 @@ func TestOrphanedChildRunFailsLoud(t *testing.T) {
 		channels.byRun = map[uuid.UUID][]store.TsChannel{orphan: {ch}}
 		reader.rows = [][]any{{ch.ID.String(), float64(time.Unix(0, 0).Unix()), 0.5, 1.0, 1.5}}
 		from := time.Unix(0, 0).UTC()
-		_, err := r.Query().Series(context.Background(), model.SeriesInput{
+		_, err := r.Query().Series(testContext(), model.SeriesInput{
 			ChannelIds: []string{ch.ID.String()},
 			From:       from.Format(time.RFC3339),
 			To:         from.Add(time.Second).Format(time.RFC3339),
@@ -1433,10 +1470,10 @@ func TestOrphanedChildRunFailsLoud(t *testing.T) {
 	t.Run("runProperties", func(t *testing.T) {
 		props := &fakeProps{}
 		r := newTestResolver(&fakeSystems{}, &fakeRuns{}, props) // orphan run NOT seeded
-		if _, err := props.SetProperty(context.Background(), orphan, "k", "v"); err != nil {
+		if _, err := props.SetProperty(testContext(), orphan, "k", "v"); err != nil {
 			t.Fatal(err)
 		}
-		_, err := r.Query().RunProperties(context.Background(), orphan.String())
+		_, err := r.Query().RunProperties(testContext(), orphan.String())
 		if err == nil || err.Error() != "internal server error" {
 			t.Errorf("err = %v, want internal error", err)
 		}
@@ -1445,26 +1482,29 @@ func TestOrphanedChildRunFailsLoud(t *testing.T) {
 	t.Run("setRunProperty", func(t *testing.T) {
 		props := &fakeProps{}
 		r := newTestResolver(&fakeSystems{}, &fakeRuns{}, props)
-		_, err := r.Mutation().SetRunProperty(context.Background(), model.NewRunProperty{
+		_, err := r.Mutation().SetRunProperty(testContext(), model.NewRunProperty{
 			RunID: orphan.String(), Name: "k", Value: "v",
 		})
-		if err == nil || err.Error() != "internal server error" {
-			t.Errorf("err = %v, want internal error", err)
+		// The RBAC pre-check reads the run before the write, so an orphan
+		// surfaces as the loud user-facing "run not found" — the fake's
+		// permissiveness never reaches the stamping path.
+		if err == nil || err.Error() != "run not found" {
+			t.Errorf("err = %v, want 'run not found'", err)
 		}
 	})
 
 	t.Run("updateRunProperty", func(t *testing.T) {
 		props := &fakeProps{}
 		r := newTestResolver(&fakeSystems{}, &fakeRuns{}, props)
-		pr, err := props.SetProperty(context.Background(), orphan, "k", "v")
+		pr, err := props.SetProperty(testContext(), orphan, "k", "v")
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = r.Mutation().UpdateRunProperty(context.Background(), model.UpdateRunProperty{
+		_, err = r.Mutation().UpdateRunProperty(testContext(), model.UpdateRunProperty{
 			ID: pr.ID.String(), Value: "v2",
 		})
-		if err == nil || err.Error() != "internal server error" {
-			t.Errorf("err = %v, want internal error", err)
+		if err == nil || err.Error() != "run not found" {
+			t.Errorf("err = %v, want 'run not found'", err)
 		}
 	})
 }
@@ -1480,7 +1520,7 @@ func TestSeriesResolverHappyPath(t *testing.T) {
 
 	from := time.Unix(0, 0).UTC()
 	to := from.Add(10 * time.Second)
-	got, err := r.Query().Series(context.Background(), model.SeriesInput{
+	got, err := r.Query().Series(testContext(), model.SeriesInput{
 		ChannelIds: []string{ch.ID.String()},
 		From:       from.Format(time.RFC3339),
 		To:         to.Format(time.RFC3339),
@@ -1565,7 +1605,7 @@ func TestSeriesStampsRunOncePerDistinctRun(t *testing.T) {
 		{chB.ID.String(), epoch, 2.5, 3.0, 3.5},
 	}
 	from := time.Unix(0, 0).UTC()
-	got, err := r.Query().Series(context.Background(), model.SeriesInput{
+	got, err := r.Query().Series(testContext(), model.SeriesInput{
 		ChannelIds: []string{chA.ID.String(), chA2.ID.String(), chB.ID.String()},
 		From:       from.Format(time.RFC3339),
 		To:         from.Add(10 * time.Second).Format(time.RFC3339),
@@ -1610,7 +1650,7 @@ func TestSeriesMissingStreamFailsLoud(t *testing.T) {
 	epoch := float64(time.Unix(0, 0).Unix())
 	reader.rows = [][]any{{ch.ID.String(), epoch, 0.5, 1.0, 1.5}}
 	from := time.Unix(0, 0).UTC()
-	_, err := r.Query().Series(context.Background(), model.SeriesInput{
+	_, err := r.Query().Series(testContext(), model.SeriesInput{
 		ChannelIds: []string{ch.ID.String()},
 		From:       from.Format(time.RFC3339),
 		To:         from.Add(10 * time.Second).Format(time.RFC3339),
@@ -1625,7 +1665,7 @@ func TestSeriesResolverPassesThroughInvalid(t *testing.T) {
 	r := newTsTestResolver(channels, &fakeIngestStore{}, &fakeSeriesReader{})
 	from := time.Unix(0, 0).UTC()
 
-	_, err := r.Query().Series(context.Background(), model.SeriesInput{
+	_, err := r.Query().Series(testContext(), model.SeriesInput{
 		ChannelIds: []string{uuid.New().String()},
 		From:       from.Format(time.RFC3339),
 		To:         from.Add(time.Hour).Format(time.RFC3339),
@@ -1639,7 +1679,7 @@ func TestSeriesResolverPassesThroughInvalid(t *testing.T) {
 		From:       "not-a-time",
 		To:         from.Format(time.RFC3339),
 	}
-	if _, err := r.Query().Series(context.Background(), badRange); err == nil ||
+	if _, err := r.Query().Series(testContext(), badRange); err == nil ||
 		!strings.Contains(err.Error(), "RFC3339") {
 		t.Errorf("err = %v, want RFC3339 validation", err)
 	}
@@ -1668,7 +1708,7 @@ func TestSeriesResolverClampsBuckets(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			buckets := tt.buckets
-			_, err := r.Query().Series(context.Background(), model.SeriesInput{
+			_, err := r.Query().Series(testContext(), model.SeriesInput{
 				ChannelIds: []string{ch.ID.String()},
 				From:       from.Format(time.RFC3339),
 				To:         to.Format(time.RFC3339),
@@ -1687,7 +1727,7 @@ func TestSeriesResolverClampsBuckets(t *testing.T) {
 
 func TestSeriesResolverUnconfigured(t *testing.T) {
 	r := newTestResolver(&fakeSystems{}, &fakeRuns{}, &fakeProps{}) // Plot nil
-	_, err := r.Query().Series(context.Background(), model.SeriesInput{})
+	_, err := r.Query().Series(testContext(), model.SeriesInput{})
 	if err == nil || !strings.Contains(err.Error(), "not configured") {
 		t.Errorf("err = %v, want not-configured error", err)
 	}
@@ -1702,7 +1742,7 @@ func TestCreatePlotSnapshotHappyPath(t *testing.T) {
 
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := from.Add(time.Hour)
-	got, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+	got, err := r.Mutation().CreatePlotSnapshot(testContext(), model.PlotSnapshotInput{
 		ChannelIds: []string{ch.ID.String()},
 		From:       from.Format(time.RFC3339),
 		To:         to.Format(time.RFC3339),
@@ -1767,7 +1807,7 @@ func TestCreatePlotSnapshotBucketsClamp(t *testing.T) {
 			snaps := r.SnapshotStore.(*fakeSnapshotStore)
 			from := time.Unix(0, 0).UTC()
 
-			_, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+			_, err := r.Mutation().CreatePlotSnapshot(testContext(), model.PlotSnapshotInput{
 				ChannelIds: []string{ch.ID.String()},
 				From:       from.Format(time.RFC3339),
 				To:         from.Add(time.Hour).Format(time.RFC3339),
@@ -1798,7 +1838,7 @@ func TestCreatePlotSnapshotZoomWindow(t *testing.T) {
 
 	// Zoomed capture: the queried range survives as from/to; the visible
 	// window rides alongside.
-	got, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+	got, err := r.Mutation().CreatePlotSnapshot(testContext(), model.PlotSnapshotInput{
 		ChannelIds: []string{ch.ID.String()},
 		From:       from.Format(time.RFC3339),
 		To:         to.Format(time.RFC3339),
@@ -1841,7 +1881,7 @@ func TestCreatePlotSnapshotZoomWindow(t *testing.T) {
 	}
 
 	// Unzoomed capture: both fields absent (nil — the wire's null).
-	plain, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+	plain, err := r.Mutation().CreatePlotSnapshot(testContext(), model.PlotSnapshotInput{
 		ChannelIds: []string{ch.ID.String()},
 		From:       from.Format(time.RFC3339),
 		To:         to.Format(time.RFC3339),
@@ -1949,7 +1989,7 @@ func TestCreatePlotSnapshotValidation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := r.Mutation().CreatePlotSnapshot(context.Background(), tt.input)
+			_, err := r.Mutation().CreatePlotSnapshot(testContext(), tt.input)
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Errorf("err = %v, want an error containing %q", err, tt.wantErr)
 			}
@@ -1968,7 +2008,7 @@ func TestCreatePlotSnapshotNamesUnknownChannels(t *testing.T) {
 	missingA, missingB := uuid.New(), uuid.New()
 	from := time.Unix(0, 0).UTC()
 
-	_, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+	_, err := r.Mutation().CreatePlotSnapshot(testContext(), model.PlotSnapshotInput{
 		ChannelIds: []string{ch.ID.String(), missingA.String(), missingB.String()},
 		From:       from.Format(time.RFC3339),
 		To:         from.Add(time.Hour).Format(time.RFC3339),
@@ -1993,7 +2033,7 @@ func TestCreatePlotSnapshotNamesUnknownChannels(t *testing.T) {
 
 func TestPlotSnapshotUnknownIsNull(t *testing.T) {
 	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
-	got, err := r.Query().PlotSnapshot(context.Background(), "nosuchcode")
+	got, err := r.Query().PlotSnapshot(testContext(), "nosuchcode")
 	if err != nil || got != nil {
 		t.Errorf("PlotSnapshot(unknown) = (%v, %v), want (nil, nil)", got, err)
 	}
@@ -2017,16 +2057,257 @@ func TestRunChannelStatsResolverError(t *testing.T) {
 
 	obj := &model.RunChannel{ID: ch.ID.String()}
 	rc := r.RunChannel()
-	if _, err := rc.SampleRateHz(context.Background(), obj); err == nil || err.Error() != "internal server error" {
+	if _, err := rc.SampleRateHz(testContext(), obj); err == nil || err.Error() != "internal server error" {
 		t.Errorf("SampleRateHz err = %v, want the generic internal error", err)
 	}
-	if _, err := rc.DeltaMeanNs(context.Background(), obj); err == nil {
+	if _, err := rc.DeltaMeanNs(testContext(), obj); err == nil {
 		t.Error("DeltaMeanNs err = nil, want the failing reader's error")
 	}
-	if _, err := rc.DeltaStddevNs(context.Background(), obj); err == nil {
+	if _, err := rc.DeltaStddevNs(testContext(), obj); err == nil {
 		t.Error("DeltaStddevNs err = nil, want the failing reader's error")
 	}
-	if _, err := rc.QuantizationStep(context.Background(), obj); err == nil {
+	if _, err := rc.QuantizationStep(testContext(), obj); err == nil {
 		t.Error("QuantizationStep err = nil, want the failing reader's error")
+	}
+}
+
+// ---- RBAC enforcement (auth design: "Roles") ----
+
+// fakeRoles is the RoleStore seam's test double for the enforcement pins:
+// ResolveRole and IsInstanceAdmin return canned answers (and record the
+// resolution target); the rest are inert — the enforcement paths never
+// reach them.
+type fakeRoles struct {
+	role    store.Role
+	isAdmin bool
+	err     error
+
+	calls       int
+	gotSystemID *uuid.UUID
+	gotGroupID  *uuid.UUID
+}
+
+func (f *fakeRoles) ResolveRole(_ context.Context, _ string, systemID, groupID *uuid.UUID) (store.Role, error) {
+	f.calls++
+	f.gotSystemID, f.gotGroupID = systemID, groupID
+	return f.role, f.err
+}
+
+func (f *fakeRoles) IsInstanceAdmin(_ context.Context, _ string) (bool, error) {
+	return f.isAdmin, nil
+}
+
+func (f *fakeRoles) SetRole(context.Context, string, store.RoleScopeType, *uuid.UUID, store.Role) error {
+	return nil
+}
+
+func (f *fakeRoles) ClearRole(context.Context, string, store.RoleScopeType, *uuid.UUID) error {
+	return nil
+}
+
+func (f *fakeRoles) ListSubjectRoles(context.Context, string) ([]store.RoleRow, error) {
+	return nil, nil
+}
+
+func (f *fakeRoles) ListAuthUsers(context.Context) ([]store.AuthUser, error) {
+	return []store.AuthUser{{Subject: "alice", Email: "alice@example.com", Name: "Alice"}}, nil
+}
+
+func (f *fakeRoles) RoleStates(context.Context, string) ([]store.RoleState, error) {
+	return nil, nil
+}
+
+func subjectCtx(subject string) context.Context {
+	return auth.WithSubject(context.Background(), subject)
+}
+
+func rolePtr(r model.Role) *model.Role { return &r }
+
+func TestCreateRunEnforcesEditorRole(t *testing.T) {
+	sysID := uuid.New()
+	grpID := uuid.New()
+	systems := &fakeSystems{systems: []store.System{{ID: sysID, Name: "pad", GroupID: &grpID}}}
+	runs := &fakeRuns{}
+	roles := &fakeRoles{role: store.RoleViewer}
+	r := &Resolver{SystemStore: systems, RunStore: runs, RoleStore: roles}
+
+	_, err := r.Mutation().CreateRun(subjectCtx("alice"), model.NewRun{
+		Name:     "static fire #1",
+		SystemID: strPtr(sysID.String()),
+	})
+	if err == nil || !strings.Contains(err.Error(), `creating a run requires the editor role on system "pad"`) {
+		t.Fatalf("err = %v, want the editor-role reason naming the system", err)
+	}
+	// The resolution targets the run's system and its group — the walk's
+	// starting point.
+	if roles.gotSystemID == nil || *roles.gotSystemID != sysID {
+		t.Errorf("resolution system = %v, want %v", roles.gotSystemID, sysID)
+	}
+	if roles.gotGroupID == nil || *roles.gotGroupID != grpID {
+		t.Errorf("resolution group = %v, want %v", roles.gotGroupID, grpID)
+	}
+
+	roles.role = store.RoleEditor
+	if _, err := r.Mutation().CreateRun(subjectCtx("alice"), model.NewRun{
+		Name:     "static fire #2",
+		SystemID: strPtr(sysID.String()),
+	}); err != nil {
+		t.Fatalf("CreateRun as editor: %v", err)
+	}
+}
+
+func TestDeleteRunEnforcesAdminRole(t *testing.T) {
+	runs := &fakeRuns{}
+	run, err := runs.CreateRun(testContext(), "hot fire #7", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles := &fakeRoles{role: store.RoleEditor}
+	r := &Resolver{RunStore: runs, RoleStore: roles}
+
+	_, err = r.Mutation().DeleteRun(subjectCtx("alice"), run.ID.String())
+	if err == nil || !strings.Contains(err.Error(), "deleting a run requires the admin role instance-wide") {
+		t.Fatalf("err = %v, want the admin-role reason", err)
+	}
+	roles.role = store.RoleAdmin
+	if ok, err := r.Mutation().DeleteRun(subjectCtx("alice"), run.ID.String()); err != nil || !ok {
+		t.Fatalf("DeleteRun as admin = (%v, %v), want (true, nil)", ok, err)
+	}
+}
+
+func TestTagManagementIsAuthorOrAdmin(t *testing.T) {
+	// The REQ-ann.manage amendment (auth design: "Roles"): the author may
+	// always manage their own tag; admins manage tags on the tag's run's
+	// system; nobody else.
+	runs := &fakeRuns{}
+	run, err := runs.CreateRun(testContext(), "tag run", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ann := &fakeAnnotationStore{}
+	roles := &fakeRoles{role: store.RoleEditor}
+	r := &Resolver{
+		RunStore:        runs,
+		ChannelStore:    &fakeChannelStore{byRun: map[uuid.UUID][]store.TsChannel{}},
+		AnnotationStore: ann,
+		RoleStore:       roles,
+	}
+	alice := subjectCtx("alice")
+
+	created, err := r.Mutation().CreateAnnotation(alice, model.AnnotationInput{
+		RunID: run.ID.String(),
+		Start: "2026-01-01T00:00:00Z",
+		Name:  "boot",
+	})
+	if err != nil {
+		t.Fatalf("CreateAnnotation as editor: %v", err)
+	}
+
+	// A viewer who is not the author is refused — the reason names both
+	// paths (author, or admin on the run's system).
+	roles.role = store.RoleViewer
+	_, err = r.Mutation().UpdateAnnotation(subjectCtx("bob"), created.ID, strPtr("nope"), nil)
+	if err == nil || !strings.Contains(err.Error(), "managing this tag requires being its author or the admin role instance-wide") {
+		t.Fatalf("UpdateAnnotation as non-author viewer = %v, want the author-or-admin reason", err)
+	}
+	_, err = r.Mutation().DeleteAnnotation(subjectCtx("bob"), created.ID)
+	if err == nil || !strings.Contains(err.Error(), "author or the admin role") {
+		t.Fatalf("DeleteAnnotation as non-author viewer = %v, want the author-or-admin reason", err)
+	}
+
+	// The author manages their own tag — role-independent.
+	if _, err := r.Mutation().UpdateAnnotation(alice, created.ID, strPtr("renamed"), nil); err != nil {
+		t.Fatalf("UpdateAnnotation as author: %v", err)
+	}
+
+	// An admin on the run's system manages anyone's tag.
+	roles.role = store.RoleAdmin
+	if _, err := r.Mutation().DeleteAnnotation(subjectCtx("carol"), created.ID); err != nil {
+		t.Fatalf("DeleteAnnotation as admin: %v", err)
+	}
+}
+
+func TestWriteTargetsBootstrapExemption(t *testing.T) {
+	// The bootstrap subject skips resolution entirely — a RoleStore that
+	// would error is never consulted (granting it a role row instead
+	// would collide with the first-admin seeding).
+	roles := &fakeRoles{err: errors.New("must not be consulted")}
+	r := &Resolver{SystemStore: &fakeSystems{}, RunStore: &fakeRuns{}, RoleStore: roles}
+	if _, err := r.Mutation().CreateRun(subjectCtx(auth.BootstrapSubject), model.NewRun{Name: "x"}); err != nil {
+		t.Fatalf("CreateRun as bootstrap: %v", err)
+	}
+	if roles.calls != 0 {
+		t.Errorf("ResolveRole consulted %d times for the exempt subject", roles.calls)
+	}
+}
+
+func TestRoleManagementRequiresInstanceAdmin(t *testing.T) {
+	sysID := uuid.New()
+	systems := &fakeSystems{systems: []store.System{{ID: sysID, Name: "pad"}}}
+	roles := &fakeRoles{}
+	r := &Resolver{
+		SystemStore: systems,
+		GroupStore:  &fakeGroups{},
+		RunStore:    &fakeRuns{},
+		RoleStore:   roles,
+	}
+	alice := subjectCtx("alice")
+
+	_, err := r.Mutation().SetRole(alice, "alice", model.RoleScopeSystem, strPtr(sysID.String()), rolePtr(model.RoleEditor))
+	if err == nil || !strings.Contains(err.Error(), "managing roles requires the instance admin role") {
+		t.Fatalf("SetRole err = %v, want the instance-admin reason", err)
+	}
+	_, err = r.Query().Users(alice)
+	if err == nil || !strings.Contains(err.Error(), "listing users requires the instance admin role") {
+		t.Fatalf("Users err = %v, want the instance-admin reason", err)
+	}
+	_, err = r.Query().Roles(alice, "alice")
+	if err == nil || !strings.Contains(err.Error(), "reading roles requires the instance admin role") {
+		t.Fatalf("Roles err = %v, want the instance-admin reason", err)
+	}
+
+	roles.isAdmin = true
+	// The scope must exist (the loud-reference convention).
+	_, err = r.Mutation().SetRole(alice, "alice", model.RoleScopeSystem, strPtr(uuid.New().String()), rolePtr(model.RoleEditor))
+	if err == nil || !strings.Contains(err.Error(), "system not found") {
+		t.Fatalf("SetRole(unknown system) err = %v, want 'system not found'", err)
+	}
+	_, err = r.Mutation().SetRole(alice, "nobody", model.RoleScopeSystem, strPtr(sysID.String()), rolePtr(model.RoleEditor))
+	if err == nil || !strings.Contains(err.Error(), "user not found") {
+		t.Fatalf("SetRole(unknown user) err = %v, want 'user not found'", err)
+	}
+	if ok, err := r.Mutation().SetRole(alice, "alice", model.RoleScopeSystem, strPtr(sysID.String()), rolePtr(model.RoleEditor)); err != nil || !ok {
+		t.Fatalf("SetRole = (%v, %v), want (true, nil)", ok, err)
+	}
+	// Clearing is idempotent — a null role removes the row.
+	if ok, err := r.Mutation().SetRole(alice, "alice", model.RoleScopeSystem, strPtr(sysID.String()), nil); err != nil || !ok {
+		t.Fatalf("SetRole(clear) = (%v, %v), want (true, nil)", ok, err)
+	}
+	if _, err := r.Query().Roles(alice, "nobody"); err == nil || !strings.Contains(err.Error(), "user not found") {
+		t.Fatalf("Roles(unknown) err = %v, want 'user not found'", err)
+	}
+	users, err := r.Query().Users(alice)
+	if err != nil || len(users) != 1 || users[0].Subject != "alice" {
+		t.Fatalf("Users = %v, %v, want the one signed-in user", users, err)
+	}
+}
+
+func TestMeReportsThePosture(t *testing.T) {
+	roles := &fakeRoles{isAdmin: true}
+	r := &Resolver{RoleStore: roles}
+	me, err := r.Query().Me(subjectCtx("alice"))
+	if err != nil || !me.IsAdmin {
+		t.Fatalf("Me = (%v, %v), want isAdmin true", me, err)
+	}
+	roles.isAdmin = false
+	me, err = r.Query().Me(subjectCtx("alice"))
+	if err != nil || me.IsAdmin {
+		t.Fatalf("Me = (%v, %v), want isAdmin false", me, err)
+	}
+	// The bootstrap subject holds the instance admin's posture (exempt by
+	// construction).
+	me, err = r.Query().Me(subjectCtx(auth.BootstrapSubject))
+	if err != nil || !me.IsAdmin {
+		t.Fatalf("Me(bootstrap) = (%v, %v), want isAdmin true", me, err)
 	}
 }

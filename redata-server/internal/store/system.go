@@ -53,3 +53,8 @@ func (p *Postgres) loadSystem(ctx context.Context, id uuid.UUID) (System, error)
 	}
 	return s, nil
 }
+
+// GetSystem returns one system; ErrNotFound if missing.
+func (p *Postgres) GetSystem(ctx context.Context, id uuid.UUID) (System, error) {
+	return p.loadSystem(ctx, id)
+}

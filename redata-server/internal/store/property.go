@@ -53,6 +53,18 @@ func (p *Postgres) DeleteProperty(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
+// GetProperty returns one property; ErrNotFound if missing.
+func (p *Postgres) GetProperty(ctx context.Context, id uuid.UUID) (RunProperty, error) {
+	var pr RunProperty
+	err := p.pool.QueryRow(ctx,
+		`SELECT property_id, run_id, name, value FROM redata_run_properties WHERE property_id = $1`,
+		id).Scan(&pr.ID, &pr.RunID, &pr.Name, &pr.Value)
+	if err != nil {
+		return RunProperty{}, mapErr(err)
+	}
+	return pr, nil
+}
+
 // ListProperties returns a run's properties ordered by name. An unknown run
 // yields an empty list, not an error.
 func (p *Postgres) ListProperties(ctx context.Context, runID uuid.UUID) ([]RunProperty, error) {

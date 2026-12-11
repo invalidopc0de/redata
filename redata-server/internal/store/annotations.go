@@ -11,7 +11,7 @@ import (
 // annotationColumns is the shared projection for tag reads; the order
 // matches scanAnnotation.
 const annotationColumns = `id, run_id, channel_id, t_start, t_end, name, metadata,
-	created_at, updated_at`
+	created_by, created_at, updated_at`
 
 // annotationKVWire is one metadata pair in the JSONB array: the design's
 // {k, v} shape (annotations D1) — short keys because the array is the
@@ -27,7 +27,7 @@ func scanAnnotation(scan func(dest ...any) error) (Annotation, error) {
 		metadata []byte
 	)
 	if err := scan(&a.ID, &a.RunID, &a.ChannelID, &a.TStart, &a.TEnd,
-		&a.Name, &metadata, &a.CreatedAt, &a.UpdatedAt); err != nil {
+		&a.Name, &metadata, &a.CreatedBy, &a.CreatedAt, &a.UpdatedAt); err != nil {
 		return Annotation{}, mapErr(err)
 	}
 	kvs, err := unmarshalAnnotationMetadata(metadata)
@@ -74,10 +74,19 @@ func (p *Postgres) CreateAnnotation(ctx context.Context, in AnnotationCreate) (A
 	}
 	row := p.pool.QueryRow(ctx,
 		`INSERT INTO redata_annotations
-		 (run_id, channel_id, t_start, t_end, name, metadata)
-		 VALUES ($1, $2, $3, $4, $5, $6)
+		 (run_id, channel_id, t_start, t_end, name, metadata, created_by)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
 		 RETURNING `+annotationColumns,
-		in.RunID, in.ChannelID, in.TStart, in.TEnd, in.Name, metadata)
+		in.RunID, in.ChannelID, in.TStart, in.TEnd, in.Name, metadata, in.CreatedBy)
+	return scanAnnotation(row.Scan)
+}
+
+// GetAnnotation returns one tag; ErrNotFound if missing.
+func (p *Postgres) GetAnnotation(ctx context.Context, id uuid.UUID) (Annotation, error) {
+	row := p.pool.QueryRow(ctx,
+		`SELECT `+annotationColumns+`
+		 FROM redata_annotations
+		 WHERE id = $1`, id)
 	return scanAnnotation(row.Scan)
 }
 

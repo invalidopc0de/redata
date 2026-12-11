@@ -77,6 +77,11 @@ type KeyValueInput struct {
 	Value string `json:"value"`
 }
 
+type Me struct {
+	Subject string `json:"subject"`
+	IsAdmin bool   `json:"isAdmin"`
+}
+
 type Mutation struct {
 }
 
@@ -129,6 +134,15 @@ type PlotSnapshotInput struct {
 }
 
 type Query struct {
+}
+
+type RoleState struct {
+	ScopeType         RoleScope  `json:"scopeType"`
+	ScopeID           *string    `json:"scopeId,omitempty"`
+	Role              *Role      `json:"role,omitempty"`
+	EffectiveRole     *Role      `json:"effectiveRole,omitempty"`
+	InheritedFromType *RoleScope `json:"inheritedFromType,omitempty"`
+	InheritedFromID   *string    `json:"inheritedFromId,omitempty"`
 }
 
 type Run struct {
@@ -225,6 +239,12 @@ type UpdateRunProperty struct {
 	Value string `json:"value"`
 }
 
+type User struct {
+	Subject string `json:"subject"`
+	Email   string `json:"email"`
+	Name    string `json:"name"`
+}
+
 type IngestJobStatus string
 
 const (
@@ -267,5 +287,91 @@ func (e *IngestJobStatus) UnmarshalGQL(v any) error {
 }
 
 func (e IngestJobStatus) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type Role string
+
+const (
+	RoleViewer Role = "VIEWER"
+	RoleEditor Role = "EDITOR"
+	RoleAdmin  Role = "ADMIN"
+)
+
+var AllRole = []Role{
+	RoleViewer,
+	RoleEditor,
+	RoleAdmin,
+}
+
+func (e Role) IsValid() bool {
+	switch e {
+	case RoleViewer, RoleEditor, RoleAdmin:
+		return true
+	}
+	return false
+}
+
+func (e Role) String() string {
+	return string(e)
+}
+
+func (e *Role) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = Role(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid Role", str)
+	}
+	return nil
+}
+
+func (e Role) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type RoleScope string
+
+const (
+	RoleScopeInstance RoleScope = "INSTANCE"
+	RoleScopeGroup    RoleScope = "GROUP"
+	RoleScopeSystem   RoleScope = "SYSTEM"
+)
+
+var AllRoleScope = []RoleScope{
+	RoleScopeInstance,
+	RoleScopeGroup,
+	RoleScopeSystem,
+}
+
+func (e RoleScope) IsValid() bool {
+	switch e {
+	case RoleScopeInstance, RoleScopeGroup, RoleScopeSystem:
+		return true
+	}
+	return false
+}
+
+func (e RoleScope) String() string {
+	return string(e)
+}
+
+func (e *RoleScope) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = RoleScope(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid RoleScope", str)
+	}
+	return nil
+}
+
+func (e RoleScope) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }

@@ -470,3 +470,77 @@ func toModelAPIToken(tok store.AuthToken) *model.APIToken {
 		CreatedAt: tok.CreatedAt.Format(time.RFC3339),
 	}
 }
+
+// toModelRole maps a store role; the none role (the absence of one) maps
+// to null — the schema's Role is only ever a granted role.
+func toModelRole(r store.Role) *model.Role {
+	switch r {
+	case store.RoleViewer:
+		v := model.RoleViewer
+		return &v
+	case store.RoleEditor:
+		v := model.RoleEditor
+		return &v
+	case store.RoleAdmin:
+		v := model.RoleAdmin
+		return &v
+	default:
+		return nil
+	}
+}
+
+// fromModelRole maps a wire role back to the store's; null is the none
+// role (the clear signal on setRole).
+func fromModelRole(r *model.Role) store.Role {
+	if r == nil {
+		return store.RoleNone
+	}
+	switch *r {
+	case model.RoleViewer:
+		return store.RoleViewer
+	case model.RoleEditor:
+		return store.RoleEditor
+	case model.RoleAdmin:
+		return store.RoleAdmin
+	default:
+		return store.RoleNone
+	}
+}
+
+func modelRoleScope(t store.RoleScopeType) model.RoleScope {
+	switch t {
+	case store.RoleScopeGroup:
+		return model.RoleScopeGroup
+	case store.RoleScopeSystem:
+		return model.RoleScopeSystem
+	default:
+		return model.RoleScopeInstance
+	}
+}
+
+func toModelRoleScope(t store.RoleScopeType) *model.RoleScope {
+	v := modelRoleScope(t)
+	return &v
+}
+
+// toModelRoleState maps a store role state. The provenance fields ride
+// null when the role is set at the scope itself or when there is none.
+func toModelRoleState(s store.RoleState) *model.RoleState {
+	m := &model.RoleState{
+		ScopeType:     modelRoleScope(s.ScopeType),
+		Role:          toModelRole(s.Role),
+		EffectiveRole: toModelRole(s.Effective),
+	}
+	if s.ScopeID != nil {
+		id := s.ScopeID.String()
+		m.ScopeID = &id
+	}
+	if s.FromType != "" {
+		m.InheritedFromType = toModelRoleScope(s.FromType)
+		if s.FromID != nil {
+			id := s.FromID.String()
+			m.InheritedFromID = &id
+		}
+	}
+	return m
+}

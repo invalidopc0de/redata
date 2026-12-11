@@ -31,6 +31,20 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   } as unknown as typeof globalThis.ResizeObserver;
 }
 
+// radix's Select captures the pointer on the trigger and releases it on
+// pointerdown; jsdom implements neither. Both are only tracked, never
+// meaningfully exercised here — inert stand-ins (the pointerType-driven
+// open path proceeds untouched).
+if (typeof Element.prototype.hasPointerCapture !== 'function') {
+  Element.prototype.hasPointerCapture = () => false;
+}
+if (typeof Element.prototype.setPointerCapture !== 'function') {
+  Element.prototype.setPointerCapture = () => undefined;
+}
+if (typeof Element.prototype.releasePointerCapture !== 'function') {
+  Element.prototype.releasePointerCapture = () => undefined;
+}
+
 // Unmount between tests so state can't leak across them.
 afterEach(() => {
   cleanup();

@@ -78,6 +78,8 @@ type SystemStore interface {
 	CreateSystem(ctx context.Context, name string) (System, error)
 	// ListSystems returns all systems ordered by name.
 	ListSystems(ctx context.Context) ([]System, error)
+	// GetSystem returns one system; ErrNotFound if missing.
+	GetSystem(ctx context.Context, id uuid.UUID) (System, error)
 }
 
 // GroupStore persists SystemGroups (run-browser D1). Read-only in v1: the
@@ -139,6 +141,9 @@ type PropertyStore interface {
 	UpdateProperty(ctx context.Context, id uuid.UUID, value string) (RunProperty, error)
 	// DeleteProperty removes a property. ErrNotFound if missing.
 	DeleteProperty(ctx context.Context, id uuid.UUID) error
+	// GetProperty returns one property — the resolver reads the run off it
+	// to scope the write. ErrNotFound if missing.
+	GetProperty(ctx context.Context, id uuid.UUID) (RunProperty, error)
 	// ListProperties returns a run's properties ordered by name.
 	ListProperties(ctx context.Context, runID uuid.UUID) ([]RunProperty, error)
 }
@@ -507,7 +512,9 @@ type AnnotationKeyValue struct {
 // (TStart at the storage time precision + optional TEnd — a span when the
 // end is set, a point when it is not), an optional channel association
 // (ChannelID nil is a run-level tag), a required non-empty Name, and
-// ordered key/value Metadata.
+// ordered key/value Metadata. CreatedBy is the authoring subject (auth
+// design: "Roles" — the author-or-admin management rule); nil for tags
+// created before RBAC, which only admins may manage.
 type Annotation struct {
 	ID        uuid.UUID
 	RunID     uuid.UUID
@@ -516,13 +523,16 @@ type Annotation struct {
 	TEnd      *time.Time
 	Name      string
 	Metadata  []AnnotationKeyValue
+	CreatedBy *string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
 // AnnotationCreate is the input for CreateAnnotation. The resolver
 // validates the rejection set (REQ-ann.create) before the store write; the
-// store enforces the foreign keys and the non-empty-name check.
+// store enforces the foreign keys and the non-empty-name check. CreatedBy
+// carries the authoring subject (the wall's identity) for the
+// author-or-admin management rule.
 type AnnotationCreate struct {
 	RunID     uuid.UUID
 	ChannelID *uuid.UUID
@@ -530,6 +540,7 @@ type AnnotationCreate struct {
 	TEnd      *time.Time
 	Name      string
 	Metadata  []AnnotationKeyValue
+	CreatedBy *string
 }
 
 // AnnotationUpdate carries the fields UpdateAnnotation sets. Name and
@@ -558,6 +569,9 @@ type AnnotationStore interface {
 	// list, not an error (the resolver checks the run's existence to keep
 	// the loud-reference convention).
 	ListAnnotations(ctx context.Context, runID uuid.UUID) ([]Annotation, error)
+	// GetAnnotation returns one tag — the author-or-admin check reads the
+	// author and the run off it before mutating. ErrNotFound if missing.
+	GetAnnotation(ctx context.Context, id uuid.UUID) (Annotation, error)
 }
 
 // AuthTokenStore persists API tokens (auth design: "API tokens"). The
@@ -577,6 +591,111 @@ type AuthTokenStore interface {
 	RevokeApiToken(ctx context.Context, subject string, id uuid.UUID) (bool, error)
 }
 
+// Role is a RBAC role (auth design: "Roles"). The matrix: viewer reads
+// (the wall is already the read gate), editor writes scoped to their
+// systems, admin adds role management, run delete, and tag management.
+type Role string
+
+const (
+	// RoleNone is the absence of a role — viewer-equivalent read-only.
+	RoleNone Role = ""
+	// RoleViewer reads everything the wall lets them reach.
+	RoleViewer Role = "viewer"
+	// RoleEditor writes scoped to the systems they hold editor or admin on.
+	RoleEditor Role = "editor"
+	// RoleAdmin adds role management, run delete, and tag management.
+	RoleAdmin Role = "admin"
+)
+
+// Rank orders the roles for the matrix's "at least" checks:
+// none < viewer < editor < admin.
+func (r Role) Rank() int {
+	switch r {
+	case RoleViewer:
+		return 1
+	case RoleEditor:
+		return 2
+	case RoleAdmin:
+		return 3
+	default:
+		return 0
+	}
+}
+
+// RoleScopeType is the tier a role row is set at (migration 00013): the
+// instance tier is global (the matrix's admin), a group tier inherits down
+// the recursive subtree, a system tier overrides the inherited role for
+// that system.
+type RoleScopeType string
+
+const (
+	RoleScopeInstance RoleScopeType = "instance"
+	RoleScopeGroup    RoleScopeType = "group"
+	RoleScopeSystem   RoleScopeType = "system"
+)
+
+// RoleRow is one role assignment: the subject's role at one scope.
+type RoleRow struct {
+	Subject   string
+	Role      Role
+	ScopeType RoleScopeType
+	ScopeID   *uuid.UUID // nil for the instance scope
+}
+
+// AuthUser is a user who has signed in at least once (the users list —
+// there is no standalone user administration in v1; users appear by
+// logging in).
+type AuthUser struct {
+	Subject string
+	Email   string
+	Name    string
+}
+
+// RoleState is one scope's resolution for one subject (the roles query's
+// row): the role set directly at the scope, the resolved effective role,
+// and where the effective role comes from. FromType is the zero value when
+// the role is set here or when there is no role at all.
+type RoleState struct {
+	ScopeType RoleScopeType
+	ScopeID   *uuid.UUID // nil for the instance scope
+	Role      Role
+	Effective Role
+	FromType  RoleScopeType
+	FromID    *uuid.UUID
+}
+
+// RoleStore persists the role rows (auth design: "Roles") and resolves a
+// subject's effective role. The resolution order: the system's own row
+// wins, else the nearest ancestor group with a row (walking up from the
+// system's group), else the instance row, else none.
+type RoleStore interface {
+	// SetRole upserts the subject's role at one scope. The instance scope
+	// carries no scope id; group and system scopes must name an existing
+	// group/system (the resolver checks — the scope is polymorphic and
+	// carries no foreign key, migration 00013).
+	SetRole(ctx context.Context, subject string, scopeType RoleScopeType, scopeID *uuid.UUID, role Role) error
+	// ClearRole removes the role row at one scope. Idempotent: clearing a
+	// scope that carries no row is not an error.
+	ClearRole(ctx context.Context, subject string, scopeType RoleScopeType, scopeID *uuid.UUID) error
+	// ListSubjectRoles returns every role row of one subject.
+	ListSubjectRoles(ctx context.Context, subject string) ([]RoleRow, error)
+	// ListAuthUsers returns the signed-in users ordered by display name.
+	ListAuthUsers(ctx context.Context) ([]AuthUser, error)
+	// IsInstanceAdmin reports whether the subject holds the instance-tier
+	// admin role — the role-management gate (the matrix's admin).
+	IsInstanceAdmin(ctx context.Context, subject string) (bool, error)
+	// ResolveRole returns the subject's effective role on a system: the
+	// system row, else the nearest ancestor group's, else the instance
+	// row, else none. systemID nil (a write target with no system)
+	// resolves against the instance tier alone; groupID is the system's
+	// group (nil when the system is ungrouped).
+	ResolveRole(ctx context.Context, subject string, systemID, groupID *uuid.UUID) (Role, error)
+	// RoleStates returns the subject's state for every scope — the
+	// instance row, then each group, then each system (the roles query's
+	// contract; the panel assembles names and tree order client-side).
+	RoleStates(ctx context.Context, subject string) ([]RoleState, error)
+}
+
 // Compile-time checks that the PostgreSQL store satisfies the interfaces.
 var (
 	_ SystemStore       = (*Postgres)(nil)
@@ -588,4 +707,5 @@ var (
 	_ PlotSnapshotStore = (*Postgres)(nil)
 	_ AnnotationStore   = (*Postgres)(nil)
 	_ AuthTokenStore    = (*Postgres)(nil)
+	_ RoleStore         = (*Postgres)(nil)
 )

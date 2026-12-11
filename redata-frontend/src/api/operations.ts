@@ -26,12 +26,16 @@ import type {
   IngestJobsQueryVariables,
   IssueApiTokenMutation,
   IssueApiTokenMutationVariables,
+  MeQuery,
+  MeQueryVariables,
   MetadataRunsQuery,
   MetadataRunsQueryVariables,
   PlotSnapshotQuery,
   PlotSnapshotQueryVariables,
   RevokeApiTokenMutation,
   RevokeApiTokenMutationVariables,
+  RolesQuery,
+  RolesQueryVariables,
   RunChannelsQuery,
   RunChannelsQueryVariables,
   RunQuery,
@@ -42,6 +46,8 @@ import type {
   RunsQueryVariables,
   SeriesQuery,
   SeriesQueryVariables,
+  SetRoleMutation,
+  SetRoleMutationVariables,
   SetRunPropertyMutation,
   SetRunPropertyMutationVariables,
   SystemsQuery,
@@ -52,6 +58,8 @@ import type {
   UpdateRunMutationVariables,
   UpdateRunPropertyMutation,
   UpdateRunPropertyMutationVariables,
+  UsersQuery,
+  UsersQueryVariables,
 } from './generated/graphql';
 
 export const systemsQuery: TypedDocumentNode<
@@ -526,5 +534,56 @@ export const revokeApiTokenDocument: TypedDocumentNode<
 > = gql`
   mutation RevokeApiToken($id: ID!) {
     revokeApiToken(id: $id)
+  }
+`;
+
+export const meQuery: TypedDocumentNode<MeQuery, MeQueryVariables> = gql`
+  query Me {
+    me {
+      subject
+      isAdmin
+    }
+  }
+`;
+
+export const usersQuery: TypedDocumentNode<UsersQuery, UsersQueryVariables> = gql`
+  query Users {
+    users {
+      subject
+      email
+      name
+    }
+  }
+`;
+
+export const rolesQuery: TypedDocumentNode<RolesQuery, RolesQueryVariables> = gql`
+  query Roles($subject: ID!) {
+    roles(subject: $subject) {
+      scopeType
+      scopeId
+      role
+      effectiveRole
+      inheritedFromType
+      inheritedFromId
+    }
+  }
+`;
+
+export const setRoleDocument: TypedDocumentNode<
+  SetRoleMutation,
+  SetRoleMutationVariables
+> = gql`
+  mutation SetRole(
+    $subject: ID!
+    $scopeType: RoleScope!
+    $scopeId: ID
+    $role: Role
+  ) {
+    setRole(
+      subject: $subject
+      scopeType: $scopeType
+      scopeId: $scopeId
+      role: $role
+    )
   }
 `;
