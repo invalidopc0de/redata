@@ -274,3 +274,66 @@ tsc, go build/vet clean; full e2e independently re-run at record time:
 Orchestrator independent re-runs at record time: fast gates 555/555,
 tsc, go build/vet clean; full e2e independently re-run at record time:
 110/110 passed.
+
+## Micro-round (amendments A4 + A5 + version endpoint): `8d74182`, `b2d4fdf`, `1b0e06e`
+
+The last build before the pause (Mark, 2026-12-12: "wrap this up right
+now" — the client meeting; RBAC integration deferred to the next slice).
+Three commits, each gated before the next; the orchestrator implemented
+them directly when the coder child's model provider became unreachable
+(`ECONNREFUSED 10.7.30.101:8000`), so the child's round never landed.
+
+- **Gates:** unit **571/571**; tsc; lint at the 2-warning baseline; go
+  build/vet/test clean; full e2e **116/116, 0 skipped** (110 + 6 pins)
+  on the rebuilt, version-stamped image. Client pytest untouched (no
+  client code moved).
+- **`8d74182` (A4 — the board lists every review):** column 1 carries
+  every review, running and complete, grouped by run, rows sorted
+  `started_at` descending, groups ordered by their newest review; a live
+  filter box (review or run name, case-insensitive substring) collapses
+  empty groups and says so on no match; the list caps at 100 review rows
+  with a visible "showing 100 of N — refine with the filter" footer;
+  complete rows carry their verdict chip; the visible "Running reviews"
+  title is removed (the runs page carries none; the region keeps an
+  accessible name) and the rows adopt the unified tree density (24px
+  rows, 11px labels via the shared row tokens). Auto-selection lands on
+  the most recent running review, falling back to the newest review
+  overall. Server: `reviews(runId)` becomes optional — omitted lists
+  every review newest first, kept lightweight (no per-review check rows,
+  the poll's shape) — and the now-readerless `runningReviews` field and
+  its partial index go (migration 00019). D5's deep-link join dies with
+  the list's cutoff.
+- **`b2d4fdf` (A5 — deleting a review):** `deleteReview` is the first
+  review mutation that destroys evidence — it cascades the review's check
+  rows (and with them their offenses) with it. The `created_by` column
+  rides the row (NULL backfill: pre-existing reviews are admin-deletable,
+  the safe reading of a missing author), and the gate follows the
+  tag-management idiom: creator, or admin on the review's run's system.
+  The Run info section's row controls carry the delete button; the
+  always-on confirm dialog names the review, its check count (fetched on
+  open — the list query carries no check rows), and the permanence. The
+  server's refusal surfaces its reason in the dialog — the control is not
+  client-gated, as the tag controls are not. The deletion audit/tombstone
+  stays deferred (noted in the CDR packet).
+- **`1b0e06e` (REQ-ops.version — the version endpoint):** authenticated
+  `GET /api/v1/version` reports `{version, commit, branch, builtAt,
+  dirty}` behind the wall (anonymous 401). The docker image stamps at
+  build via linker flags: compose maps the stamps from build args and
+  `scripts/build-image.sh` computes them from the host's git (the dirty
+  flag counts tracked changes only). An unstamped build falls back to a
+  cached startup git lookup — dev runs report the live tree — and a
+  container without git metadata answers the buildinfo defaults (version
+  `dev`), recorded because the image carries no repo.
+- **What resisted:** the EOF-fixer pre-commit hook aborted the first
+  commit attempt on each of the three rounds (re-stage and retry, the
+  documented pattern); the board's row button lost its flex layout when
+  the density tokens replaced the old class string (restored alongside
+  the tokens); the section test's `@/api/operations` mock needed the
+  dialog's documents once the delete dialog rendered inside it; the
+  version codegen "no-op" was a red herring — codegen emits types for
+  operations, and the delete document did not exist in `operations.ts`
+  yet.
+
+Orchestrator independent re-runs at record time: fast gates 571/571,
+tsc, go build/vet/test clean; full e2e independently re-run at record
+time: 116/116 passed.

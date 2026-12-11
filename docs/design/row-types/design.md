@@ -1,9 +1,12 @@
 # Row types — design (PDR form, drafted 2026-12-12)
 
-Mark approved mockup v1 (`mockups/v1.html`) the same day and queued it:
-"this looks great! can we add that to the queue?" The slice realizes
-REQ-ts.row-types' reserved expansion path — the row-kind seam the row
-slice built — with binary and discrete first and log deliberately last.
+Mark approved mockup v1 the same day and queued it: "this looks great!
+can we add that to the queue?" (The approved page was rendered in-session
+but never archived to the repo — `mockups/v1.html` is referenced here for
+provenance but the file does not exist; the decisions below are the record
+of what was approved.) The slice realizes REQ-ts.row-types' reserved
+expansion path — the row-kind seam the row slice built — with binary and
+discrete first and log deliberately last.
 
 ## Decisions (delegated, veto-able)
 
