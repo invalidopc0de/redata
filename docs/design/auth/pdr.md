@@ -1,6 +1,10 @@
 # Auth — CDR/PDR packet
 
-Verdict HELD as of 2026-12-11. Nothing implements until the PDR passes.
+**PASSED** — Mark, 2026-12-11 ("pass!"). All four conditions met: the
+card decisions are in design.md; the delegated list stood unvetoed; the
+REQ-auth.* capture signs off with it (and the REQ-ann.manage amendment
+with it); the sequencing condition (wall + e2e auth fixture in one
+commit) is carried into commit 1's dispatch.
 
 ## Conditions
 
