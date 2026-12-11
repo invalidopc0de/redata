@@ -188,3 +188,36 @@ look — Mark, 2026-12-12: "ooo I like that! yeah let's queue that"). Two
 frames: the chips on collapsed and expanded check rows, and the Explore
 landing with the offending instants marked. Queue position: behind the
 artifacts implementation, behind the board redesign round.
+
+## Amendment A2 addendum — density at 10-100s of offenses (Mark, 2026-12-12)
+
+Mark: "there might be potentially 10s to 100s of violations on a
+particularly bad channel, so make sure that accounted for." Three
+layers, because chips alone do not scale:
+
+- **Author guidance (the cheapest fix):** a check SHOULD cluster its
+  violations into meaningful ranges before reporting — per-sample
+  offense lists are the wrong shape even before the UI sees them. The
+  guidance lives in the client's `record_check` docstring and the
+  design doc; it cannot be enforced, so the next two layers assume it
+  is not followed.
+- **Record-time cap with a loud overflow:** the server accepts at most
+  1000 anchors per check result and stores an overflow count when the
+  author exceeds it (`offenses_truncated`), surfaced in the details
+  block ("N more offenses truncated at record time"). Truncating keeps
+  the check's verdict — the thing that matters — while refusing the
+  whole result would lose evidence; silently dropping would lose
+  honesty. The client's docstring names the cap.
+- **Render aggregation:** anchors within a gap threshold (default:
+  5 seconds, configurable) merge into one span chip carrying a count
+  ("07:52:11 → 07:52:40 · 23 offenses"); the expanded row shows at most
+  8 chips with a "show all" toggle, and the collapsed count chip always
+  carries the raw total. The jump targets the chip's span — the first
+  anchor of a merged group — and Explore's lane marks merged spans as
+  bands rather than per-instant ticks past a threshold, so a bad
+  channel lands as a few readable bands, not a picket fence.
+
+Unit pins: the merge logic (gap threshold, count carrying, span
+bounding), the cap + overflow count, the show-all toggle, and the
+collapsed total. The seed review's bad-channel check carries ~40
+offenses so the morning stack shows the aggregated shape.
