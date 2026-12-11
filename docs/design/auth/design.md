@@ -138,3 +138,26 @@ users.
   user-administration page stays deferred.
 - Keycloak adds a moving part to the dev stack (compose boot time and
   one more service to keep healthy).
+
+## Amendment — RBAC management moves to its own admin page (Mark, 2026-12-12)
+
+Mark, looking at the shipped board: "why are the 'Roles' at the bottom
+of the runs page? This should probably be in it's own admin page (all
+the RBAC stuff probably should)."
+
+The judgment call that put the Roles panel on the run browser scoped
+management to where roles are scoped; Mark's direction replaces it:
+
+- A dedicated **/admin** route, instance-admin-only (the wall redirects
+  or rejects everyone else, pinned in e2e), reachable from a nav tab
+  that renders for admins only.
+- Two sections in v1: **Roles** (the moved panel: group and system rows
+  with role dropdowns and inherited-state provenance) and **Users**
+  (the `users` query already exists: email, name, instance role) — the
+  page is where future RBAC lands, including the planned richer model
+  in the test-plan's REQ-auth.rbac row (global vs system tiers,
+  device-approval routing) when it earns its slice.
+- The run browser keeps ENFORCING roles and loses MANAGING them; the
+  Roles panel and its e2e pins move to /admin whole.
+- Queue position: after the artifacts implementation, before the
+  offense-anchors round.
