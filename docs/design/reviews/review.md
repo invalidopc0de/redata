@@ -65,3 +65,30 @@ model.py as contracts; findings register appended on its wake.
 Orchestrator independent re-runs at record time: fast gates 504/504,
 tsc, client pytest 105, go build/vet clean; full e2e independently re-run
 at record time: 95/95 passed.
+
+## Code review register (overnight, read-only; subagent, gates re-run
+in a clean clone at d5fb1d4)
+
+Verdict: **ready for the morning CDR, no blockers.** Two majors on the
+agenda; six minors and one nit dispositioned or fixed below.
+
+| ID | Sev | Finding (abridged) | Disposition |
+|----|-----|--------------------|-------------|
+| CR-r1-1 | major | US-review.board's AC says column 1 "selects the first"; the board never auto-selects and the e2e pins the opposite — an unrecorded deviation | FIX in the follow-up round: auto-select the first running review when no `?review=` is present; the e2e pin flips with it. Not an AC amendment — the AC wins |
+| CR-r1-2 | major | the three review mutations carry no role gate — any logged-in user, viewer included, may create/record/finish any run's review; the auth design says "roles gate writes" | CDR AGENDA: Mark ratifies "no role gate in v1" or schedules the editor gate (`targetForRun` + `requireRole` already exist). Recorded, not silently changed |
+| CR-r1-3 | minor | the poll tick refetches the paused detail query with `id: ''` every 3s (urql refetch bypasses pause) — real traffic and server error noise per open board | FIX in the follow-up round: guard the refetch on a selection |
+| CR-r1-4 | minor | the adapter's duplicate-review_started dedup is check-then-act outside the lock; safe only while pyreviewer serializes events | Dispositioned with rationale: the assumption is stated in code; hardening (per-key in-flight lock) is a follow-up candidate if pyreviewer's fan-out slice changes threading |
+| CR-r1-5 | minor | a start-time create failure poisons the stream (every later event LookupErrors into sink_errors; the review never appears) | Dispositioned: it is pyreviewer's best-effort sink contract and the docstring says so; a create-path retry is a follow-up candidate that first wants producer-keyed idempotency on createReview |
+| CR-r1-6 | minor | seed idempotency is by name; a mid-seed failure leaves a partially seeded review forever | Dispositioned: demo-tool scope, low stakes; the morning artifact is re-seedable by hand today |
+| CR-r1-7 | minor | the test-plan matrix had no rows for the four REQ-review.* requirements | FIXED at record time (matrix rows added) |
+| CR-r1-8 | minor | nothing pins the D3 aggregate's RENDERING mapping — swapping ERROR and WARNING style entries passes every test | FIX in the follow-up round: one FE unit assertion per aggregate status (sr-only label) |
+| CR-r1-9 | nit | three ruled section comments in new client code — file-consistent with the existing pattern in those files | Dispositioned only: convention wins within a file; a sweep would be a separate housekeeping commit |
+
+Observations carried to the report: the cold-start polling gap (a board
+opened with zero running reviews never begins polling — inherent to
+D4's letter, a CDR mention); prettier fails repo-wide and is in no hook
+(not a slice defect); `createReview` has no natural key so a plain-client
+retry duplicates (adapter dedup covers the pyreviewer path; D8 scopes
+idempotency to recordCheckResult — recorded); open question Q4 is
+effectively committed to "all reviews" by the unbuilt limiter — the
+morning should confirm.
