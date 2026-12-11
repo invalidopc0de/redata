@@ -545,6 +545,152 @@ func (r *mutationResolver) DeleteAnnotation(ctx context.Context, id string) (boo
 	return true, nil
 }
 
+// CreateReview is the resolver for the createReview field.
+func (r *mutationResolver) CreateReview(ctx context.Context, input model.CreateReviewInput) (*model.Review, error) {
+	runID, err := parseID(input.RunID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return nil, errors.New("review name must not be empty")
+	}
+	startedAt := time.Now().UTC()
+	if input.StartedAt != nil {
+		startedAt, err = parseTime(*input.StartedAt, "startedAt")
+		if err != nil {
+			return nil, err
+		}
+	}
+	// D9: schema_version rides per review — stored and reported, never
+	// rejected. Absent defaults to pyreviewer's SCHEMA_VERSION (1).
+	schemaVersion := 0
+	if input.SchemaVersion != nil {
+		schemaVersion = int(*input.SchemaVersion)
+	}
+	var metadata []byte
+	if input.Metadata != nil {
+		metadata, err = parseJSONPayload(*input.Metadata, "metadata")
+		if err != nil {
+			return nil, err
+		}
+	}
+	// D7: any authenticated user may drive the review lifecycle — the wall
+	// is the gate; there is no role gate in v1.
+	review, err := r.ReviewStore.CreateReview(ctx, store.ReviewCreate{
+		RunID:         runID,
+		Name:          name,
+		StartedAt:     startedAt,
+		Metadata:      metadata,
+		SchemaVersion: schemaVersion,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("createReview", err)
+	}
+	return toModelReview(review)
+}
+
+// RecordCheckResult is the resolver for the recordCheckResult field.
+func (r *mutationResolver) RecordCheckResult(ctx context.Context, input model.RecordCheckResultInput) (*model.ReviewCheck, error) {
+	reviewID, err := parseID(input.ReviewID, "reviewId")
+	if err != nil {
+		return nil, err
+	}
+	verification := strings.TrimSpace(input.Verification)
+	if verification == "" {
+		return nil, errors.New("verification must not be empty")
+	}
+	checkName := strings.TrimSpace(input.Check)
+	if checkName == "" {
+		return nil, errors.New("check name must not be empty")
+	}
+	checkStatus, err := toStoreCheckStatus(input.Status)
+	if err != nil {
+		return nil, err
+	}
+	// pyreviewer's default severity: error (Check.__init__).
+	severity := store.CheckSeverityError
+	if input.Severity != nil {
+		severity, err = toStoreCheckSeverity(*input.Severity)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var params []byte
+	if input.Params != nil {
+		params, err = parseJSONPayload(*input.Params, "params")
+		if err != nil {
+			return nil, err
+		}
+	}
+	var details []byte
+	if input.Details != nil {
+		details, err = parseJSONPayload(*input.Details, "details")
+		if err != nil {
+			return nil, err
+		}
+	}
+	// D8: recordedAt is part of the natural key — the sink adapter always
+	// supplies the event's timestamp, so a retried mutation resends the
+	// same value and cannot duplicate the row. Absent, the store stamps
+	// its clock (a retry of that shape is not idempotent).
+	var recordedAt time.Time
+	if input.RecordedAt != nil {
+		recordedAt, err = parseTime(*input.RecordedAt, "recordedAt")
+		if err != nil {
+			return nil, err
+		}
+	}
+	check, err := r.ReviewStore.RecordCheckResult(ctx, store.ReviewCheckCreate{
+		ReviewID:     reviewID,
+		Verification: verification,
+		Check:        checkName,
+		Params:       params,
+		Status:       checkStatus,
+		Severity:     severity,
+		Message:      input.Message,
+		Details:      details,
+		RecordedAt:   recordedAt,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("review not found")
+		}
+		return nil, internalError("recordCheckResult", err)
+	}
+	return toModelReviewCheck(check)
+}
+
+// FinishReview is the resolver for the finishReview field.
+func (r *mutationResolver) FinishReview(ctx context.Context, id string, verdict model.ReviewVerdict, finishedAt *string) (*model.Review, error) {
+	reviewID, err := parseID(id, "id")
+	if err != nil {
+		return nil, err
+	}
+	storeVerdict, err := toStoreReviewVerdict(verdict)
+	if err != nil {
+		return nil, err
+	}
+	finished := time.Now().UTC()
+	if finishedAt != nil {
+		finished, err = parseTime(*finishedAt, "finishedAt")
+		if err != nil {
+			return nil, err
+		}
+	}
+	review, err := r.ReviewStore.FinishReview(ctx, reviewID, storeVerdict, finished)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("review not found")
+		}
+		return nil, internalError("finishReview", err)
+	}
+	return toModelReview(review)
+}
+
 // IssueAPIToken is the resolver for the issueApiToken field.
 func (r *mutationResolver) IssueAPIToken(ctx context.Context, name string) (*model.APITokenIssue, error) {
 	name = strings.TrimSpace(name)
@@ -1131,6 +1277,101 @@ func (r *queryResolver) Annotations(ctx context.Context, runID string) ([]*model
 	models := make([]*model.Annotation, 0, len(annotations))
 	for _, annotation := range annotations {
 		models = append(models, toModelAnnotation(annotation))
+	}
+	return models, nil
+}
+
+// RunningReviews is the resolver for the runningReviews field.
+func (r *queryResolver) RunningReviews(ctx context.Context) ([]*model.Review, error) {
+	reviews, err := r.ReviewStore.ListRunningReviews(ctx)
+	if err != nil {
+		return nil, internalError("runningReviews", err)
+	}
+	models := make([]*model.Review, 0, len(reviews))
+	for _, review := range reviews {
+		m, err := toModelReview(review)
+		if err != nil {
+			return nil, internalError("runningReviews", err)
+		}
+		// Column 1 groups by run (D5): the board reads each review's run
+		// off the row. A review's run always exists — run delete cascades.
+		run, err := r.RunStore.GetRun(ctx, review.RunID)
+		if err != nil {
+			return nil, internalError("runningReviews", err)
+		}
+		m.Run = toModelRun(run)
+		models = append(models, m)
+	}
+	return models, nil
+}
+
+// Review is the resolver for the review field.
+func (r *queryResolver) Review(ctx context.Context, id string) (*model.Review, error) {
+	reviewID, err := parseID(id, "id")
+	if err != nil {
+		return nil, err
+	}
+	review, err := r.ReviewStore.GetReview(ctx, reviewID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// The plotSnapshot not-found convention: null result — the
+			// board's deep link lands on a not-found state.
+			return nil, nil
+		}
+		return nil, internalError("review", err)
+	}
+	m, err := toModelReview(review)
+	if err != nil {
+		return nil, internalError("review", err)
+	}
+	run, err := r.RunStore.GetRun(ctx, review.RunID)
+	if err != nil {
+		return nil, internalError("review", err)
+	}
+	m.Run = toModelRun(run)
+	// The detail payload: verifications derived from the check rows
+	// (D2/D3), each with its checks — the board's columns 2 and 3.
+	checks, err := r.ReviewStore.ListReviewChecks(ctx, reviewID)
+	if err != nil {
+		return nil, internalError("review", err)
+	}
+	verifications, err := deriveVerifications(checks)
+	if err != nil {
+		return nil, internalError("review", err)
+	}
+	m.Verifications = verifications
+	return m, nil
+}
+
+// Reviews is the resolver for the reviews field.
+func (r *queryResolver) Reviews(ctx context.Context, runID string) ([]*model.Review, error) {
+	id, err := parseID(runID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	// Loud reference (the annotations convention): an unknown run is an
+	// error, not a silent empty list.
+	run, err := r.RunStore.GetRun(ctx, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("reviews", err)
+	}
+	reviews, err := r.ReviewStore.ListReviewsForRun(ctx, id)
+	if err != nil {
+		return nil, internalError("reviews", err)
+	}
+	models := make([]*model.Review, 0, len(reviews))
+	for _, review := range reviews {
+		m, err := toModelReview(review)
+		if err != nil {
+			return nil, internalError("reviews", err)
+		}
+		// One run fetch serves the whole list (the Run info section
+		// already knows its run; the field is here for uniformity).
+		m.Run = toModelRun(run)
+		models = append(models, m)
 	}
 	return models, nil
 }

@@ -107,6 +107,7 @@ func main() {
 			IngestStore:     db,
 			SnapshotStore:   db,
 			AnnotationStore: db,
+			ReviewStore:     db,
 			TokenStore:      db,
 			RoleStore:       db,
 			AuthStateStore:  db,
