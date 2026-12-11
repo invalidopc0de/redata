@@ -12,11 +12,13 @@ decision to wrap the day's work).
 | `47a781f` | two-pane board redesign (amendment A1, mockup-approved) |
 | `8bd6650` `08f2985` `724d0f2` `13ff7c6` `3189b94` | offense anchors (A2 + density addendum), defects, seed, e2e |
 | `5e971fd` `9413a18` `5987430` `2e16b68` | A3 follow-up: inspector offenses, resolver fix, contrast fix |
-| micro-round | A4 board (full list, sort, filter, cap, density, title removed) + A5 delete + version endpoint — commits recorded on landing |
+| `8d74182` | A4 board: every review listed, sorted, filtered, capped, unified density, title removed; `runningReviews` retired (migration 00019) |
+| `b2d4fdf` | A5 delete: `created_by` + creator-or-admin gate (migration 00020), cascade, confirm dialog in the Run info row controls |
+| `1b0e06e` | version endpoint: authenticated `GET /api/v1/version`, build-stamped via linker flags, dev fallback via startup git lookup |
 
 Gate progression across the chain: e2e 69 → 73 → 77 → 81 → 84 → 87 →
-95 → 96 → 102 → 106 → 110, every step independently re-run by the
-orchestrator; unit 479 → 555. The register (`review.md`) carries each
+95 → 96 → 102 → 106 → 110 → 116, every step independently re-run by the
+orchestrator; unit 479 → 571. The register (`review.md`) carries each
 round's evidence and resisted list.
 
 ## For the verdict

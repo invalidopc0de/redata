@@ -121,6 +121,15 @@ One container, everything in it: UI at `/`, API at `/query`, playground at
 `host.docker.internal` reaches a PostgreSQL on the Docker host; on Linux,
 use `--network host` or the bridge gateway IP instead.
 
+The image can carry a build stamp — what `GET /api/v1/version` reports
+for an authenticated caller. For the compose stack, `scripts/build-image.sh`
+computes the stamps from the host's git (commit, branch, build time, dirty
+flag) and rebuilds and recreates the `redata` service. A plain
+`docker build` or `docker compose build` leaves them empty — the image
+carries no git metadata to look up, so the server reports its `buildinfo`
+defaults (version `dev`); dev runs of the server itself fill the gap with
+a startup git lookup of the live tree.
+
 ## Tests
 
 ```bash
