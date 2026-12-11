@@ -17,7 +17,7 @@ func stub(marker string) http.Handler {
 
 func newTestRouter(t *testing.T, staticDir, docsDir string) http.Handler {
 	t.Helper()
-	return NewRouter(stub("GRAPHQL"), stub("PLAYGROUND"), stub("UPLOAD"), staticDir, docsDir)
+	return NewRouter(stub("GRAPHQL"), stub("PLAYGROUND"), stub("UPLOAD"), stub("ARTIFACTS"), staticDir, docsDir)
 }
 
 // TestUploadRouteMounted checks the timeseries upload endpoint is wired
@@ -31,6 +31,31 @@ func TestUploadRouteMounted(t *testing.T) {
 	if w.Code != http.StatusOK || w.Body.String() != "UPLOAD" {
 		t.Errorf("POST /api/v1/runs/{id}/timeseries = %d %q, want the upload handler",
 			w.Code, w.Body.String())
+	}
+}
+
+// TestArtifactsRoutesMounted checks the artifacts REST surface (artifacts
+// design D2) is wired into the mux ahead of the SPA fallback: upload,
+// download, and delete all reach the artifacts handler.
+func TestArtifactsRoutesMounted(t *testing.T) {
+	h := newTestRouter(t, "", "")
+
+	cases := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/v1/artifacts/run-1"},
+		{http.MethodGet, "/api/v1/artifacts/art-1"},
+		{http.MethodDelete, "/api/v1/artifacts/art-1"},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Body.String() != "ARTIFACTS" {
+			t.Errorf("%s %s = %d %q, want the artifacts handler",
+				tc.method, tc.path, w.Code, w.Body.String())
+		}
 	}
 }
 
