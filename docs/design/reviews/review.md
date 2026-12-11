@@ -233,3 +233,43 @@ tsc, lint at baseline; full e2e independently re-run at record time:
 Orchestrator independent re-runs at record time: fast gates 535/535,
 tsc, go build/vet clean; full e2e independently re-run at record time:
 106/106 passed.
+
+## A3 follow-up (offenses in the inspector): `5e971fd`, `9413a18`, `5987430`, `2e16b68`
+
+- **Gates:** unit **555/555**; tsc; lint at baseline; e2e **110/110, 0
+  skipped** (106 + 4 A3 pins); go 10/10 packages; the docker bundle
+  md5-verified against a fresh local build.
+- **Implementation:** `mergeReviewOffenses` / `offenseSpanKey` /
+  `OffenseSpanView` in src/api/offenses.ts; the `RunReviewOffenses`
+  operation; `TagOverlay.offenseBands`; RowPanel/RowStack wiring; the
+  inspector's OffensesSection with its session state.
+- **Band layering:** offense bands render inside TagOverlay's existing
+  always-mounted overlay — after the tag-span band block, before the
+  point markers — decorative (`aria-hidden`, no handlers, no focus), so
+  tagMode placement gestures pass through and the A2 lesson of 724d0f2
+  was sidestepped by design: no new observer, no mount-time geometry
+  race. Distinct data attributes keep the three band sources
+  separable; the annotations toggle gates the tag feeds only, the
+  offenses toggle is separate session state, so neither moves the
+  other's bands.
+- **Cleared state:** sessionStorage `redata:explore-offenses-cleared`
+  ({runId: spanKey[]}, keyed by the same offenseSpanKey as the chips)
+  and `redata:explore-offense-bands-hidden` ({runId: boolean}).
+- **`9413a18`:** the plural `Reviews(runId:)` resolver now derives
+  verifications per review (mirroring the singular resolver) — the
+  list/detail split was intentional but A3's query drills through the
+  list; pinned in TestReviewQueries; `runningReviews` left at its
+  lightweight shape as its test pins.
+- **`5987430`:** the jump-provenance line's text token moved to the
+  accessible-text link token — axe contrast, first measured by A3's own
+  pin.
+- **`2e16b68`:** four e2e pins in offenses.spec plus the operation
+  allowlist update.
+- **What resisted:** the plural-resolver gap surfaced only at e2e; two
+  locator snags (the `restore` substring matching the "Restore all
+  cleared" footer; focus-selects legitimately firing RunReviewOffenses
+  in the allowlist test); three run-browser flakes on the first full run
+  that cleared on re-run.
+
+Orchestrator independent re-runs at record time: fast gates 555/555,
+tsc, go build/vet clean; full e2e in flight at record time.
