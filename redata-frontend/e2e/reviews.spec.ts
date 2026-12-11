@@ -34,11 +34,14 @@ async function createReviewViaApi(
   api: APIRequestContext,
   runId: string,
   name: string,
+  startedAt?: string,
 ): Promise<string> {
+  const input: Record<string, unknown> = { runId, name };
+  if (startedAt !== undefined) input.startedAt = startedAt;
   const data = await gql<{ createReview: { id: string } }>(
     api,
     'mutation($input: CreateReviewInput!) { createReview(input: $input) { id } }',
-    { input: { runId, name } },
+    { input },
   );
   return data.createReview.id;
 }
@@ -99,8 +102,16 @@ test.describe('reviews board', () => {
 
       // The running review: four verifications, one per aggregate path
       // (D3) — an error-severity fail, an error status, a warning-severity
-      // fail, and a pass.
-      const liveReview = await createReviewViaApi(api, id, 'live review');
+      // fail, and a pass. Its started_at is pinned to the past so the
+      // fixture's review sorts FIRST among the stack's running reviews
+      // (the seeded demo review included): the auto-selection pin below
+      // then names a deterministic target regardless of stack state.
+      const liveReview = await createReviewViaApi(
+        api,
+        id,
+        'live review',
+        '2026-12-10T00:00:00Z',
+      );
       liveReviewId = liveReview;
       await recordCheckViaApi(
         api,
@@ -198,7 +209,7 @@ test.describe('reviews board', () => {
     }
   });
 
-  test('column 1 groups running reviews by run; finished reviews stay hidden without a deep link', async ({
+  test('column 1 groups running reviews by run and auto-selects the first; finished reviews stay hidden without a deep link', async ({
     page,
   }) => {
     const consoleErrors = watchConsoleErrors(page);
@@ -213,8 +224,21 @@ test.describe('reviews board', () => {
     await expect(live).toBeVisible();
     await expect(live).toContainText('running');
 
-    // No selection yet: columns 2 and 3 prompt.
-    await expect(page.getByText('Select a review.')).toHaveCount(2);
+    // The board's landing state (US-review.board's AC): with no ?review=
+    // in the address, column 1 selects the first running review — the
+    // fixture's, whose started_at pins it first regardless of what else
+    // runs on the stack — and its verifications render in column 2
+    // WITHOUT any click (CR-r1-1's pin: the auto-selection, not a prompt,
+    // is the regression signal).
+    await expect(live).toHaveAttribute('aria-current', 'true');
+    await expect(
+      page.getByRole('button', { name: /structural/ }),
+    ).toHaveAttribute('aria-current', 'true');
+    await expect(page.getByRole('button', { name: /recovery/ })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: /thrust-in-range/ }),
+    ).toBeVisible();
+    await expect(page.getByText('Select a review.')).toHaveCount(0);
 
     // The finished review is NOT on the board without a deep link (D5:
     // it joins the group only when selected).
