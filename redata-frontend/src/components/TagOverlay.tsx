@@ -8,6 +8,7 @@ import {
   visibleTagsForRow,
   type Tag,
 } from '@/api/tags';
+import { offenseSpanKey, type OffenseSpanView } from '@/api/offenses';
 import { Y_AXIS_WIDTH } from './TimeseriesPlot';
 
 /**
@@ -35,6 +36,16 @@ interface TagOverlayProps {
   channels: PlotChannel[];
   /** The row's run's tags (live, or the snapshot's frozen set). */
   tags: Tag[];
+  /**
+   * The run's review offenses (amendment A3): merged spans rendered as
+   * shaded vertical bands through the SAME annotation band path as tag
+   * spans, but a distinct layer source — tagMode's placement gestures and
+   * the tag clicks never touch them (the inspector's Offenses section owns
+   * their show/hide and clearing). Pre-filtered by the caller to this row's
+   * channels and the session's cleared/toggle state; this only positions
+   * and paints them.
+   */
+  offenseBands?: readonly OffenseSpanView[];
   /**
    * The row's current x window (epoch ms) — the shared lens the axis
    * strip speaks. Marker positions are a pure function of it (design
@@ -83,6 +94,7 @@ interface TagOverlayProps {
 export function TagOverlay({
   channels,
   tags,
+  offenseBands,
   window: win,
   hiddenChannelIds,
   tagMode,
@@ -186,6 +198,38 @@ export function TagOverlay({
         return [{ tag, left, right }];
       });
   }, [visible, hasGeometry, xOf, width]);
+
+  // The offense bands' geometry (amendment A3) — the same clamped-rectangle
+  // idiom as the tag spans: a real span clamps to the window (a span
+  // straddling the edge draws from the edge); a lone point (to null) and a
+  // merged group at one instant (to == from) collapse to a tick at the
+  // instant. The bands ride the layer's measured width exactly like the tag
+  // spans do — the layer mounts whenever the lens exists, so an offense set
+  // arriving after the window re-renders against the width already measured
+  // (the 724d0f2 lesson: never gate the layer on the content it would hold).
+  const offenseBandsGeometry = useMemo(() => {
+    if (!hasGeometry || offenseBands === undefined) return [];
+    const out: (
+      | { band: OffenseSpanView; kind: 'band'; left: number; right: number }
+      | { band: OffenseSpanView; kind: 'tick'; x: number }
+    )[] = [];
+    for (const band of offenseBands) {
+      const startUs = parseEpochUs(band.from);
+      if (startUs === null) continue;
+      const endUs = band.to === null ? null : parseEpochUs(band.to);
+      if (endUs !== null && endUs > startUs) {
+        const left = Math.max(xOf(startUs / 1000), 0);
+        const right = Math.min(xOf(endUs / 1000), width);
+        if (right <= left && right - left < 1) continue;
+        out.push({ band, kind: 'band', left, right });
+      } else {
+        const x = xOf(startUs / 1000);
+        if (x < -1 || x > width + 1) continue;
+        out.push({ band, kind: 'tick', x });
+      }
+    }
+    return out;
+  }, [offenseBands, hasGeometry, xOf, width]);
 
   const tagById = useMemo(() => {
     const map = new Map<string, Tag>();
@@ -431,6 +475,40 @@ export function TagOverlay({
                 left: `${left}px`,
                 width: `${Math.max(right - left, 1)}px`,
               }}
+            />
+          );
+        })}
+        {/* The offense bands (amendment A3): shaded vertical bands at the
+            anchor times, through the same band idiom as the tag spans above
+            but a distinct layer source — decorative (aria-hidden), never
+            focusable, and untouched by tagMode (the inspector's Offenses
+            section owns their show/hide and clearing, and is the
+            authoritative surface for them). */}
+        {offenseBandsGeometry.map((geo) => {
+          const key = offenseSpanKey(geo.band);
+          if (geo.kind === 'band') {
+            return (
+              <div
+                key={key}
+                data-offense-band=""
+                data-offense-channel={geo.band.channel}
+                aria-hidden="true"
+                className="absolute inset-y-0 border-x border-destructive/50 bg-destructive/15"
+                style={{
+                  left: `${geo.left}px`,
+                  width: `${Math.max(geo.right - geo.left, 1)}px`,
+                }}
+              />
+            );
+          }
+          return (
+            <div
+              key={key}
+              data-offense-band=""
+              data-offense-channel={geo.band.channel}
+              aria-hidden="true"
+              className="absolute inset-y-0 w-px bg-destructive/70"
+              style={{ left: `${geo.x}px` }}
             />
           );
         })}

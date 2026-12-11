@@ -98,6 +98,7 @@ vi.mock('@/api/operations', () => ({
   runQuery: { kind: 'run' },
   runStreamsQuery: { kind: 'streams' },
   runChannelsQuery: { kind: 'channels' },
+  runReviewOffensesQuery: { kind: 'offenses' },
   seriesQuery: { kind: 'series' },
   plotSnapshotQuery: { kind: 'snapshot' },
   createPlotSnapshotDocument: { kind: 'createSnapshot' },

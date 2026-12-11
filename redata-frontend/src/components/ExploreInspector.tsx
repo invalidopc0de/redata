@@ -15,11 +15,32 @@ import {
 import { ingestJobsQuery, runChannelsQuery, runQuery } from '@/api/operations';
 import { formatUtcRange, type PlotChannel } from '@/api/timeseries';
 import { formatSpanDuration, formatTagStamp, type Tag } from '@/api/tags';
+import {
+  offenseSpanKey,
+  offenseSpanLabel,
+  type OffenseSpanView,
+} from '@/api/offenses';
 import type { TreeSelection } from '@/components/ChannelTree';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
+
+/**
+ * The inspected run's review offenses (amendment A3): the merged spans
+ * (the same mergeOffenses output the board's chips use), the session's
+ * cleared span keys, the show/hide-all toggle, and the handlers. Null when
+ * the inspected run has no review offenses (the section stays hidden).
+ */
+export interface OffensesView {
+  spans: readonly OffenseSpanView[];
+  clearedKeys: ReadonlySet<string>;
+  bandsHidden: boolean;
+  onToggleBands: () => void;
+  onClearSpan: (span: OffenseSpanView) => void;
+  onRestoreSpan: (span: OffenseSpanView) => void;
+  onRestoreAll: () => void;
+}
 
 interface ExploreInspectorProps {
   /** False while collapsed — the panel stays mounted (hidden) so the
@@ -56,6 +77,9 @@ interface ExploreInspectorProps {
    *  design D3, CR-ann-7): the Tags section says so instead of the
    *  misleading "No tags yet." */
   tagsUnavailable: boolean;
+  /** The inspected run's review offenses (amendment A3), or null when the
+   *  run has none — the Offenses section renders only when present. */
+  offenses: OffensesView | null;
 }
 
 /**
@@ -79,6 +103,7 @@ export function ExploreInspector({
   onDeleteTag,
   tagsReadOnly,
   tagsUnavailable,
+  offenses,
 }: ExploreInspectorProps) {
   return (
     <aside
@@ -120,6 +145,7 @@ export function ExploreInspector({
             onDeleteTag={onDeleteTag}
             tagsReadOnly={tagsReadOnly}
             tagsUnavailable={tagsUnavailable}
+            offenses={offenses}
           />
         ) : (
           <ChannelInspector
@@ -134,6 +160,7 @@ export function ExploreInspector({
             onDeleteTag={onDeleteTag}
             tagsReadOnly={tagsReadOnly}
             tagsUnavailable={tagsUnavailable}
+            offenses={offenses}
           />
         )}
       </div>
@@ -168,6 +195,7 @@ function RunInspector({
   onDeleteTag,
   tagsReadOnly,
   tagsUnavailable,
+  offenses,
 }: {
   runId: string;
   tags: Tag[];
@@ -177,6 +205,7 @@ function RunInspector({
   onDeleteTag: (tag: Tag) => void;
   tagsReadOnly: boolean;
   tagsUnavailable: boolean;
+  offenses: OffensesView | null;
 }) {
   const [runState] = useQuery({ query: runQuery, variables: { id: runId } });
   const [channelsState] = useQuery({
@@ -283,6 +312,7 @@ function RunInspector({
         readOnly={tagsReadOnly}
         unavailable={tagsUnavailable}
       />
+      {offenses !== null && <OffensesSection offenses={offenses} />}
     </>
   );
 }
@@ -326,6 +356,7 @@ function ChannelInspector({
   onDeleteTag,
   tagsReadOnly,
   tagsUnavailable,
+  offenses,
 }: {
   channel: PlotChannel;
   plotted: boolean;
@@ -338,6 +369,7 @@ function ChannelInspector({
   onDeleteTag: (tag: Tag) => void;
   tagsReadOnly: boolean;
   tagsUnavailable: boolean;
+  offenses: OffensesView | null;
 }) {
   const enumMap = enumLabels(channel.metadata);
   return (
@@ -404,6 +436,7 @@ function ChannelInspector({
         readOnly={tagsReadOnly}
         unavailable={tagsUnavailable}
       />
+      {offenses !== null && <OffensesSection offenses={offenses} />}
     </>
   );
 }
@@ -538,6 +571,141 @@ function TagsSection({
             );
           })}
         </ol>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The run's review offenses (amendment A3): the merged spans listed in the
+ * Tags-section idiom, each with a clear (×). Clearing is a VIEW decision —
+ * session state that hides the span's band; the recorded check keeps its
+ * offense (a review is history). A section-level toggle shows or hides
+ * every offense band for the run, and the footer restores a session of
+ * clearing. The bands themselves render through the annotation band path
+ * (TagOverlay); this list is their authoritative surface, so the bands are
+ * decorative and the controls live here.
+ */
+function OffensesSection({ offenses }: { offenses: OffensesView }) {
+  const {
+    spans,
+    clearedKeys,
+    bandsHidden,
+    onToggleBands,
+    onClearSpan,
+    onRestoreSpan,
+    onRestoreAll,
+  } = offenses;
+  const clearedCount = spans.reduce(
+    (n, span) => (clearedKeys.has(offenseSpanKey(span)) ? n + 1 : n),
+    0,
+  );
+  const reviewNames = [...new Set(spans.map((span) => span.reviewName))];
+  const multiReview = reviewNames.length > 1;
+  return (
+    <div className="mt-4">
+      <div className="flex items-baseline justify-between gap-2">
+        <h3 className="text-xs font-medium text-muted-foreground">
+          Offenses ({spans.length})
+        </h3>
+        {reviewNames.length === 1 && (
+          <span className="truncate text-[0.66rem] text-muted-foreground">
+            review: {reviewNames[0]}
+          </span>
+        )}
+        {multiReview && (
+          <span className="shrink-0 text-[0.66rem] text-muted-foreground">
+            {reviewNames.length} reviews
+          </span>
+        )}
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={!bandsHidden}
+        onClick={onToggleBands}
+        className="mt-2 flex w-full items-center gap-2 rounded border px-2 py-1.5 text-xs hover:bg-accent"
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            'relative h-3.5 w-6 shrink-0 rounded-full transition-colors',
+            bandsHidden ? 'bg-muted' : 'bg-primary',
+          )}
+        >
+          <span
+            className={cn(
+              'absolute top-0.5 size-2.5 rounded-full bg-background transition-all',
+              bandsHidden ? 'left-0.5' : 'left-3',
+            )}
+          />
+        </span>
+        Show offense bands
+      </button>
+      <ol data-testid="offense-list" className="mt-1.5 space-y-1 text-xs">
+        {spans.map((span) => {
+          const key = offenseSpanKey(span);
+          const cleared = clearedKeys.has(key);
+          const label = offenseSpanLabel(span);
+          return (
+            <li
+              key={key}
+              data-offense-entry={key}
+              className={cn(
+                'flex items-center gap-2 rounded border px-2 py-1.5',
+                cleared && 'opacity-45',
+              )}
+            >
+              <span className="shrink-0 font-mono tabular-nums">{label}</span>
+              <span className="shrink-0 font-mono text-link">
+                {span.channel}
+              </span>
+              <span
+                className="min-w-0 flex-1 truncate text-muted-foreground"
+                title={
+                  multiReview
+                    ? `${span.checkName} · ${span.reviewName}`
+                    : span.checkName
+                }
+              >
+                {multiReview
+                  ? `${span.checkName} · ${span.reviewName}`
+                  : span.checkName}
+              </span>
+              {cleared ? (
+                <button
+                  type="button"
+                  className="shrink-0 text-[0.66rem] text-link hover:underline"
+                  onClick={() => onRestoreSpan(span)}
+                >
+                  restore
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label={`Clear offense on ${span.channel} at ${label}`}
+                  title="Clear — hides the band; the check keeps its offense"
+                  className="grid size-5 shrink-0 place-items-center text-muted-foreground hover:text-destructive"
+                  onClick={() => onClearSpan(span)}
+                >
+                  <XIcon aria-hidden="true" className="size-3" />
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {clearedCount > 0 && (
+        <p className="mt-1.5 text-[0.66rem] text-muted-foreground">
+          <button
+            type="button"
+            className="text-link hover:underline"
+            onClick={onRestoreAll}
+          >
+            Restore all cleared ({clearedCount})
+          </button>
+          {' · '}clearing hides the band; the check keeps its offense
+        </p>
       )}
     </div>
   );

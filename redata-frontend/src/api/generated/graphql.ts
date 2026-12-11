@@ -341,3 +341,10 @@ export type ReviewsQueryVariables = Exact<{
 
 
 export type ReviewsQuery = { reviews: Array<{ id: string, name: string, status: ReviewStatus, verdict: ReviewVerdict | null, startedAt: string, finishedAt: string | null }> };
+
+export type RunReviewOffensesQueryVariables = Exact<{
+  runId: string | number;
+}>;
+
+
+export type RunReviewOffensesQuery = { reviews: Array<{ id: string, name: string, verifications: Array<{ checks: Array<{ verification: string, check: string, params: string, offenses: Array<{ channel: string, from: string, to: string | null }> }> }> }> };

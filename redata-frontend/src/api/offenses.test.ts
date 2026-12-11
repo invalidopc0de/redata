@@ -3,14 +3,19 @@ import {
   MAX_CHIPS_BEFORE_TOGGLE,
   OFFENSE_MERGE_GAP_MS,
   mergeOffenses,
+  mergeReviewOffenses,
   offenseJumpHref,
+  offenseSpanKey,
   offenseSpanLabel,
   type OffenseAnchor,
+  type OffenseReviewInput,
 } from './offenses';
 
 // The render aggregation and the jump's param construction (reviews
 // amendment A2 + addendum): the merge logic's gap threshold, count
-// carrying, and span bounding; the chip labels; the href.
+// carrying, and span bounding; the chip labels; the href. Amendment A3
+// adds the run-level merge (mergeReviewOffenses — the inspector's list and
+// the lane bands) and the cleared-state span key (offenseSpanKey).
 
 const at = (seconds: number, to?: number): OffenseAnchor => ({
   channel: 'eng.thrust',
@@ -150,5 +155,133 @@ describe('offenseJumpHref', () => {
     );
     const url = new URL(href, 'http://localhost');
     expect(url.searchParams.get('to')).toBe('2026-12-12T07:52:11Z');
+  });
+});
+
+// Amendment A3: the run-level merge the inspector's Offenses section and
+// the lane bands read, and the cleared-state span key.
+
+const review = (
+  id: string,
+  name: string,
+  checks: OffenseReviewInput['verifications'][number]['checks'],
+): OffenseReviewInput => ({ id, name, verifications: [{ checks }] });
+
+describe('mergeReviewOffenses', () => {
+  it('merges each check and attaches its provenance + the run', () => {
+    const spans = mergeReviewOffenses(
+      [
+        review('r1', 'post-flight', [
+          {
+            verification: 'structural',
+            check: 'NeverAbove',
+            params: '{"channel":"thrust"}',
+            offenses: [at(0), at(4)], // within the gap → one span, count 2
+          },
+          {
+            verification: 'propellant',
+            check: 'InRange',
+            params: '{}',
+            offenses: [at(30)], // a lone point
+          },
+        ]),
+      ],
+      'run-1',
+    );
+    expect(spans).toHaveLength(2);
+    expect(spans[0]).toMatchObject({
+      count: 2,
+      channel: 'eng.thrust',
+      reviewId: 'r1',
+      reviewName: 'post-flight',
+      verification: 'structural',
+      checkName: 'NeverAbove',
+      params: '{"channel":"thrust"}',
+      runId: 'run-1',
+    });
+    expect(spans[1]).toMatchObject({
+      count: 1,
+      checkName: 'InRange',
+      verification: 'propellant',
+    });
+  });
+
+  it('skips checks that recorded no offenses', () => {
+    const spans = mergeReviewOffenses(
+      [
+        review('r1', 'rev', [
+          { verification: 'v', check: 'c', params: '{}', offenses: [] },
+        ]),
+      ],
+      'run-1',
+    );
+    expect(spans).toHaveLength(0);
+  });
+
+  it('merges across reviews and verifications, in order', () => {
+    const spans = mergeReviewOffenses(
+      [
+        review('r1', 'one', [
+          { verification: 'v', check: 'c', params: '{}', offenses: [at(0)] },
+        ]),
+        review('r2', 'two', [
+          { verification: 'v', check: 'c', params: '{}', offenses: [at(60)] },
+        ]),
+      ],
+      'run-1',
+    );
+    expect(spans.map((s) => s.reviewName)).toEqual(['one', 'two']);
+    expect(spans.map((s) => s.runId)).toEqual(['run-1', 'run-1']);
+  });
+
+  it('agrees with the chips: the same mergeOffenses drives both', () => {
+    const anchors = [at(0), at(4), at(30)]; // 0+4 merge (2), 30 lone (1)
+    const spans = mergeReviewOffenses(
+      [review('r1', 'rev', [
+        { verification: 'v', check: 'c', params: '{}', offenses: anchors },
+      ])],
+      'run-1',
+    );
+    expect(spans.map((s) => s.count)).toEqual(
+      mergeOffenses(anchors).map((s) => s.count),
+    );
+    expect(spans.map((s) => s.count)).toEqual([2, 1]);
+  });
+});
+
+describe('offenseSpanKey', () => {
+  const span = {
+    reviewId: 'r1',
+    verification: 'v',
+    checkName: 'c',
+    params: '{}',
+    channel: 'ch',
+    from: '2026-12-12T07:52:00.000000Z',
+    to: null,
+  };
+
+  it('is stable for the same span', () => {
+    expect(offenseSpanKey(span)).toBe(offenseSpanKey({ ...span }));
+  });
+
+  it('differs when any identity field differs', () => {
+    const base = offenseSpanKey(span);
+    expect(offenseSpanKey({ ...span, reviewId: 'r2' })).not.toBe(base);
+    expect(offenseSpanKey({ ...span, verification: 'v2' })).not.toBe(base);
+    expect(offenseSpanKey({ ...span, checkName: 'c2' })).not.toBe(base);
+    expect(offenseSpanKey({ ...span, params: '{"a":1}' })).not.toBe(base);
+    expect(offenseSpanKey({ ...span, channel: 'ch2' })).not.toBe(base);
+    expect(
+      offenseSpanKey({ ...span, from: '2026-12-12T07:52:01.000000Z' }),
+    ).not.toBe(base);
+    expect(
+      offenseSpanKey({ ...span, to: '2026-12-12T07:52:09.000000Z' }),
+    ).not.toBe(base);
+  });
+
+  it('does not collide across a separator inside a field (JSON-encoded)', () => {
+    const a = offenseSpanKey({ ...span, checkName: 'a', params: 'b|c' });
+    const b = offenseSpanKey({ ...span, checkName: 'a|b', params: 'c' });
+    expect(a).not.toBe(b);
   });
 });

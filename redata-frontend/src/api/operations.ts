@@ -50,6 +50,8 @@ import type {
   RunChannelsQueryVariables,
   RunQuery,
   RunQueryVariables,
+  RunReviewOffensesQuery,
+  RunReviewOffensesQueryVariables,
   RunStreamsQuery,
   RunStreamsQueryVariables,
   RunsQuery,
@@ -744,3 +746,32 @@ export const reviewsQuery: TypedDocumentNode<ReviewsQuery, ReviewsQueryVariables
       }
     }
   `;
+
+// The inspector's Offenses section (amendment A3): the run's reviews with
+// the offense anchors their checks recorded, so Explore can merge them
+// (the same mergeOffenses the board's chips use) into the lane bands and
+// the list. Verifications carry only what the merge and the provenance
+// line need — no aggregate status, no message.
+export const runReviewOffensesQuery: TypedDocumentNode<
+  RunReviewOffensesQuery,
+  RunReviewOffensesQueryVariables
+> = gql`
+  query RunReviewOffenses($runId: ID!) {
+    reviews(runId: $runId) {
+      id
+      name
+      verifications {
+        checks {
+          verification
+          check
+          params
+          offenses {
+            channel
+            from
+            to
+          }
+        }
+      }
+    }
+  }
+`;
