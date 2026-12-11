@@ -1574,3 +1574,78 @@ discovery is one click.
 - **Entry/exit:** discovery pane.
 - **Derived requirements:** REQ-runb.saved-views
 - **Status:** approved (PDR passed 2026-12-09)
+
+## Stories — auth + per-user state
+
+### US-auth.login
+
+As an engineer I want to sign in with the org identity provider so the
+run data is only reachable by people who are entitled to see it.
+
+- **Flow:** the wall redirects to the login page; login hands off to
+  Keycloak (authorization code + PKCE); the callback establishes a
+  server session and returns to the page that was asked for.
+- **ACs:**
+  - Given no session, when any app route is requested, then the UI
+    redirects to login and the API answers 401.
+  - Given a successful login, when the callback lands, then the
+    original route resumes (the wall remembers the target).
+  - Given a logout, when confirmed, then the session row is revoked
+    and the next request hits the wall.
+- **Derived requirements:** REQ-auth.identity, REQ-auth.wall,
+  REQ-auth.session
+- **Status:** proposed (PDR held)
+
+### US-auth.token
+
+As an automation author (e2e suite, python client, recorder script) I
+want a long-lived per-user token so scripts authenticate without a
+browser.
+
+- **ACs:**
+  - Given a signed-in user, when a token is issued from the account
+    menu, then it is shown once and stored hashed server-side.
+  - Given a bearer token, when a GraphQL request carries it, then the
+    request is authorized as that user with full user access (no
+    scopes in v1).
+  - Given a revoked token, when it is presented, then the request 401s.
+  - Given the python client with a token, when a call 401s, then the
+    client raises an auth error naming the cause.
+- **Derived requirements:** REQ-auth.api-tokens
+- **Status:** proposed (PDR held)
+
+### US-auth.roles
+
+As an admin I want roles per system or group so write access follows
+ownership; as an editor I want to write the systems I own without
+touching anyone else's runs.
+
+- **ACs:**
+  - Given a group-tier role, when a system sits in its subtree, then
+    the role inherits to that system.
+  - Given a per-system role, when it differs from the inherited one,
+    then the per-system role wins for that system.
+  - Given an editor on system A, when they write to a run of system B,
+    then the write is rejected and the surface says why.
+  - Given an admin, when they open the Roles panel, then every group
+    and system row offers a role dropdown and group rows show the
+    inherited state.
+  - Given a non-admin, when they browse, then the Roles panel is
+    absent.
+- **Derived requirements:** REQ-auth.roles (amends REQ-ann.manage)
+- **Status:** proposed (PDR held)
+
+### US-auth.user-state
+
+As a returning user I want my favorites, saved views, and hidden
+presets to follow me to any browser, stored server-side.
+
+- **ACs:**
+  - Given a signed-in user with favorites, when they open re:Data on
+    another machine, then the Favorites section and chips are there.
+  - Given the cutover, when an old browser's localStorage holds state,
+    then it is ignored (fresh start; no import path).
+  - Given two users, when one favorites a system, then the other's
+    tree is unchanged.
+- **Derived requirements:** REQ-auth.user-state
+- **Status:** proposed (PDR held)
