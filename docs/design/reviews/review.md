@@ -142,3 +142,46 @@ Mark, after the morning read:
 
 Direction: mockup first, iterate on the mockup. This register entry
 records the feedback; the design amendment follows the approved mockup.
+
+## Board redesign (amendment A1): `47a781f`
+
+The two-pane shape of the approved mockup, built and gated:
+
+- **Gates:** tsc; unit **511/511** (507 + 4 net; the board suite went
+  14 → 18 tests); lint at baseline; e2e **96/96, 0 skipped** (95 + 1
+  net: the retired verification-selection test split into header pins
+  and section-fold tests) on the docker-rebuilt stack. Client and
+  server code did not move.
+- **No page title**; left pane = running reviews grouped by run; right
+  pane = the detail: header (name, status badge, started/running/schema
+  mono stamp, per-status chips, metadata properties grid) over
+  collapsible verification sections with nested, expandable checks.
+- **Chips compute client-side** from the check rows `review(id)`
+  already returns — fail counts error-severity FAILs, warning counts
+  warning-severity FAILs (D3's split), error/skip/pass take status,
+  total is the partition sum. No server field, no schema change.
+  Verified live: 53 checks / 41 pass / 2 fail / 1 error / 1 warning /
+  8 skip — the mockup's arithmetic exactly.
+- **Default expansion:** seeded at mount from the first verification
+  whose aggregate is FAIL or ERROR, else the first; the pane is keyed
+  by review id, so switching reviews restarts from the default while a
+  poll refetch of the same review preserves what the reader opened.
+- **A11y:** always-mounted regions hidden when folded, so `aria-controls`
+  never dangles; sections and check rows are buttons with
+  `aria-expanded`; axe passes on board, detail, and Run info.
+- **Seed:** 53 checks over four verifications (14/12/16/11 — all inside
+  the 10-20 band), check names from pyreviewer's catalog classes across
+  the five family modules, messages in pyreviewer design A-3's verbatim
+  shapes, metadata carrying the mockup's four property keys. The exact
+  deletion before re-seeding: review `6858a48b…` (4 check rows + 1
+  review row); the new review is `9db8dbc9-fda1-4db8-bc37-62f7f1b3b338`.
+- **What resisted:** Playwright strict mode collided with the truncated
+  row message carrying the same text as the expanded paragraph (pins
+  scoped to the region id); two run-browser e2e failures in the first
+  full run were load flakes (pass in isolation and on re-run — noted,
+  not chased); the properties-grid key order follows the server's jsonb
+  order (deterministic, the run-browser's idiom — the mockup's order is
+  content, not contract).
+
+Orchestrator independent re-runs at record time: fast gates 511/511,
+tsc, lint at baseline; full e2e in flight at record time.
