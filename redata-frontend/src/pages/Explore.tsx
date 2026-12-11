@@ -3029,7 +3029,7 @@ function Explore() {
             // The provenance line (A2's D2 frame): where the jump came
             // from, dismissible; the dismissal is session-scoped.
             <div className="mx-2 mt-2 flex shrink-0 items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-2 py-1 text-xs">
-              <span className="min-w-0 truncate text-primary">
+              <span className="min-w-0 truncate text-link">
                 jumped from review check “{jumpProvenance}”
               </span>
               <button
