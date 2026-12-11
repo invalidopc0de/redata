@@ -1848,3 +1848,37 @@ shape.
     focus returns to the channel row.
 - **Derived requirements:** REQ-ts.tree-add-as
 - **Status:** proposed (PDR held 2026-12-12)
+
+## Stories — plot templates
+
+### US-plot-tpl.save
+
+As an engineer I want to save the row stack I built as a named template
+with its runs parameterized, so the next flight's plot is one popup away.
+
+- **ACs:**
+  - Given a built row stack, when Save Template is used and a name and
+    slot labels are given, then the template is stored per user with the
+    full row configuration (kinds incl. forced, order, heights, focus,
+    visibility) and the slot mapping.
+  - Given the library, when a template is listed, then its meta shows
+    rows, slots, and updated-at.
+  - Given a template, when deleted, then it is gone without a confirm
+    (recorded judgment call).
+- **Derived requirements:** REQ-plot-tpl.model, REQ-plot-tpl.save
+- **Status:** proposed (PDR held 2026-12-12)
+
+### US-plot-tpl.apply
+
+As an engineer I want to apply a template against new runs, choosing a
+run per slot, so the same configuration opens against this flight.
+
+- **ACs:**
+  - Given Apply Template, when a template is picked, then one run picker
+    appears per slot.
+  - Given rows already plotted, when Apply is clicked, then the override
+    warning shows first and the apply proceeds only after it.
+  - Given a channel path absent from its slot's run, when applied, then
+    the row is dropped and the announcement lists the misses loudly.
+- **Derived requirements:** REQ-plot-tpl.apply
+- **Status:** proposed (PDR held 2026-12-12)
