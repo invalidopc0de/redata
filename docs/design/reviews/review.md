@@ -127,3 +127,18 @@ agenda.
 Orchestrator independent re-runs at record time: fast gates 507/507,
 tsc, lint at baseline; full e2e independently re-run at record time:
 95/95 passed.
+
+## Morning feedback, 2026-12-12: board redesign, mockup-first
+
+Mark, after the morning read:
+
+1. No "Reviews" page title — the nav bar already says where we are.
+2. Verifications and checks should be grouped together with review
+   details (started, how long it's been running, the client-provided
+   key/value properties) — "almost similar to how the run browser page
+   is set up": a list pane plus a detail pane, not three peer columns.
+3. Typically 10-20 checks per verification — the detail pane must carry
+   that density.
+
+Direction: mockup first, iterate on the mockup. This register entry
+records the feedback; the design amendment follows the approved mockup.
