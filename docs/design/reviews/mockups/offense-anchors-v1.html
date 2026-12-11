@@ -1,0 +1,75 @@
+<!-- Offense anchors mockup v1 — APPROVED by Mark 2026-12-12 ("ooo I like
+     that! yeah let's queue that"). Self-contained; amendment A2 in
+     docs/design/reviews/design.md is the contract. Queue: behind the
+     artifacts implementation, behind the board redesign round. -->
+<style>
+  .oa { --bg:#0a0a0b; --panel:#101113; --head:#16181b; --border:#26282c; --text:#e8e8e8; --muted:#98a0a8; --accent:#4ba3f7; --pass:#3fb950; --fail:#f85149; --warn:#d29922; --err:#f0883e;
+    color:var(--text); font-family:var(--font-sans,system-ui,sans-serif); font-size:13px; }
+  .oa * { box-sizing:border-box; }
+  .oa h3.fr { font-size:0.8rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.07em; margin:0 0 0.5rem; }
+  .oa .frame { border:1px solid var(--border); border-radius:8px; background:var(--bg); overflow:hidden; margin-bottom:1.1rem; }
+  .oa .cap { font-size:0.75rem; color:var(--muted); padding:0.5rem 0.9rem; border-top:1px solid var(--border); background:var(--panel); line-height:1.5; }
+  .oa .cap code { font-family:ui-monospace,monospace; font-size:0.7rem; color:var(--accent); }
+  .oa .vsec { border-bottom:1px solid var(--border); }
+  .oa .vhead { display:flex; align-items:center; gap:0.55rem; padding:0.5rem 1rem; background:var(--panel); }
+  .oa .caret { color:var(--muted); font-size:0.7rem; width:0.7rem; }
+  .oa .vname { font-weight:600; font-size:0.85rem; }
+  .oa .vcount { margin-left:auto; font-size:0.72rem; color:var(--muted); font-family:ui-monospace,monospace; }
+  .oa .ico { width:0.9rem; text-align:center; flex:none; font-size:0.8rem; }
+  .oa .crow { display:flex; align-items:center; gap:0.55rem; padding:0.34rem 1rem 0.34rem 2.1rem; border-top:1px solid #1c1e22; }
+  .oa .cname { font-family:ui-monospace,monospace; font-size:0.76rem; flex:none; max-width:34%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .oa .cmsg { flex:1; min-width:0; color:var(--muted); font-size:0.76rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .oa .ctime { font-family:ui-monospace,monospace; font-size:0.68rem; color:var(--muted); flex:none; }
+  .oa .cdet { padding:0.3rem 1rem 0.55rem 2.9rem; border-top:1px dashed #1c1e22; background:#0d0e10; }
+  .oa .cdet .m { font-size:0.78rem; margin-bottom:0.4rem; }
+  .oa .tips { display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center; }
+  .oa .tips .lab { font-size:0.68rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.05em; }
+  .oa .tip { display:inline-flex; align-items:center; gap:0.35rem; font-family:ui-monospace,monospace; font-size:0.7rem; color:var(--accent); background:#12202e; border:1px solid #24405c; border-radius:999px; padding:0.12rem 0.6rem; cursor:pointer; }
+  .oa .tip:hover { background:#18293a; }
+  .oa .tip .ch { color:var(--muted); }
+  .oa .cnt { display:inline-flex; align-items:center; gap:0.3rem; font-size:0.66rem; color:var(--warn); border:1px solid #4d3a12; border-radius:999px; padding:0.08rem 0.5rem; margin-left:auto; flex:none; }
+  .oa .exhead { display:flex; align-items:center; gap:0.7rem; padding:0.5rem 0.9rem; background:var(--panel); border-bottom:1px solid var(--border); font-size:0.75rem; color:var(--muted); }
+  .oa .rowhead { display:flex; align-items:center; gap:0.6rem; padding:0.35rem 0.9rem; background:var(--head); border-top:1px solid var(--border); font-size:0.78rem; }
+  .oa .rowhead .nm { font-family:ui-monospace,monospace; font-size:0.74rem; }
+  .oa .plot { padding:0.2rem 0.9rem 0.4rem; background:var(--bg); }
+  .oa .nav { display:flex; align-items:center; gap:0.7rem; padding:0.45rem 0.9rem; border-top:1px solid var(--border); background:var(--panel); }
+  .oa .stamp { font-family:ui-monospace,monospace; font-size:0.7rem; color:var(--text); }
+  .oa .track { position:relative; flex:1; height:16px; background:#15181c; border:1px solid var(--border); border-radius:3px; }
+  .oa .brush { position:absolute; top:0; bottom:0; left:34%; width:18%; background:#1f6feb66; border:1px solid #1f6feb; border-radius:2px; }
+</style>
+<div class="oa">
+  <h3 class="fr">1 · The check rows with offense chips (board, right pane)</h3>
+  <div class="frame">
+    <div class="vsec">
+      <div class="vhead"><span class="caret">▼</span><span class="ico" style="color:var(--fail)">✕</span><span class="vname">structural</span><span class="vcount">14 checks · 2 fail</span></div>
+      <div class="crow"><span class="ico" style="color:var(--fail)">✕</span><span class="cname">NeverAbove(thrust, 120)</span><span class="cmsg">thrust exceeded 120 lbf for 0.4 s at T+41.2 s</span><span class="ctime">07:52:11</span></div>
+      <div class="cdet">
+        <div class="m">NeverAbove checked thrust over the full window; the criterion (max 120 lbf) was violated twice — peak 124.6 lbf at 07:52:11.904, and a 0.3 s excursion at 08:14:03.</div>
+        <div class="tips"><span class="lab">offenses</span><span class="tip">⤳ <span>07:52:11.904</span><span class="ch">eng.thrust</span></span><span class="tip">⤳ <span>08:14:03.117 → 08:14:03.412</span><span class="ch">eng.thrust</span></span></div>
+      </div>
+      <div class="crow"><span class="ico" style="color:var(--fail)">✕</span><span class="cname">NeverAbove(temp, 85)</span><span class="cmsg">battery temp hit 88.4 °C for 1.2 s at T+182 s</span><span class="cnt">1 offense</span><span class="ctime">07:52:13</span></div>
+      <div class="crow"><span class="ico" style="color:var(--warn)">⚠</span><span class="cname">InRange(voltage, 22..29)</span><span class="cmsg">voltage dipped to 21.8 V twice inside the warning band</span><span class="cnt">2 offenses</span><span class="ctime">07:52:12</span></div>
+      <div class="crow"><span class="ico" style="color:var(--pass)">✓</span><span class="cname">InRange(pressure, 180..240)</span><span class="cmsg">chamber pressure within 180..240 kPa</span><span class="ctime">07:52:13</span></div>
+    </div>
+    <div class="cap">Collapsed rows carry a count chip (<code>1 offense</code> / <code>2 offenses</code>) so failures are scannable without expanding; the expanded row lists one chip per anchor — mono timestamp (a span when <code>to</code> is set) and the channel — each clicking through to Explore. Checks without offenses render exactly as today.</div>
+  </div>
+
+  <h3 class="fr">2 · Where a chip lands (Explore, after the click)</h3>
+  <div class="frame">
+    <div class="exhead"><span>Explore</span><span>·</span><span>pf07-flight-v6</span><span>·</span><span style="color:var(--accent)">jumped from review check “NeverAbove(thrust, 120)”</span></div>
+    <div class="rowhead"><span class="ico" style="color:var(--pass)">✓</span><span class="nm">eng.thrust</span><span style="color:var(--muted);font-size:0.72rem">1 row plotted · window from the offense span</span></div>
+    <div class="plot">
+      <svg viewBox="0 0 640 120" width="100%" height="120" aria-hidden="true">
+        <rect x="96" y="0" width="52" height="120" fill="#f8514922" stroke="#f8514966" stroke-dasharray="3 3"/>
+        <rect x="420" y="0" width="46" height="120" fill="#f8514922" stroke="#f8514966" stroke-dasharray="3 3"/>
+        <path d="M0 96 L60 94 L96 40 L110 36 L148 92 L300 90 L420 44 L436 40 L466 90 L640 88" fill="none" stroke="#4ba3f7" stroke-width="1.6"/>
+        <line x1="96" y1="0" x2="96" y2="120" stroke="#f85149" stroke-width="1"/>
+        <line x1="148" y1="0" x2="148" y2="120" stroke="#f85149" stroke-width="1"/>
+        <line x1="420" y1="0" x2="420" y2="120" stroke="#f85149" stroke-width="1"/>
+        <line x1="466" y1="0" x2="466" y2="120" stroke="#f85149" stroke-width="1"/>
+      </svg>
+    </div>
+    <div class="nav"><span class="stamp">07:51:40.000 → 07:52:40.000</span><span class="track"><span class="brush"></span></span></div>
+    <div class="cap">The jump plots the channel as a row and zooms the window to the anchor (a span as spanned; a point widened to a readable window centered on the instant); the offending instants stay marked in the lane. URL: <code>/explore?run=…&amp;chan=eng.thrust&amp;from=…&amp;to=…</code> — transient navigation, no stored state (amendment A2's recorded deviation from plot-link's URL rejection).</div>
+  </div>
+</div>
