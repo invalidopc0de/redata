@@ -15,6 +15,12 @@ RUNNING: the board's left pane shows it the moment the page opens (and
 keeps polling while it runs), which is the morning test-drive's visible
 artifact.
 
+The structural NeverAbove fail (thrust_struct) carries ~40 offense
+anchors (reviews amendment A2): its exceeded samples clustered into
+bursts, so the board's morning stack shows the aggregated shape —
+merged counted span chips, the show-all toggle, and the Explore jump's
+lane bands.
+
 The server sits behind the login wall: export REDATA_TOKEN with an
 issued API token (or the dev stack's REDATA_BOOTSTRAP_TOKEN value) —
 every request carries it as a bearer credential.
@@ -27,6 +33,7 @@ alone (re-running does not stack duplicates).
 """
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import sys
@@ -78,13 +85,13 @@ CHECKS = [
         "FAIL",
         "ERROR",
         "Checked that thrust_struct never exceeded 900.0 across 60000 "
-        "samples — 18 of 60000 samples exceeded; max 1013.6 at index "
-        "12504",
+        "samples — 412 of 60000 samples exceeded in bursts across the "
+        "MECO shock and post-shock ringing; max 1013.6 at index 12504",
         {
             "limit": 900.0,
-            "count": 18,
-            "first_index": 12480,
-            "last_index": 12610,
+            "count": 412,
+            "first_index": 6000,
+            "last_index": 23200,
             "max_value": 1013.6,
             "max_index": 12504,
             "evaluated": 60000,
@@ -648,6 +655,97 @@ CHECKS = [
     ),
 ]
 
+# The bad-channel check's offense anchors (reviews amendment A2): the
+# structural NeverAbove fail above clusters its 412 exceeded samples
+# into 40 anchors — the client docstring's guidance (cluster violations
+# into ranges; a per-sample list is the wrong shape). Bursts inside the
+# board's 5-second render gap merge into counted span chips, so the
+# morning stack shows the aggregated shape: six merged chips carrying
+# counts plus four lone points (ten chips, past the eight-chip show-all
+# threshold), and the Explore jump's lane bands.
+#
+# Each entry is (offset_seconds, to_offset_seconds | None) relative to
+# the channel's tsMin, resolved at seed time: a demo reload shifts the
+# wall clock, and the anchors must land inside the run's data for the
+# board's chips to jump onto real instants. Gaps between bursts exceed
+# the merge gap; within a burst every anchor sits within it of the
+# running span's end, so each burst merges into one chip.
+OFFENSE_CHECK = ("structural", "NeverAbove", "thrust_struct")
+OFFENSE_BURSTS: list[tuple[float, float | None]] = [
+    # Ignition load transient: six points, 0.8 s apart — one chip.
+    (60.0, None),
+    (60.8, None),
+    (61.6, None),
+    (62.4, None),
+    (63.2, None),
+    (64.0, None),
+    # MECO shock over the strain peak: eight points across the excursion,
+    # then a 0.2 s span — one chip of nine.
+    (124.8, None),
+    (124.95, None),
+    (125.1, None),
+    (125.25, None),
+    (125.4, None),
+    (125.55, None),
+    (125.7, None),
+    (125.85, None),
+    (125.9, 126.1),
+    # Post-shock ringing, first burst: six points, 0.8 s apart.
+    (134.0, None),
+    (134.8, None),
+    (135.6, None),
+    (136.4, None),
+    (137.2, None),
+    (138.0, None),
+    # Ringing, second burst: three points and a short span.
+    (146.0, None),
+    (147.0, None),
+    (148.0, None),
+    (149.0, 149.4),
+    # Ringing, third burst: seven points, 1 s apart.
+    (160.0, None),
+    (161.0, None),
+    (162.0, None),
+    (163.0, None),
+    (164.0, None),
+    (165.0, None),
+    (166.0, None),
+    # Ringing, fourth burst: four points, 1 s apart.
+    (178.0, None),
+    (179.0, None),
+    (180.0, None),
+    (181.0, None),
+    # The tail: four lone points, 14 s apart — past the merge gap, so
+    # each stays its own chip.
+    (190.0, None),
+    (204.0, None),
+    (218.0, None),
+    (232.0, None),
+]
+
+
+def offense_anchors(ts_min: str) -> list[dict]:
+    """The burst offsets as {channel, from, to} anchors at the shared
+    microsecond RFC3339 layout (the catalog bounds' shape), `ts_min` the
+    channel's own start."""
+    base = datetime.datetime.strptime(ts_min, "%Y-%m-%dT%H:%M:%S.%fZ").replace(
+        tzinfo=datetime.timezone.utc
+    )
+
+    def at(offset: float) -> str:
+        return (base + datetime.timedelta(seconds=offset)).strftime(
+            "%Y-%m-%dT%H:%M:%S.%fZ"
+        )
+
+    return [
+        {
+            "channel": OFFENSE_CHECK[2],
+            "from": at(start),
+            "to": None if end is None else at(end),
+        }
+        for start, end in OFFENSE_BURSTS
+    ]
+
 
 def gql(query, variables=None):
     body = json.dumps({"query": query, "variables": variables or {}}).encode()
@@ -690,6 +788,23 @@ def main() -> None:
             )
             return
 
+    # The bad-channel check's anchors need the channel's own start (the
+    # burst offsets resolve against it): a demo reload shifts the wall
+    # clock, so the anchors are derived here, never hard-coded.
+    channels = gql(
+        "query($runId: ID!) { runChannels(runId: $runId) { name tsMin } }",
+        {"runId": run["id"]},
+    )["runChannels"]
+    ts_min = next(
+        (c["tsMin"] for c in channels if c["name"] == OFFENSE_CHECK[2]), None
+    )
+    if ts_min is None:
+        raise SystemExit(
+            f"channel {OFFENSE_CHECK[2]!r} not in run {RUN_NAME!r} — the "
+            "demo loader must ship it (scripts/rocket_telemetry_demo.py)"
+        )
+    offenses = offense_anchors(ts_min)
+
     review_id = gql(
         "mutation($input: CreateReviewInput!) { "
         "createReview(input: $input) { id } }",
@@ -708,26 +823,31 @@ def main() -> None:
     # clean with its skips.
     counts: dict[str, list[str]] = {}
     for verification, check, params, status, severity, message, details in CHECKS:
+        record_input: dict = {
+            "reviewId": review_id,
+            "verification": verification,
+            "check": check,
+            "params": json.dumps(params),
+            "status": status,
+            "severity": severity,
+            "message": message,
+            "details": json.dumps(details),
+        }
+        if (verification, check, params.get("channel")) == OFFENSE_CHECK:
+            record_input["offenses"] = offenses
         gql(
             "mutation($input: RecordCheckResultInput!) { "
             "recordCheckResult(input: $input) { recordedAt } }",
-            {
-                "input": {
-                    "reviewId": review_id,
-                    "verification": verification,
-                    "check": check,
-                    "params": json.dumps(params),
-                    "status": status,
-                    "severity": severity,
-                    "message": message,
-                    "details": json.dumps(details),
-                }
-            },
+            {"input": record_input},
         )
         counts.setdefault(verification, []).append(f"{status}/{severity}")
 
     for verification, results in counts.items():
         print(f"recorded {verification}: {len(results)} checks ({', '.join(results)})")
+    print(
+        f"recorded {len(offenses)} offense anchors on "
+        f"{OFFENSE_CHECK[1]}({OFFENSE_CHECK[2]})"
+    )
 
     print(
         f"\nreview {REVIEW_NAME!r} ({review_id}) is running on {RUN_NAME} — "
