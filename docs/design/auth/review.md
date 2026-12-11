@@ -64,3 +64,52 @@ sequencing condition — the suite was never red between commits.
 Orchestrator independent re-runs at record time: fast gates 483/483,
 tsc, lint at baseline, go build/vet clean; full e2e independently re-run
 at record time: 73/73 passed.
+
+## Commit 2 (2026-12-11): API tokens, client bearer, logout completion — `03fca26`
+
+- **Gates:** go build/vet/test (token tests + migration 00014 against a
+  throwaway postgres); client pytest **90/90** (82 + 8); tsc; unit
+  485/485 (+2 AccountMenu); lint at baseline; full e2e **77/77, 0
+  skipped** (73 + 4 token pins).
+- **Live:** bootstrap → issue → bearer query → list-without-plaintext →
+  revoke → 401 via curl; RP-initiated logout completes to `/login` with
+  the credential form reappearing (the IdP session is genuinely dead);
+  back-channel proven the other way — a second context's logout killed
+  the first context's reData session (per-subject revocation); the demo
+  script with the bootstrap token loads pf07-flight-v6 (3,672,600 rows,
+  52 channels, typed checks PASS); smoke.py green through the wall.
+- **Bootstrap (delegated decision, recorded):** `REDATA_BOOTSTRAP_TOKEN`
+  honored in the bearer path, constant-time compare, empty disables it;
+  authenticates as a seeded `bootstrap` user row. Taken over the
+  alternatives because every headless option is a static shared secret
+  in some form — a confidential client's secret would be a worse one.
+  Dev-stack only; `.env.example` documents it, the local `.env` carries
+  one and is git-ignored.
+- **Logout completion, both legs:** RP-initiated `end_session` with
+  `id_token_hint` plus the back-channel `VerifyLogout` endpoint (the
+  realm registers it). The hint is load-bearing: Keycloak 26 parks the
+  browser on a "Do you want to log out?" screen without it, and verifies
+  the hint by SIGNATURE only (expiry irrelevant, confirmed in
+  LogoutEndpoint source) — so the ID token is stored on the session row
+  (migration 00014). It is not an auth credential; the wall never
+  accepts it. Revocation is per subject and idempotent; no jti cache.
+- **Client 0.3.0:** `Client(token=...)` / `$REDATA_TOKEN`; 401 raises
+  `AuthenticationError` naming the cause; the upload path too.
+- **Operational notes for the register:** realm import needs container
+  RECREATION — `restart` keeps the writable layer and silently skips
+  ("Realm 'redata' already exists"), keeping a stale client;
+  `--force-recreate` fixed it. The admin-API session-logout endpoints
+  are 404 in 26.8. Explore.test's urql mock crashed 72 tests once the
+  AccountMenu read mutation state (mock shapes updated). Codegen type
+  names carry the `Mutation` infix.
+- **Deliberate non-change (follow-up candidate):** the design's fixture
+  sentence "API-level setups take a server-issued token" was not
+  implemented — pin 3 (a bearer walks a cookie-less context through
+  wall AND page) proves the headless path instead. Recorded as a
+  possible follow-up, not a defect.
+- **Frontend/bearer interaction:** none — the fetch wrapper reacts only
+  to 401s, and bearer-authenticated queries never produce one.
+
+Orchestrator independent re-runs at record time: fast gates 485/485,
+tsc, lint at baseline, client pytest 90/90, go build/vet clean; full
+e2e in flight at record time.
