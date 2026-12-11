@@ -112,4 +112,4 @@ at record time: 73/73 passed.
 
 Orchestrator independent re-runs at record time: fast gates 485/485,
 tsc, lint at baseline, client pytest 90/90, go build/vet clean; full
-e2e in flight at record time.
+e2e independently re-run at record time: 77/77 passed.
