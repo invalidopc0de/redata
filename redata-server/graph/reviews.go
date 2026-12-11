@@ -3,6 +3,7 @@ package graph
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/invalidopc0de/redata-server/graph/model"
 	"github.com/invalidopc0de/redata-server/internal/store"
@@ -73,7 +74,96 @@ func toModelReviewCheck(c store.ReviewCheck) (*model.ReviewCheck, error) {
 		details := string(c.Details)
 		m.Details = &details
 	}
+	// Offense anchors (reviews amendment A2): the stored jsonb list, or
+	// the empty list when the check recorded none — the board renders a
+	// check without offenses exactly as it does today. The truncated
+	// count rides beside it: the cap's overflow, surfaced not dropped.
+	m.Offenses = []*model.OffenseAnchor{}
+	if len(c.Offenses) > 0 {
+		var stored []storedOffense
+		if err := json.Unmarshal(c.Offenses, &stored); err == nil {
+			for _, anchor := range stored {
+				a := model.OffenseAnchor{
+					Channel: anchor.Channel,
+					From:    anchor.From,
+				}
+				if anchor.To != nil {
+					to := *anchor.To
+					a.To = &to
+				}
+				m.Offenses = append(m.Offenses, &a)
+			}
+		}
+	}
+	m.OffensesTruncated = int32(c.OffensesTruncated)
 	return m, nil
+}
+
+// maxOffenseAnchors is the per-check-result anchor cap (reviews amendment
+// A2 addendum): the server stores at most this many anchors per check
+// result and records the overflow count beside them. Refusing the whole
+// result would lose the verdict's evidence; silently dropping the excess
+// would lose honesty — so the excess is counted and surfaced.
+const maxOffenseAnchors = 1000
+
+// storedOffense is the jsonb shape an anchor list stores: the wire's
+// channel and normalized times, `to` null for a point anchor.
+type storedOffense struct {
+	Channel string  `json:"channel"`
+	From    string  `json:"from"`
+	To      *string `json:"to"`
+}
+
+// applyOffenseCap keeps the first maxOffenseAnchors anchors and reports
+// the overflow count (0 when the author stayed under the cap). The cap
+// lands before the store, so the stored list and the count always agree.
+func applyOffenseCap(anchors []storedOffense) ([]storedOffense, int) {
+	if len(anchors) <= maxOffenseAnchors {
+		return anchors, 0
+	}
+	return anchors[:maxOffenseAnchors], len(anchors) - maxOffenseAnchors
+}
+
+// parseOffenseAnchors validates the wire's anchors and normalizes their
+// times to the stored layout: the channel names the channel within the
+// run's streams (loud when empty), `to` is optional and never precedes
+// `from`. The normalization keeps one parser reading every stamp on the
+// read side.
+func parseOffenseAnchors(inputs []*model.OffenseAnchorInput) ([]storedOffense, error) {
+	if len(inputs) == 0 {
+		return nil, nil
+	}
+	anchors := make([]storedOffense, 0, len(inputs))
+	for i, input := range inputs {
+		if input == nil {
+			return nil, fmt.Errorf("offense %d: anchor must not be null", i)
+		}
+		channel := strings.TrimSpace(input.Channel)
+		if channel == "" {
+			return nil, fmt.Errorf("offense %d: channel must not be empty", i)
+		}
+		from, err := parseTime(input.From, fmt.Sprintf("offense %d from", i))
+		if err != nil {
+			return nil, err
+		}
+		stored := storedOffense{
+			Channel: channel,
+			From:    from.UTC().Format(store.TsBoundLayout),
+		}
+		if input.To != nil {
+			to, terr := parseTime(*input.To, fmt.Sprintf("offense %d to", i))
+			if terr != nil {
+				return nil, terr
+			}
+			if to.Before(from) {
+				return nil, fmt.Errorf("offense %d: 'to' precedes 'from'", i)
+			}
+			normalized := to.UTC().Format(store.TsBoundLayout)
+			stored.To = &normalized
+		}
+		anchors = append(anchors, stored)
+	}
+	return anchors, nil
 }
 
 // deriveVerifications groups a review's check rows into verifications

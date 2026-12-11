@@ -136,6 +136,12 @@ type ComplexityRoot struct {
 		UpdateRunProperty  func(childComplexity int, input model.UpdateRunProperty) int
 	}
 
+	OffenseAnchor struct {
+		Channel func(childComplexity int) int
+		From    func(childComplexity int) int
+		To      func(childComplexity int) int
+	}
+
 	PlotSnapshot struct {
 		Buckets   func(childComplexity int) int
 		Channels  func(childComplexity int) int
@@ -200,14 +206,16 @@ type ComplexityRoot struct {
 	}
 
 	ReviewCheck struct {
-		Check        func(childComplexity int) int
-		Details      func(childComplexity int) int
-		Message      func(childComplexity int) int
-		Params       func(childComplexity int) int
-		RecordedAt   func(childComplexity int) int
-		Severity     func(childComplexity int) int
-		Status       func(childComplexity int) int
-		Verification func(childComplexity int) int
+		Check             func(childComplexity int) int
+		Details           func(childComplexity int) int
+		Message           func(childComplexity int) int
+		Offenses          func(childComplexity int) int
+		OffensesTruncated func(childComplexity int) int
+		Params            func(childComplexity int) int
+		RecordedAt        func(childComplexity int) int
+		Severity          func(childComplexity int) int
+		Status            func(childComplexity int) int
+		Verification      func(childComplexity int) int
 	}
 
 	ReviewVerification struct {
@@ -904,6 +912,27 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.Mutation.UpdateRunProperty(childComplexity, args["input"].(model.UpdateRunProperty)), true
 
+	case "OffenseAnchor.channel":
+		if e.complexity.OffenseAnchor.Channel == nil {
+			break
+		}
+
+		return e.complexity.OffenseAnchor.Channel(childComplexity), true
+
+	case "OffenseAnchor.from":
+		if e.complexity.OffenseAnchor.From == nil {
+			break
+		}
+
+		return e.complexity.OffenseAnchor.From(childComplexity), true
+
+	case "OffenseAnchor.to":
+		if e.complexity.OffenseAnchor.To == nil {
+			break
+		}
+
+		return e.complexity.OffenseAnchor.To(childComplexity), true
+
 	case "PlotSnapshot.buckets":
 		if e.complexity.PlotSnapshot.Buckets == nil {
 			break
@@ -1356,6 +1385,20 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.ReviewCheck.Message(childComplexity), true
+
+	case "ReviewCheck.offenses":
+		if e.complexity.ReviewCheck.Offenses == nil {
+			break
+		}
+
+		return e.complexity.ReviewCheck.Offenses(childComplexity), true
+
+	case "ReviewCheck.offensesTruncated":
+		if e.complexity.ReviewCheck.OffensesTruncated == nil {
+			break
+		}
+
+		return e.complexity.ReviewCheck.OffensesTruncated(childComplexity), true
 
 	case "ReviewCheck.params":
 		if e.complexity.ReviewCheck.Params == nil {
@@ -1875,6 +1918,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 		ec.unmarshalInputNewRun,
 		ec.unmarshalInputNewRunProperty,
 		ec.unmarshalInputNewSystem,
+		ec.unmarshalInputOffenseAnchorInput,
 		ec.unmarshalInputPlotSnapshotInput,
 		ec.unmarshalInputRecordCheckResultInput,
 		ec.unmarshalInputSavedViewInput,
@@ -5916,6 +5960,10 @@ func (ec *executionContext) fieldContext_Mutation_recordCheckResult(ctx context.
 				return ec.fieldContext_ReviewCheck_details(ctx, field)
 			case "recordedAt":
 				return ec.fieldContext_ReviewCheck_recordedAt(ctx, field)
+			case "offenses":
+				return ec.fieldContext_ReviewCheck_offenses(ctx, field)
+			case "offensesTruncated":
+				return ec.fieldContext_ReviewCheck_offensesTruncated(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type ReviewCheck", field.Name)
 		},
@@ -6243,6 +6291,135 @@ func (ec *executionContext) fieldContext_Mutation_putState(ctx context.Context, 
 	if fc.Args, err = ec.field_Mutation_putState_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _OffenseAnchor_channel(ctx context.Context, field graphql.CollectedField, obj *model.OffenseAnchor) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_OffenseAnchor_channel(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Channel, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_OffenseAnchor_channel(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "OffenseAnchor",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _OffenseAnchor_from(ctx context.Context, field graphql.CollectedField, obj *model.OffenseAnchor) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_OffenseAnchor_from(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.From, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_OffenseAnchor_from(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "OffenseAnchor",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _OffenseAnchor_to(ctx context.Context, field graphql.CollectedField, obj *model.OffenseAnchor) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_OffenseAnchor_to(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.To, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_OffenseAnchor_to(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "OffenseAnchor",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
 	}
 	return fc, nil
 }
@@ -9514,6 +9691,102 @@ func (ec *executionContext) fieldContext_ReviewCheck_recordedAt(_ context.Contex
 	return fc, nil
 }
 
+func (ec *executionContext) _ReviewCheck_offenses(ctx context.Context, field graphql.CollectedField, obj *model.ReviewCheck) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ReviewCheck_offenses(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Offenses, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]*model.OffenseAnchor)
+	fc.Result = res
+	return ec.marshalNOffenseAnchor2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐOffenseAnchorᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ReviewCheck_offenses(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ReviewCheck",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "channel":
+				return ec.fieldContext_OffenseAnchor_channel(ctx, field)
+			case "from":
+				return ec.fieldContext_OffenseAnchor_from(ctx, field)
+			case "to":
+				return ec.fieldContext_OffenseAnchor_to(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type OffenseAnchor", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ReviewCheck_offensesTruncated(ctx context.Context, field graphql.CollectedField, obj *model.ReviewCheck) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ReviewCheck_offensesTruncated(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.OffensesTruncated, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(int32)
+	fc.Result = res
+	return ec.marshalNInt2int32(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ReviewCheck_offensesTruncated(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ReviewCheck",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ReviewVerification_name(ctx context.Context, field graphql.CollectedField, obj *model.ReviewVerification) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_ReviewVerification_name(ctx, field)
 	if err != nil {
@@ -9701,6 +9974,10 @@ func (ec *executionContext) fieldContext_ReviewVerification_checks(_ context.Con
 				return ec.fieldContext_ReviewCheck_details(ctx, field)
 			case "recordedAt":
 				return ec.fieldContext_ReviewCheck_recordedAt(ctx, field)
+			case "offenses":
+				return ec.fieldContext_ReviewCheck_offenses(ctx, field)
+			case "offensesTruncated":
+				return ec.fieldContext_ReviewCheck_offensesTruncated(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type ReviewCheck", field.Name)
 		},
@@ -14761,6 +15038,47 @@ func (ec *executionContext) unmarshalInputNewSystem(ctx context.Context, obj any
 	return it, nil
 }
 
+func (ec *executionContext) unmarshalInputOffenseAnchorInput(ctx context.Context, obj any) (model.OffenseAnchorInput, error) {
+	var it model.OffenseAnchorInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"channel", "from", "to"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "channel":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("channel"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Channel = data
+		case "from":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("from"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.From = data
+		case "to":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("to"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.To = data
+		}
+	}
+
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputPlotSnapshotInput(ctx context.Context, obj any) (model.PlotSnapshotInput, error) {
 	var it model.PlotSnapshotInput
 	asMap := map[string]any{}
@@ -14830,7 +15148,7 @@ func (ec *executionContext) unmarshalInputRecordCheckResultInput(ctx context.Con
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"reviewId", "verification", "check", "params", "status", "severity", "message", "details", "recordedAt"}
+	fieldsInOrder := [...]string{"reviewId", "verification", "check", "params", "status", "severity", "message", "details", "offenses", "recordedAt"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
@@ -14893,6 +15211,13 @@ func (ec *executionContext) unmarshalInputRecordCheckResultInput(ctx context.Con
 				return it, err
 			}
 			it.Details = data
+		case "offenses":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("offenses"))
+			data, err := ec.unmarshalOOffenseAnchorInput2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐOffenseAnchorInputᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Offenses = data
 		case "recordedAt":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("recordedAt"))
 			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
@@ -15756,6 +16081,52 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 	return out
 }
 
+var offenseAnchorImplementors = []string{"OffenseAnchor"}
+
+func (ec *executionContext) _OffenseAnchor(ctx context.Context, sel ast.SelectionSet, obj *model.OffenseAnchor) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, offenseAnchorImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("OffenseAnchor")
+		case "channel":
+			out.Values[i] = ec._OffenseAnchor_channel(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "from":
+			out.Values[i] = ec._OffenseAnchor_from(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "to":
+			out.Values[i] = ec._OffenseAnchor_to(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var plotSnapshotImplementors = []string{"PlotSnapshot"}
 
 func (ec *executionContext) _PlotSnapshot(ctx context.Context, sel ast.SelectionSet, obj *model.PlotSnapshot) graphql.Marshaler {
@@ -16546,6 +16917,16 @@ func (ec *executionContext) _ReviewCheck(ctx context.Context, sel ast.SelectionS
 			out.Values[i] = ec._ReviewCheck_details(ctx, field, obj)
 		case "recordedAt":
 			out.Values[i] = ec._ReviewCheck_recordedAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "offenses":
+			out.Values[i] = ec._ReviewCheck_offenses(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "offensesTruncated":
+			out.Values[i] = ec._ReviewCheck_offensesTruncated(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -18294,6 +18675,65 @@ func (ec *executionContext) unmarshalNNewSystem2githubᚗcomᚋinvalidopc0deᚋr
 	return res, graphql.ErrorOnPath(ctx, err)
 }
 
+func (ec *executionContext) marshalNOffenseAnchor2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐOffenseAnchorᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.OffenseAnchor) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNOffenseAnchor2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐOffenseAnchor(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNOffenseAnchor2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐOffenseAnchor(ctx context.Context, sel ast.SelectionSet, v *model.OffenseAnchor) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._OffenseAnchor(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNOffenseAnchorInput2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐOffenseAnchorInput(ctx context.Context, v any) (*model.OffenseAnchorInput, error) {
+	res, err := ec.unmarshalInputOffenseAnchorInput(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) marshalNPlotSnapshot2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshot(ctx context.Context, sel ast.SelectionSet, v model.PlotSnapshot) graphql.Marshaler {
 	return ec._PlotSnapshot(ctx, sel, &v)
 }
@@ -19616,6 +20056,26 @@ func (ec *executionContext) unmarshalOKeyValueInput2ᚕᚖgithubᚗcomᚋinvalid
 	for i := range vSlice {
 		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
 		res[i], err = ec.unmarshalNKeyValueInput2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐKeyValueInput(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+func (ec *executionContext) unmarshalOOffenseAnchorInput2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐOffenseAnchorInputᚄ(ctx context.Context, v any) ([]*model.OffenseAnchorInput, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var vSlice []any
+	if v != nil {
+		vSlice = graphql.CoerceList(v)
+	}
+	var err error
+	res := make([]*model.OffenseAnchorInput, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNOffenseAnchorInput2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐOffenseAnchorInput(ctx, vSlice[i])
 		if err != nil {
 			return nil, err
 		}

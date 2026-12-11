@@ -341,6 +341,12 @@ mutation RecordCheckResult($input: RecordCheckResultInput!) {
     severity
     message
     details
+    offenses {
+      channel
+      from
+      to
+    }
+    offensesTruncated
     recordedAt
   }
 }
@@ -390,5 +396,7 @@ def parse_review_check(payload: dict) -> ReviewCheck:
         severity=CheckSeverity(payload["severity"]),
         message=payload["message"],
         details=parse_metadata(payload.get("details")),
+        offenses=payload.get("offenses"),
+        offenses_truncated=payload.get("offensesTruncated", 0),
         recorded_at=parse_time(payload["recordedAt"]),
     )

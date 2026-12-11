@@ -15,7 +15,7 @@ const reviewColumns = `id, run_id, name, status, verdict, started_at,
 // reviewCheckColumns is the shared projection for check reads; the order
 // matches scanReviewCheck. `check` is a reserved word: quoted everywhere.
 const reviewCheckColumns = `review_id, verification, "check", params, status,
-	severity, message, details, recorded_at`
+	severity, message, details, recorded_at, offenses, offenses_truncated`
 
 func scanReview(scan func(dest ...any) error) (Review, error) {
 	var rv Review
@@ -29,7 +29,8 @@ func scanReview(scan func(dest ...any) error) (Review, error) {
 func scanReviewCheck(scan func(dest ...any) error) (ReviewCheck, error) {
 	var c ReviewCheck
 	if err := scan(&c.ReviewID, &c.Verification, &c.Check, &c.Params,
-		&c.Status, &c.Severity, &c.Message, &c.Details, &c.RecordedAt); err != nil {
+		&c.Status, &c.Severity, &c.Message, &c.Details, &c.RecordedAt,
+		&c.Offenses, &c.OffensesTruncated); err != nil {
 		return ReviewCheck{}, mapErr(err)
 	}
 	return c, nil
@@ -147,12 +148,13 @@ func (p *Postgres) RecordCheckResult(ctx context.Context, in ReviewCheckCreate) 
 	// one just inserted, or the first write that won a concurrent retry).
 	if _, err := p.pool.Exec(ctx,
 		`INSERT INTO redata_review_checks
-		 (review_id, verification, "check", params, status, severity, message, details, recorded_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		 (review_id, verification, "check", params, status, severity, message, details, recorded_at, offenses, offenses_truncated)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		 ON CONFLICT (review_id, verification, "check", params, recorded_at)
 		 DO NOTHING`,
 		in.ReviewID, in.Verification, in.Check, params, in.Status,
-		severity, in.Message, in.Details, recordedAt); err != nil {
+		severity, in.Message, in.Details, recordedAt, in.Offenses,
+		in.OffensesTruncated); err != nil {
 		return ReviewCheck{}, mapErr(err)
 	}
 	row := p.pool.QueryRow(ctx,

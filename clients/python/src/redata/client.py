@@ -285,6 +285,7 @@ class Client:
         params: dict | None = None,
         severity: CheckSeverity | None = None,
         details: dict | None = None,
+        offenses: list[dict[str, Any]] | None = None,
         recorded_at: datetime | None = None,
     ) -> ReviewCheck:
         """Record one check result (reviews design D1: this is
@@ -295,7 +296,17 @@ class Client:
         event's own `recorded_at` and a retried call cannot duplicate the
         row. Absent, the server stamps its clock, and a retry of that
         shape is not idempotent. `severity` defaults to the server's
-        (pyreviewer's default: error)."""
+        (pyreviewer's default: error).
+
+        `offenses` carries the check's offending anchors (reviews
+        amendment A2): an ordered list of ``{channel, from, to}`` dicts,
+        ``to`` None for a point anchor — the board chips them and jumps
+        to Explore. Author guidance (A2 addendum): cluster violations
+        into meaningful ranges before reporting; a per-sample offense
+        list is the wrong shape even before the UI sees it. The server
+        caps the list at 1000 anchors per check result and records the
+        overflow count beside them (surfaced, never silently dropped),
+        so an over-long list lands truncated with its count visible."""
         input_: dict[str, Any] = {
             "reviewId": review.id,
             "verification": verification,
@@ -309,6 +320,8 @@ class Client:
             input_["severity"] = severity.value
         if details is not None:
             input_["details"] = json.dumps(details)
+        if offenses is not None:
+            input_["offenses"] = offenses
         if recorded_at is not None:
             input_["recordedAt"] = _rfc3339(recorded_at)
         data = self._gql(query.RECORD_CHECK_MUTATION, {"input": input_})

@@ -56,6 +56,10 @@ FINISHED_PAYLOAD = {
 
 # -- synthetic pyreviewer-shaped events ---------------------------------------
 
+# Sentinel: the offenses field is only present on a result when a test
+# asks for it (a result WITHOUT the field must lack the attribute).
+_ABSENT = object()
+
 
 class FakeStatus(enum.Enum):
     PASS = "pass"
@@ -85,6 +89,15 @@ class FakeResult:
     message: str
     details: dict
     timestamp: datetime
+
+
+@dataclass(frozen=True)
+class FakeResultWithOffenses(FakeResult):
+    """A result carrying a first-class offenses field — the shape pyreviewer
+    would grow when it promotes the anchors (reviews amendment A2's seam);
+    the adapter prefers it over the details key."""
+
+    offenses: list | None = None
 
 
 @dataclass(frozen=True)
@@ -139,8 +152,14 @@ def _result(**overrides) -> FakeResult:
         details={"peak": 950},
         timestamp=datetime(2026, 12, 11, 3, 5, 0, 123000, tzinfo=timezone.utc),
     )
+    # The offenses field rides the subclass: a result WITHOUT it must lack
+    # the attribute entirely (the adapter's getattr fallback is the point
+    # of the first pin), so the field is only present when asked for.
+    offenses = overrides.pop("offenses", _ABSENT)
     base.update(overrides)
-    return FakeResult(**base)
+    if offenses is _ABSENT:
+        return FakeResult(**base)
+    return FakeResultWithOffenses(**base, offenses=offenses)
 
 
 def test_lifecycle_streams_the_three_events() -> None:
@@ -189,6 +208,45 @@ def test_lifecycle_streams_the_three_events() -> None:
         "verdict": "FAIL",
         "finishedAt": "2026-12-11T04:30:00Z",
     }
+
+
+def test_offenses_flow_from_the_details_key() -> None:
+    # pyreviewer carries no first-class offenses field today, so the
+    # documented details key feeds the anchors (reviews amendment A2).
+    router = _router()
+    client, run = _client(router)
+    sink = ReDataSink(client, run, name="post-flight-v7")
+
+    started_at = datetime(2026, 12, 11, 3, 0, 0, tzinfo=timezone.utc)
+    sink.on_event(FakeReviewStarted(review_id=PRODUCER_ID, started_at=started_at))
+    offenses = [
+        {"channel": "eng.thrust", "from": "2026-12-11T03:04:59.904Z", "to": None},
+    ]
+    sink.on_event(FakeResultRecorded(
+        review_id=PRODUCER_ID,
+        result=_result(details={"peak": 950, "offenses": offenses}),
+    ))
+    record_input = router.bodies[1]["variables"]["input"]
+    assert record_input["offenses"] == offenses
+
+
+def test_offenses_prefer_a_first_class_field() -> None:
+    # When upstream grows the field, the adapter prefers it over the
+    # details key (the additive path pyreviewer's schema_version seams).
+    router = _router()
+    client, run = _client(router)
+    sink = ReDataSink(client, run, name="post-flight-v7")
+
+    started_at = datetime(2026, 12, 11, 3, 0, 0, tzinfo=timezone.utc)
+    sink.on_event(FakeReviewStarted(review_id=PRODUCER_ID, started_at=started_at))
+    first_class = [{"channel": "eng.thrust", "from": "2026-12-11T03:05:00Z"}]
+    result = _result(
+        details={"peak": 950, "offenses": [{"channel": "other"}]},
+        offenses=first_class,
+    )
+    sink.on_event(FakeResultRecorded(review_id=PRODUCER_ID, result=result))
+    record_input = router.bodies[1]["variables"]["input"]
+    assert record_input["offenses"] == first_class
 
 
 def test_duplicate_start_creates_one_review() -> None:

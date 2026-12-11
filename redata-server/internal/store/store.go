@@ -814,6 +814,12 @@ type ReviewCheck struct {
 	Message      string
 	Details      []byte
 	RecordedAt   time.Time
+	// Offenses is the raw jsonb anchor list (reviews amendment A2); nil
+	// when the check recorded none. OffensesTruncated is the record-time
+	// cap's overflow count (A2 addendum): 0 when the author stayed under
+	// the cap.
+	Offenses          []byte
+	OffensesTruncated int
 }
 
 // ReviewCheckCreate is the input for RecordCheckResult. Params nil stores
@@ -831,6 +837,12 @@ type ReviewCheckCreate struct {
 	Message      string
 	Details      []byte
 	RecordedAt   time.Time
+	// Offenses is the raw jsonb anchor list to store (reviews amendment
+	// A2); nil stores NULL. The resolver applies the record-time cap
+	// before it gets here.
+	Offenses []byte
+	// OffensesTruncated is the cap's overflow count (A2 addendum).
+	OffensesTruncated int
 }
 
 // ReviewStore persists reviews and their check results (reviews design
