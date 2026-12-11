@@ -378,7 +378,7 @@ function OffenseChip({
           : `jump to Explore at ${offenseSpanLabel(span)}`
       }
       onClick={() => navigate(offenseJumpHref(span, runId, checkName))}
-      className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 font-mono text-[0.7rem] text-primary hover:bg-primary/20 disabled:cursor-not-allowed disabled:border-border disabled:bg-transparent disabled:text-muted-foreground disabled:hover:bg-transparent"
+      className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 font-mono text-[0.7rem] text-link hover:bg-primary/20 disabled:cursor-not-allowed disabled:border-border disabled:bg-transparent disabled:text-muted-foreground disabled:hover:bg-transparent"
     >
       <ArrowElbowDownRightIcon className="size-3 shrink-0" aria-hidden="true" />
       <span>{offenseSpanLabel(span)}</span>

@@ -32,14 +32,19 @@ export function OffenseMarks({ marks, window: win }: OffenseMarksProps) {
   const [width, setWidth] = useState(0);
 
   const hasWindow = win !== null && win[1] > win[0];
+  // The layer exists only while there is something to mark, and the marks
+  // can arrive after the window (the jumped row commits before its marks
+  // attach): the observer attaches when both are in place, so the effect
+  // keys on the combined condition, not the window alone.
+  const active = hasWindow && marks.length > 0;
   useEffect(() => {
     const el = layerRef.current;
-    if (!el || !hasWindow) return;
+    if (!el || !active) return;
     const observer = new ResizeObserver(() => setWidth(el.clientWidth));
     observer.observe(el);
     setWidth(el.clientWidth);
     return () => observer.disconnect();
-  }, [hasWindow]);
+  }, [active]);
 
   if (!hasWindow || marks.length === 0) return null;
   const [from, to] = win ?? [0, 0];
