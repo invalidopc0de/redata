@@ -221,3 +221,31 @@ Unit pins: the merge logic (gap threshold, count carrying, span
 bounding), the cap + overflow count, the show-all toggle, and the
 collapsed total. The seed review's bad-channel check carries ~40
 offenses so the morning stack shows the aggregated shape.
+
+## Amendment A3 — offenses in the inspector (Mark, 2026-12-12)
+
+Mark: "for the offenses - could you make them toggable/clearable in the
+inspector (making them into a type of annotation)?"
+
+- **Offense spans render through the annotation band path** — the same
+  visual and interaction idiom as tag spans (shaded vertical bands at
+  the anchor times in the row lanes), so an offense reads the way an
+  annotation reads, on the plot and in the inspector's list.
+- **The inspector gains an Offenses section** when the selected run
+  has review offenses: the merged spans (time range, channel, check
+  name, review name) listed in the Tags-section idiom, each row with a
+  clear (×); a section-level toggle shows or hides the offense bands;
+  cleared spans dim in the list with a restore, and "restore all"
+  undoes a session of clearing.
+- **Toggle and clear are view state (session).** Clearing does NOT
+  mutate the check result: a review is recorded history, and a "clear"
+  that deletes evidence is refused — the band disappears from the plot,
+  the offense stays on the check. The fork is flagged for Mark: if
+  "clear" was meant as deleting the offense from the check, say so and
+  the audit story changes with it.
+- **"A type of annotation" means the machinery, not the authorship:**
+  offenses reuse the annotation rendering and inspector-list idiom but
+  are system-owned (source label review-offense); users never create,
+  edit, or delete them as tags.
+- Queue: a follow-up round on the offense-anchors child right after its
+  landing verifies — before the version micro-slice and the RBAC build.
