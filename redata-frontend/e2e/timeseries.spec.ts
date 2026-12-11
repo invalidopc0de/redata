@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
+  AUTH_STATE,
   FIXTURE_DIR,
   createRun,
   deleteRunById,
@@ -316,7 +317,7 @@ test.describe('explore', () => {
   const baseURL = process.env.REDATA_E2E_BASE_URL ?? 'http://localhost:8080';
 
   test.beforeAll(async ({ playwright }) => {
-    const api = await playwright.request.newContext({ baseURL });
+    const api = await playwright.request.newContext({ baseURL, storageState: AUTH_STATE });
     try {
       const nameA = uniqueName('e2e explore A');
       const nameB = uniqueName('e2e explore B');
@@ -332,7 +333,7 @@ test.describe('explore', () => {
   });
 
   test.afterAll(async ({ playwright }) => {
-    const api = await playwright.request.newContext({ baseURL });
+    const api = await playwright.request.newContext({ baseURL, storageState: AUTH_STATE });
     try {
       if (runA) await deleteRunById(api, runA.id);
       if (runB) await deleteRunById(api, runB.id);

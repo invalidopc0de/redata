@@ -1,0 +1,97 @@
+package auth
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+// The login wall (auth design: "Sessions and the wall"): every app route
+// and the GraphQL endpoint requires a valid session. Unauthenticated UI
+// navigation redirects to /login remembering the target; API requests get
+// 401. The docs and the static assets stay public (delegated — they carry
+// no run data), and the login page itself is the wall's landing, so it is
+// public too. Snapshot routes sit BEHIND the wall like every other app
+// route: a recipient logs in like everyone else.
+
+// Mount wires the auth routes and puts the wall in front of the
+// application router.
+func Mount(s *Service, app http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/auth/login", s.Login)
+	mux.HandleFunc("/auth/callback", s.Callback)
+	mux.HandleFunc("/auth/logout", s.Logout)
+	mux.Handle("/", s.Wall(app))
+	return mux
+}
+
+// Wall is the enforcement: a valid session passes through (with the
+// subject on the context, for the commits that read it); an anonymous API
+// call gets 401; an anonymous page navigation gets the login redirect.
+func (s *Service) Wall(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if publicPath(path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if subject, ok := s.sessionSubject(r); ok {
+			next.ServeHTTP(w, withSubject(r, subject))
+			return
+		}
+		if apiPath(path) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"unauthenticated"}`))
+			return
+		}
+		http.Redirect(w, r,
+			"/login?target="+url.QueryEscape(r.URL.RequestURI()),
+			http.StatusFound)
+	})
+}
+
+// sessionSubject resolves the request's session cookie to its subject;
+// a missing, unknown, or expired session is simply anonymous.
+func (s *Service) sessionSubject(r *http.Request) (string, bool) {
+	cookie, err := r.Cookie(CookieName)
+	if err != nil || cookie.Value == "" {
+		return "", false
+	}
+	subject, err := s.store.LookupAuthSession(r.Context(), hashToken(cookie.Value))
+	if err != nil {
+		return "", false
+	}
+	return subject, true
+}
+
+// publicPath is what the wall lets through anonymously: the login page
+// (its landing), the docs app, and the static assets the SPA shell loads.
+func publicPath(path string) bool {
+	return path == "/login" ||
+		path == "/docs" || strings.HasPrefix(path, "/docs/") ||
+		strings.HasPrefix(path, "/assets/") ||
+		path == "/favicon.svg" || path == "/favicon.ico"
+}
+
+// apiPath is what answers 401 instead of redirecting: the GraphQL
+// endpoint and the REST surface.
+func apiPath(path string) bool {
+	return path == "/query" || strings.HasPrefix(path, "/api/")
+}
+
+type contextKey int
+
+const subjectKey contextKey = iota
+
+func withSubject(r *http.Request, subject string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), subjectKey, subject))
+}
+
+// Subject is the authenticated user's IdP subject, on requests that came
+// through the wall with a valid session.
+func Subject(r *http.Request) (string, bool) {
+	subject, ok := r.Context().Value(subjectKey).(string)
+	return subject, ok
+}

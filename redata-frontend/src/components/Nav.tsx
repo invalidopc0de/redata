@@ -87,6 +87,15 @@ function Nav() {
         >
           Docs
         </a>
+        {/* Sign out is a full navigation: the server revokes the session
+            and lands on the login page (auth design — local revocation is
+            the contract). */}
+        <a
+          href="/auth/logout"
+          className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          Sign out
+        </a>
       </div>
     </header>
   );

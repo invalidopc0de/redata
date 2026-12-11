@@ -31,6 +31,13 @@ describe('Nav', () => {
     // (REDATA_DOCS_DIR) — a full navigation, not a client route, so a
     // plain anchor with the mount's trailing slash.
     expect(screen.getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs/');
+
+    // Sign out is a full navigation too: the server revokes the session
+    // and lands on the login page.
+    expect(screen.getByRole('link', { name: 'Sign out' })).toHaveAttribute(
+      'href',
+      '/auth/logout',
+    );
   });
 
   it('marks the current route with aria-current and titles the tab', () => {

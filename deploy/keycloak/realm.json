@@ -1,0 +1,57 @@
+{
+  "realm": "redata",
+  "enabled": true,
+  "clients": [
+    {
+      "clientId": "redata-browser",
+      "name": "reData browser session",
+      "description": "The relying party the Go server speaks to: authorization-code flow with PKCE (S256), public client — the browser never holds a secret, and the code exchange rides the server's session.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8080/auth/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:8080"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "pilot",
+      "enabled": true,
+      "firstName": "Pilot",
+      "lastName": "reData",
+      "email": "pilot@redata.example",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "pilot-redata-dev",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "copilot",
+      "enabled": true,
+      "firstName": "Copilot",
+      "lastName": "reData",
+      "email": "copilot@redata.example",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "copilot-redata-dev",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

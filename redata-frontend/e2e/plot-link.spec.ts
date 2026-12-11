@@ -5,6 +5,7 @@ import {
   type Page,
 } from '@playwright/test';
 import {
+  AUTH_STATE,
   createRun,
   deleteRunById,
   expectNoViolations,
@@ -156,7 +157,7 @@ test.describe('plot snapshots', () => {
   }
 
   test.beforeAll(async ({ playwright }) => {
-    const api = await playwright.request.newContext({ baseURL });
+    const api = await playwright.request.newContext({ baseURL, storageState: AUTH_STATE });
     try {
       const nameA = uniqueName('e2e plotlink A');
       const nameB = uniqueName('e2e plotlink B');
@@ -172,7 +173,7 @@ test.describe('plot snapshots', () => {
   });
 
   test.afterAll(async ({ playwright }) => {
-    const api = await playwright.request.newContext({ baseURL });
+    const api = await playwright.request.newContext({ baseURL, storageState: AUTH_STATE });
     try {
       if (runA) await deleteRunById(api, runA.id);
       if (runB) await deleteRunById(api, runB.id);

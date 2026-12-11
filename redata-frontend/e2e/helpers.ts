@@ -13,6 +13,25 @@ export function uniqueName(base: string): string {
   return `${base} ${Date.now().toString(36)}-${suiteCounter}`;
 }
 
+/**
+ * The shared authenticated storageState (auth design's e2e fixture): the
+ * setup project (auth.setup.ts) signs in once as pilot through the real
+ * IdP and writes the session cookie here; the config hands it to every
+ * browser and request context the suite creates. The wall's anonymous
+ * behavior is pinned by auth.spec.ts with explicit empty states instead —
+ * the config-level state would otherwise ride into those too.
+ */
+export const AUTH_STATE = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '.auth',
+  'state.json',
+);
+
+/** The realm's seeded dev users (deploy/keycloak/realm.json) — the
+ * suite's only credentials; dev-only, never used outside development. */
+export const PILOT = { username: 'pilot', password: 'pilot-redata-dev' };
+export const COPILOT = { username: 'copilot', password: 'copilot-redata-dev' };
+
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
 /** axe WCAG scan — the suite's shared a11y gate. */
