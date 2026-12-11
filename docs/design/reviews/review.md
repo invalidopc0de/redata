@@ -92,3 +92,37 @@ retry duplicates (adapter dedup covers the pyreviewer path; D8 scopes
 idempotency to recordCheckResult — recorded); open question Q4 is
 effectively committed to "all reviews" by the unbuilt limiter — the
 morning should confirm.
+
+## Fix round (2026-12-12): `66a975a`
+
+The three actionable findings, fixed and pinned:
+
+- **CR-r1-1:** the board auto-selects column 1's first running review
+  when no `?review=` is present; the selection lands in the URL via
+  `replace` (shareable landing state, one source of truth for the
+  detail query and `aria-current`), the deep-link path untouched, and an
+  empty `?review=` counts as no selection so the detail query can never
+  run with `id: ''`. The flipped e2e pin asserts the first running
+  review's `aria-current`, its first verification auto-selected, and
+  column-3 content rendering without any click — the old "Select a
+  review." prompt is gone and its count of 0 is the regression signal.
+  The fixture's live review carries a pinned past `started_at` so the
+  auto-selection is deterministic against the seeded demo review.
+- **CR-r1-3:** the poll tick guards the detail refetch on a selection;
+  the unit pin holds the selection absent through a `useSearchParams`
+  override because auto-select makes the no-selection state otherwise
+  unreachable through real navigation.
+- **CR-r1-8:** one assertion per aggregate status (fail / error /
+  warning / pass / skip) covering the sr-only label AND the icon's tone
+  class — swapping any two STATUS_STYLE entries now fails.
+
+Gates: tsc; unit **507/507** (504 + 3); lint at baseline; full e2e
+**95/95, 0 skipped** against the docker-rebuilt stack (the first
+post-flip run failed on the stale baked bundle — the reason the gate
+mandates the rebuild). Client code unmoved.
+
+CR-r1-2 (the role gate) untouched by design: it is the morning CDR's
+agenda.
+
+Orchestrator independent re-runs at record time: fast gates 507/507,
+tsc, lint at baseline; full e2e in flight at record time.
