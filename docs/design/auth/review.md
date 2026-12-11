@@ -62,5 +62,5 @@ sequencing condition — the suite was never red between commits.
   commit 2 — expected, recorded, not fixed here.
 
 Orchestrator independent re-runs at record time: fast gates 483/483,
-tsc, lint at baseline, go build/vet clean; full e2e in flight at record
-time.
+tsc, lint at baseline, go build/vet clean; full e2e independently re-run
+at record time: 73/73 passed.
