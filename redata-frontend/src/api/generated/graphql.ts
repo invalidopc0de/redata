@@ -11,6 +11,16 @@ export type AnnotationInput = {
   start: string;
 };
 
+export type CheckSeverity =
+  | 'ERROR'
+  | 'WARNING';
+
+export type CheckStatus =
+  | 'ERROR'
+  | 'FAIL'
+  | 'PASS'
+  | 'SKIP';
+
 export type IngestJobStatus =
   | 'COMPLETE'
   | 'FAILED'
@@ -41,6 +51,15 @@ export type PlotSnapshotInput = {
   zoomFrom?: string | null | undefined;
   zoomTo?: string | null | undefined;
 };
+
+export type ReviewStatus =
+  | 'COMPLETE'
+  | 'RUNNING';
+
+export type ReviewVerdict =
+  | 'FAIL'
+  | 'INCOMPLETE'
+  | 'PASS';
 
 export type Role =
   | 'ADMIN'
@@ -79,6 +98,13 @@ export type UpdateRunProperty = {
   id: string | number;
   value: string;
 };
+
+export type VerificationStatus =
+  | 'ERROR'
+  | 'FAIL'
+  | 'PASS'
+  | 'SKIP'
+  | 'WARNING';
 
 export type SystemsQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -289,3 +315,22 @@ export type PutStateMutationVariables = Exact<{
 
 
 export type PutStateMutation = { putState: { favorites: Array<string>, hiddenPresets: Array<string>, views: Array<{ name: string, params: string }> } };
+
+export type RunningReviewsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type RunningReviewsQuery = { runningReviews: Array<{ id: string, runId: string, name: string, status: ReviewStatus, verdict: ReviewVerdict | null, startedAt: string, finishedAt: string | null, schemaVersion: number, run: { id: string, name: string } }> };
+
+export type ReviewQueryVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type ReviewQuery = { review: { id: string, runId: string, name: string, status: ReviewStatus, verdict: ReviewVerdict | null, startedAt: string, finishedAt: string | null, metadata: string, schemaVersion: number, run: { id: string, name: string }, verifications: Array<{ name: string, status: VerificationStatus, firstRecordedAt: string, checks: Array<{ verification: string, check: string, params: string, status: CheckStatus, severity: CheckSeverity, message: string, details: string | null, recordedAt: string }> }> } | null };
+
+export type ReviewsQueryVariables = Exact<{
+  runId: string | number;
+}>;
+
+
+export type ReviewsQuery = { reviews: Array<{ id: string, name: string, status: ReviewStatus, verdict: ReviewVerdict | null, startedAt: string, finishedAt: string | null }> };

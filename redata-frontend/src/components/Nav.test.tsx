@@ -30,6 +30,7 @@ describe('Nav', () => {
 
     expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute('href', '/');
     expect(screen.getByRole('link', { name: 'Explore' })).toHaveAttribute('href', '/explore');
+    expect(screen.getByRole('link', { name: 'Reviews' })).toHaveAttribute('href', '/reviews');
 
     // The docs site is a separate app the server mounts at /docs
     // (REDATA_DOCS_DIR) — a full navigation, not a client route, so a
@@ -79,13 +80,29 @@ describe('Nav', () => {
     expect(document.title).toBe('Explore — re:Data');
   });
 
-  it('closes the left group, immediately after the Explore link', () => {
+  it('the Reviews route carries its own aria-current and title', () => {
+    render(
+      <MemoryRouter initialEntries={['/reviews']}>
+        <Nav />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'Reviews' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.getByRole('link', { name: 'Runs' })).not.toHaveAttribute(
+      'aria-current',
+    );
+    expect(document.title).toBe('Reviews — re:Data');
+  });
+
+  it('closes the left group, immediately after the Reviews link', () => {
     harness();
     // Creating a run is reachable from every page: the action sits at the
-    // left group's end, right after the Explore link.
-    const explore = screen.getByRole('link', { name: 'Explore' });
+    // left group's end, right after the Reviews link.
+    const reviews = screen.getByRole('link', { name: 'Reviews' });
     const button = screen.getByRole('button', { name: 'New Run' });
-    expect(explore.nextElementSibling).toBe(button);
+    expect(reviews.nextElementSibling).toBe(button);
   });
 });
 

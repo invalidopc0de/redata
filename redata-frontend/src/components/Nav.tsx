@@ -17,19 +17,22 @@ import ShortcutGuide from './ShortcutGuide';
 // Explore link: creating a run is reachable from every page.
 function Nav() {
   // The tab title and the bar's active link say where you are: /explore
-  // (and the snapshot share that renders it) reads Explore, /settings reads
-  // User Settings, and every other route — the runs surface and the
-  // redirects that land on it — reads Runs.
+  // (and the snapshot share that renders it) reads Explore, /reviews reads
+  // Reviews, /settings reads User Settings, and every other route — the
+  // runs surface and the redirects that land on it — reads Runs.
   const { pathname } = useLocation();
   useEffect(() => {
     document.title = pathname.startsWith('/explore')
       ? 'Explore — re:Data'
-      : pathname.startsWith('/settings')
-        ? 'User Settings — re:Data'
-        : 'Runs — re:Data';
+      : pathname.startsWith('/reviews')
+        ? 'Reviews — re:Data'
+        : pathname.startsWith('/settings')
+          ? 'User Settings — re:Data'
+          : 'Runs — re:Data';
   }, [pathname]);
   const runsActive = pathname === '/';
   const exploreActive = pathname.startsWith('/explore');
+  const reviewsActive = pathname.startsWith('/reviews');
 
   return (
     <header className="border-b bg-card">
@@ -81,6 +84,16 @@ function Nav() {
             )}
           >
             Explore
+          </Link>
+          <Link
+            to="/reviews"
+            aria-current={reviewsActive ? 'page' : undefined}
+            className={cn(
+              'rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground',
+              reviewsActive && 'bg-muted font-medium text-foreground',
+            )}
+          >
+            Reviews
           </Link>
           <NewRunAction />
         </nav>

@@ -38,6 +38,12 @@ import type {
   RevokeApiTokenMutationVariables,
   RolesQuery,
   RolesQueryVariables,
+  ReviewQuery,
+  ReviewQueryVariables,
+  ReviewsQuery,
+  ReviewsQueryVariables,
+  RunningReviewsQuery,
+  RunningReviewsQueryVariables,
   RunChannelsQuery,
   RunChannelsQueryVariables,
   RunQuery,
@@ -623,3 +629,90 @@ export const putStateDocument: TypedDocumentNode<
     }
   }
 `;
+
+//
+// Reviews (the reviews slice)
+//
+
+// Column 1 of the board (D5): every running review, oldest first, each
+// carrying its run — the grouping header. The board polls this while any
+// review runs (D4). Verifications are not selected: column 1 lists
+// reviews; the detail query carries the derived set (D2).
+export const runningReviewsQuery: TypedDocumentNode<
+  RunningReviewsQuery,
+  RunningReviewsQueryVariables
+> = gql`
+  query RunningReviews {
+    runningReviews {
+      id
+      runId
+      run {
+        id
+        name
+      }
+      name
+      status
+      verdict
+      startedAt
+      finishedAt
+      schemaVersion
+    }
+  }
+`;
+
+// The deep-linked review (D5): the full detail payload — verifications
+// derived from the check rows (D2), each with its aggregate status (D3)
+// and its checks. Unknown id → null (the not-found convention): the board
+// renders a not-found state rather than an empty one.
+export const reviewQuery: TypedDocumentNode<ReviewQuery, ReviewQueryVariables> =
+  gql`
+    query Review($id: ID!) {
+      review(id: $id) {
+        id
+        runId
+        run {
+          id
+          name
+        }
+        name
+        status
+        verdict
+        startedAt
+        finishedAt
+        metadata
+        schemaVersion
+        verifications {
+          name
+          status
+          firstRecordedAt
+          checks {
+            verification
+            check
+            params
+            status
+            severity
+            message
+            details
+            recordedAt
+          }
+        }
+      }
+    }
+  `;
+
+// The Run info section (D6): every review of the run, newest first. The
+// section already knows its run, so `run` is not selected; verifications
+// are not selected either — the rows deep-link to the board.
+export const reviewsQuery: TypedDocumentNode<ReviewsQuery, ReviewsQueryVariables> =
+  gql`
+    query Reviews($runId: ID!) {
+      reviews(runId: $runId) {
+        id
+        name
+        status
+        verdict
+        startedAt
+        finishedAt
+      }
+    }
+  `;
