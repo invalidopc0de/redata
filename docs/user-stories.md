@@ -1649,3 +1649,72 @@ presets to follow me to any browser, stored server-side.
     tree is unchanged.
 - **Derived requirements:** REQ-auth.user-state
 - **Status:** proposed (PDR held)
+
+## Stories — reviews
+
+### US-review.board
+
+As an engineer mid-program I want a live board of running reviews so I
+can see which flights and runs are under review right now without
+asking the analysis lead.
+
+- **ACs:**
+  - Given running reviews across several runs, when the board opens,
+    then column 1 groups them by run and selects the first.
+  - Given a selected review, when a check result lands server-side,
+    then the board reflects it within the polling interval without a
+    manual refresh.
+  - Given no running reviews, then column 1 says so and the detail
+    columns stay empty rather than erroring.
+- **Derived requirements:** REQ-review.board
+- **Status:** proposed (at-risk build 2026-12-11 night)
+
+### US-review.detail
+
+As an engineer I want to drill from a review to its verifications and
+then to each check's message so I can see WHY a review failed without
+reading logs.
+
+- **ACs:**
+  - Given a selected review, when a verification is picked in column 2,
+    then column 3 lists its checks with status and, expanded, the
+    message and details.
+  - Given a verification with a failed check, then its column-2 icon
+    carries the fail aggregate and the row is distinguishable from a
+    warning or error aggregate.
+  - Given a deep link to a finished review, then the board opens with
+    that review selected under its run's group.
+- **Derived requirements:** REQ-review.board, REQ-review.model
+- **Status:** proposed (at-risk build 2026-12-11 night)
+
+### US-review.run-section
+
+As an engineer inspecting a run I want its reviews listed on the Run
+info page, grouped by status, linking to the board.
+
+- **ACs:**
+  - Given a run with reviews, when its Run info opens, then the
+    Reviews section lists them grouped running / complete-pass /
+    complete-fail / complete-incomplete with counts.
+  - Given a review row, when clicked, then the board opens with it
+    selected.
+- **Derived requirements:** REQ-review.run-section, REQ-review.status
+- **Status:** proposed (at-risk build 2026-12-11 night)
+
+### US-review.report
+
+As an analysis author I want the redata library to record my review's
+checks and verdict so runs carry review status without my service
+learning GraphQL.
+
+- **ACs:**
+  - Given the client with a token, when a review is created, checks
+    recorded, and finished, then the server holds the review with
+    pyreviewer's statuses, severities, and verdict verbatim.
+  - Given a retry of the same record call, when it repeats, then no
+    duplicate check row appears (natural-key idempotency).
+  - Given pyreviewer installed, when its sink adapter is attached,
+    then its streamed events land as the same rows without pyreviewer
+    knowing reData exists beyond the protocol.
+- **Derived requirements:** REQ-review.report, REQ-review.model
+- **Status:** proposed (at-risk build 2026-12-11 night)

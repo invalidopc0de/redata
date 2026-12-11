@@ -1,0 +1,109 @@
+# Reviews — design (at-risk build, 2026-12-11 night)
+
+Mark, going to bed: build the Reviews feature at risk; decisions go in
+an HTML report for the morning discussion. This doc is the build's
+contract; the report renders the decisions from it.
+
+## What pyreviewer already fixes (read from its source, not guessed)
+
+pyreviewer's model (`src/pyreviewer/model.py`) fixes the vocabulary:
+checks report with `Status` pass/fail/error/skip and `Severity`
+error/warning; verifications carry an author-declared name unique
+within a review; reviews move `pending → running → complete` and end
+with a `Verdict` pass/fail/incomplete; sinks stream
+`review_started` / `result_recorded` / `review_finished` events, and
+`CheckResult.to_dict()` is the recorded shape (check, params,
+verification, status, severity, message, details, timestamp). Its
+README states the reData sink waits on exactly this API. The slice
+absorbs that vocabulary; it does not invent a second one.
+
+## Decisions
+
+**D1 — the wire contract is pyreviewer's event vocabulary, reData owns
+the server side.** `createReview` ← review_started; `recordCheckResult`
+← result_recorded (the CheckResult dict); `finishReview` ←
+review_finished (verdict + finished_at). The redata python library
+exposes the same three operations as plain methods
+(`create_review`, `record_check`, `finish`) **independent of
+pyreviewer** (Mark's constraint), plus an optional sink adapter
+(`redata.review_sink.ReDataSink`) implementing pyreviewer's `Sink`
+protocol behind a guarded import — running reviews get reported from
+pyreviewer when the library is installed, and the client stands alone
+when it is not. The pyreviewer-side sink stays a fast-follow in that
+repo.
+
+**D2 — storage: two tables, verifications derived.**
+`redata_reviews` (id, run_id, name, status, verdict, started_at,
+finished_at, metadata jsonb, schema_version) and
+`redata_review_checks` (review_id, verification, check, params jsonb,
+status, severity, message, details jsonb, recorded_at). No
+verifications table: a verification exists the moment its first check
+row lands, ordered by first-recorded; its status is the aggregate in
+D3. A table would promise lifecycle events pyreviewer's stream does
+not emit (no verification-started event exists upstream).
+
+**D3 — derived statuses, with the rule written down.** Check rows keep
+pyreviewer's status/severity verbatim. A verification's status is the
+worst of its checks: any ERROR-severity FAIL → `fail`; else any
+`error` status → `error`; else any FAIL at warning severity →
+`warning`; else any pass → `pass`; else `skip`. A review's status is
+the client's lifecycle (`running` until `finishReview`), its verdict
+is pass/fail/incomplete exactly as pyreviewer computes it.
+
+**D4 — live updates by polling, not subscriptions.** The board
+refetches on an interval (3s) while any review is running, and stops
+polling when none is. The server has no websocket transport today and
+standing one up for a night slice is not the trade; the decision is
+reversible when a subscription story lands.
+
+**D5 — the three columns.** Column 1: running reviews grouped by run
+(Mark's words); when the page is reached by deep link with a finished
+review selected, that review appears under its run's group marked
+complete, so the detail columns are never orphaned. Column 2: the
+selected review's verifications with the aggregate status icon from
+D3. Column 3: the selected verification's checks, each expandable to
+its message and details (the mockup's "<Log messages>").
+
+**D6 — the Run info page gains a Reviews section**, grouped by status
+(running / complete-pass / complete-fail / complete-incomplete); each
+row deep-links to `/reviews?review=<id>`.
+
+**D7 — behind the wall**, like everything else (the auth slice owns
+that boundary; no anonymous review surface).
+
+**D8 — idempotent recording.** `recordCheckResult` upserts on the
+natural key (review, verification, check, params, recorded timestamp):
+a retried mutation cannot duplicate a check row, which matters because
+the sink adapter streams over a network and pyreviewer's runner is
+thread-safe but the wire is not.
+
+**D9 — schema_version rides per review** (pyreviewer SCHEMA_VERSION
+starts at 1): the server stores it, rejects nothing, and reports it —
+the additive-evolution path pyreviewer's schema comment reserves.
+
+**D10 — producer identity lives in metadata.** The server mints review
+ids; the pyreviewer adapter records pyreviewer's own `review_id` under
+`metadata["producer_id"]`. No external-id column: one identity, one
+lookup path, provenance preserved.
+
+**D11 — a11y:** columns are lists of buttons with `aria-current` on
+the selection; check expansion is a button controlling a region; axe
+clean on the board, the review detail, and the Run info section.
+
+**D12 — demo and e2e:** the e2e fixture creates reviews through
+GraphQL (no pyreviewer dependency in the suite); a small seed script
+gives the morning test-drive a realistic review on the loaded demo
+run — one failing check with a message, one warning, one error, so all
+three aggregate paths render.
+
+## Open questions for the morning (the report carries them)
+
+- Polling interval and whether a running review should also appear in
+  column 1 when it has zero recorded checks yet (a produced-but-unreached
+  review is invisible to D2's derivation until its first check lands).
+- Whether column 1 should keep finished reviews for a trailing window
+  (today's board shows running only, per Mark's words).
+- The warning-severity aggregate: is `warning` a verification status
+  or a badge on `pass`? D3 chose status; a badge is the alternative.
+- Whether the Run info section lists ALL reviews ever for a run or
+  only recent ones (unbounded growth per run over a long program).
