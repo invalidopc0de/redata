@@ -5,11 +5,15 @@ import { MemoryRouter } from 'react-router';
 import Nav from './Nav';
 
 // The New Run action (in the nav) queries the systems list and mutates the
-// createRun document; the urql hooks are stubbed here — the dialog's flow
-// itself is pinned by the browser e2e's lifecycle journey.
+// createRun document, and the account menu queries and mutates the API
+// tokens; the urql hooks are stubbed here — the flows themselves are pinned
+// by their own tests and the browser e2e.
 vi.mock('urql', () => ({
-  useQuery: () => [{ data: { systems: [] }, fetching: false }, vi.fn()],
-  useMutation: () => [null, vi.fn()],
+  useQuery: () => [
+    { data: { systems: [], apiTokens: [] }, fetching: false },
+    vi.fn(),
+  ],
+  useMutation: () => [{ fetching: false }, vi.fn()],
 }));
 
 function harness() {
@@ -38,6 +42,13 @@ describe('Nav', () => {
       'href',
       '/auth/logout',
     );
+
+    // The account menu (API tokens) sits in the right cluster, beside
+    // sign-out — the nav only renders inside the walled app, so it is an
+    // authenticated-only surface.
+    expect(
+      screen.getByRole('button', { name: 'Account' }),
+    ).toBeTruthy();
   });
 
   it('marks the current route with aria-current and titles the tab', () => {

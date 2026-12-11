@@ -64,6 +64,10 @@ Usage:
         [--job-timeout SECONDS]         # default 900
         [--keep-files]                  # keep the Parquet chunks
 
+The server sits behind the login wall: export REDATA_TOKEN with an
+issued API token (or the dev stack's REDATA_BOOTSTRAP_TOKEN value) —
+the client attaches it to every request.
+
 The run is KEPT on success (it is the demo); failures keep everything
 for diagnosis. Rerun after a stack wipe, or pass --run-name for more.
 

@@ -117,6 +117,12 @@ services:
       REDATA_AUTH_CLIENT_ID: redata-browser
       REDATA_AUTH_REDIRECT_BASE: http://localhost:${REDATA_HTTP_PORT:-8080}
       REDATA_ADMIN_EMAIL: pilot@redata.example
+      # The dev stack's headless credential: a bearer token equal to it
+      # authenticates as the bootstrap subject, for callers that cannot
+      # complete a browser sign-in (the demo scripts). Empty (the
+      # default) disables the path — dev convenience only, like the
+      # realm's seeded passwords.
+      REDATA_BOOTSTRAP_TOKEN: ${REDATA_BOOTSTRAP_TOKEN:-}
     ports:
       - "${REDATA_HTTP_PORT:-8080}:8080"
     depends_on:

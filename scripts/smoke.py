@@ -6,19 +6,29 @@ deletes, error messages, limit clamping) plus static serving and the SPA
 fallback. Standard library only; exits non-zero if any check fails.
 
 Usage: python3 scripts/smoke.py [base_url]   (default http://localhost:8080)
+
+The server sits behind the login wall: export REDATA_TOKEN with an
+issued API token (or the dev stack's REDATA_BOOTSTRAP_TOKEN value) —
+every request carries it as a bearer credential.
 """
 import json
+import os
 import sys
 import urllib.request
 import uuid
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:18080"
 
+TOKEN = os.environ.get("REDATA_TOKEN", "")
+AUTH_HEADERS = {"Authorization": f"Bearer {TOKEN}"} if TOKEN else {}
+
 
 def gql(query, variables=None):
     body = json.dumps({"query": query, "variables": variables or {}}).encode()
+    headers = dict(AUTH_HEADERS)
+    headers["Content-Type"] = "application/json"
     req = urllib.request.Request(
-        BASE + "/query", data=body, headers={"Content-Type": "application/json"})
+        BASE + "/query", data=body, headers=headers)
     with urllib.request.urlopen(req) as r:
         return json.loads(r.read())
 
@@ -37,7 +47,7 @@ def errtext(r):
 
 
 def get(path):
-    req = urllib.request.Request(BASE + path)
+    req = urllib.request.Request(BASE + path, headers=AUTH_HEADERS)
     with urllib.request.urlopen(req) as r:
         return r.status, r.headers.get("Content-Type", ""), r.read().decode("utf-8", "replace")
 

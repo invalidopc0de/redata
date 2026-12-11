@@ -31,6 +31,12 @@ const (
 	// CookieName carries the opaque session id.
 	CookieName = "redata_session"
 
+	// BootstrapSubject is the synthetic identity the REDATA_BOOTSTRAP_TOKEN
+	// authenticates as: a headless caller has no IdP session to borrow a
+	// subject from, and the tokens table's foreign key needs a user row —
+	// NewService seeds one when a bootstrap token is configured.
+	BootstrapSubject = "bootstrap"
+
 	// sessionLifetime is how long a session row — and the cookie that
 	// carries it — lives.
 	sessionLifetime = 24 * time.Hour
@@ -60,6 +66,12 @@ type Config struct {
 	// AdminEmail names the first admin (REDATA_ADMIN_EMAIL); unset, the
 	// first login becomes admin.
 	AdminEmail string
+	// BootstrapToken is the dev-stack's headless credential: a bearer
+	// token equal to it authenticates as BootstrapSubject, for callers
+	// that cannot complete a browser sign-in (the demo scripts, the python
+	// client in CI). A static shared secret by design — dev-stack only;
+	// empty disables the path entirely.
+	BootstrapToken string
 }
 
 // AuthStore is the persistence the identity edge needs. The PostgreSQL
@@ -67,9 +79,11 @@ type Config struct {
 // (the consumer's seam) so the edge tests without a database.
 type AuthStore interface {
 	UpsertAuthUser(ctx context.Context, subject, email, name string) error
-	CreateAuthSession(ctx context.Context, tokenHash, subject string, expiresAt time.Time) error
+	CreateAuthSession(ctx context.Context, tokenHash, subject, idToken string, expiresAt time.Time) error
 	LookupAuthSession(ctx context.Context, tokenHash string) (string, error)
-	DeleteAuthSession(ctx context.Context, tokenHash string) error
+	DeleteAuthSession(ctx context.Context, tokenHash string) (string, error)
+	LookupApiTokenByHash(ctx context.Context, tokenHash string) (string, error)
+	DeleteAuthSessionsBySubject(ctx context.Context, subject string) error
 	CountInstanceAdmins(ctx context.Context) (int, error)
 	GrantInstanceAdmin(ctx context.Context, subject string) error
 }
@@ -85,7 +99,11 @@ type Service struct {
 	verifier *oidc.IDTokenVerifier
 	endpoint *oauth2.Config
 	client   *http.Client
-	states   *stateStore
+	// endSessionURL is the IdP's RP-initiated logout endpoint, from the
+	// discovery document; empty when the IdP publishes none (logout then
+	// stays local — the recorded fallback).
+	endSessionURL string
+	states        *stateStore
 }
 
 // NewService builds the service: discovery against the canonical issuer
@@ -104,6 +122,22 @@ func NewService(ctx context.Context, cfg Config, store AuthStore) (*Service, err
 	if err != nil {
 		return nil, fmt.Errorf("oidc discovery %s: %w", cfg.Issuer, err)
 	}
+	// The RP-initiated logout endpoint rides the discovery document — the
+	// library's seam for the fields its API does not expose.
+	var metadata struct {
+		EndSessionEndpoint string `json:"end_session_endpoint"`
+	}
+	if err := provider.Claims(&metadata); err != nil {
+		return nil, fmt.Errorf("oidc discovery claims: %w", err)
+	}
+	// A configured bootstrap token authenticates as a synthetic user; the
+	// tokens table's foreign key needs the user row to exist.
+	if cfg.BootstrapToken != "" {
+		if err := store.UpsertAuthUser(ctx, BootstrapSubject,
+			"bootstrap@redata.local", "Bootstrap (headless)"); err != nil {
+			return nil, fmt.Errorf("seeding bootstrap user: %w", err)
+		}
+	}
 	base := strings.TrimRight(cfg.RedirectBase, "/")
 	return &Service{
 		cfg:      cfg,
@@ -116,8 +150,9 @@ func NewService(ctx context.Context, cfg Config, store AuthStore) (*Service, err
 			RedirectURL: base + "/auth/callback",
 			Scopes:      []string{oidc.ScopeOpenID},
 		},
-		client: client,
-		states: newStateStore(),
+		client:        client,
+		endSessionURL: metadata.EndSessionEndpoint,
+		states:        newStateStore(),
 	}, nil
 }
 
@@ -236,9 +271,9 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	s.seedAdmin(ctx, claims.Subject, claims.Email)
 
-	session := randomToken(32)
-	if err := s.store.CreateAuthSession(ctx, hashToken(session), claims.Subject,
-		time.Now().Add(sessionLifetime)); err != nil {
+	session := NewToken()
+	if err := s.store.CreateAuthSession(ctx, HashToken(session), claims.Subject,
+		rawIDToken, time.Now().Add(sessionLifetime)); err != nil {
 		log.Printf("redata-server: create session: %v", err)
 		http.Error(w, "sign-in failed", http.StatusInternalServerError)
 		return
@@ -254,15 +289,30 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, st.target, http.StatusFound)
 }
 
-// Logout revokes the session and clears the cookie. Local revocation is
-// the contract; RP-initiated logout to Keycloak is deferred — the browser's
-// IdP session simply outlives reData's, and the next sign-in is an SSO
-// handoff rather than a fresh credential entry.
+// Logout completes the sign-out on both sides (auth design: the deferred
+// RP-initiated logout). Local revocation happens first and is the
+// contract — the session row dies and the cookie clears whether or not
+// the IdP leg succeeds. Then the browser is handed to the IdP's
+// end_session endpoint with the session's stored ID token as
+// id_token_hint: Keycloak verifies the hint by signature (its expiry is
+// irrelevant) and skips its confirmation screen when the hint matches
+// the client — without it, 26.x parks the browser on a "do you want to
+// log out" page instead of completing the logout. The IdP ends the SSO
+// session and returns to the registered post-logout URI; the next
+// sign-in is a fresh credential entry rather than an SSO handoff. An IdP
+// that publishes no end_session endpoint leaves logout local — the
+// recorded fallback.
 func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
+	var idTokenHint string
 	if cookie, err := r.Cookie(CookieName); err == nil {
-		if err := s.store.DeleteAuthSession(r.Context(), hashToken(cookie.Value)); err != nil {
+		hint, err := s.store.DeleteAuthSession(r.Context(), HashToken(cookie.Value))
+		if err != nil {
+			// A missing session is the common case (double logout); any
+			// error just leaves the hint empty — the client_id-only
+			// fallback still names the client.
 			log.Printf("redata-server: delete session: %v", err)
 		}
+		idTokenHint = hint
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     CookieName,
@@ -272,7 +322,61 @@ func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
-	http.Redirect(w, r, "/login", http.StatusFound)
+	if s.endSessionURL == "" {
+		http.Redirect(w, r, "/login", http.StatusFound)
+		return
+	}
+	q := url.Values{}
+	q.Set("client_id", s.cfg.ClientID)
+	q.Set("post_logout_redirect_uri", strings.TrimRight(s.cfg.RedirectBase, "/")+"/login")
+	if idTokenHint != "" {
+		q.Set("id_token_hint", idTokenHint)
+	}
+	http.Redirect(w, r, s.endSessionURL+"?"+q.Encode(), http.StatusFound)
+}
+
+// BackChannelLogout consumes the IdP's back-channel logout token — the
+// other leg of logout completion. Keycloak POSTs a logout_token whenever
+// a session ends on its side, however it ends (the account console, an
+// admin, a session policy), and reData revokes the sessions of the
+// subject it names. go-oidc's VerifyLogout does the validation (the
+// realm-key signature, issuer, audience, expiry, and the logout-token
+// claim checks); only the IdP holds the signing key, so only it can
+// produce a token that gets this far.
+//
+// Revocation is per subject, not per IdP session id: the session rows
+// carry no sid, and revocation is idempotent — a replayed logout token
+// changes nothing further, so the jti is not cached.
+func (s *Service) BackChannelLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	raw := r.PostFormValue("logout_token")
+	if raw == "" {
+		http.Error(w, "missing logout_token", http.StatusBadRequest)
+		return
+	}
+	logoutToken, err := s.verifier.VerifyLogout(withClient(r.Context(), s.client), raw)
+	if err != nil {
+		log.Printf("redata-server: back-channel logout token rejected: %v", err)
+		http.Error(w, "invalid logout token", http.StatusBadRequest)
+		return
+	}
+	if logoutToken.Subject == "" {
+		// The token names only an IdP session id; reData's sessions are
+		// keyed by subject, so there is nothing to map it to.
+		log.Printf("redata-server: back-channel logout token carries no subject")
+		http.Error(w, "logout token carries no subject", http.StatusBadRequest)
+		return
+	}
+	if err := s.store.DeleteAuthSessionsBySubject(r.Context(), logoutToken.Subject); err != nil {
+		log.Printf("redata-server: back-channel session revoke: %v", err)
+		http.Error(w, "logout handling failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
 }
 
 // seedAdmin applies the first-admin rule (auth design): REDATA_ADMIN_EMAIL
@@ -353,16 +457,21 @@ func validTarget(target string) string {
 	return target
 }
 
-// hashToken is the at-rest form of an opaque token — session ids and (in
-// a later commit) API tokens share the sha256 idiom: a stolen database
-// dump yields nothing usable.
-func hashToken(token string) string {
+// HashToken is the at-rest form of an opaque token — session ids and API
+// tokens share the sha256 idiom: a stolen database dump yields nothing
+// usable.
+func HashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
 }
 
-// randomToken is a high-entropy URL-safe token (the session id, the
-// sign-in state).
+// NewToken is a high-entropy API token: 32 random bytes, base64url. The
+// plaintext is shown once at issue; only its hash is stored.
+func NewToken() string {
+	return randomToken(32)
+}
+
+// randomToken is a high-entropy URL-safe token (the sign-in state).
 func randomToken(nBytes int) string {
 	buf := make([]byte, nBytes)
 	// crypto/rand.Read cannot fail on this toolchain (it panics

@@ -85,9 +85,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('urql', () => ({
   useQuery: () => [mocks.runsState, vi.fn()],
-  // The nav's New Run action mutates the createRun document; Explore's own
-  // surface never does.
-  useMutation: () => [null, vi.fn()],
+  // The nav's New Run action mutates the createRun document and the
+  // account menu the token mutations; Explore's own surface never does.
+  useMutation: () => [{ fetching: false }, vi.fn()],
 }));
 
 // The documents are distinguished by sentinel identity (the operations
@@ -110,6 +110,10 @@ vi.mock('@/api/operations', () => ({
   // The nav's New Run action reads the systems list and creates runs.
   systemsQuery: { kind: 'systems' },
   createRunDocument: { kind: 'createRun' },
+  // The nav's account menu reads and mutates the API tokens.
+  apiTokensQuery: { kind: 'apiTokens' },
+  issueApiTokenDocument: { kind: 'issueApiToken' },
+  revokeApiTokenDocument: { kind: 'revokeApiToken' },
 }));
 
 vi.mock('@/api/client', () => ({

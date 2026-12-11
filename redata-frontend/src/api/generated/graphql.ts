@@ -210,3 +210,22 @@ export type DeleteAnnotationMutationVariables = Exact<{
 
 
 export type DeleteAnnotationMutation = { deleteAnnotation: boolean };
+
+export type ApiTokensQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type ApiTokensQuery = { apiTokens: Array<{ id: string, name: string, createdAt: string }> };
+
+export type IssueApiTokenMutationVariables = Exact<{
+  name: string;
+}>;
+
+
+export type IssueApiTokenMutation = { issueApiToken: { plaintext: string, token: { id: string, name: string, createdAt: string } } };
+
+export type RevokeApiTokenMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type RevokeApiTokenMutation = { revokeApiToken: boolean };

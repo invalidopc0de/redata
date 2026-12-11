@@ -64,7 +64,7 @@ func TestAuthSessionLifecycle(t *testing.T) {
 	}
 
 	expires := time.Now().Add(time.Hour)
-	if err := p.CreateAuthSession(ctx, "hash-1", "subject-1", expires); err != nil {
+	if err := p.CreateAuthSession(ctx, "hash-1", "subject-1", "the-id-token", expires); err != nil {
 		t.Fatalf("CreateAuthSession: %v", err)
 	}
 
@@ -83,7 +83,7 @@ func TestAuthSessionLifecycle(t *testing.T) {
 
 	// An expired session is not found (the row may outlive its
 	// usefulness; the query's expires filter is the contract).
-	if err := p.CreateAuthSession(ctx, "hash-expired", "subject-1",
+	if err := p.CreateAuthSession(ctx, "hash-expired", "subject-1", "",
 		time.Now().Add(-time.Minute)); err != nil {
 		t.Fatalf("CreateAuthSession (expired): %v", err)
 	}
@@ -91,12 +91,22 @@ func TestAuthSessionLifecycle(t *testing.T) {
 		t.Errorf("LookupAuthSession(expired) = %v, want ErrNotFound", err)
 	}
 
-	// Logout revokes: the hash resolves to nothing afterwards.
-	if err := p.DeleteAuthSession(ctx, "hash-1"); err != nil {
+	// Logout revokes: the hash resolves to nothing afterwards, and the
+	// stored ID token comes back as the RP-initiated logout's hint.
+	hint, err := p.DeleteAuthSession(ctx, "hash-1")
+	if err != nil {
 		t.Fatalf("DeleteAuthSession: %v", err)
+	}
+	if hint != "the-id-token" {
+		t.Errorf("DeleteAuthSession hint = %q, want the-id-token", hint)
 	}
 	if _, err := p.LookupAuthSession(ctx, "hash-1"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("LookupAuthSession(deleted) = %v, want ErrNotFound", err)
+	}
+	// A second logout of a gone session is not found (the handler treats
+	// any error as "no hint" — double logout stays a no-op).
+	if _, err := p.DeleteAuthSession(ctx, "hash-1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("DeleteAuthSession(gone) = %v, want ErrNotFound", err)
 	}
 }
 
@@ -108,7 +118,7 @@ func TestAuthSessionUserCascade(t *testing.T) {
 	if err := p.UpsertAuthUser(ctx, "subject-1", "one@example.com", "One"); err != nil {
 		t.Fatalf("UpsertAuthUser: %v", err)
 	}
-	if err := p.CreateAuthSession(ctx, "hash-1", "subject-1",
+	if err := p.CreateAuthSession(ctx, "hash-1", "subject-1", "",
 		time.Now().Add(time.Hour)); err != nil {
 		t.Fatalf("CreateAuthSession: %v", err)
 	}
@@ -210,5 +220,106 @@ func TestAuthRoleScopeConstraints(t *testing.T) {
 		`INSERT INTO redata_auth_roles (subject, role, scope_type) VALUES ($1, 'admin', 'instance')`,
 		"subject-1"); err == nil {
 		t.Error("a second instance role was accepted, want the partial index to reject it")
+	}
+}
+
+func TestAuthTokenLifecycle(t *testing.T) {
+	p := openTestStore(t)
+	cleanAuthTables(t, p)
+	ctx := context.Background()
+
+	if err := p.UpsertAuthUser(ctx, "subject-1", "one@example.com", "One"); err != nil {
+		t.Fatalf("UpsertAuthUser: %v", err)
+	}
+	if err := p.UpsertAuthUser(ctx, "subject-2", "two@example.com", "Two"); err != nil {
+		t.Fatalf("UpsertAuthUser: %v", err)
+	}
+
+	// Issue: the row carries metadata only — the plaintext's hash is the
+	// database's entire knowledge of the token.
+	tok, err := p.IssueApiToken(ctx, "subject-1", "ci deploy", "hash-of-plaintext")
+	if err != nil {
+		t.Fatalf("IssueApiToken: %v", err)
+	}
+	if tok.Name != "ci deploy" || tok.CreatedAt.IsZero() {
+		t.Errorf("issued token = %+v, want the name and a created_at", tok)
+	}
+
+	// The bearer path resolves the hash to its subject.
+	subject, err := p.LookupApiTokenByHash(ctx, "hash-of-plaintext")
+	if err != nil {
+		t.Fatalf("LookupApiTokenByHash: %v", err)
+	}
+	if subject != "subject-1" {
+		t.Errorf("LookupApiTokenByHash subject = %q, want subject-1", subject)
+	}
+	if _, err := p.LookupApiTokenByHash(ctx, "hash-of-unknown"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("LookupApiTokenByHash(unknown) = %v, want ErrNotFound", err)
+	}
+
+	// The list shows the subject's unrevoked tokens.
+	tokens, err := p.ListApiTokens(ctx, "subject-1")
+	if err != nil {
+		t.Fatalf("ListApiTokens: %v", err)
+	}
+	if len(tokens) != 1 || tokens[0].ID != tok.ID {
+		t.Errorf("ListApiTokens = %+v, want the one issued token", tokens)
+	}
+
+	// A foreign subject cannot revoke it (tokens are per-user in v1).
+	if revoked, err := p.RevokeApiToken(ctx, "subject-2", tok.ID); err != nil || revoked {
+		t.Errorf("foreign revoke = %v, %v, want false, nil", revoked, err)
+	}
+
+	// The owner revokes: the row changes, the bearer path goes dark, the
+	// list empties, and a second revoke changes nothing.
+	revoked, err := p.RevokeApiToken(ctx, "subject-1", tok.ID)
+	if err != nil || !revoked {
+		t.Fatalf("revoke = %v, %v, want true, nil", revoked, err)
+	}
+	if _, err := p.LookupApiTokenByHash(ctx, "hash-of-plaintext"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("revoked token lookup = %v, want ErrNotFound", err)
+	}
+	tokens, err = p.ListApiTokens(ctx, "subject-1")
+	if err != nil {
+		t.Fatalf("ListApiTokens after revoke: %v", err)
+	}
+	if len(tokens) != 0 {
+		t.Errorf("list after revoke = %+v, want empty", tokens)
+	}
+	if revoked, err := p.RevokeApiToken(ctx, "subject-1", tok.ID); err != nil || revoked {
+		t.Errorf("second revoke = %v, %v, want false, nil", revoked, err)
+	}
+}
+
+func TestDeleteAuthSessionsBySubject(t *testing.T) {
+	p := openTestStore(t)
+	cleanAuthTables(t, p)
+	ctx := context.Background()
+
+	if err := p.UpsertAuthUser(ctx, "subject-1", "one@example.com", "One"); err != nil {
+		t.Fatalf("UpsertAuthUser: %v", err)
+	}
+	if err := p.UpsertAuthUser(ctx, "subject-2", "two@example.com", "Two"); err != nil {
+		t.Fatalf("UpsertAuthUser: %v", err)
+	}
+	expires := time.Now().Add(time.Hour)
+	if err := p.CreateAuthSession(ctx, "hash-1", "subject-1", "", expires); err != nil {
+		t.Fatalf("CreateAuthSession: %v", err)
+	}
+	if err := p.CreateAuthSession(ctx, "hash-2", "subject-2", "", expires); err != nil {
+		t.Fatalf("CreateAuthSession: %v", err)
+	}
+
+	// The back-channel logout's question: one subject's sessions die, the
+	// other subject's survive.
+	if err := p.DeleteAuthSessionsBySubject(ctx, "subject-1"); err != nil {
+		t.Fatalf("DeleteAuthSessionsBySubject: %v", err)
+	}
+	if _, err := p.LookupAuthSession(ctx, "hash-1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("subject-1 session after back-channel logout = %v, want ErrNotFound", err)
+	}
+	if _, err := p.LookupAuthSession(ctx, "hash-2"); err != nil {
+		t.Errorf("subject-2 session = %v, want it untouched", err)
 	}
 }

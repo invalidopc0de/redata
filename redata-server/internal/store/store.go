@@ -218,8 +218,8 @@ type TsChannel struct {
 	// as "{}". Scanned as the raw JSON bytes.
 	Metadata []byte
 	RowCount *int64
-	TsMin     *time.Time
-	TsMax     *time.Time
+	TsMin    *time.Time
+	TsMax    *time.Time
 	// Stats (timestamp-precision design D7-D9): the lazily-computed sampled
 	// estimates and the cache key they were computed under. Null until the
 	// first stats read computes them; the key (StatsRowCount, StatsTsMax)
@@ -273,8 +273,8 @@ type TsChannelUpsert struct {
 	// the other metadata.
 	Metadata []byte
 	RowCount *int64
-	TsMin     *time.Time
-	TsMax     *time.Time
+	TsMin    *time.Time
+	TsMax    *time.Time
 }
 
 // TsChannelWithRun is a channel catalog row joined with its run's name —
@@ -560,6 +560,23 @@ type AnnotationStore interface {
 	ListAnnotations(ctx context.Context, runID uuid.UUID) ([]Annotation, error)
 }
 
+// AuthTokenStore persists API tokens (auth design: "API tokens"). The
+// plaintext is the caller's: the resolver generates it, hands its sha256
+// here, and returns the plaintext to the user once — the database never
+// sees it. The wall's bearer path resolves tokens through the auth
+// package's own seam (LookupApiTokenByHash lives there).
+type AuthTokenStore interface {
+	// IssueApiToken records a new token for the subject and returns its
+	// metadata row (id, name, created_at).
+	IssueApiToken(ctx context.Context, subject, name, tokenHash string) (AuthToken, error)
+	// ListApiTokens returns the subject's unrevoked tokens, newest first.
+	ListApiTokens(ctx context.Context, subject string) ([]AuthToken, error)
+	// RevokeApiToken marks one of the subject's tokens revoked and
+	// reports whether a row changed (unknown, foreign, or already-
+	// revoked ids do not).
+	RevokeApiToken(ctx context.Context, subject string, id uuid.UUID) (bool, error)
+}
+
 // Compile-time checks that the PostgreSQL store satisfies the interfaces.
 var (
 	_ SystemStore       = (*Postgres)(nil)
@@ -570,4 +587,5 @@ var (
 	_ IngestStore       = (*Postgres)(nil)
 	_ PlotSnapshotStore = (*Postgres)(nil)
 	_ AnnotationStore   = (*Postgres)(nil)
+	_ AuthTokenStore    = (*Postgres)(nil)
 )

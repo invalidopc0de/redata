@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/subtle"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,6 +15,12 @@ import (
 // no run data), and the login page itself is the wall's landing, so it is
 // public too. Snapshot routes sit BEHIND the wall like every other app
 // route: a recipient logs in like everyone else.
+//
+// The bearer path (auth design: "API tokens") sits alongside the session
+// cookie: `Authorization: Bearer <token>` resolves against the tokens
+// table (sha256 at rest), and the dev stack's REDATA_BOOTSTRAP_TOKEN —
+// when configured — authenticates as the bootstrap subject. No scopes in
+// v1: a token is the user's full access.
 
 // Mount wires the auth routes and puts the wall in front of the
 // application router.
@@ -22,13 +29,19 @@ func Mount(s *Service, app http.Handler) http.Handler {
 	mux.HandleFunc("/auth/login", s.Login)
 	mux.HandleFunc("/auth/callback", s.Callback)
 	mux.HandleFunc("/auth/logout", s.Logout)
+	// The back-channel logout endpoint lives on the edge, outside the
+	// wall: Keycloak reaches it server-to-server and can carry no session
+	// (or bearer) of reData's — the logout token's realm-key signature is
+	// its credential.
+	mux.HandleFunc("/auth/backchannel/logout", s.BackChannelLogout)
 	mux.Handle("/", s.Wall(app))
 	return mux
 }
 
-// Wall is the enforcement: a valid session passes through (with the
-// subject on the context, for the commits that read it); an anonymous API
-// call gets 401; an anonymous page navigation gets the login redirect.
+// Wall is the enforcement: a valid session or bearer token passes through
+// (with the subject on the context, for the commits that read it); an
+// anonymous API call gets 401; an anonymous page navigation gets the
+// login redirect.
 func (s *Service) Wall(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
@@ -36,7 +49,7 @@ func (s *Service) Wall(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if subject, ok := s.sessionSubject(r); ok {
+		if subject, ok := s.requestSubject(r); ok {
 			next.ServeHTTP(w, withSubject(r, subject))
 			return
 		}
@@ -52,14 +65,43 @@ func (s *Service) Wall(next http.Handler) http.Handler {
 	})
 }
 
-// sessionSubject resolves the request's session cookie to its subject;
-// a missing, unknown, or expired session is simply anonymous.
+// requestSubject resolves the request's credentials to its subject: the
+// session cookie first, then the bearer token. A missing, unknown,
+// revoked, or expired credential is simply anonymous.
+func (s *Service) requestSubject(r *http.Request) (string, bool) {
+	if subject, ok := s.sessionSubject(r); ok {
+		return subject, true
+	}
+	return s.bearerSubject(r)
+}
+
+// sessionSubject resolves the request's session cookie to its subject.
 func (s *Service) sessionSubject(r *http.Request) (string, bool) {
 	cookie, err := r.Cookie(CookieName)
 	if err != nil || cookie.Value == "" {
 		return "", false
 	}
-	subject, err := s.store.LookupAuthSession(r.Context(), hashToken(cookie.Value))
+	subject, err := s.store.LookupAuthSession(r.Context(), HashToken(cookie.Value))
+	if err != nil {
+		return "", false
+	}
+	return subject, true
+}
+
+// bearerSubject resolves an `Authorization: Bearer <token>` header. The
+// bootstrap token is compared constant-time (a static secret); stored
+// tokens resolve through their sha256, so the database never sees — and
+// the lookup never compares — plaintext.
+func (s *Service) bearerSubject(r *http.Request) (string, bool) {
+	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || token == "" || !strings.EqualFold(scheme, "Bearer") {
+		return "", false
+	}
+	if s.cfg.BootstrapToken != "" &&
+		subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.BootstrapToken)) == 1 {
+		return BootstrapSubject, true
+	}
+	subject, err := s.store.LookupApiTokenByHash(r.Context(), HashToken(token))
 	if err != nil {
 		return "", false
 	}
@@ -90,8 +132,15 @@ func withSubject(r *http.Request, subject string) *http.Request {
 }
 
 // Subject is the authenticated user's IdP subject, on requests that came
-// through the wall with a valid session.
+// through the wall with a valid session or bearer token.
 func Subject(r *http.Request) (string, bool) {
 	subject, ok := r.Context().Value(subjectKey).(string)
+	return subject, ok
+}
+
+// SubjectFromContext is Subject's resolver-side seam: the GraphQL
+// resolvers receive the context, not the request.
+func SubjectFromContext(ctx context.Context) (string, bool) {
+	subject, ok := ctx.Value(subjectKey).(string)
 	return subject, ok
 }
