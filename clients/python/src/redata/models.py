@@ -205,3 +205,77 @@ class IngestJob:
     @property
     def settled(self) -> bool:
         return self.status.settled
+
+
+class ReviewStatus(enum.Enum):
+    """The server's review lifecycle (schema: ReviewStatus): running from
+    creation until the review is finished."""
+
+    RUNNING = "RUNNING"
+    COMPLETE = "COMPLETE"
+
+
+class ReviewVerdict(enum.Enum):
+    """A finished review's overall verdict (schema: ReviewVerdict —
+    pyreviewer's Verdict vocabulary)."""
+
+    PASS = "PASS"
+    FAIL = "FAIL"
+    INCOMPLETE = "INCOMPLETE"
+
+
+class CheckStatus(enum.Enum):
+    """A check result's state (schema: CheckStatus — pyreviewer's Status
+    vocabulary)."""
+
+    PASS = "PASS"
+    FAIL = "FAIL"
+    ERROR = "ERROR"
+    SKIP = "SKIP"
+
+
+class CheckSeverity(enum.Enum):
+    """A check's severity (schema: CheckSeverity — pyreviewer's Severity
+    vocabulary): ERROR is the default; WARNING is visible but never
+    verdict-changing."""
+
+    ERROR = "ERROR"
+    WARNING = "WARNING"
+
+
+@dataclass
+class Review:
+    """One review session against a run (reviews design D1/D2): the
+    lifecycle (``status``), the verdict it ended with (``verdict`` — None
+    while running), and the provenance the producer declared (``metadata``
+    — parsed from the server's JSON string; the pyreviewer sink adapter
+    records its own review_id under ``"producer_id"``) plus the recorded
+    schema version (``schema_version``)."""
+
+    id: str
+    run_id: str
+    name: str
+    status: ReviewStatus
+    verdict: ReviewVerdict | None
+    started_at: datetime
+    finished_at: datetime | None
+    metadata: dict | None
+    schema_version: int
+
+
+@dataclass
+class ReviewCheck:
+    """One recorded check result (reviews design D2). Its identity is the
+    natural key — review, verification, check, params, recorded_at — so a
+    retried recording cannot duplicate it (design D8). ``params``/
+    ``details`` are parsed from the server's JSON strings (None when the
+    server omitted them)."""
+
+    verification: str
+    check: str
+    params: dict | None
+    status: CheckStatus
+    severity: CheckSeverity
+    message: str
+    details: dict | None
+    recorded_at: datetime
