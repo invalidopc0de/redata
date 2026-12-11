@@ -357,6 +357,26 @@ type Review {
   verifications: [ReviewVerification!]!
 }
 
+# A raw file kept with a run (artifacts design D1/D2): the metadata row;
+# the bytes live in the object store and stream back through the REST
+# download (upload is REST too — binary does not belong in the GraphQL
+# body). sha256 is computed server-side during the upload (D4);
+# uploadedBy is the uploader's IdP subject, which the UI resolves to a
+# name through the users query.
+type Artifact {
+  id: ID!
+  runId: ID!
+  name: String!
+  sizeBytes: Int64!
+  sha256: String!
+  contentType: String
+  uploadedBy: String!
+  # The upload time at the shared six-digit microsecond layout — the same
+  # shape the catalog bounds and tag anchors carry, so the UI's epoch
+  # parser is one function.
+  uploadedAt: String!
+}
+
 # Review creation (reviews design D1): createReview ← review_started. Any
 # authenticated user may drive the lifecycle (D7 — no role gate in v1);
 # there is no delete mutation in v1.
@@ -509,6 +529,10 @@ type Query {
   # design D6: the Run info section groups them by status). An unknown run
   # is a "run not found" error (the annotations convention).
   reviews(runId: ID!): [Review!]!
+  # The run's artifacts, newest upload first (artifacts design D2: the
+  # list is GraphQL; upload and download are REST, D2). An unknown run is
+  # a "run not found" error (the annotations convention).
+  artifacts(runId: ID!): [Artifact!]!
   # The account's API tokens (auth design "API tokens"): name and issue
   # date only — the plaintext is shown once at issue and never read back.
   apiTokens: [ApiToken!]!

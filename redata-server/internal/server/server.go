@@ -17,6 +17,11 @@ import (
 //     slice; pass ingest.UnavailableHandler when timeseries is unconfigured
 //     so the endpoint answers 503 with the reason instead of falling
 //     through to the SPA)
+//   - artifacts serves the artifacts slice's REST surface (artifacts
+//     design D2): POST /api/v1/artifacts/{runId} (multipart upload),
+//     GET /api/v1/artifacts/{id} (streaming download), and
+//     DELETE /api/v1/artifacts/{id}; pass artifacts.UnavailableHandler
+//     when the object store is unconfigured
 //   - docsDir, when set and a directory, is served at /docs: the Docusaurus
 //     build ships inside the image (REDATA_DOCS_DIR), same-origin with the
 //     app. It is a separate static app, not part of the SPA: unknown paths
@@ -26,11 +31,17 @@ import (
 //     /run/123 survive a hard reload); otherwise / serves the playground,
 //     so a local `go run` without a frontend build still has a browsable
 //     entry point.
-func NewRouter(graphql, playground, upload http.Handler, staticDir, docsDir string) http.Handler {
+func NewRouter(graphql, playground, upload, artifacts http.Handler, staticDir, docsDir string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/query", graphql)
 	mux.Handle("/playground", playground)
 	mux.Handle("POST /api/v1/runs/{runId}/timeseries", upload)
+	// The artifacts REST surface (the handler dispatches on method): the
+	// /api/ prefix is what the wall answers with 401 instead of the login
+	// redirect, so anonymous calls get the API's refusal.
+	mux.Handle("POST /api/v1/artifacts/{runId}", artifacts)
+	mux.Handle("GET /api/v1/artifacts/{id}", artifacts)
+	mux.Handle("DELETE /api/v1/artifacts/{id}", artifacts)
 
 	if docsDir != "" && isDir(docsDir) {
 		// The bare /docs redirects into the mount, so the docs app's own

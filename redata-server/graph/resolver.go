@@ -27,6 +27,7 @@ type Resolver struct {
 	SnapshotStore   store.PlotSnapshotStore
 	AnnotationStore store.AnnotationStore
 	ReviewStore     store.ReviewStore
+	ArtifactStore   store.ArtifactStore
 	TokenStore      store.AuthTokenStore
 	RoleStore       store.RoleStore
 	AuthStateStore  store.AuthStateStore

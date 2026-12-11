@@ -59,12 +59,24 @@ type S3 struct {
 	PathStyle       *bool  `yaml:"path_style"`
 	StagingBucket   string `yaml:"staging_bucket"`
 	WarehouseBucket string `yaml:"warehouse_bucket"`
+	// ArtifactsBucket holds the raw files kept with runs (artifacts
+	// design D1) — a bucket of its own: the staging bucket's lifecycle
+	// belongs to telemetry provenance, user files to the runs.
+	ArtifactsBucket string `yaml:"artifacts_bucket"`
 }
 
 // Ingest configures the asynchronous ingest worker pool and upload limits.
 type Ingest struct {
 	Workers        int   `yaml:"workers"`
 	MaxUploadBytes int64 `yaml:"max_upload_bytes"`
+}
+
+// Artifacts configures the artifacts slice (artifacts design D4/D5).
+type Artifacts struct {
+	// MaxBytes is the per-file upload cap. Over-cap uploads are refused
+	// before the body is buffered (D5): a Content-Length check up front
+	// plus a streaming guard during the multipart copy.
+	MaxBytes int64 `yaml:"max_bytes"`
 }
 
 // Auth configures the identity edge (auth design): the OIDC relying party
@@ -96,13 +108,14 @@ type Auth struct {
 
 // Config is the full server configuration.
 type Config struct {
-	Postgres  Postgres `yaml:"postgres"`
-	StaticDir string   `yaml:"static_dir"`
-	DocsDir   string   `yaml:"docs_dir"`
-	Trino     Trino    `yaml:"trino"`
-	S3        S3       `yaml:"s3"`
-	Ingest    Ingest   `yaml:"ingest"`
-	Auth      Auth     `yaml:"auth"`
+	Postgres  Postgres  `yaml:"postgres"`
+	StaticDir string    `yaml:"static_dir"`
+	DocsDir   string    `yaml:"docs_dir"`
+	Trino     Trino     `yaml:"trino"`
+	S3        S3        `yaml:"s3"`
+	Ingest    Ingest    `yaml:"ingest"`
+	Artifacts Artifacts `yaml:"artifacts"`
+	Auth      Auth      `yaml:"auth"`
 }
 
 // Load reads configuration from path (or $REDATA_CONFIG, or
@@ -265,6 +278,7 @@ func applyEnvOverrides(cfg *Config) error {
 		{"REDATA_S3_SECRET_KEY", &cfg.S3.SecretKey},
 		{"REDATA_S3_STAGING_BUCKET", &cfg.S3.StagingBucket},
 		{"REDATA_S3_WAREHOUSE_BUCKET", &cfg.S3.WarehouseBucket},
+		{"REDATA_S3_ARTIFACTS_BUCKET", &cfg.S3.ArtifactsBucket},
 		{"REDATA_AUTH_ISSUER", &cfg.Auth.Issuer},
 		{"REDATA_AUTH_INTERNAL_ORIGIN", &cfg.Auth.InternalOrigin},
 		{"REDATA_AUTH_CLIENT_ID", &cfg.Auth.ClientID},
@@ -306,6 +320,13 @@ func applyEnvOverrides(cfg *Config) error {
 		}
 		cfg.Ingest.MaxUploadBytes = maxBytes
 	}
+	if v, ok := os.LookupEnv("REDATA_ARTIFACT_MAX_BYTES"); ok && v != "" {
+		maxBytes, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return fmt.Errorf("REDATA_ARTIFACT_MAX_BYTES %q is not a number", v)
+		}
+		cfg.Artifacts.MaxBytes = maxBytes
+	}
 	return nil
 }
 
@@ -345,10 +366,18 @@ func applyDefaults(cfg *Config) {
 	if cfg.S3.WarehouseBucket == "" {
 		cfg.S3.WarehouseBucket = "redata-timeseries-storage"
 	}
+	if cfg.S3.ArtifactsBucket == "" {
+		cfg.S3.ArtifactsBucket = "redata-artifacts"
+	}
 	if cfg.Ingest.Workers == 0 {
 		cfg.Ingest.Workers = 2
 	}
 	if cfg.Ingest.MaxUploadBytes == 0 {
 		cfg.Ingest.MaxUploadBytes = 8 << 30 // 8 GiB
+	}
+	if cfg.Artifacts.MaxBytes == 0 {
+		// The mockup's 148 MB video passes; a gigabyte wants multipart
+		// resumable uploads, which is v2 territory (artifacts design D4).
+		cfg.Artifacts.MaxBytes = 512 << 20
 	}
 }

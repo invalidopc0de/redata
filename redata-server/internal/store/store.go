@@ -870,6 +870,22 @@ type ReviewStore interface {
 	ListReviewChecks(ctx context.Context, reviewID uuid.UUID) ([]ReviewCheck, error)
 }
 
+// ArtifactStore is the metadata slice of the artifacts surface (artifacts
+// design D1/D2): the rows in Postgres; the bytes live in the object store.
+type ArtifactStore interface {
+	// CreateArtifact inserts the metadata row for bytes already staged.
+	// ErrNotFound if the run does not exist.
+	CreateArtifact(ctx context.Context, in ArtifactCreate) (Artifact, error)
+	// GetArtifact returns one artifact. ErrNotFound if missing.
+	GetArtifact(ctx context.Context, id uuid.UUID) (Artifact, error)
+	// ListArtifactsForRun returns a run's artifacts, newest upload first.
+	// An unknown run yields an empty list, not an error (the resolver
+	// checks the run's existence to keep the loud-reference convention).
+	ListArtifactsForRun(ctx context.Context, runID uuid.UUID) ([]Artifact, error)
+	// DeleteArtifact removes the metadata row. ErrNotFound if missing.
+	DeleteArtifact(ctx context.Context, id uuid.UUID) error
+}
+
 // Compile-time checks that the PostgreSQL store satisfies the interfaces.
 var (
 	_ SystemStore       = (*Postgres)(nil)
@@ -884,4 +900,5 @@ var (
 	_ RoleStore         = (*Postgres)(nil)
 	_ AuthStateStore    = (*Postgres)(nil)
 	_ ReviewStore       = (*Postgres)(nil)
+	_ ArtifactStore     = (*Postgres)(nil)
 )

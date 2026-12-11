@@ -1376,6 +1376,31 @@ func (r *queryResolver) Reviews(ctx context.Context, runID string) ([]*model.Rev
 	return models, nil
 }
 
+// Artifacts is the resolver for the artifacts field.
+func (r *queryResolver) Artifacts(ctx context.Context, runID string) ([]*model.Artifact, error) {
+	id, err := parseID(runID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	// Loud reference (the annotations convention): an unknown run is an
+	// error, not a silent empty list.
+	if _, err := r.RunStore.GetRun(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("artifacts", err)
+	}
+	artifacts, err := r.ArtifactStore.ListArtifactsForRun(ctx, id)
+	if err != nil {
+		return nil, internalError("artifacts", err)
+	}
+	models := make([]*model.Artifact, 0, len(artifacts))
+	for _, artifact := range artifacts {
+		models = append(models, toModelArtifact(artifact))
+	}
+	return models, nil
+}
+
 // APITokens is the resolver for the apiTokens field.
 func (r *queryResolver) APITokens(ctx context.Context) ([]*model.APIToken, error) {
 	subject, ok := auth.SubjectFromContext(ctx)

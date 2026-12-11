@@ -44,6 +44,17 @@ type APITokenIssue struct {
 	Plaintext string    `json:"plaintext"`
 }
 
+type Artifact struct {
+	ID          string  `json:"id"`
+	RunID       string  `json:"runId"`
+	Name        string  `json:"name"`
+	SizeBytes   int     `json:"sizeBytes"`
+	Sha256      string  `json:"sha256"`
+	ContentType *string `json:"contentType,omitempty"`
+	UploadedBy  string  `json:"uploadedBy"`
+	UploadedAt  string  `json:"uploadedAt"`
+}
+
 type Blob struct {
 	ID           string     `json:"id"`
 	Parent       BlobParent `json:"parent"`
