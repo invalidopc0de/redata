@@ -107,3 +107,35 @@ three aggregate paths render.
   or a badge on `pass`? D3 chose status; a badge is the alternative.
 - Whether the Run info section lists ALL reviews ever for a run or
   only recent ones (unbounded growth per run over a long program).
+
+## Amendment A1 — the two-pane board (Mark, 2026-12-12)
+
+Mark reviewed mockup v1 (`mockups/board-v1.html`, self-contained, the
+approved look) and passed it: "that's perfect". The board is
+redesigned from three peer columns to the run browser's two-pane shape:
+
+- **No page title.** The nav tab is the only place marker.
+- **Left pane:** running reviews grouped by run (review name, status
+  dot, elapsed; a deep-linked finished review joins its run's group
+  marked complete, D5 unchanged).
+- **Right pane (the selected review):** a header with the name, the
+  status badge, the started/running/schema stamp in mono, a per-status
+  summary chip row, and the client-provided metadata as a properties
+  grid (the run browser's Properties idiom); below, verifications as
+  collapsible sections carrying their aggregate icon and check counts,
+  with checks NESTED inside one scroll — grouped together per Mark, not
+  a separate column.
+- **Check rows** are compact (status icon, mono check name, severity
+  badge on warning-severity failures, truncated message, mono
+  timestamp) and expand inline to the full message and the details
+  block.
+- **Density:** verifications carry 10-20 checks typically (Mark);
+  sections collapse to a counting row when closed. Default expansion:
+  the first verification whose aggregate is fail or error, else the
+  first — recorded as the implementation choice.
+- Polling (D4), its selection guard, auto-select (CR-r1-1's fix), the
+  wall (D7), and deep links all carry over unchanged; the verification
+  selection state dies with the third column.
+
+Supersedes D5's column layout; D5's other clauses (grouping, deep-link
+behavior) stand.
