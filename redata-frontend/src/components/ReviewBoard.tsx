@@ -345,7 +345,9 @@ function ColumnNotice({ children }: { children: ReactNode }) {
  */
 export function ReviewBoard() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const selectedReviewId = searchParams.get('review');
+  // An empty ?review= is no selection (the detail query must never run
+  // with id '').
+  const selectedReviewId = searchParams.get('review') || null;
 
   const [runningState, refetchRunning] = useQuery({
     query: runningReviewsQuery,
@@ -363,6 +365,31 @@ export function ReviewBoard() {
   const reviews = runningState.error
     ? lastGoodRunning.current
     : runningReviews;
+
+  // The board's landing state (US-review.board's AC): column 1 selects
+  // the FIRST running review — the oldest, the column's first row — when
+  // the address carries no selection. The selection lands in the URL
+  // (replace, not push: the auto-selection is where the board lands, not
+  // a navigation the back button should unwind), so every downstream
+  // reader — the detail query, the aria-current pins — sees one source of
+  // truth, and the landing address is shareable like any selection's.
+  useEffect(() => {
+    if (selectedReviewId !== null) return;
+    // Wait for the list to settle: a loading board has nothing to select.
+    if (runningState.fetching && !runningState.data) return;
+    const first = reviews[0];
+    if (!first) return;
+    const next = new URLSearchParams(searchParams);
+    next.set('review', first.id);
+    setSearchParams(next, { replace: true });
+  }, [
+    selectedReviewId,
+    reviews,
+    runningState.fetching,
+    runningState.data,
+    searchParams,
+    setSearchParams,
+  ]);
 
   const [detailState, refetchDetail] = useQuery({
     query: reviewQuery,
@@ -399,10 +426,13 @@ export function ReviewBoard() {
     if (!anyRunning) return;
     const id = window.setInterval(() => {
       void refetchRunning();
-      void refetchDetail();
+      // The paused detail query (no selection) must not be refetched:
+      // urql's refetch bypasses pause, so an unguarded tick would fire a
+      // doomed review(id: "") request every interval per open board.
+      if (selectedReviewId !== null) void refetchDetail();
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(id);
-  }, [anyRunning, refetchRunning, refetchDetail]);
+  }, [anyRunning, selectedReviewId, refetchRunning, refetchDetail]);
 
   const selectReview = (id: string) => {
     const next = new URLSearchParams(searchParams);

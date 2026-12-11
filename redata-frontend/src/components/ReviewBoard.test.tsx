@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { ReviewBoard } from './ReviewBoard';
 
 // urql's useQuery is the board's only data source: two queries (the
@@ -14,6 +14,12 @@ const mocks = vi.hoisted(() => ({
   detailRefetch: vi.fn(),
   runningState: null as unknown,
   detailState: null as unknown,
+  // The router seam (below): the polling-guard pin holds the selection
+  // absent while reviews run — the state the real auto-select would never
+  // leave the board in.
+  holdSelection: false,
+  searchParams: new URLSearchParams(),
+  setSearchParams: vi.fn(),
 }));
 
 vi.mock('urql', () => ({
@@ -23,10 +29,32 @@ vi.mock('urql', () => ({
       : [mocks.detailState, mocks.detailRefetch],
 }));
 
+vi.mock('react-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react-router')>();
+  return {
+    ...actual,
+    useSearchParams: () => {
+      // The real hook runs unconditionally — the hook order stays stable;
+      // the guard pin swaps the result for a held (empty) selection.
+      const real = actual.useSearchParams();
+      return mocks.holdSelection
+        ? [mocks.searchParams, mocks.setSearchParams]
+        : real;
+    },
+  };
+});
+
 vi.mock('@/api/operations', () => ({
   runningReviewsQuery: mocks.runningDoc,
   reviewQuery: mocks.detailDoc,
 }));
+
+/** Shows the address's query string: the auto-select pin reads it to
+ * prove the landing selection landed in the URL (shareable state). */
+function LocationProbe() {
+  const location = useLocation();
+  return <p data-testid="loc">{location.search}</p>;
+}
 
 const startedAt = '2026-12-11T03:00:00.000000Z';
 
@@ -110,6 +138,9 @@ beforeEach(() => {
     error: undefined,
     fetching: false,
   };
+  mocks.holdSelection = false;
+  mocks.searchParams = new URLSearchParams();
+  mocks.setSearchParams.mockClear();
 });
 
 afterEach(() => {
@@ -141,9 +172,14 @@ describe('ReviewBoard column 1', () => {
     expect(screen.getAllByText('Select a review.')).toHaveLength(2);
   });
 
-  it('selecting a review marks it aria-current and loads its detail', async () => {
-    const user = userEvent.setup();
-    mocks.runningState = goodRunning([runningReview('r1', 'run-a', 'Alpha')]);
+  it('auto-selects the first running review when the address carries no selection', () => {
+    // US-review.board's AC: column 1 "groups them by run and selects the
+    // first" — the oldest, the column's first row — with no click, and
+    // the selection lands in the address (shareable landing state).
+    mocks.runningState = goodRunning([
+      runningReview('r1', 'run-a', 'Alpha'),
+      runningReview('r2', 'run-b', 'Beta'),
+    ]);
     mocks.detailState = goodDetail(
       detailReview('r1', 'run-a', 'Alpha', [
         {
@@ -154,15 +190,54 @@ describe('ReviewBoard column 1', () => {
         },
       ]),
     );
-    const view = render(board());
+    render(
+      <MemoryRouter initialEntries={['/reviews']}>
+        <LocationProbe />
+        <ReviewBoard />
+      </MemoryRouter>,
+    );
 
-    await user.click(screen.getByRole('button', { name: /review r1/ }));
     expect(
       screen.getByRole('button', { name: /review r1/ }),
     ).toHaveAttribute('aria-current', 'true');
-    // Column 2 picked up the detail's verification.
+    expect(screen.getByRole('button', { name: /review r2/ })).not.toHaveAttribute(
+      'aria-current',
+    );
+    expect(screen.getByTestId('loc').textContent).toContain('review=r1');
+    // Column 2 renders the auto-selected review's verifications.
     expect(screen.getByRole('button', { name: /structural/ })).toBeTruthy();
-    expect(view.container.textContent).toContain('Alpha');
+  });
+
+  it('clicking another review moves the selection', async () => {
+    const user = userEvent.setup();
+    mocks.runningState = goodRunning([
+      runningReview('r1', 'run-a', 'Alpha'),
+      runningReview('r2', 'run-b', 'Beta'),
+    ]);
+    mocks.detailState = goodDetail(
+      detailReview('r1', 'run-a', 'Alpha', [
+        {
+          name: 'structural',
+          status: 'PASS',
+          firstRecordedAt: startedAt,
+          checks: [check('PASS', 'thrust-in-range')],
+        },
+      ]),
+    );
+    render(board());
+
+    // The auto-selection landed on the first review...
+    expect(
+      screen.getByRole('button', { name: /review r1/ }),
+    ).toHaveAttribute('aria-current', 'true');
+    // ...and a click moves it.
+    await user.click(screen.getByRole('button', { name: /review r2/ }));
+    expect(
+      screen.getByRole('button', { name: /review r2/ }),
+    ).toHaveAttribute('aria-current', 'true');
+    expect(
+      screen.getByRole('button', { name: /review r1/ }),
+    ).not.toHaveAttribute('aria-current');
   });
 
   it('a deep-linked finished review joins its run group marked complete', () => {
@@ -264,6 +339,46 @@ describe('ReviewBoard columns 2 and 3', () => {
     expect(document.getElementById(regionId!)!.hidden).toBe(true);
   });
 
+  it('renders each aggregate status with its own icon mapping', () => {
+    // CR-r1-8: one assertion per aggregate status (D3) — the sr-only
+    // label and the icon's tone class pin the STATUS_STYLE mapping, so
+    // swapping two entries (say ERROR and WARNING) can no longer pass.
+    const rows: [name: string, status: string, label: string, tone: string][] =
+      [
+        ['agg-fail', 'FAIL', 'fail', 'text-destructive'],
+        ['agg-error', 'ERROR', 'error', 'text-orange-500'],
+        ['agg-warning', 'WARNING', 'warning', 'text-amber-500'],
+        ['agg-pass', 'PASS', 'pass', 'text-green-600'],
+        ['agg-skip', 'SKIP', 'skip', 'text-muted-foreground'],
+      ];
+    mocks.runningState = goodRunning([runningReview('r1', 'run-a', 'Alpha')]);
+    mocks.detailState = goodDetail(
+      detailReview(
+        'r1',
+        'run-a',
+        'Alpha',
+        rows.map(([name, status]) => ({
+          name,
+          status,
+          firstRecordedAt: startedAt,
+          checks: [],
+        })),
+      ),
+    );
+    render(board(['/reviews?review=r1']));
+
+    for (const [name, , label, tone] of rows) {
+      const button = screen.getByRole('button', { name: new RegExp(name) });
+      // The accessible status text beside the icon...
+      expect(
+        within(button).getByText(label, { exact: true }).textContent,
+      ).toBe(label);
+      // ...and the icon's tone (the visual half of the mapping).
+      const svg = button.querySelector('svg');
+      expect(svg?.getAttribute('class')).toContain(tone);
+    }
+  });
+
   it('a running review with no checks yet says so', () => {
     mocks.detailState = goodDetail(
       detailReview('r1', 'run-a', 'Alpha', []),
@@ -306,6 +421,23 @@ describe('ReviewBoard polling (D4)', () => {
       vi.advanceTimersByTime(9000);
     });
     expect(mocks.runningRefetch).not.toHaveBeenCalled();
+    expect(mocks.detailRefetch).not.toHaveBeenCalled();
+  });
+
+  it('an open board with no selection issues no detail refetch on tick', () => {
+    // CR-r1-3: urql's refetch bypasses pause, so the tick must guard the
+    // detail refetch on a selection existing — an unguarded tick fires a
+    // doomed review(id: "") request every interval per open board. The
+    // router seam holds the selection absent (the auto-select's write is
+    // swallowed) while reviews run: exactly the state the guard exists
+    // for.
+    mocks.holdSelection = true;
+    mocks.runningState = goodRunning([runningReview('r1', 'run-a', 'Alpha')]);
+    render(board());
+    act(() => {
+      vi.advanceTimersByTime(6000);
+    });
+    expect(mocks.runningRefetch).toHaveBeenCalledTimes(2);
     expect(mocks.detailRefetch).not.toHaveBeenCalled();
   });
 
