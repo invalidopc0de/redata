@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -25,18 +26,20 @@ import type {
   VerificationStatus,
 } from '@/api/generated/graphql';
 import { reviewQuery, runningReviewsQuery } from '@/api/operations';
-import { formatTagStamp } from '@/api/tags';
+import { formatSpanDuration, formatTagStamp } from '@/api/tags';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
-// The three-column review board (reviews design D5): column 1 lists the
-// running reviews grouped by run, column 2 the selected review's derived
-// verifications (D2/D3), column 3 the selected verification's checks,
-// each expandable to its message and details. Live updates by polling
-// (D4): 3s while any review runs, stopped when none is — the board is the
-// live surface; the Run info section fetches on mount.
+// The two-pane review board (reviews design amendment A1 — the approved
+// mockup): the left pane lists the running reviews grouped by run; the
+// right pane carries the selected review — header (name, status badge,
+// started/running/schema stamp, per-status chips, client metadata as a
+// properties grid) over the verifications as collapsible sections with
+// their checks nested inside one scroll. Live updates by polling (D4):
+// 3s while any review runs, stopped when none is — the board is the live
+// surface; the Run info section fetches on mount.
 
 // The design's interval (D4). The telemetry columns poll at 2s for jobs
 // that settle in seconds; reviews settle in minutes.
@@ -47,6 +50,7 @@ const POLL_INTERVAL_MS = 3000;
 type RunningReviewRow = RunningReviewsQuery['runningReviews'][number];
 type DetailReview = NonNullable<ReviewQuery['review']>;
 type Verification = DetailReview['verifications'][number];
+type Check = Verification['checks'][number];
 
 // One icon + colour per status value (D3's aggregate space and the check
 // statuses share it — checks never carry WARNING, and a verification's
@@ -127,6 +131,114 @@ function formatJson(raw: string): string {
   }
 }
 
+/** The header stamp's instants at the mockup's second precision: the
+ * shared formatter's fixed shape ("YYYY-MM-DD HH:MM:SS.ffffff UTC"),
+ * truncated before the fraction. */
+function formatStampSeconds(iso: string): string {
+  const stamp = formatTagStamp(iso);
+  return stamp === '—' ? stamp : `${stamp.slice(0, 19)} UTC`;
+}
+
+/** A check row's clock: the stamp's HH:MM:SS (UTC) — the mockup's
+ * density; the full stamp rides the row's title. */
+function formatCheckClock(iso: string): string {
+  const stamp = formatTagStamp(iso);
+  return stamp === '—' ? stamp : stamp.slice(11, 19);
+}
+
+interface CheckCounts {
+  total: number;
+  pass: number;
+  fail: number;
+  error: number;
+  warning: number;
+  skip: number;
+}
+
+/** The chip row's counts: a PARTITION of the check rows — fail counts
+ * error-severity fails, warning counts warning-severity fails (D3's
+ * split), and error/skip/pass take their status. The chips sum to the
+ * total (the mockup's arithmetic); no server field computes them. */
+function checkCounts(checks: readonly Pick<Check, 'status' | 'severity'>[]): CheckCounts {
+  let pass = 0;
+  let fail = 0;
+  let error = 0;
+  let warning = 0;
+  let skip = 0;
+  for (const c of checks) {
+    switch (c.status) {
+      case 'PASS':
+        pass += 1;
+        break;
+      case 'FAIL':
+        if (c.severity === 'WARNING') warning += 1;
+        else fail += 1;
+        break;
+      case 'ERROR':
+        error += 1;
+        break;
+      case 'SKIP':
+        skip += 1;
+        break;
+    }
+  }
+  return { total: pass + fail + error + warning + skip, pass, fail, error, warning, skip };
+}
+
+/** The section's counting row (the mockup): the total plus the worst
+ * bucket — fail, else error, else warning; with none of those, the
+ * pass/skip breakdown. */
+function countLine(counts: CheckCounts): string {
+  const total = `${counts.total} checks`;
+  if (counts.fail > 0) return `${total} · ${counts.fail} fail`;
+  if (counts.error > 0) return `${total} · ${counts.error} error`;
+  if (counts.warning > 0) return `${total} · ${counts.warning} warning`;
+  const parts: string[] = [];
+  if (counts.pass > 0) parts.push(`${counts.pass} pass`);
+  if (counts.skip > 0) parts.push(`${counts.skip} skip`);
+  return parts.length > 0 ? `${total} · ${parts.join(' ')}` : total;
+}
+
+/** The review's metadata object as [key, value] pairs for the properties
+ * grid; non-string values render as JSON. Unparseable or non-object
+ * metadata renders nothing (the server validates on write, so this is
+ * defense). */
+function parseMetadata(raw: string): [string, string][] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return [];
+  }
+  return Object.entries(parsed as Record<string, unknown>).map(([key, value]) => [
+    key,
+    typeof value === 'string' ? value : JSON.stringify(value),
+  ]);
+}
+
+/** A1's recorded choice: the first verification whose aggregate is fail
+ * or error opens by default; failing that, the first verification. */
+function defaultOpenVerification(verifications: Verification[]): string | null {
+  const preferred = verifications.find(
+    (v) => v.status === 'FAIL' || v.status === 'ERROR',
+  );
+  return (preferred ?? verifications[0])?.name ?? null;
+}
+
+function verdictDotTone(verdict: ReviewVerdict | null): string {
+  switch (verdict) {
+    case 'PASS':
+      return 'bg-green-600';
+    case 'FAIL':
+      return 'bg-destructive';
+    default:
+      return 'bg-muted-foreground';
+  }
+}
+
 interface RunGroup {
   runId: string;
   runName: string;
@@ -134,11 +246,11 @@ interface RunGroup {
 }
 
 /**
- * Column 1's grouping (D5): running reviews grouped by run, in first-
- * appearance order. A deep-linked FINISHED review joins its run's group
- * marked complete (the `extra` argument), so the detail columns are never
- * orphaned — when its run already has a group it joins that one, otherwise
- * the group appears for it alone.
+ * The left pane's grouping (D5): running reviews grouped by run, in
+ * first-appearance order. A deep-linked FINISHED review joins its run's
+ * group marked complete (the `extra` argument), so the detail pane is
+ * never orphaned — when its run already has a group it joins that one,
+ * otherwise the group appears for it alone.
  */
 function groupByRun(
   reviews: RunningReviewRow[],
@@ -172,174 +284,302 @@ function ReviewRow({
   review,
   selected,
   onSelect,
+  nowIso,
 }: {
   review: RunningReviewRow;
   selected: boolean;
   onSelect: () => void;
+  nowIso: string;
 }) {
+  const running = review.status === 'RUNNING';
+  // Running rows read the elapsed against the current clock (the poll's
+  // re-render keeps it fresh); a finished review's duration is fixed.
+  const elapsed = running
+    ? formatSpanDuration(review.startedAt, nowIso)
+    : review.finishedAt
+      ? formatSpanDuration(review.startedAt, review.finishedAt)
+      : '—';
+  const dotLabel = running
+    ? 'running'
+    : review.verdict
+      ? `complete — ${review.verdict.toLowerCase()}`
+      : 'complete';
   return (
-    <li className="border-b border-border last:border-b-0">
+    <li>
       <button
         type="button"
         aria-current={selected ? 'true' : undefined}
         onClick={onSelect}
         className={cn(
-          'flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-xs hover:bg-accent',
-          selected && 'bg-muted font-medium',
+          'flex w-full items-center gap-2 py-2 pr-3 pl-5 text-left text-xs hover:bg-accent',
+          selected &&
+            'bg-accent font-medium shadow-[inset_2px_0_0_0_var(--primary)]',
         )}
       >
-        <span className="truncate font-medium">{review.name}</span>
-        <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
-          {review.status === 'COMPLETE' && review.verdict ? (
-            <VerdictBadge verdict={review.verdict} />
-          ) : (
-            <span className="inline-flex items-center gap-1">
-              running
-              <Spinner className="size-3" aria-hidden="true" />
-            </span>
+        <span
+          className={cn(
+            'size-[7px] shrink-0 rounded-full',
+            running ? 'bg-amber-500' : verdictDotTone(review.verdict),
           )}
-          <span className="truncate" title={formatTagStamp(review.startedAt)}>
-            {formatTagStamp(review.startedAt)}
-          </span>
+          aria-hidden="true"
+        />
+        <span className="sr-only">{dotLabel}</span>
+        <span className="min-w-0 flex-1 truncate">{review.name}</span>
+        {!running && review.verdict && <VerdictBadge verdict={review.verdict} />}
+        <span
+          className="shrink-0 font-mono text-[0.7rem] text-muted-foreground"
+          title={formatTagStamp(review.startedAt)}
+        >
+          {elapsed}
         </span>
       </button>
     </li>
   );
 }
 
-function VerificationRow({
-  verification,
-  selected,
-  onSelect,
-}: {
-  verification: Verification;
-  selected: boolean;
-  onSelect: () => void;
-}) {
+function CheckRow({ check }: { check: Check }) {
+  const [open, setOpen] = useState(false);
+  const uid = useId();
   return (
-    <li className="border-b border-border last:border-b-0">
+    <div className="border-t border-border first:border-t-0">
       <button
         type="button"
-        aria-current={selected ? 'true' : undefined}
-        onClick={onSelect}
-        className={cn(
-          'flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs hover:bg-accent',
-          selected && 'bg-muted font-medium',
-        )}
+        aria-expanded={open}
+        aria-controls={`check-details-${uid}`}
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center gap-2 py-1.5 pr-4 pl-8 text-left text-xs hover:bg-accent"
       >
-        <StatusIcon status={verification.status} />
-        <span className="truncate font-medium">{verification.name}</span>
-        <span className="ml-auto shrink-0 text-muted-foreground">
-          {verification.checks.length}
+        <StatusIcon status={check.status} />
+        <span className="max-w-[46%] shrink-0 truncate font-mono">
+          {check.check}
+        </span>
+        {check.severity === 'WARNING' && (
+          <Badge variant="outline" className="shrink-0 text-amber-600">
+            warning
+          </Badge>
+        )}
+        <span
+          className="min-w-0 flex-1 truncate text-muted-foreground"
+          title={check.message}
+        >
+          {check.message}
+        </span>
+        <span
+          className="shrink-0 font-mono text-[0.68rem] text-muted-foreground"
+          title={formatTagStamp(check.recordedAt)}
+        >
+          {formatCheckClock(check.recordedAt)}
         </span>
       </button>
-    </li>
-  );
-}
-
-/**
- * Column 3: the selected verification's checks, each expandable to its
- * message and details (D5 — the mockup's "<Log messages>"). The expansion
- * is a button controlling a region (D11); the component is keyed by review
- * and verification in the parent, so switching selections remounts it and
- * the expansion state starts fresh.
- */
-function ChecksColumn({ verification }: { verification: Verification }) {
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
-  const toggle = (index: number) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(index)) {
-        next.delete(index);
-      } else {
-        next.add(index);
-      }
-      return next;
-    });
-  return (
-    <ul className="max-h-[70vh] overflow-y-auto">
-      {verification.checks.map((check, index) => {
-        const open = expanded.has(index);
-        return (
-          <li key={`${check.check}-${check.recordedAt}-${index}`} className="border-b border-border last:border-b-0">
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-controls={`check-region-${index}`}
-              onClick={() => toggle(index)}
-              className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs hover:bg-accent"
-            >
-              {open ? (
-                <CaretDownIcon className="size-3 shrink-0" aria-hidden="true" />
-              ) : (
-                <CaretRightIcon className="size-3 shrink-0" aria-hidden="true" />
-              )}
-              <StatusIcon status={check.status} />
-              <span className="truncate font-medium">{check.check}</span>
-              {check.severity === 'WARNING' && (
-                <Badge variant="outline" className="shrink-0 text-amber-600">
-                  warning
-                </Badge>
-              )}
-              <span
-                className="ml-auto shrink-0 text-muted-foreground"
-                title={formatTagStamp(check.recordedAt)}
-              >
-                {formatTagStamp(check.recordedAt)}
-              </span>
-            </button>
-            {/* Always mounted so the toggle's aria-controls never dangles
-                when folded (the RunSelectorDialog columns' pattern);
-                `hidden` is the collapsed state and keeps the region out of
-                the accessibility tree while folded. */}
-            <div
-              id={`check-region-${index}`}
-              hidden={!open}
-              className="border-t border-border px-2 py-1.5 text-xs"
-            >
-              <p className="text-muted-foreground">{check.message}</p>
-              {check.details !== null && (
-                <pre className="mt-1 max-h-40 overflow-auto rounded bg-muted p-2 font-mono text-[0.625rem]">
-                  {formatJson(check.details)}
-                </pre>
-              )}
-            </div>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function Column({
-  title,
-  children,
-}: {
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="min-w-0 border border-border bg-card">
-      <h2 className="border-b border-border px-2 py-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-        {title}
-      </h2>
-      {children}
+      {/* Always mounted so the toggle's aria-controls never dangles when
+          folded (the RunSelectorDialog columns' pattern); `hidden` is the
+          collapsed state and keeps the region out of the accessibility
+          tree while folded. */}
+      <div
+        id={`check-details-${uid}`}
+        hidden={!open}
+        className="border-t border-dashed border-border bg-muted/30 py-2 pr-4 pl-12 text-xs"
+      >
+        <p className="mb-1.5">{check.message}</p>
+        {check.details !== null && (
+          <pre className="max-h-40 overflow-auto rounded border border-border bg-muted p-2 font-mono text-[0.7rem] text-muted-foreground">
+            {formatJson(check.details)}
+          </pre>
+        )}
+      </div>
     </div>
   );
 }
 
-function ColumnNotice({ children }: { children: ReactNode }) {
+function VerificationSection({
+  verification,
+  open,
+  onToggle,
+}: {
+  verification: Verification;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const uid = useId();
+  const counts = checkCounts(verification.checks);
   return (
-    <p className="px-2 py-3 text-xs text-muted-foreground">{children}</p>
+    <div className="border-b border-border last:border-b-0">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={`verif-checks-${uid}`}
+        onClick={onToggle}
+        className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm hover:bg-accent"
+      >
+        {open ? (
+          <CaretDownIcon
+            className="size-3.5 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
+        ) : (
+          <CaretRightIcon
+            className="size-3.5 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
+        )}
+        <StatusIcon status={verification.status} />
+        <span className="truncate font-semibold">{verification.name}</span>
+        <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">
+          {countLine(counts)}
+        </span>
+      </button>
+      <div id={`verif-checks-${uid}`} hidden={!open}>
+        {verification.checks.map((check, index) => (
+          <CheckRow
+            key={`${check.check}-${check.recordedAt}-${index}`}
+            check={check}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PaneNotice({ children }: { children: ReactNode }) {
+  return <p className="px-4 py-3 text-xs text-muted-foreground">{children}</p>;
+}
+
+/**
+ * The right pane's content for ONE review — keyed by the review id in
+ * the board, so switching reviews remounts it and the section-expansion
+ * state starts from A1's default (the first fail/error verification,
+ * else the first) while a poll's refetch of the SAME review preserves
+ * whatever the reader opened.
+ */
+function ReviewDetail({
+  detail,
+  nowIso,
+}: {
+  detail: DetailReview;
+  nowIso: string;
+}) {
+  const [openVerifications, setOpenVerifications] =
+    useState<ReadonlySet<string>>(() => {
+      const preferred = defaultOpenVerification(detail.verifications);
+      return preferred === null ? new Set() : new Set([preferred]);
+    });
+  const counts = checkCounts(
+    detail.verifications.flatMap((v) => v.checks),
+  );
+  const properties = parseMetadata(detail.metadata);
+  const running = detail.status === 'RUNNING';
+  const duration = running
+    ? formatSpanDuration(detail.startedAt, nowIso)
+    : detail.finishedAt
+      ? formatSpanDuration(detail.startedAt, detail.finishedAt)
+      : '—';
+  const stamp = running
+    ? `started ${formatStampSeconds(detail.startedAt)} · running ${duration} · schema v${detail.schemaVersion}`
+    : `started ${formatStampSeconds(detail.startedAt)} · ran ${duration} · schema v${detail.schemaVersion}`;
+
+  return (
+    <>
+      <header className="shrink-0 border-b border-border bg-card px-4 py-3">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 className="text-base font-semibold tracking-tight">
+            {detail.name}
+          </h2>
+          {running ? (
+            <Badge variant="outline" className="gap-1.5 text-amber-600">
+              <span
+                className="size-1.5 rounded-full bg-amber-500"
+                aria-hidden="true"
+              />
+              Running
+            </Badge>
+          ) : (
+            detail.verdict && <VerdictBadge verdict={detail.verdict} />
+          )}
+          <span className="ml-auto font-mono text-xs text-muted-foreground">
+            {stamp}
+          </span>
+        </div>
+        {counts.total > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <Badge variant="outline">
+              <b>{counts.total}</b> checks
+            </Badge>
+            {counts.pass > 0 && (
+              <Badge variant="outline" className="text-green-600">
+                <b>{counts.pass}</b> pass
+              </Badge>
+            )}
+            {counts.fail > 0 && (
+              <Badge variant="outline" className="text-destructive">
+                <b>{counts.fail}</b> fail
+              </Badge>
+            )}
+            {counts.error > 0 && (
+              <Badge variant="outline" className="text-orange-500">
+                <b>{counts.error}</b> error
+              </Badge>
+            )}
+            {counts.warning > 0 && (
+              <Badge variant="outline" className="text-amber-600">
+                <b>{counts.warning}</b> warning
+              </Badge>
+            )}
+            {counts.skip > 0 && (
+              <Badge variant="outline" className="text-muted-foreground">
+                <b>{counts.skip}</b> skip
+              </Badge>
+            )}
+          </div>
+        )}
+        {properties.length > 0 && (
+          <dl className="mt-2.5 grid grid-cols-2 gap-x-5 gap-y-1.5 md:grid-cols-4">
+            {properties.map(([key, value]) => (
+              <div key={key}>
+                <dt className="text-[0.68rem] tracking-wide text-muted-foreground uppercase">
+                  {key}
+                </dt>
+                <dd className="truncate text-xs" title={value}>
+                  {value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {detail.verifications.length === 0 ? (
+          <PaneNotice>No checks recorded yet.</PaneNotice>
+        ) : (
+          detail.verifications.map((verification) => (
+            <VerificationSection
+              key={verification.name}
+              verification={verification}
+              open={openVerifications.has(verification.name)}
+              onToggle={() =>
+                setOpenVerifications((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(verification.name)) {
+                    next.delete(verification.name);
+                  } else {
+                    next.add(verification.name);
+                  }
+                  return next;
+                })
+              }
+            />
+          ))
+        )}
+      </div>
+    </>
   );
 }
 
 /**
- * The /reviews board (reviews design D4/D5). The URL carries the selected
- * review (?review=<id>) so a selection is deep-linkable and shareable; the
- * verification selection is local (it belongs to the review, not the
- * address). Polling runs while any review is running and refetches both
- * queries, so a check recorded elsewhere lands in column 3 without a
+ * The /reviews board (amendment A1). The URL carries the selected review
+ * (?review=<id>) so a selection is deep-linkable and shareable; with no
+ * selection the board auto-selects the first running review (CR-r1-1).
+ * Polling runs while any review is running and refetches both queries,
+ * so a check recorded elsewhere lands in the open sections without a
  * manual refresh; a transient poll error keeps the last good read (the
  * telemetry columns' rule) and never ends polling.
  */
@@ -366,9 +606,9 @@ export function ReviewBoard() {
     ? lastGoodRunning.current
     : runningReviews;
 
-  // The board's landing state (US-review.board's AC): column 1 selects
-  // the FIRST running review — the oldest, the column's first row — when
-  // the address carries no selection. The selection lands in the URL
+  // The board's landing state (US-review.board's AC): the left pane
+  // selects the FIRST running review — the oldest, the pane's first row —
+  // when the address carries no selection. The selection lands in the URL
   // (replace, not push: the auto-selection is where the board lands, not
   // a navigation the back button should unwind), so every downstream
   // reader — the detail query, the aria-current pins — sees one source of
@@ -398,29 +638,6 @@ export function ReviewBoard() {
   });
   const detail = (detailState.data?.review ?? null) as DetailReview | null;
 
-  const [selectedVerification, setSelectedVerification] = useState<
-    string | null
-  >(null);
-  const verifications = useMemo(
-    () => detail?.verifications ?? [],
-    [detail],
-  );
-  // Auto-select the first verification when the selection is absent or
-  // stale (a review switch, or a refetch that dropped it); the guard keeps
-  // a live selection stable across polls.
-  useEffect(() => {
-    if (verifications.length === 0) {
-      if (selectedVerification !== null) setSelectedVerification(null);
-      return;
-    }
-    if (
-      selectedVerification === null ||
-      !verifications.some((v) => v.name === selectedVerification)
-    ) {
-      setSelectedVerification(verifications[0].name);
-    }
-  }, [verifications, selectedVerification]);
-
   const anyRunning = reviews.some((review) => review.status === 'RUNNING');
   useEffect(() => {
     if (!anyRunning) return;
@@ -440,16 +657,25 @@ export function ReviewBoard() {
     setSearchParams(next);
   };
 
+  // Elapsed reads off the current clock at render time: the poll's
+  // re-render (D4) keeps running rows fresh; a settled board's durations
+  // are fixed anyway.
+  const nowIso = new Date().toISOString();
+
   const groups = groupByRun(reviews, detail);
   const runningLoading = runningState.fetching && !runningState.data;
   const detailLoading =
     selectedReviewId !== null && detailState.fetching && !detailState.data;
-  const selectedVerificationRow =
-    verifications.find((v) => v.name === selectedVerification) ?? null;
 
   return (
-    <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
-      <Column title="Running reviews">
+    <div className="flex min-h-0 w-full">
+      <aside
+        aria-label="Running reviews"
+        className="w-[290px] shrink-0 overflow-y-auto border-r border-border bg-card"
+      >
+        <h2 className="border-b border-border px-3 py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+          Running reviews
+        </h2>
         {runningLoading && (
           <div className="flex justify-center py-3">
             <Spinner className="size-4" />
@@ -464,11 +690,11 @@ export function ReviewBoard() {
         {!runningLoading &&
           !runningState.error &&
           groups.length === 0 && (
-            <ColumnNotice>No running reviews.</ColumnNotice>
+            <PaneNotice>No running reviews.</PaneNotice>
           )}
         {groups.map((group) => (
           <div key={group.runId}>
-            <div className="bg-muted/50 px-2 py-1 text-xs font-semibold">
+            <div className="px-3 pt-2 pb-1 text-xs text-muted-foreground">
               {group.runName}
             </div>
             <ul>
@@ -478,19 +704,23 @@ export function ReviewBoard() {
                   review={review}
                   selected={review.id === selectedReviewId}
                   onSelect={() => selectReview(review.id)}
+                  nowIso={nowIso}
                 />
               ))}
             </ul>
           </div>
         ))}
-      </Column>
+      </aside>
 
-      <Column title="Verifications">
+      <section
+        aria-label="Review detail"
+        className="flex min-w-0 flex-1 flex-col"
+      >
         {selectedReviewId === null && (
-          <ColumnNotice>Select a review.</ColumnNotice>
+          <PaneNotice>Select a review.</PaneNotice>
         )}
         {selectedReviewId !== null && detailLoading && (
-          <div className="flex justify-center py-3">
+          <div className="flex justify-center py-6">
             <Spinner className="size-4" />
           </div>
         )}
@@ -503,49 +733,11 @@ export function ReviewBoard() {
         {selectedReviewId !== null &&
           !detailLoading &&
           !detailState.error &&
-          detail === null && (
-            <ColumnNotice>Review not found.</ColumnNotice>
-          )}
-        {detail !== null && verifications.length === 0 && (
-          <ColumnNotice>No checks recorded yet.</ColumnNotice>
+          detail === null && <PaneNotice>Review not found.</PaneNotice>}
+        {detail !== null && (
+          <ReviewDetail key={detail.id} detail={detail} nowIso={nowIso} />
         )}
-        {verifications.length > 0 && (
-          <ul className="max-h-[70vh] overflow-y-auto">
-            {verifications.map((verification) => (
-              <VerificationRow
-                key={verification.name}
-                verification={verification}
-                selected={verification.name === selectedVerification}
-                onSelect={() => setSelectedVerification(verification.name)}
-              />
-            ))}
-          </ul>
-        )}
-      </Column>
-
-      <Column title="Checks">
-        {selectedReviewId === null && (
-          <ColumnNotice>Select a review.</ColumnNotice>
-        )}
-        {selectedReviewId !== null && detailLoading && (
-          <div className="flex justify-center py-3">
-            <Spinner className="size-4" />
-          </div>
-        )}
-        {selectedReviewId !== null &&
-          !detailLoading &&
-          !detailState.error &&
-          detail !== null &&
-          selectedVerificationRow === null && (
-            <ColumnNotice>Select a verification.</ColumnNotice>
-          )}
-        {selectedVerificationRow !== null && (
-          <ChecksColumn
-            key={`${detail?.id}/${selectedVerificationRow.name}`}
-            verification={selectedVerificationRow}
-          />
-        )}
-      </Column>
+      </section>
     </div>
   );
 }
