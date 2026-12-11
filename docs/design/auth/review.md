@@ -256,4 +256,5 @@ can exercise, so the unit test pins the route's surface and the e2e
 pins the guard anonymous-side.
 
 Orchestrator independent re-runs at record time: fast gates 488/488,
-tsc, lint at baseline; full e2e in flight at record time.
+tsc, lint at baseline; full e2e independently re-run at record time:
+87/87 passed.
