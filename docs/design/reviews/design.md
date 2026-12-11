@@ -262,8 +262,9 @@ recently run? also add a filter text box please."
 - **Sort:** review rows sort most-recently-run first — proposed
   reading: `started_at` descending, newest start on top — and run
   groups order by their newest review, so a group with a fresh run
-  leads. Flagged for veto: if "most recently run" means most recently
-  ACTIVE (last check recorded / finished), the sort key changes to that.
+  leads. Confirmed by Mark 2026-12-12 ("yeah that sounds good"): the
+  sort key is started_at descending; most-recently-active was offered
+  and declined.
 - **Filter:** a text box above the list, live as typed, matching
   review name or run name, case-insensitive substring; groups with no
   match collapse out of the list; an empty result says so. Flagged:
@@ -284,10 +285,8 @@ make the density match that of the other two pages."
 
 - **Cap:** the list shows at most 100 review rows, most-recent first,
   with a footer when truncated ("showing 100 of N — refine with the
-  filter") so the cap is never silent. Flagged reading: he said "100
-  runs"; the cap applies to review ROWS, since a run group without a
-  visible review carries no information — say the word and it becomes
-  run groups.
+  filter") so the cap is never silent. Confirmed reading (Mark, 2026-12-12): the cap applies to review ROWS,
+since a run group without a visible review carries no information.
 - **Density:** column 1 adopts the unified tree metrics from the
   density round (24px rows, 11px labels, the shared row tokens), so the
   board's list reads at the same density as the run-browser and explore
