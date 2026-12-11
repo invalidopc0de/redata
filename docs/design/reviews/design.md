@@ -139,3 +139,46 @@ redesigned from three peer columns to the run browser's two-pane shape:
 
 Supersedes D5's column layout; D5's other clauses (grouping, deep-link
 behavior) stand.
+
+## Amendment A2 — offending anchors on checks (Mark, 2026-12-12)
+
+Mark: "could we have a check optionally include a list of offending
+times/time ranges + channels, so that a user could follow the story of
+'oh I see a failure, let me go look at it' and have it pull up the
+channel and the range where the failures are."
+
+- **The shape:** a check result may carry `offenses` — an ordered list
+  of `{ channel, from, to }` anchors (channel by name within the run's
+  streams; `to` null for a point anchor). Optional everywhere; a check
+  without offenses renders exactly as today.
+- **First-class on the reData side (D1 of the amendment):** the check
+  row gains an `offenses` jsonb column and `record_check` gains the
+  param, so the board, the queries, and the client speak one shape
+  rather than a convention. pyreviewer stays untouched for now: its
+  `CheckOutcome.details` already carries arbitrary JSON, so the sink
+  adapter reads offenses from a documented details key
+  (`details["offenses"]`) and a check author gets the feature through
+  details today; when pyreviewer grows a first-class field, the adapter
+  prefers it (recorded, additive path — pyreviewer's schema_version is
+  the seam).
+- **The jump (D2):** clicking an offense chip navigates to Explore with
+  additive query params (`?run=&chan=&from=&to=`) that plot the channel
+  as a row and set the window to the anchor (point anchors widen to a
+  readable window centered on the instant). This is a deliberate,
+  recorded deviation from plot-link's rejection of direct URL encoding:
+  that rejection was about SNAPSHOT share identity (staleness, bloat);
+  this is a transient navigation with no stored state, and the params
+  carry three values.
+- **Rendering (D3):** a check row with offenses shows one chip per
+  anchor (mono time label, or a span `hh:mm:ss → hh:mm:ss`), colored as
+  a link; the chip row sits under the check's message line when
+  expanded, and a compact count chip ("3 offenses") on the collapsed
+  row. Multiple offenses are distinct rows' chips, never clustered.
+- **Gating:** reads ride the board's (authenticated); no new write
+  surface — offenses arrive with the check result through the existing
+  idempotent record path.
+- **Seed:** the demo review's failing checks carry offenses so the
+  morning stack shows the chips and the jump.
+- **Out of scope:** offense anchors inside review DETAILS blocks beyond
+  the chips; auto-plotted channel state persisted from the jump (the
+  jump is navigation, not session state).
