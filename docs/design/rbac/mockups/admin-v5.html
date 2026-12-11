@@ -1,0 +1,68 @@
+<!-- Admin RBAC mockup v5 — Mark's shape, approved in form 2026-12-12
+     ("A table of Roles... a tags table..."). Roles table with users or
+     Keycloak groups added; tags with an owner role and per-tier grants;
+     tags applied to runs and systems by owner-permission users. The
+     design (../design.md) and held PDR are the contract. -->
+<style>
+  .r5 { --bg:#0a0a0b; --panel:#101113; --head:#16181b; --border:#26282c; --text:#e8e8e8; --muted:#98a0a8; --accent:#4ba3f7; --pass:#3fb950; --warn:#d29922; --fail:#f85149;
+    color:var(--text); font-family:var(--font-sans,system-ui,sans-serif); font-size:13px; border:1px solid var(--border); border-radius:8px; background:var(--bg); overflow:hidden; height:960px; display:flex; flex-direction:column; }
+  .r5 * { box-sizing:border-box; }
+  .r5 .nav { display:flex; align-items:center; gap:1.1rem; padding:0.55rem 0.9rem; background:var(--panel); border-bottom:1px solid var(--border); flex:none; }
+  .r5 .logo { font-weight:700; font-size:0.95rem; }
+  .r5 .logo b { color:var(--accent); }
+  .r5 .nav a { color:var(--muted); text-decoration:none; font-size:0.85rem; }
+  .r5 .nav a.on { color:var(--text); background:var(--head); border:1px solid var(--border); border-radius:5px; padding:0.15rem 0.55rem; }
+  .r5 .body { flex:1; min-height:0; overflow-y:auto; }
+  .r5 section { padding:0.9rem 1.1rem; border-bottom:1px solid var(--border); }
+  .r5 h2 { margin:0 0 0.3rem; font-size:0.95rem; }
+  .r5 .sub { font-size:0.74rem; color:var(--muted); margin-bottom:0.7rem; line-height:1.5; }
+  .r5 table { width:100%; border-collapse:collapse; font-size:0.76rem; }
+  .r5 th { text-align:left; font-size:0.62rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); padding:0.3rem 0.5rem; border-bottom:1px solid var(--border); }
+  .r5 td { padding:0.45rem 0.5rem; border-bottom:1px solid #1c1e22; vertical-align:top; }
+  .r5 .rname { font-weight:600; font-size:0.8rem; }
+  .r5 .chip { display:inline-flex; align-items:center; font-size:0.68rem; border:1px solid var(--border); border-radius:999px; padding:0.08rem 0.5rem; background:var(--head); margin:0 0.25rem 0.25rem 0; }
+  .r5 .chip.grp { color:var(--accent); border-color:#24405c; }
+  .r5 .tag { display:inline-flex; align-items:center; font-family:ui-monospace,monospace; font-size:0.7rem; color:var(--accent); background:#12202e; border:1px solid #24405c; border-radius:4px; padding:0.08rem 0.45rem; }
+  .r5 select { font:inherit; font-size:0.7rem; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:5px; padding:0.12rem 0.35rem; }
+  .r5 .go { font-size:0.7rem; background:#1f6feb; border:none; color:#fff; border-radius:5px; padding:0.18rem 0.55rem; }
+  .r5 .probe { display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:0.7rem; }
+  .r5 .pres { border:1px solid #24405c; background:#0d141c; border-radius:6px; padding:0.6rem 0.8rem; font-size:0.78rem; line-height:1.65; }
+  .r5 .pres .why { color:var(--muted); font-size:0.72rem; }
+  .r5 .hint { font-size:0.68rem; color:var(--muted); font-style:italic; }
+  .r5 .note { padding:0.6rem 1.1rem; font-size:0.72rem; color:var(--muted); line-height:1.55; }
+</style>
+<div class="r5">
+  <div class="nav">
+    <span class="logo">re<b>:</b>Data</span>
+    <a href="#">Runs</a><a href="#">Explore</a><a href="#">Reviews</a><a class="on" href="#">Admin</a>
+  </div>
+  <div class="body">
+    <section>
+      <h2>Roles</h2>
+      <div class="sub">Human-relevant roles; users or Keycloak groups are added to them. Membership of a group stays in Keycloak — only the role attachment lives here.</div>
+      <table>
+        <tr><th style="width:16rem">role</th><th>members</th><th style="width:15rem">add member</th></tr>
+        <tr><td class="rname">avionics-engineer</td><td><span class="chip">copilot@redata.example</span><span class="chip grp">group: test-teams</span></td><td><select><option>user…</option><option>group…</option></select> <button class="go">Add</button></td></tr>
+        <tr><td class="rname">operator</td><td><span class="chip grp">group: range-safety</span></td><td><select><option>user…</option><option>group…</option></select> <button class="go">Add</button></td></tr>
+        <tr><td class="rname">avi-test-engineer</td><td><span class="chip">pilot@redata.example</span></td><td><select><option>user…</option><option>group…</option></select> <button class="go">Add</button></td></tr>
+      </table>
+    </section>
+    <section>
+      <h2>Tags</h2>
+      <div class="sub">Each tag names one owner role (who may apply it to runs and systems — application happens on the object's page, not here) and grants roles to tiers. Tier capabilities are fixed in code: viewer reads · reviewer places annotations · uploader adds artifacts · editor writes and reviews · admin manages grants and deletions. Untagged objects: the wall stays the read gate (open fork in the chat).</div>
+      <table>
+        <tr><th style="width:9rem">tag</th><th style="width:11rem">owner</th><th>viewer</th><th>reviewer</th><th>uploader</th><th>editor</th><th>admin</th></tr>
+        <tr><td><span class="tag">flight</span></td><td><select><option>avi-test-engineer</option><option>avionics-engineer</option></select></td><td><span class="chip grp">test-teams</span><span class="chip grp">range-safety</span></td><td><span class="chip">copilot@…</span></td><td><span class="chip grp">test-teams</span></td><td><span class="chip grp">test-teams</span><span class="chip">pilot@…</span></td><td><span class="chip">pilot@…</span></td></tr>
+        <tr><td><span class="tag">hitl</span></td><td><select><option>operator</option><option>avi-test-engineer</option></select></td><td><span class="chip grp">range-safety</span></td><td><span class="chip grp">range-safety</span></td><td><span class="hint">—</span></td><td><span class="chip">pilot@…</span></td><td><span class="chip">pilot@…</span></td></tr>
+        <tr><td><span class="tag">acceptance</span></td><td><select><option>avi-test-engineer</option><option>operator</option></select></td><td><span class="chip grp">test-teams</span></td><td><span class="chip">pilot@…</span></td><td><span class="hint">—</span></td><td><span class="chip grp">test-teams</span></td><td><span class="chip">pilot@…</span></td></tr>
+      </table>
+    </section>
+    <section>
+      <h2>Probe — “what can this person do on this object?”</h2>
+      <div class="sub">The compiled answer: the person's roles (direct + groups) meet the object's tags' tier grants. The same code the resolvers run.</div>
+      <div class="probe">user <select><option>copilot</option><option>pilot</option></select> object <select><option>run: pf07-flight-v6</option><option>system: pathfinder</option></select> <button class="go">Resolve</button></div>
+      <div class="pres">copilot on run: pf07-flight-v6 <span class="hint">(tags: flight, acceptance)</span><br><span style="color:var(--text)">→ <b>reviewer</b> on flight (chip: copilot) · <b>viewer</b> on acceptance via test-teams — effective: read + place annotations</span><br><span class="why">grants: flight/viewer ← group test-teams · flight/reviewer ← copilot direct · acceptance/viewer ← test-teams · uploader/editor: not granted · artifacts upload on this run: refused (no uploader tier)</span></div>
+    </section>
+    <div class="note">Mockup v5 — Mark's shape: a Roles table (users or groups added to domain roles) and a Tags table (owner role + per-tier role grants), tags applied to runs and systems by owner-permission users from the object's page. Aligns with the Tailscale model: roles (data), tags on objects (data), (role, tag) → entitlements (the tier grants), enforcement compiles. Deviations recorded: grants are UI rows, not a reviewed policy file (audit story deferred); tier capabilities fixed in code. Open forks resolved 2026-12-12: run creation in uploader; untagged objects admin-only writable; artifact delete on the authorship axis.</div>
+  </div>
+</div>
