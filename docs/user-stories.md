@@ -1764,3 +1764,36 @@ mistake.
     rejected and the surface says why.
 - **Derived requirements:** REQ-artifact.manage
 - **Status:** proposed (design drafted 2026-12-12)
+
+## Stories — RBAC redesign
+
+### US-rbac.manage
+
+As an instance admin I want to manage roles and tag grants on one page
+so access follows how the org is actually shaped.
+
+- **ACs:**
+  - Given a domain role, when a user or Keycloak group is added, then
+    its members gain the role's attachments to tags, today.
+  - Given a tag, when an owner-permission user applies it to a run or
+    system from that object's page, then the object inherits the tag's
+    tier grants down the hierarchy.
+  - Given a non-admin, when /admin is requested, then the wall rejects
+    it and the nav tab is absent.
+- **Derived requirements:** REQ-rbac.model, REQ-rbac.tiers
+- **Status:** proposed (PDR held 2026-12-12)
+
+### US-rbac.probe
+
+As an admin I want to ask "what can this person do on this object?" and
+get the answer with its grants, so access questions stop being
+archaeology.
+
+- **ACs:**
+  - Given a user and an object, when resolved, then the probe lists the
+    effective capabilities and the grants behind them (direct and via
+    group), including what is NOT granted.
+  - Given a union case (reviewer and uploader on one tag), when
+    resolved, then both bundles appear unioned, never nested.
+- **Derived requirements:** REQ-rbac.probe
+- **Status:** proposed (PDR held 2026-12-12)
