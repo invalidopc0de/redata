@@ -1797,3 +1797,54 @@ archaeology.
     resolved, then both bundles appear unioned, never nested.
 - **Derived requirements:** REQ-rbac.probe
 - **Status:** proposed (PDR held 2026-12-12)
+
+## Stories — row types
+
+### US-ts.row-kinds
+
+As an engineer I want channels plotted in the shape they actually have
+so a boolean reads as a waveform and an enum reads as its states,
+without me configuring anything.
+
+- **ACs:**
+  - Given a boolean channel, when added by hint, then the row renders
+    binary waveform lanes with 1/0 rails.
+  - Given an enum-coded channel, when added by hint, then the row
+    renders value lanes labeled from the channel's enum map.
+  - Given an analog channel, when added by hint, then the row renders
+    as it does today.
+- **Derived requirements:** REQ-ts.row-kinds
+- **Status:** proposed (PDR held 2026-12-12)
+
+### US-ts.row-type-force
+
+As an engineer I want to override the hinted row type per row, visibly,
+so a counter can read as discrete lanes when that is the useful shape.
+
+- **ACs:**
+  - Given a row, when a kind is forced from the header menu, then the
+    row re-renders and carries a forced badge naming the conflict, with
+    a clear-override entry in the menu.
+  - Given a non-boolean channel forced binary, then the cast is
+    announced in the header, never silent.
+  - Given a numeric discrete row, when the base changes, then the lane
+    labels re-render in hex, dec, or bin.
+- **Derived requirements:** REQ-ts.row-type-force
+- **Status:** proposed (PDR held 2026-12-12)
+
+### US-ts.tree-add-as
+
+As an engineer I want to add a channel to the plot in a chosen kind
+straight from the tree, so the first look at a channel is in the right
+shape.
+
+- **ACs:**
+  - Given a channel in the tree, when right-clicked (or Shift+F10),
+    then the context menu offers Add to plot and Add to plot as → with
+    the kinds and the hint shown.
+  - Given Add to plot as → discrete on an enum channel, when chosen,
+    then the row lands rendered discrete.
+  - Given the menu open, when Escape is pressed, then it closes and
+    focus returns to the channel row.
+- **Derived requirements:** REQ-ts.tree-add-as
+- **Status:** proposed (PDR held 2026-12-12)
