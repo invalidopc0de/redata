@@ -716,6 +716,12 @@ export const reviewQuery: TypedDocumentNode<ReviewQuery, ReviewQueryVariables> =
             message
             details
             recordedAt
+            offenses {
+              channel
+              from
+              to
+            }
+            offensesTruncated
           }
         }
       }

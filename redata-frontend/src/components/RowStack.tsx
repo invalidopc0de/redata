@@ -18,6 +18,7 @@ import {
   Y_AXIS_WIDTH,
   type TimeseriesPlotHandle,
 } from './TimeseriesPlot';
+import type { OffenseMark } from './OffenseMarks';
 import { ROW_MIN_HEIGHT, type Row, type RowData } from './rowModel';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -195,6 +196,9 @@ interface RowStackProps {
    * hides the axis (an empty stack has no lens to speak for).
    */
   axisRange?: [number, number] | null;
+  /** The offending-instant marks per row id (reviews amendment A2's D2):
+   * the jumped row's anchor spans, bands and ticks over its lane. */
+  marksByRow?: Record<string, readonly OffenseMark[]>;
   /**
    * The run navigator's per-event window write during a brush gesture
    * (CDR item 14): the interim broadcast — every row takes the window
@@ -282,6 +286,7 @@ function RowStack({
   initialDateWindow,
   newRowWindows,
   axisRange,
+  marksByRow,
   onNavigatorInterim,
   onNavigatorCommit,
   onCursor,
@@ -638,6 +643,7 @@ function RowStack({
       onReorderPointerDown={startReorder}
       tags={tagsByRow.get(row.id) ?? NO_TAGS}
       tagWindow={axisRange ?? null}
+      offenseMarks={marksByRow?.[row.id]}
       selectedTagId={selectedTagId}
       canTag={canTag}
       tagMode={tagMode}

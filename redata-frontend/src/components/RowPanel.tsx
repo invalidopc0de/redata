@@ -16,6 +16,7 @@ import {
 import type { Tag } from '@/api/tags';
 import TimeseriesPlot, { type TimeseriesPlotHandle } from './TimeseriesPlot';
 import { TagOverlay } from './TagOverlay';
+import { OffenseMarks, type OffenseMark } from './OffenseMarks';
 import { formatValue, seriesColor } from './seriesStyle';
 import { valuesAtCursorTime, type Row, type RowData } from './rowModel';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -93,6 +94,11 @@ interface RowPanelProps {
   /** The shared lens (epoch ms) — the marker positions ride it (design
    *  D4: position computed per render from the lens window). */
   tagWindow: [number, number] | null;
+  /** The offending-instant marks this row carries after a board jump
+   * (reviews amendment A2's D2): bands for spans, ticks for points,
+   * positioned off the same lens as the tag markers. Empty (or absent)
+   * for every row but the jumped one. */
+  offenseMarks?: readonly OffenseMark[];
   /** The tag selected on the plot (marker click or list selection). */
   selectedTagId: string | null;
   /** False in snapshot replay: the frozen set renders, but placement
@@ -145,6 +151,7 @@ function RowPanel({
   onReorderPointerDown,
   tags,
   tagWindow,
+  offenseMarks,
   selectedTagId,
   canTag,
   tagMode,
@@ -433,6 +440,10 @@ function RowPanel({
             onEditTag={onEditTag}
             onDeleteTag={onDeleteTag}
           />
+          {/* The offending instants ride the same plot area as the tag
+              markers (amendment A2's D2): positioned from the shared
+              lens, clipped to the visible window. */}
+          <OffenseMarks marks={offenseMarks ?? []} window={tagWindow} />
         </div>
       </div>
     </div>

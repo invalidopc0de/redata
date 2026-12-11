@@ -9,6 +9,7 @@ import {
   MagnifyingGlassMinusIcon,
   MagnifyingGlassPlusIcon,
   WarningOctagonIcon,
+  XIcon,
 } from '@phosphor-icons/react';
 import {
   runsQuery,
@@ -58,6 +59,8 @@ import { usePersistedWidth } from '@/lib/usePersistedWidth';
 import { jumpedWindow } from '@/lib/brush';
 import { zoomedWindow } from '@/lib/zoom';
 import RowStack from '@/components/RowStack';
+import type { OffenseMark } from '@/components/OffenseMarks';
+import { POINT_JUMP_WINDOW_MS } from '@/api/offenses';
 import {
   ROW_CHANNEL_CAP,
   flattenRows,
@@ -99,6 +102,17 @@ type SnapshotOutcome =
  * so it clears when the busy window closes (see the effect in the component).
  */
 const PLOT_BUSY_NOTICE = 'Plot is updating — try again shortly';
+
+// The session key the jump's provenance line dismisses itself under
+// (amendment A2's D2): dismissal survives a reload inside the session,
+// and a NEW jump (a different check) re-arms the line.
+const JUMP_PROVENANCE_KEY = 'redata:explore-jump-provenance';
+
+/** The anchor instant as epoch ms: parseEpochUs keeps the stored
+ * fraction's microseconds; the jump's window works in milliseconds. */
+function anchorMs(iso: string): number {
+  return Math.round((parseEpochUs(iso) ?? 0) / 1000);
+}
 
 /**
  * The frozen zoom window (epoch ms) of a snapshot definition, or null when
@@ -1147,6 +1161,140 @@ function Explore() {
     }
   }, [code, searchParams, runsState, runs, expanded, toggleExpand]);
 
+  //
+  // Offense-jump entry (reviews amendment A2's D2): the board's chips
+  // navigate here with additive params — ?run=&chan=&from=&to=&check= —
+  // that plot the channel as a row and set the window to the anchor (a
+  // point anchor widened to a readable window centered on the instant).
+  // Transient navigation with no stored state: the amendment's recorded
+  // deviation from plot-link's rejection of direct URL encoding (that
+  // rejection was about snapshot share identity — staleness, bloat; these
+  // params carry neither).
+  //
+  const jump = useMemo(() => {
+    const chan = searchParams.get('chan');
+    const from = searchParams.get('from');
+    if (chan === null || from === null) return null;
+    return {
+      chan,
+      from,
+      to: searchParams.get('to') ?? from,
+      check: searchParams.get('check'),
+      runId: searchParams.get('run') ?? '',
+    };
+  }, [searchParams]);
+
+  // The run's channels resolve the jump's channel name to a plotted
+  // channel; paused until a jump is actually in the address.
+  const [jumpChannelsState] = useQuery({
+    query: runChannelsQuery,
+    variables: { runId: jump?.runId ?? '' },
+    pause: jump === null,
+  });
+
+  const jumpResolvedRef = useRef(false);
+  const [jumpWindow, setJumpWindow] = useState<[number, number] | null>(null);
+  const [jumpAdd, setJumpAdd] = useState<PlotChannel | null>(null);
+  // The lane's marks ride the jumped row once it exists (A2's D2 frame).
+  const [jumpMark, setJumpMark] = useState<{
+    channelId: string;
+    mark: OffenseMark;
+  } | null>(null);
+  const [marksByRow, setMarksByRow] =
+    useState<Record<string, readonly OffenseMark[]> | null>(null);
+
+  // The instant as epoch ms: parseEpochUs keeps the stored fraction's
+  // microseconds; the window works in milliseconds. (Module-scope helper
+  // — the effects below read it without re-declaring per render.)
+  useEffect(() => {
+    if (jump === null || jumpResolvedRef.current) return;
+    if (jumpChannelsState.fetching && !jumpChannelsState.data) return;
+    if (jumpChannelsState.data === undefined) return;
+    jumpResolvedRef.current = true;
+    const channel = jumpChannelsState.data.runChannels.find(
+      (c) => c.name === jump.chan,
+    );
+    if (channel === undefined) {
+      // The board disables chips whose channel the run lacks; a hand-built
+      // URL still lands here, so the miss is a visible reason, not silence.
+      announcePlotNotice(`channel "${jump.chan}" is not in run ${jump.runId}`);
+      return;
+    }
+    const fromMs = anchorMs(jump.from);
+    const toMsValue = anchorMs(jump.to);
+    let win: [number, number];
+    if (jump.to === jump.from || toMsValue <= fromMs) {
+      // A point anchor widens to a readable window centered on the
+      // instant, clamped to the channel's own bounds so the widened
+      // window never runs past the run.
+      const half = POINT_JUMP_WINDOW_MS / 2;
+      let lo = fromMs - half;
+      let hi = fromMs + half;
+      const minMs = channel.tsMin === null ? null : anchorMs(channel.tsMin);
+      const maxMs = channel.tsMax === null ? null : anchorMs(channel.tsMax);
+      if (minMs !== null && lo < minMs) {
+        lo = minMs;
+        hi = Math.min(hi, minMs + 2 * half);
+      }
+      if (maxMs !== null && hi > maxMs) {
+        hi = maxMs;
+        lo = Math.max(lo, maxMs - 2 * half);
+      }
+      win = [lo, hi];
+    } else {
+      win = [fromMs, toMsValue];
+    }
+    setJumpWindow(win);
+    setSeededZoom(win);
+    setJumpAdd({
+      id: channel.id,
+      name: channel.name,
+      unit: channel.unit,
+      sourceColumn: channel.sourceColumn,
+      valueType: channel.valueType,
+      metadata: channel.metadata,
+      rowCount: channel.rowCount,
+      tsMin: channel.tsMin,
+      tsMax: channel.tsMax,
+      runId: jump.runId,
+      runName: runs.find((r) => r.id === jump.runId)?.name ?? jump.runId,
+    });
+    setJumpMark({
+      channelId: channel.id,
+      mark: { from: fromMs, to: jump.to === jump.from ? null : toMsValue },
+    });
+  }, [jump, jumpChannelsState, runs, announcePlotNotice]);
+
+  // The marks attach to the row the add created, once it exists.
+  useEffect(() => {
+    if (jumpMark === null) return;
+    const row = rows.find((r) => r.channelIds.includes(jumpMark.channelId));
+    if (row === undefined) return;
+    setMarksByRow((prev) => ({ ...(prev ?? {}), [row.id]: [jumpMark.mark] }));
+    setJumpMark(null);
+  }, [rows, jumpMark]);
+
+  // The provenance line ("jumped from review check …"): dismissal is
+  // session-scoped (sessionStorage keyed by the check), so a reload inside
+  // the session stays dismissed while a NEW jump re-arms the line.
+  const jumpProvenance = jump?.check ?? null;
+  const [provenanceDismissed, setProvenanceDismissed] = useState(() =>
+    jumpProvenance !== null &&
+    window.sessionStorage.getItem(JUMP_PROVENANCE_KEY) === jumpProvenance,
+  );
+  useEffect(() => {
+    setProvenanceDismissed(
+      jumpProvenance !== null &&
+        window.sessionStorage.getItem(JUMP_PROVENANCE_KEY) === jumpProvenance,
+    );
+  }, [jumpProvenance]);
+  const dismissJumpProvenance = () => {
+    if (jumpProvenance !== null) {
+      window.sessionStorage.setItem(JUMP_PROVENANCE_KEY, jumpProvenance);
+    }
+    setProvenanceDismissed(true);
+  };
+
   const addChannels = useCallback(
     (channels: PlotChannel[], targetRowId: string | null = null) => {
       // Deduped within the batch (a dragged set may repeat ids).
@@ -1268,6 +1416,25 @@ function Explore() {
       announcePlotNotice,
     ],
   );
+
+  // The jump's add commits once the anchor's window is the committed
+  // zoom: the add path's view fallback reads the seeded zoom's synchronous
+  // mirror at commit time, so waiting for the state (not just the call)
+  // lands the new row's query at the anchor's window instead of the
+  // stack's empty view.
+  useEffect(() => {
+    if (jumpAdd === null || jumpWindow === null) return;
+    if (
+      seededZoom === null ||
+      seededZoom[0] !== jumpWindow[0] ||
+      seededZoom[1] !== jumpWindow[1]
+    ) {
+      return;
+    }
+    const channel = jumpAdd;
+    setJumpAdd(null);
+    addChannels([channel], null);
+  }, [jumpAdd, jumpWindow, seededZoom, addChannels]);
 
   // Single-channel adds (Enter on a focused channel, the inspector): the
   // same commit path, no drop target — the channel starts its own row.
@@ -2661,6 +2828,23 @@ function Explore() {
             </CapturePopover>
           </div>
 
+          {jumpProvenance !== null && !provenanceDismissed && (
+            // The provenance line (A2's D2 frame): where the jump came
+            // from, dismissible; the dismissal is session-scoped.
+            <div className="mx-2 mt-2 flex shrink-0 items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-2 py-1 text-xs">
+              <span className="min-w-0 truncate text-primary">
+                jumped from review check “{jumpProvenance}”
+              </span>
+              <button
+                type="button"
+                aria-label="Dismiss jump provenance"
+                onClick={dismissJumpProvenance}
+                className="ml-auto shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <XIcon className="size-3" aria-hidden="true" />
+              </button>
+            </div>
+          )}
           {snapshot?.kind === 'not-found' && (
             <Alert className="mx-2 mt-2 shrink-0">
               <WarningOctagonIcon aria-hidden="true" />
@@ -2726,6 +2910,7 @@ function Explore() {
               hoverRowId={hoverRowId}
               initialDateWindow={seededZoom}
               newRowWindows={newRowWindows}
+              marksByRow={marksByRow ?? undefined}
               axisRange={axisRange}
               onNavigatorInterim={handleNavigatorInterim}
               onNavigatorCommit={handleNavigatorCommit}

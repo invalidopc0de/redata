@@ -10,10 +10,13 @@ import { ReviewBoard } from './ReviewBoard';
 const mocks = vi.hoisted(() => ({
   runningDoc: { kind: 'running' },
   detailDoc: { kind: 'detail' },
+  channelsDoc: { kind: 'channels' },
   runningRefetch: vi.fn(),
   detailRefetch: vi.fn(),
+  channelsRefetch: vi.fn(),
   runningState: null as unknown,
   detailState: null as unknown,
+  channelsState: null as unknown,
   // The router seam (below): the polling-guard pin holds the selection
   // absent while reviews run — the state the real auto-select would never
   // leave the board in.
@@ -23,10 +26,15 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('urql', () => ({
-  useQuery: ({ query }: { query: unknown }) =>
-    query === mocks.runningDoc
-      ? [mocks.runningState, mocks.runningRefetch]
-      : [mocks.detailState, mocks.detailRefetch],
+  useQuery: ({ query }: { query: unknown }) => {
+    if (query === mocks.runningDoc) {
+      return [mocks.runningState, mocks.runningRefetch];
+    }
+    if (query === mocks.channelsDoc) {
+      return [mocks.channelsState, mocks.channelsRefetch];
+    }
+    return [mocks.detailState, mocks.detailRefetch];
+  },
 }));
 
 vi.mock('react-router', async (importOriginal) => {
@@ -47,6 +55,7 @@ vi.mock('react-router', async (importOriginal) => {
 vi.mock('@/api/operations', () => ({
   runningReviewsQuery: mocks.runningDoc,
   reviewQuery: mocks.detailDoc,
+  runChannelsQuery: mocks.channelsDoc,
 }));
 
 /** Shows the address's query string: the auto-select pin reads it to
@@ -87,8 +96,28 @@ function check(status: string, name: string, severity = 'ERROR') {
     message: `${name} message`,
     details: severity === 'WARNING' ? null : '{"evidence": 1}',
     recordedAt: '2026-12-11T03:05:00.123000Z',
+    offenses: [] as { channel: string; from: string; to: string | null }[],
+    offensesTruncated: 0,
   };
 }
+
+/** A check carrying offense anchors (reviews amendment A2). */
+function checkWithOffenses(
+  name: string,
+  offenses: { channel: string; from: string; to: string | null }[],
+  truncated = 0,
+) {
+  return { ...check('FAIL', name), offenses, offensesTruncated: truncated };
+}
+
+const anchor = (seconds: number, to?: number) => ({
+  channel: 'eng.thrust',
+  from: `2026-12-12T07:52:${String(seconds).padStart(2, '0')}.000000Z`,
+  to:
+    to === undefined
+      ? null
+      : `2026-12-12T07:52:${String(to).padStart(2, '0')}.000000Z`,
+});
 
 function detailReview(
   id: string,
@@ -132,8 +161,14 @@ function board(initialEntries = ['/reviews']) {
 beforeEach(() => {
   mocks.runningRefetch.mockClear();
   mocks.detailRefetch.mockClear();
+  mocks.channelsRefetch.mockClear();
   mocks.runningState = goodRunning([]);
   mocks.detailState = {
+    data: undefined,
+    error: undefined,
+    fetching: false,
+  };
+  mocks.channelsState = {
     data: undefined,
     error: undefined,
     fetching: false,
@@ -519,6 +554,140 @@ describe('ReviewBoard detail pane', () => {
     };
     render(board(['/reviews?review=nope']));
     expect(screen.getByText('Review not found.')).toBeTruthy();
+  });
+});
+
+describe('ReviewBoard offense chips (amendment A2)', () => {
+  /** A board with one verification carrying the given checks; the run's
+   * channel list drives the chips' presence check (null = unsettled). */
+  function boardWithChecks(
+    checks: unknown[],
+    channels: string[] | null = null,
+  ) {
+    mocks.runningState = goodRunning([runningReview('r1', 'run-a', 'Alpha')]);
+    mocks.detailState = goodDetail(
+      detailReview('r1', 'run-a', 'Alpha', [
+        {
+          name: 'structural',
+          status: 'FAIL',
+          firstRecordedAt: startedAt,
+          checks,
+        },
+      ]),
+    );
+    mocks.channelsState =
+      channels === null
+        ? { data: undefined, error: undefined, fetching: false }
+        : {
+            data: { runChannels: channels.map((name) => ({ name })) },
+            error: undefined,
+            fetching: false,
+          };
+    return (
+      <MemoryRouter initialEntries={['/reviews?review=r1']}>
+        <LocationProbe />
+        <ReviewBoard />
+      </MemoryRouter>
+    );
+  }
+
+  function expandCheck(name: string) {
+    const toggle = screen.getByRole('button', { name: new RegExp(name) });
+    act(() => {
+      toggle.click();
+    });
+    return toggle;
+  }
+
+  it('carries the raw total on the collapsed row', () => {
+    render(
+      boardWithChecks([
+        checkWithOffenses('thrust', [anchor(0), anchor(4), anchor(30)]),
+      ]),
+    );
+    // The collapsed count chip is the RAW total — merged chips are the
+    // expanded row's business (A2 addendum).
+    const row = screen.getByRole('button', { name: /thrust/ });
+    expect(row.textContent).toContain('3 offenses');
+  });
+
+  it('lists the merged chips under the expanded message', () => {
+    render(
+      boardWithChecks([
+        checkWithOffenses('thrust', [anchor(0), anchor(4), anchor(30)]),
+      ]),
+    );
+    expandCheck('thrust');
+    // 0s and 4s merge (within the 5s gap); 30s stands alone.
+    expect(
+      screen.getByRole('button', { name: /07:52:00 → 07:52:04 · 2 offenses/ }),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^07:52:30/ })).toBeTruthy();
+    expect(screen.getByText('offenses')).toBeTruthy();
+  });
+
+  it('a chip jumps to Explore with the additive params', async () => {
+    const user = userEvent.setup();
+    render(boardWithChecks([checkWithOffenses('thrust', [anchor(0, 40)])]));
+    expandCheck('thrust');
+    await user.click(
+      screen.getByRole('button', { name: /07:52:00 → 07:52:40/ }),
+    );
+    const search = screen.getByTestId('loc').textContent ?? '';
+    expect(search).toContain('run=run-a');
+    expect(search).toContain('chan=eng.thrust');
+    expect(search).toContain('from=2026-12-12T07%3A52%3A00.000000Z');
+    expect(search).toContain('to=2026-12-12T07%3A52%3A40.000000Z');
+    expect(search).toContain('check=thrust');
+  });
+
+  it('shows at most eight chips until show all', async () => {
+    const user = userEvent.setup();
+    const anchors = Array.from({ length: 10 }, (_, i) => anchor(i * 6));
+    render(boardWithChecks([checkWithOffenses('thrust', anchors)]));
+    expandCheck('thrust');
+
+    const toggle = screen.getByRole('button', { name: 'show all (10)' });
+    const chips = () =>
+      screen
+        .getAllByRole('button')
+        .filter((b) => /07:5\d:/.test(b.textContent ?? ''));
+    expect(chips()).toHaveLength(8);
+
+    await user.click(toggle);
+    expect(chips()).toHaveLength(10);
+    expect(
+      screen.getByRole('button', { name: 'show fewer' }),
+    ).toBeTruthy();
+  });
+
+  it('disables a chip whose channel the run lacks, with a reason', () => {
+    render(
+      boardWithChecks(
+        [checkWithOffenses('thrust', [anchor(0)])],
+        ['some.other.channel'],
+      ),
+    );
+    expandCheck('thrust');
+    const chip = screen.getByRole('button', { name: /07:52:00/ });
+    expect((chip as HTMLButtonElement).disabled).toBe(true);
+    expect(chip.getAttribute('title')).toContain('is not in run');
+  });
+
+  it('surfaces the record-time truncation count', () => {
+    render(boardWithChecks([checkWithOffenses('thrust', [anchor(0)], 7)]));
+    expandCheck('thrust');
+    expect(
+      screen.getByText('7 more offenses truncated at record time'),
+    ).toBeTruthy();
+  });
+
+  it('renders a check without offenses exactly as today', () => {
+    render(boardWithChecks([check('PASS', 'clean')]));
+    expect(
+      screen.getByRole('button', { name: /clean/ }).textContent,
+    ).not.toContain('offense');
+    expect(screen.queryByText('offenses')).toBeNull();
   });
 });
 

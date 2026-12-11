@@ -8,8 +8,9 @@ import {
   type ReactNode,
 } from 'react';
 import { useQuery } from 'urql';
-import { useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import {
+  ArrowElbowDownRightIcon,
   CaretDownIcon,
   CaretRightIcon,
   CheckCircleIcon,
@@ -25,7 +26,17 @@ import type {
   RunningReviewsQuery,
   VerificationStatus,
 } from '@/api/generated/graphql';
-import { reviewQuery, runningReviewsQuery } from '@/api/operations';
+import {
+  MAX_CHIPS_BEFORE_TOGGLE,
+  mergeOffenses,
+  offenseJumpHref,
+  offenseSpanLabel,
+} from '@/api/offenses';
+import {
+  reviewQuery,
+  runChannelsQuery,
+  runningReviewsQuery,
+} from '@/api/operations';
 import { formatSpanDuration, formatTagStamp } from '@/api/tags';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -337,9 +348,63 @@ function ReviewRow({
   );
 }
 
-function CheckRow({ check }: { check: Check }) {
+/** One offense chip (A2's D3): the jump glyph, the merged span's label,
+ * and the channel. Disabled with a reason when the run carries no such
+ * channel — a chip that cannot land is never dead. */
+function OffenseChip({
+  span,
+  runId,
+  checkName,
+  runName,
+  known,
+}: {
+  span: ReturnType<typeof mergeOffenses>[number];
+  runId: string;
+  checkName: string;
+  runName: string;
+  /** False when the run's channel list says the channel is absent; null
+   * while the list has not settled (the chip stays live). */
+  known: boolean | null;
+}) {
+  const navigate = useNavigate();
+  const disabled = known === false;
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={
+        disabled
+          ? `channel "${span.channel}" is not in run "${runName}"`
+          : `jump to Explore at ${offenseSpanLabel(span)}`
+      }
+      onClick={() => navigate(offenseJumpHref(span, runId, checkName))}
+      className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 font-mono text-[0.7rem] text-primary hover:bg-primary/20 disabled:cursor-not-allowed disabled:border-border disabled:bg-transparent disabled:text-muted-foreground disabled:hover:bg-transparent"
+    >
+      <ArrowElbowDownRightIcon className="size-3 shrink-0" aria-hidden="true" />
+      <span>{offenseSpanLabel(span)}</span>
+      <span className="text-muted-foreground">{span.channel}</span>
+    </button>
+  );
+}
+
+function CheckRow({
+  check,
+  runId,
+  runName,
+  channelNames,
+}: {
+  check: Check;
+  runId: string;
+  runName: string;
+  /** The run's channel names while the chip's presence check resolves;
+   * null until the list settles. */
+  channelNames: Set<string> | null;
+}) {
   const [open, setOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const uid = useId();
+  const merged = useMemo(() => mergeOffenses(check.offenses), [check.offenses]);
+  const shown = showAll ? merged : merged.slice(0, MAX_CHIPS_BEFORE_TOGGLE);
   return (
     <div className="border-t border-border first:border-t-0">
       <button
@@ -364,6 +429,18 @@ function CheckRow({ check }: { check: Check }) {
         >
           {check.message}
         </span>
+        {check.offenses.length > 0 && (
+          // The collapsed count chip (A2's addendum): the RAW total of
+          // the stored anchors — merged chips are the expanded row's
+          // business; failures stay scannable without expanding.
+          <span
+            className="shrink-0 rounded-full border border-amber-500/40 px-1.5 py-0.5 text-[0.66rem] text-amber-500"
+            title={`${check.offenses.length} offenses recorded`}
+          >
+            {check.offenses.length} offense
+            {check.offenses.length === 1 ? '' : 's'}
+          </span>
+        )}
         <span
           className="shrink-0 font-mono text-[0.68rem] text-muted-foreground"
           title={formatTagStamp(check.recordedAt)}
@@ -386,6 +463,44 @@ function CheckRow({ check }: { check: Check }) {
             {formatJson(check.details)}
           </pre>
         )}
+        {check.offenses.length > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-[0.68rem] tracking-wide text-muted-foreground uppercase">
+              offenses
+            </span>
+            {shown.map((span, index) => (
+              <OffenseChip
+                key={`${span.from}-${index}`}
+                span={span}
+                runId={runId}
+                checkName={check.check}
+                runName={runName}
+                known={
+                  channelNames === null
+                    ? null
+                    : channelNames.has(span.channel)
+                }
+              />
+            ))}
+            {merged.length > MAX_CHIPS_BEFORE_TOGGLE && (
+              <button
+                type="button"
+                onClick={() => setShowAll(!showAll)}
+                className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[0.68rem] text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                {showAll
+                  ? 'show fewer'
+                  : `show all (${merged.length})`}
+              </button>
+            )}
+          </div>
+        )}
+        {check.offensesTruncated > 0 && (
+          <p className="mt-1.5 text-muted-foreground">
+            {check.offensesTruncated} more offenses truncated at record
+            time
+          </p>
+        )}
       </div>
     </div>
   );
@@ -395,10 +510,16 @@ function VerificationSection({
   verification,
   open,
   onToggle,
+  runId,
+  runName,
+  channelNames,
 }: {
   verification: Verification;
   open: boolean;
   onToggle: () => void;
+  runId: string;
+  runName: string;
+  channelNames: Set<string> | null;
 }) {
   const uid = useId();
   const counts = checkCounts(verification.checks);
@@ -433,6 +554,9 @@ function VerificationSection({
           <CheckRow
             key={`${check.check}-${check.recordedAt}-${index}`}
             check={check}
+            runId={runId}
+            runName={runName}
+            channelNames={channelNames}
           />
         ))}
       </div>
@@ -467,6 +591,23 @@ function ReviewDetail({
     detail.verifications.flatMap((v) => v.checks),
   );
   const properties = parseMetadata(detail.metadata);
+
+  // The offense chips' presence check (A2's D3): a chip for a channel the
+  // run does not carry is disabled with a reason, never dead. The run's
+  // channels load only when some check actually carries offenses — the
+  // common review pays nothing for them.
+  const needsChannels = detail.verifications.some((v) =>
+    v.checks.some((c) => c.offenses.length > 0),
+  );
+  const [channelsState] = useQuery({
+    query: runChannelsQuery,
+    variables: { runId: detail.runId },
+    pause: !needsChannels,
+  });
+  const channelNames =
+    channelsState.data === undefined
+      ? null
+      : new Set(channelsState.data.runChannels.map((c) => c.name));
   const running = detail.status === 'RUNNING';
   const duration = running
     ? formatSpanDuration(detail.startedAt, nowIso)
@@ -555,6 +696,9 @@ function ReviewDetail({
               key={verification.name}
               verification={verification}
               open={openVerifications.has(verification.name)}
+              runId={detail.runId}
+              runName={detail.run.name}
+              channelNames={channelNames}
               onToggle={() =>
                 setOpenVerifications((prev) => {
                   const next = new Set(prev);
