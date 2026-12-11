@@ -51,6 +51,14 @@ type Blob struct {
 	DataLocation string     `json:"data_location"`
 }
 
+type CreateReviewInput struct {
+	RunID         string  `json:"runId"`
+	Name          string  `json:"name"`
+	SchemaVersion *int32  `json:"schemaVersion,omitempty"`
+	Metadata      *string `json:"metadata,omitempty"`
+	StartedAt     *string `json:"startedAt,omitempty"`
+}
+
 type IngestJob struct {
 	ID               string          `json:"id"`
 	Run              *Run            `json:"run"`
@@ -134,6 +142,50 @@ type PlotSnapshotInput struct {
 }
 
 type Query struct {
+}
+
+type RecordCheckResultInput struct {
+	ReviewID     string         `json:"reviewId"`
+	Verification string         `json:"verification"`
+	Check        string         `json:"check"`
+	Params       *string        `json:"params,omitempty"`
+	Status       CheckStatus    `json:"status"`
+	Severity     *CheckSeverity `json:"severity,omitempty"`
+	Message      string         `json:"message"`
+	Details      *string        `json:"details,omitempty"`
+	RecordedAt   *string        `json:"recordedAt,omitempty"`
+}
+
+type Review struct {
+	ID            string                `json:"id"`
+	RunID         string                `json:"runId"`
+	Run           *Run                  `json:"run"`
+	Name          string                `json:"name"`
+	Status        ReviewStatus          `json:"status"`
+	Verdict       *ReviewVerdict        `json:"verdict,omitempty"`
+	StartedAt     string                `json:"startedAt"`
+	FinishedAt    *string               `json:"finishedAt,omitempty"`
+	Metadata      string                `json:"metadata"`
+	SchemaVersion int32                 `json:"schemaVersion"`
+	Verifications []*ReviewVerification `json:"verifications"`
+}
+
+type ReviewCheck struct {
+	Verification string        `json:"verification"`
+	Check        string        `json:"check"`
+	Params       string        `json:"params"`
+	Status       CheckStatus   `json:"status"`
+	Severity     CheckSeverity `json:"severity"`
+	Message      string        `json:"message"`
+	Details      *string       `json:"details,omitempty"`
+	RecordedAt   string        `json:"recordedAt"`
+}
+
+type ReviewVerification struct {
+	Name            string             `json:"name"`
+	Status          VerificationStatus `json:"status"`
+	FirstRecordedAt string             `json:"firstRecordedAt"`
+	Checks          []*ReviewCheck     `json:"checks"`
 }
 
 type RoleState struct {
@@ -267,6 +319,92 @@ type UserState struct {
 	HiddenPresets []string     `json:"hiddenPresets"`
 }
 
+type CheckSeverity string
+
+const (
+	CheckSeverityError   CheckSeverity = "ERROR"
+	CheckSeverityWarning CheckSeverity = "WARNING"
+)
+
+var AllCheckSeverity = []CheckSeverity{
+	CheckSeverityError,
+	CheckSeverityWarning,
+}
+
+func (e CheckSeverity) IsValid() bool {
+	switch e {
+	case CheckSeverityError, CheckSeverityWarning:
+		return true
+	}
+	return false
+}
+
+func (e CheckSeverity) String() string {
+	return string(e)
+}
+
+func (e *CheckSeverity) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = CheckSeverity(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid CheckSeverity", str)
+	}
+	return nil
+}
+
+func (e CheckSeverity) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type CheckStatus string
+
+const (
+	CheckStatusPass  CheckStatus = "PASS"
+	CheckStatusFail  CheckStatus = "FAIL"
+	CheckStatusError CheckStatus = "ERROR"
+	CheckStatusSkip  CheckStatus = "SKIP"
+)
+
+var AllCheckStatus = []CheckStatus{
+	CheckStatusPass,
+	CheckStatusFail,
+	CheckStatusError,
+	CheckStatusSkip,
+}
+
+func (e CheckStatus) IsValid() bool {
+	switch e {
+	case CheckStatusPass, CheckStatusFail, CheckStatusError, CheckStatusSkip:
+		return true
+	}
+	return false
+}
+
+func (e CheckStatus) String() string {
+	return string(e)
+}
+
+func (e *CheckStatus) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = CheckStatus(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid CheckStatus", str)
+	}
+	return nil
+}
+
+func (e CheckStatus) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
 type IngestJobStatus string
 
 const (
@@ -309,6 +447,90 @@ func (e *IngestJobStatus) UnmarshalGQL(v any) error {
 }
 
 func (e IngestJobStatus) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type ReviewStatus string
+
+const (
+	ReviewStatusRunning  ReviewStatus = "RUNNING"
+	ReviewStatusComplete ReviewStatus = "COMPLETE"
+)
+
+var AllReviewStatus = []ReviewStatus{
+	ReviewStatusRunning,
+	ReviewStatusComplete,
+}
+
+func (e ReviewStatus) IsValid() bool {
+	switch e {
+	case ReviewStatusRunning, ReviewStatusComplete:
+		return true
+	}
+	return false
+}
+
+func (e ReviewStatus) String() string {
+	return string(e)
+}
+
+func (e *ReviewStatus) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ReviewStatus(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ReviewStatus", str)
+	}
+	return nil
+}
+
+func (e ReviewStatus) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type ReviewVerdict string
+
+const (
+	ReviewVerdictPass       ReviewVerdict = "PASS"
+	ReviewVerdictFail       ReviewVerdict = "FAIL"
+	ReviewVerdictIncomplete ReviewVerdict = "INCOMPLETE"
+)
+
+var AllReviewVerdict = []ReviewVerdict{
+	ReviewVerdictPass,
+	ReviewVerdictFail,
+	ReviewVerdictIncomplete,
+}
+
+func (e ReviewVerdict) IsValid() bool {
+	switch e {
+	case ReviewVerdictPass, ReviewVerdictFail, ReviewVerdictIncomplete:
+		return true
+	}
+	return false
+}
+
+func (e ReviewVerdict) String() string {
+	return string(e)
+}
+
+func (e *ReviewVerdict) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ReviewVerdict(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ReviewVerdict", str)
+	}
+	return nil
+}
+
+func (e ReviewVerdict) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 
@@ -395,5 +617,52 @@ func (e *RoleScope) UnmarshalGQL(v any) error {
 }
 
 func (e RoleScope) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type VerificationStatus string
+
+const (
+	VerificationStatusPass    VerificationStatus = "PASS"
+	VerificationStatusFail    VerificationStatus = "FAIL"
+	VerificationStatusError   VerificationStatus = "ERROR"
+	VerificationStatusWarning VerificationStatus = "WARNING"
+	VerificationStatusSkip    VerificationStatus = "SKIP"
+)
+
+var AllVerificationStatus = []VerificationStatus{
+	VerificationStatusPass,
+	VerificationStatusFail,
+	VerificationStatusError,
+	VerificationStatusWarning,
+	VerificationStatusSkip,
+}
+
+func (e VerificationStatus) IsValid() bool {
+	switch e {
+	case VerificationStatusPass, VerificationStatusFail, VerificationStatusError, VerificationStatusWarning, VerificationStatusSkip:
+		return true
+	}
+	return false
+}
+
+func (e VerificationStatus) String() string {
+	return string(e)
+}
+
+func (e *VerificationStatus) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = VerificationStatus(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid VerificationStatus", str)
+	}
+	return nil
+}
+
+func (e VerificationStatus) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }

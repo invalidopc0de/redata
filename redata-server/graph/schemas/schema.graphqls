@@ -253,6 +253,150 @@ type Annotation {
   updatedAt: String!
 }
 
+#
+# Reviews (reviews design D1-D12): the wire vocabulary is pyreviewer's —
+# check status pass/fail/error/skip, severity error/warning, verdict
+# pass/fail/incomplete, lifecycle running → complete — and reData owns the
+# server side. createReview ← review_started, recordCheckResult ←
+# result_recorded, finishReview ← review_finished. There is no verifications
+# table: a verification exists the moment its first check row lands
+# (derived, ordered by first-recorded), and its status is the aggregate
+# over its checks (D3). Check recording is idempotent on the natural key
+# (D8): a retried mutation cannot duplicate a check row.
+#
+
+# A review's lifecycle (D3): running from createReview until finishReview.
+# pyreviewer's PENDING state never crosses the wire — review_started fires
+# as the review begins running.
+enum ReviewStatus {
+  RUNNING
+  COMPLETE
+}
+
+# A finished review's overall verdict (pyreviewer's Verdict).
+enum ReviewVerdict {
+  PASS
+  FAIL
+  INCOMPLETE
+}
+
+# A check result's state (pyreviewer's Status).
+enum CheckStatus {
+  PASS
+  FAIL
+  ERROR
+  SKIP
+}
+
+# A check's severity (pyreviewer's Severity): error (the default — an
+# ERROR-severity FAIL fails the review's verdict) or warning (visible,
+# never verdict-changing).
+enum CheckSeverity {
+  ERROR
+  WARNING
+}
+
+# A verification's status: the D3 aggregate over its checks — any
+# ERROR-severity FAIL → FAIL; else any ERROR status → ERROR; else any
+# FAIL at warning severity → WARNING; else any PASS → PASS; else SKIP.
+enum VerificationStatus {
+  PASS
+  FAIL
+  ERROR
+  WARNING
+  SKIP
+}
+
+# One recorded check result (reviews design D2). Its identity is the
+# natural key — review, verification, check, params, recorded_at (D8);
+# there is no surrogate id.
+type ReviewCheck {
+  verification: String!
+  check: String!
+  # The check's params as a JSON string (pyreviewer's CheckResult.params);
+  # "{}" when the check carries none.
+  params: String!
+  status: CheckStatus!
+  severity: CheckSeverity!
+  message: String!
+  # Structured evidence as a JSON string; null when the check recorded
+  # none.
+  details: String
+  recordedAt: String!
+}
+
+# A review's verification, derived from its check rows (D2): it exists the
+# moment its first check lands, ordered by first-recorded. Its status is
+# the aggregate over its checks (D3).
+type ReviewVerification {
+  name: String!
+  status: VerificationStatus!
+  firstRecordedAt: String!
+  checks: [ReviewCheck!]!
+}
+
+# One review session against a run. The status is the client's lifecycle;
+# the verdict is null until the review finishes. schemaVersion rides per
+# review (D9): stored and reported, never rejected — pyreviewer's
+# SCHEMA_VERSION starts at 1. Producer identity (pyreviewer's own
+# review_id) lives in metadata under "producer_id" (D10).
+type Review {
+  id: ID!
+  runId: ID!
+  run: Run!
+  name: String!
+  status: ReviewStatus!
+  verdict: ReviewVerdict
+  startedAt: String!
+  finishedAt: String
+  # The review's metadata object as a JSON string ("{}" when none).
+  metadata: String!
+  schemaVersion: Int!
+  # The review's verifications, derived from the check rows and ordered by
+  # first-recorded (D2), each with its checks.
+  verifications: [ReviewVerification!]!
+}
+
+# Review creation (reviews design D1): createReview ← review_started. Any
+# authenticated user may drive the lifecycle (D7 — no role gate in v1);
+# there is no delete mutation in v1.
+input CreateReviewInput {
+  runId: ID!
+  name: String!
+  # pyreviewer's SCHEMA_VERSION; defaults to 1 (D9). Stored and reported,
+  # never rejected.
+  schemaVersion: Int
+  # The review's metadata object as a JSON string; defaults to "{}". The
+  # sink adapter records pyreviewer's review_id under "producer_id" (D10).
+  metadata: String
+  # When the review started (RFC3339; the review_started event carries
+  # it); defaults to the server's clock.
+  startedAt: String
+}
+
+# Check recording (reviews design D1/D8): recordCheckResult ←
+# result_recorded (the CheckResult dict). Idempotent on the natural key —
+# a retried mutation cannot duplicate the check row.
+input RecordCheckResultInput {
+  reviewId: ID!
+  verification: String!
+  check: String!
+  # The check's params as a JSON string; defaults to "{}".
+  params: String
+  status: CheckStatus!
+  # Defaults to ERROR (pyreviewer's default severity).
+  severity: CheckSeverity
+  message: String!
+  # Structured evidence as a JSON string; null records none.
+  details: String
+  # The result's recorded time (RFC3339; pyreviewer's CheckResult.
+  # timestamp). Part of the natural key (D8): a retried mutation resends
+  # the same value and cannot duplicate the row. Absent = the server's
+  # clock, which makes a retry non-idempotent — the sink adapter always
+  # supplies the event's timestamp.
+  recordedAt: String
+}
+
 # Tag creation input (annotations design D2). Rejections per REQ-ann.create
 # surface as GraphQL errors with the verbatim reason: empty name,
 # unparseable time, end before start, unknown run or channel.
@@ -354,6 +498,17 @@ type Query {
   # The run's tags, ordered by start then name (annotations design D2).
   # An unknown run is a "run not found" error (the runChannels convention).
   annotations(runId: ID!): [Annotation!]!
+  # Every running review (reviews design D4/D5 — the board's column 1),
+  # oldest first. The board polls this while any review runs (D4).
+  runningReviews: [Review!]!
+  # One review with its derived verifications and their checks; null when
+  # unknown (the plotSnapshot not-found convention — the board's deep link
+  # lands on a not-found state).
+  review(id: ID!): Review
+  # Every review of one run — running and finished — newest first (reviews
+  # design D6: the Run info section groups them by status). An unknown run
+  # is a "run not found" error (the annotations convention).
+  reviews(runId: ID!): [Review!]!
   # The account's API tokens (auth design "API tokens"): name and issue
   # date only — the plaintext is shown once at issue and never read back.
   apiTokens: [ApiToken!]!
@@ -394,6 +549,15 @@ type Mutation {
   createAnnotation(input: AnnotationInput!): Annotation!
   updateAnnotation(id: ID!, name: String, metadata: [KeyValueInput!]): Annotation!
   deleteAnnotation(id: ID!): Boolean!
+  # Review lifecycle (reviews design D1): createReview ← review_started,
+  # recordCheckResult ← result_recorded, finishReview ← review_finished.
+  # Any authenticated user may drive them (D7 — no role gate in v1); there
+  # is no delete mutation in v1.
+  createReview(input: CreateReviewInput!): Review!
+  # Idempotent on the natural key (D8): a retried mutation cannot duplicate
+  # the check row.
+  recordCheckResult(input: RecordCheckResultInput!): ReviewCheck!
+  finishReview(id: ID!, verdict: ReviewVerdict!, finishedAt: String): Review!
   # API token issue (auth design "API tokens"): the plaintext rides the
   # answer ONCE — the store keeps only its sha256, and no later read
   # returns it. No scopes in v1: a token is the user's full access.

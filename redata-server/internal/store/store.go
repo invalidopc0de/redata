@@ -725,6 +725,151 @@ type AuthStateStore interface {
 	PutAuthState(ctx context.Context, subject string, st AuthState) error
 }
 
+// ReviewStatus is a review's lifecycle state (reviews design D3): running
+// from createReview until finishReview. pyreviewer's PENDING state never
+// crosses the wire — the review_started event fires as the review begins
+// running — so the store holds the two states the stream can express.
+type ReviewStatus string
+
+const (
+	ReviewStatusRunning  ReviewStatus = "running"
+	ReviewStatusComplete ReviewStatus = "complete"
+)
+
+// ReviewVerdict is a finished review's overall verdict (pyreviewer's
+// Verdict): pass, fail, or incomplete (could not be fully evaluated —
+// ERROR-status results).
+type ReviewVerdict string
+
+const (
+	ReviewVerdictPass       ReviewVerdict = "pass"
+	ReviewVerdictFail       ReviewVerdict = "fail"
+	ReviewVerdictIncomplete ReviewVerdict = "incomplete"
+)
+
+// CheckStatus is a check result's state (pyreviewer's Status): pass, fail
+// (criterion violated), error (could not evaluate), or skip (not
+// applicable).
+type CheckStatus string
+
+const (
+	CheckStatusPass  CheckStatus = "pass"
+	CheckStatusFail  CheckStatus = "fail"
+	CheckStatusError CheckStatus = "error"
+	CheckStatusSkip  CheckStatus = "skip"
+)
+
+// CheckSeverity is a check's severity (pyreviewer's Severity): error (the
+// default — an ERROR-severity FAIL fails the review's verdict) or warning
+// (visible, never verdict-changing).
+type CheckSeverity string
+
+const (
+	CheckSeverityError   CheckSeverity = "error"
+	CheckSeverityWarning CheckSeverity = "warning"
+)
+
+// Review is one review session against a run (reviews design D1/D2). The
+// status is the client's lifecycle (running until finishReview); the
+// verdict is null until the review finishes. Metadata is the review's
+// metadata object as raw JSONB bytes — pyreviewer's review metadata plus
+// the producer's own review_id under "producer_id" (D10). SchemaVersion
+// rides per review (D9): stored and reported, never rejected.
+type Review struct {
+	ID            uuid.UUID
+	RunID         uuid.UUID
+	Name          string
+	Status        ReviewStatus
+	Verdict       *ReviewVerdict
+	StartedAt     time.Time
+	FinishedAt    *time.Time
+	Metadata      []byte
+	SchemaVersion int
+}
+
+// ReviewCreate is the input for CreateReview. Metadata nil stores as "{}";
+// SchemaVersion zero stores as 1 (pyreviewer's SCHEMA_VERSION starts at 1).
+type ReviewCreate struct {
+	RunID         uuid.UUID
+	Name          string
+	StartedAt     time.Time
+	Metadata      []byte
+	SchemaVersion int
+}
+
+// ReviewCheck is one recorded check result (reviews design D2). Its
+// identity is the natural key — review, verification, check, params,
+// recorded_at (D8): there is no surrogate id, and a retried mutation
+// resends the same event without duplicating the row. Params is raw JSONB
+// bytes, never nil ("{}" when the check carries none — the column is NOT
+// NULL so the unique key covers it); Details is raw JSONB bytes, nil when
+// the check recorded none.
+type ReviewCheck struct {
+	ReviewID     uuid.UUID
+	Verification string
+	Check        string
+	Params       []byte
+	Status       CheckStatus
+	Severity     CheckSeverity
+	Message      string
+	Details      []byte
+	RecordedAt   time.Time
+}
+
+// ReviewCheckCreate is the input for RecordCheckResult. Params nil stores
+// as "{}"; Severity empty stores as error (pyreviewer's default);
+// RecordedAt zero stamps the server's clock (which makes a retry
+// non-idempotent — the sink adapter always supplies the event's
+// timestamp, reviews design D8).
+type ReviewCheckCreate struct {
+	ReviewID     uuid.UUID
+	Verification string
+	Check        string
+	Params       []byte
+	Status       CheckStatus
+	Severity     CheckSeverity
+	Message      string
+	Details      []byte
+	RecordedAt   time.Time
+}
+
+// ReviewStore persists reviews and their check results (reviews design
+// D2). Verifications are NOT stored: a verification exists the moment its
+// first check row lands (D2), and the read side derives them from the
+// check rows.
+type ReviewStore interface {
+	// CreateReview inserts a review in status running. ErrNotFound if the
+	// run does not exist.
+	CreateReview(ctx context.Context, in ReviewCreate) (Review, error)
+	// GetReview returns one review. ErrNotFound if missing.
+	GetReview(ctx context.Context, id uuid.UUID) (Review, error)
+	// ListRunningReviews returns every running review, oldest first (the
+	// board's column 1, reviews design D4/D5).
+	ListRunningReviews(ctx context.Context) ([]Review, error)
+	// ListReviewsForRun returns a run's reviews — running and finished —
+	// newest first (reviews design D6). An unknown run yields an empty
+	// list, not an error (the resolver checks the run's existence to keep
+	// the loud-reference convention).
+	ListReviewsForRun(ctx context.Context, runID uuid.UUID) ([]Review, error)
+	// FinishReview completes a running review with its verdict and stamps
+	// the finish time. Finishing an already-complete review overwrites the
+	// verdict and time (a retried review_finished event carries the same
+	// values; a different verdict is a client fault the server does not
+	// police in v1). ErrNotFound if missing.
+	FinishReview(ctx context.Context, id uuid.UUID, verdict ReviewVerdict, finishedAt time.Time) (Review, error)
+	// RecordCheckResult upserts a check result on the natural key (reviews
+	// design D8): a retried mutation cannot duplicate the row. The first
+	// write wins — a conflict returns the stored row unchanged. ErrNotFound
+	// if the review does not exist.
+	RecordCheckResult(ctx context.Context, in ReviewCheckCreate) (ReviewCheck, error)
+	// ListReviewChecks returns a review's check results ordered by
+	// recorded time, then verification, then check name — the order the
+	// board renders in and the verification derivation groups on (first
+	// appearance in this order IS first-recorded, D2). An unknown review
+	// yields an empty list, not an error.
+	ListReviewChecks(ctx context.Context, reviewID uuid.UUID) ([]ReviewCheck, error)
+}
+
 // Compile-time checks that the PostgreSQL store satisfies the interfaces.
 var (
 	_ SystemStore       = (*Postgres)(nil)
@@ -738,4 +883,5 @@ var (
 	_ AuthTokenStore    = (*Postgres)(nil)
 	_ RoleStore         = (*Postgres)(nil)
 	_ AuthStateStore    = (*Postgres)(nil)
+	_ ReviewStore       = (*Postgres)(nil)
 )
