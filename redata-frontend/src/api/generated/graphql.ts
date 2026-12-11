@@ -333,7 +333,7 @@ export type ReviewQueryVariables = Exact<{
 }>;
 
 
-export type ReviewQuery = { review: { id: string, runId: string, name: string, status: ReviewStatus, verdict: ReviewVerdict | null, startedAt: string, finishedAt: string | null, metadata: string, schemaVersion: number, run: { id: string, name: string }, verifications: Array<{ name: string, status: VerificationStatus, firstRecordedAt: string, checks: Array<{ verification: string, check: string, params: string, status: CheckStatus, severity: CheckSeverity, message: string, details: string | null, recordedAt: string }> }> } | null };
+export type ReviewQuery = { review: { id: string, runId: string, name: string, status: ReviewStatus, verdict: ReviewVerdict | null, startedAt: string, finishedAt: string | null, metadata: string, schemaVersion: number, run: { id: string, name: string }, verifications: Array<{ name: string, status: VerificationStatus, firstRecordedAt: string, checks: Array<{ verification: string, check: string, params: string, status: CheckStatus, severity: CheckSeverity, message: string, details: string | null, recordedAt: string, offensesTruncated: number, offenses: Array<{ channel: string, from: string, to: string | null }> }> }> } | null };
 
 export type ReviewsQueryVariables = Exact<{
   runId: string | number;
