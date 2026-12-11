@@ -79,6 +79,7 @@ def channel(name: str = "thrust", ts_min=T_MIN, ts_max=T_MAX, cid: str | None = 
         unit="lbf",
         source_column=f"{name} [lbf]",
         value_type="double",
+        metadata=None,
         row_count=600,
         ts_min=ts_min,
         ts_max=ts_max,
