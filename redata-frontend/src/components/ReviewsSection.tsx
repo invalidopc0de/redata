@@ -1,13 +1,14 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from 'urql';
 import { Link } from 'react-router';
-import { WarningOctagonIcon } from '@phosphor-icons/react';
+import { TrashIcon, WarningOctagonIcon } from '@phosphor-icons/react';
 import type { ReviewsQuery } from '@/api/generated/graphql';
 import { reviewsQuery } from '@/api/operations';
 import { formatTagStamp } from '@/api/tags';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Spinner } from '@/components/ui/spinner';
+import { ReviewDeleteDialog } from '@/components/ReviewDeleteDialog';
 
 // The Run info Reviews section (reviews design D6): every review of the
 // run, grouped by status — running / complete-pass / complete-fail /
@@ -15,6 +16,11 @@ import { Spinner } from '@/components/ui/spinner';
 // (/reviews?review=<id>). The section fetches on mount; the board is the
 // live surface (D4's polling lives there), so a review that settles while
 // this page is open refreshes on the next visit.
+//
+// Amendment A5 adds the deletion control: every row carries a delete
+// button opening the confirm dialog (the gate is creator-or-admin, the
+// server's refusal surfacing its reason in the dialog — the tag-management
+// idiom; the control is not client-gated, as the tag controls are not).
 
 type ReviewRow = ReviewsQuery['reviews'][number];
 
@@ -88,8 +94,10 @@ function VerdictBadge({ review }: { review: ReviewRow }) {
  * resolves runs before rendering this, so it rarely fires.
  */
 export function ReviewsSection({ runId }: { runId: string }) {
-  const [state] = useQuery({ query: reviewsQuery, variables: { runId } });
+  const [state, refetch] = useQuery({ query: reviewsQuery, variables: { runId } });
   const reviews = useMemo(() => state.data?.reviews ?? [], [state.data]);
+  // The review whose deletion is pending (A5); non-null opens the dialog.
+  const [pending, setPending] = useState<ReviewRow | null>(null);
 
   const loading = state.fetching && !state.data;
   const error = state.error;
@@ -133,11 +141,11 @@ export function ReviewsSection({ runId }: { runId: string }) {
                 {rows.map((review) => (
                   <li
                     key={review.id}
-                    className="border-b border-border last:border-b-0"
+                    className="flex items-stretch border-b border-border last:border-b-0"
                   >
                     <Link
                       to={`/reviews?review=${review.id}`}
-                      className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-xs hover:bg-accent"
+                      className="flex min-w-0 flex-1 items-center justify-between gap-2 px-2 py-1.5 text-left text-xs hover:bg-accent"
                     >
                       <span className="truncate font-medium">
                         {review.name}
@@ -152,12 +160,29 @@ export function ReviewsSection({ runId }: { runId: string }) {
                         </span>
                       </span>
                     </Link>
+                    <button
+                      type="button"
+                      aria-label={`Delete review ${review.name}`}
+                      onClick={() => setPending(review)}
+                      className="shrink-0 px-2 text-muted-foreground hover:bg-accent hover:text-destructive"
+                    >
+                      <TrashIcon className="size-3.5" aria-hidden="true" />
+                    </button>
                   </li>
                 ))}
               </ul>
             </div>
           );
         })}
+
+      <ReviewDeleteDialog
+        review={pending}
+        onClose={() => setPending(null)}
+        onDeleted={() => {
+          setPending(null);
+          void refetch();
+        }}
+      />
     </section>
   );
 }

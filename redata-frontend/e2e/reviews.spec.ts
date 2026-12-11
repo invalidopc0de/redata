@@ -1,6 +1,7 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import {
   AUTH_STATE,
+  COPILOT,
   createRun,
   deleteRunById,
   expectNoViolations,
@@ -534,5 +535,161 @@ test.describe('reviews board', () => {
     await page.goto(`/run/${run.id}`);
     await expect(page.getByRole('region', { name: 'Reviews' })).toBeVisible();
     await expectNoViolations(page, 'run info reviews section');
+  });
+});
+
+// Amendment A5: deleting a review from the Run info UI — the first review
+// mutation that destroys evidence. Each test carries its own review so the
+// deletion test cannot starve the refusal or axe pins.
+test.describe('review deletion (amendment A5)', () => {
+  let run: { id: string; name: string };
+
+  test.beforeAll(async ({ playwright }) => {
+    const api = await playwright.request.newContext({
+      baseURL,
+      storageState: AUTH_STATE,
+    });
+    try {
+      const name = uniqueName('e2e review delete');
+      const id = await createRun(api, name);
+      run = { id, name };
+    } finally {
+      await api.dispose();
+    }
+  });
+
+  test.afterAll(async ({ playwright }) => {
+    const api = await playwright.request.newContext({
+      baseURL,
+      storageState: AUTH_STATE,
+    });
+    try {
+      if (run) await deleteRunById(api, run.id);
+    } finally {
+      await api.dispose();
+    }
+  });
+
+  /** A review with the given check count, created through the API. */
+  async function reviewWithChecks(
+    api: APIRequestContext,
+    name: string,
+    checks: number,
+  ): Promise<string> {
+    const reviewId = await createReviewViaApi(api, run.id, name);
+    for (let i = 0; i < checks; i += 1) {
+      await recordCheckViaApi(
+        api,
+        reviewId,
+        'structural',
+        `check-${i}`,
+        'PASS',
+        'ERROR',
+        `Check ${i} of ${name}`,
+      );
+    }
+    return reviewId;
+  }
+
+  test('the row confirms the deletion, then the review and its checks are gone', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    const reviewId = await reviewWithChecks(page.request, 'delete me review', 2);
+
+    await page.goto(`/run/${run.id}`);
+    const section = page.getByRole('region', { name: 'Reviews' });
+    const row = section.getByRole('link', { name: /delete me review/ });
+    await expect(row).toBeVisible();
+
+    // The confirm dialog names the review, its check count, and the
+    // permanence — the deletion is not recreatable, so it gets the
+    // ceremony saved views do not.
+    await section
+      .getByRole('button', { name: 'Delete review delete me review' })
+      .click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('delete me review');
+    await expect(dialog).toContainText('2 recorded checks');
+    await expect(dialog).toContainText('This cannot be undone.');
+
+    // Cancel leaves the review alone.
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(row).toBeVisible();
+
+    // Confirm deletes: the row leaves the section...
+    await section
+      .getByRole('button', { name: 'Delete review delete me review' })
+      .click();
+    await dialog.getByRole('button', { name: 'Delete' }).click();
+    await expect(
+      section.getByRole('link', { name: /delete me review/ }),
+    ).toHaveCount(0);
+
+    // ...and the review query misses loudly — the checks went with it (the
+    // cascade is the store's contract, pinned there).
+    const data = await gql<{ review: { id: string } | null }>(
+      page.request,
+      'query($id: ID!) { review(id: $id) { id } }',
+      { id: reviewId },
+    );
+    expect(data.review).toBeNull();
+
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('a non-creator non-admin is refused with the reason', async ({
+    browser,
+    request,
+  }) => {
+    // Copilot signs in through the real IdP form (the rbac spec's
+    // pattern): an explicitly anonymous context, because the config-level
+    // storageState would otherwise hand it the pilot session.
+    const copilotContext = await browser.newContext({
+      storageState: ANONYMOUS,
+    });
+    const copilotPage = await copilotContext.newPage();
+    await copilotPage.goto('/login');
+    await copilotPage.getByRole('link', { name: 'Sign in' }).click();
+    await copilotPage.fill('#username', COPILOT.username);
+    await copilotPage.fill('#password', COPILOT.password);
+    await copilotPage.click('#kc-login');
+    await expect(
+      copilotPage.getByRole('button', { name: 'Account' }),
+    ).toBeVisible();
+
+    // The review belongs to pilot (the config-level session — the
+    // creator); copilot holds no role on the instance — the gate refuses
+    // with the creator-or-admin reason.
+    const reviewId = await reviewWithChecks(request, 'pilot-owned review', 0);
+    const res = await copilotContext.request.post('/query', {
+      data: {
+        query: 'mutation($id: ID!) { deleteReview(id: $id) }',
+        variables: { id: reviewId },
+      },
+    });
+    const body = (await res.json()) as {
+      errors?: { message: string }[];
+    };
+    expect(body.errors?.[0]?.message).toContain(
+      'requires being its creator or the admin role',
+    );
+
+    await copilotContext.close();
+  });
+
+  test('the confirm dialog passes axe WCAG 2.x AA', async ({ page }) => {
+    await reviewWithChecks(page.request, 'axe delete review', 1);
+    await page.goto(`/run/${run.id}`);
+    const section = page.getByRole('region', { name: 'Reviews' });
+    await expect(
+      section.getByRole('link', { name: /axe delete review/ }),
+    ).toBeVisible();
+    await section
+      .getByRole('button', { name: 'Delete review axe delete review' })
+      .click();
+    await expect(page.getByRole('alertdialog')).toBeVisible();
+    await expectNoViolations(page, 'review delete dialog');
   });
 });

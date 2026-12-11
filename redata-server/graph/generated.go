@@ -122,6 +122,7 @@ type ComplexityRoot struct {
 		CreateRun          func(childComplexity int, input model.NewRun) int
 		CreateSystem       func(childComplexity int, input model.NewSystem) int
 		DeleteAnnotation   func(childComplexity int, id string) int
+		DeleteReview       func(childComplexity int, id string) int
 		DeleteRun          func(childComplexity int, id string) int
 		DeleteRunProperty  func(childComplexity int, id string) int
 		FinishReview       func(childComplexity int, id string, verdict model.ReviewVerdict, finishedAt *string) int
@@ -191,6 +192,7 @@ type ComplexityRoot struct {
 	}
 
 	Review struct {
+		CreatedBy     func(childComplexity int) int
 		FinishedAt    func(childComplexity int) int
 		ID            func(childComplexity int) int
 		Metadata      func(childComplexity int) int
@@ -339,6 +341,7 @@ type MutationResolver interface {
 	CreateReview(ctx context.Context, input model.CreateReviewInput) (*model.Review, error)
 	RecordCheckResult(ctx context.Context, input model.RecordCheckResultInput) (*model.ReviewCheck, error)
 	FinishReview(ctx context.Context, id string, verdict model.ReviewVerdict, finishedAt *string) (*model.Review, error)
+	DeleteReview(ctx context.Context, id string) (bool, error)
 	IssueAPIToken(ctx context.Context, name string) (*model.APITokenIssue, error)
 	RevokeAPIToken(ctx context.Context, id string) (bool, error)
 	SetRole(ctx context.Context, subject string, scopeType model.RoleScope, scopeID *string, role *model.Role) (bool, error)
@@ -765,6 +768,18 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Mutation.DeleteAnnotation(childComplexity, args["id"].(string)), true
+
+	case "Mutation.deleteReview":
+		if e.complexity.Mutation.DeleteReview == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_deleteReview_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.DeleteReview(childComplexity, args["id"].(string)), true
 
 	case "Mutation.deleteRun":
 		if e.complexity.Mutation.DeleteRun == nil {
@@ -1278,6 +1293,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Query.Users(childComplexity), true
+
+	case "Review.createdBy":
+		if e.complexity.Review.CreatedBy == nil {
+			break
+		}
+
+		return e.complexity.Review.CreatedBy(childComplexity), true
 
 	case "Review.finishedAt":
 		if e.complexity.Review.FinishedAt == nil {
@@ -2159,6 +2181,29 @@ func (ec *executionContext) field_Mutation_deleteAnnotation_args(ctx context.Con
 	return args, nil
 }
 func (ec *executionContext) field_Mutation_deleteAnnotation_argsID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("id"))
+	if tmp, ok := rawArgs["id"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_deleteReview_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Mutation_deleteReview_argsID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
+	return args, nil
+}
+func (ec *executionContext) field_Mutation_deleteReview_argsID(
 	ctx context.Context,
 	rawArgs map[string]any,
 ) (string, error) {
@@ -5876,6 +5921,8 @@ func (ec *executionContext) fieldContext_Mutation_createReview(ctx context.Conte
 				return ec.fieldContext_Review_metadata(ctx, field)
 			case "schemaVersion":
 				return ec.fieldContext_Review_schemaVersion(ctx, field)
+			case "createdBy":
+				return ec.fieldContext_Review_createdBy(ctx, field)
 			case "verifications":
 				return ec.fieldContext_Review_verifications(ctx, field)
 			}
@@ -6032,6 +6079,8 @@ func (ec *executionContext) fieldContext_Mutation_finishReview(ctx context.Conte
 				return ec.fieldContext_Review_metadata(ctx, field)
 			case "schemaVersion":
 				return ec.fieldContext_Review_schemaVersion(ctx, field)
+			case "createdBy":
+				return ec.fieldContext_Review_createdBy(ctx, field)
 			case "verifications":
 				return ec.fieldContext_Review_verifications(ctx, field)
 			}
@@ -6046,6 +6095,61 @@ func (ec *executionContext) fieldContext_Mutation_finishReview(ctx context.Conte
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_finishReview_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_deleteReview(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Mutation_deleteReview(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Mutation().DeleteReview(rctx, fc.Args["id"].(string))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(bool)
+	fc.Result = res
+	return ec.marshalNBoolean2bool(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Mutation_deleteReview(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_deleteReview_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -8185,6 +8289,8 @@ func (ec *executionContext) fieldContext_Query_review(ctx context.Context, field
 				return ec.fieldContext_Review_metadata(ctx, field)
 			case "schemaVersion":
 				return ec.fieldContext_Review_schemaVersion(ctx, field)
+			case "createdBy":
+				return ec.fieldContext_Review_createdBy(ctx, field)
 			case "verifications":
 				return ec.fieldContext_Review_verifications(ctx, field)
 			}
@@ -8264,6 +8370,8 @@ func (ec *executionContext) fieldContext_Query_reviews(ctx context.Context, fiel
 				return ec.fieldContext_Review_metadata(ctx, field)
 			case "schemaVersion":
 				return ec.fieldContext_Review_schemaVersion(ctx, field)
+			case "createdBy":
+				return ec.fieldContext_Review_createdBy(ctx, field)
 			case "verifications":
 				return ec.fieldContext_Review_verifications(ctx, field)
 			}
@@ -9206,6 +9314,47 @@ func (ec *executionContext) fieldContext_Review_schemaVersion(_ context.Context,
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Review_createdBy(ctx context.Context, field graphql.CollectedField, obj *model.Review) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Review_createdBy(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.CreatedBy, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Review_createdBy(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Review",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -15953,6 +16102,13 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "deleteReview":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_deleteReview(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "issueApiToken":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_issueApiToken(ctx, field)
@@ -16745,6 +16901,8 @@ func (ec *executionContext) _Review(ctx context.Context, sel ast.SelectionSet, o
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "createdBy":
+			out.Values[i] = ec._Review_createdBy(ctx, field, obj)
 		case "verifications":
 			out.Values[i] = ec._Review_verifications(ctx, field, obj)
 			if out.Values[i] == graphql.Null {

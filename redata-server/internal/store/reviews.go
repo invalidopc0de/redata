@@ -10,7 +10,7 @@ import (
 // reviewColumns is the shared projection for review reads; the order
 // matches scanReview.
 const reviewColumns = `id, run_id, name, status, verdict, started_at,
-	finished_at, metadata, schema_version`
+	finished_at, metadata, schema_version, created_by`
 
 // reviewCheckColumns is the shared projection for check reads; the order
 // matches scanReviewCheck. `check` is a reserved word: quoted everywhere.
@@ -20,7 +20,8 @@ const reviewCheckColumns = `review_id, verification, "check", params, status,
 func scanReview(scan func(dest ...any) error) (Review, error) {
 	var rv Review
 	if err := scan(&rv.ID, &rv.RunID, &rv.Name, &rv.Status, &rv.Verdict,
-		&rv.StartedAt, &rv.FinishedAt, &rv.Metadata, &rv.SchemaVersion); err != nil {
+		&rv.StartedAt, &rv.FinishedAt, &rv.Metadata, &rv.SchemaVersion,
+		&rv.CreatedBy); err != nil {
 		return Review{}, mapErr(err)
 	}
 	return rv, nil
@@ -57,11 +58,11 @@ func (p *Postgres) CreateReview(ctx context.Context, in ReviewCreate) (Review, e
 	}
 	row := p.pool.QueryRow(ctx,
 		`INSERT INTO redata_reviews
-		 (run_id, name, started_at, metadata, schema_version)
-		 VALUES ($1, $2, $3, $4, $5)
+		 (run_id, name, started_at, metadata, schema_version, created_by)
+		 VALUES ($1, $2, $3, $4, $5, $6)
 		 RETURNING `+reviewColumns,
 		in.RunID, in.Name, in.StartedAt,
-		defaultIfNil(in.Metadata, "{}"), schemaVersion)
+		defaultIfNil(in.Metadata, "{}"), schemaVersion, in.CreatedBy)
 	return scanReview(row.Scan)
 }
 
@@ -123,6 +124,22 @@ func (p *Postgres) FinishReview(ctx context.Context, id uuid.UUID, verdict Revie
 		 RETURNING `+reviewColumns,
 		id, verdict, finishedAt)
 	return scanReview(row.Scan)
+}
+
+// DeleteReview removes a review permanently (reviews design A5). The
+// check rows — and with them their offenses — cascade with it (the
+// foreign key's ON DELETE CASCADE): a review without its checks is not a
+// review. ErrNotFound if missing.
+func (p *Postgres) DeleteReview(ctx context.Context, id uuid.UUID) error {
+	tag, err := p.pool.Exec(ctx,
+		`DELETE FROM redata_reviews WHERE id = $1`, id)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // RecordCheckResult upserts a check result on the natural key (reviews

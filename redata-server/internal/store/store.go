@@ -785,6 +785,10 @@ type Review struct {
 	FinishedAt    *time.Time
 	Metadata      []byte
 	SchemaVersion int
+	// CreatedBy is the creator's IdP subject (reviews design A5: the
+	// delete gate is creator-or-admin); nil for reviews created before
+	// authorship existed — admin-deletable only.
+	CreatedBy *string
 }
 
 // ReviewCreate is the input for CreateReview. Metadata nil stores as "{}";
@@ -795,6 +799,9 @@ type ReviewCreate struct {
 	StartedAt     time.Time
 	Metadata      []byte
 	SchemaVersion int
+	// CreatedBy is the caller's subject, stamped by the resolver (the wall
+	// guarantees it); nil stores NULL.
+	CreatedBy *string
 }
 
 // ReviewCheck is one recorded check result (reviews design D2). Its
@@ -869,6 +876,12 @@ type ReviewStore interface {
 	// values; a different verdict is a client fault the server does not
 	// police in v1). ErrNotFound if missing.
 	FinishReview(ctx context.Context, id uuid.UUID, verdict ReviewVerdict, finishedAt time.Time) (Review, error)
+	// DeleteReview removes a review permanently (reviews design A5): its
+	// check rows — and with them their offenses — cascade with it (the
+	// foreign key), because a review without its checks is not a review.
+	// The gate (creator-or-admin) lives in the resolver. ErrNotFound if
+	// missing.
+	DeleteReview(ctx context.Context, id uuid.UUID) error
 	// RecordCheckResult upserts a check result on the natural key (reviews
 	// design D8): a retried mutation cannot duplicate the row. The first
 	// write wins — a conflict returns the stored row unchanged. ErrNotFound

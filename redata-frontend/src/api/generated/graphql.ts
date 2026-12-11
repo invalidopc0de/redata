@@ -340,7 +340,14 @@ export type ReviewsQueryVariables = Exact<{
 }>;
 
 
-export type ReviewsQuery = { reviews: Array<{ id: string, name: string, status: ReviewStatus, verdict: ReviewVerdict | null, startedAt: string, finishedAt: string | null }> };
+export type ReviewsQuery = { reviews: Array<{ id: string, name: string, status: ReviewStatus, verdict: ReviewVerdict | null, startedAt: string, finishedAt: string | null, createdBy: string | null }> };
+
+export type DeleteReviewMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type DeleteReviewMutation = { deleteReview: boolean };
 
 export type RunReviewOffensesQueryVariables = Exact<{
   runId: string | number;

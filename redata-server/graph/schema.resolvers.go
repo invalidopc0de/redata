@@ -578,12 +578,16 @@ func (r *mutationResolver) CreateReview(ctx context.Context, input model.CreateR
 	}
 	// D7: any authenticated user may drive the review lifecycle — the wall
 	// is the gate; there is no role gate in v1.
+	// The creator rides the row (reviews design A5: the delete gate is
+	// creator-or-admin); the wall guarantees the subject.
+	subject, _ := auth.SubjectFromContext(ctx)
 	review, err := r.ReviewStore.CreateReview(ctx, store.ReviewCreate{
 		RunID:         runID,
 		Name:          name,
 		StartedAt:     startedAt,
 		Metadata:      metadata,
 		SchemaVersion: schemaVersion,
+		CreatedBy:     &subject,
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -710,6 +714,35 @@ func (r *mutationResolver) FinishReview(ctx context.Context, id string, verdict 
 		return nil, internalError("finishReview", err)
 	}
 	return toModelReview(review)
+}
+
+// DeleteReview is the resolver for the deleteReview field: the deletion is
+// permanent (the UI confirms it with the destructive idiom — reviews
+// design A5). The gate is creator-or-admin (NULL author: admin only); the
+// review's check rows — and with them their offenses — cascade with it.
+func (r *mutationResolver) DeleteReview(ctx context.Context, id string) (bool, error) {
+	reviewID, err := parseID(id, "id")
+	if err != nil {
+		return false, err
+	}
+	review, err := r.ReviewStore.GetReview(ctx, reviewID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("review not found")
+		}
+		return false, internalError("deleteReview", err)
+	}
+	if err := r.authorizeReviewDeletion(ctx, review, "deleting this review"); err != nil {
+		return false, err
+	}
+	if err := r.ReviewStore.DeleteReview(ctx, reviewID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// The gate passed; the review went away in the race.
+			return false, errors.New("review not found")
+		}
+		return false, internalError("deleteReview", err)
+	}
+	return true, nil
 }
 
 // IssueAPIToken is the resolver for the issueApiToken field.

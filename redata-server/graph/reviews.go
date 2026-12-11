@@ -46,6 +46,10 @@ func toModelReview(rv store.Review) (*model.Review, error) {
 		finished := rv.FinishedAt.UTC().Format(store.TsBoundLayout)
 		m.FinishedAt = &finished
 	}
+	if rv.CreatedBy != nil {
+		createdBy := *rv.CreatedBy
+		m.CreatedBy = &createdBy
+	}
 	return m, nil
 }
 

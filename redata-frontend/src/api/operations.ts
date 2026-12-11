@@ -18,6 +18,8 @@ import type {
   CreateRunMutationVariables,
   DeleteAnnotationMutation,
   DeleteAnnotationMutationVariables,
+  DeleteReviewMutation,
+  DeleteReviewMutationVariables,
   DeleteRunMutation,
   DeleteRunMutationVariables,
   DeleteRunPropertyMutation,
@@ -747,6 +749,18 @@ export const reviewsQuery: TypedDocumentNode<ReviewsQuery, ReviewsQueryVariables
       }
     }
   `;
+
+// The review deletion (A5): permanent, cascading the review's check rows
+// with it. The gate (creator-or-admin) refuses with the verbatim reason;
+// the UI confirms the deletion before calling.
+export const deleteReviewDocument: TypedDocumentNode<
+  DeleteReviewMutation,
+  DeleteReviewMutationVariables
+> = gql`
+  mutation DeleteReview($id: ID!) {
+    deleteReview(id: $id)
+  }
+`;
 
 // The inspector's Offenses section (amendment A3): the run's reviews with
 // the offense anchors their checks recorded, so Explore can merge them
