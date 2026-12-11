@@ -199,16 +199,12 @@ func (f *fakeReviewStore) GetReview(_ context.Context, id uuid.UUID) (store.Revi
 	return store.Review{}, store.ErrNotFound
 }
 
-func (f *fakeReviewStore) ListRunningReviews(_ context.Context) ([]store.Review, error) {
+func (f *fakeReviewStore) ListAllReviews(_ context.Context) ([]store.Review, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	var out []store.Review
-	for _, rv := range f.reviews {
-		if rv.Status == store.ReviewStatusRunning {
-			out = append(out, rv)
-		}
-	}
+	out := make([]store.Review, len(f.reviews))
+	copy(out, f.reviews)
 	return out, nil
 }
 
@@ -464,21 +460,22 @@ func TestReviewQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// runningReviews: the board's column 1, each row carrying its run.
-	running, err := r.Query().RunningReviews(testContext())
+	// reviews (no runId): the board's column 1 — every review, each row
+	// carrying its run (amendment A4).
+	all, err := r.Query().Reviews(testContext(), nil)
 	if err != nil {
-		t.Fatalf("RunningReviews: %v", err)
+		t.Fatalf("Reviews: %v", err)
 	}
-	if len(running) != 1 || running[0].ID != created.ID {
-		t.Fatalf("RunningReviews = %v, want the one running review", running)
+	if len(all) != 1 || all[0].ID != created.ID {
+		t.Fatalf("Reviews = %v, want the one review", all)
 	}
-	if running[0].Run == nil || running[0].Run.ID != run.ID.String() {
-		t.Errorf("run = %v, want the review's run", running[0].Run)
+	if all[0].Run == nil || all[0].Run.ID != run.ID.String() {
+		t.Errorf("run = %v, want the review's run", all[0].Run)
 	}
 	// The list shape carries the empty verification list; the detail query
 	// derives the real set.
-	if len(running[0].Verifications) != 0 {
-		t.Errorf("verifications = %v, want the empty list on the list shape", running[0].Verifications)
+	if len(all[0].Verifications) != 0 {
+		t.Errorf("verifications = %v, want the empty list on the list shape", all[0].Verifications)
 	}
 
 	// review: the detail payload derives verifications from the check rows.
@@ -503,11 +500,13 @@ func TestReviewQueries(t *testing.T) {
 	}
 
 	// reviews: loud reference on an unknown run.
-	if _, err := r.Query().Reviews(testContext(), uuid.New().String()); err == nil ||
+	unknownRun := uuid.New().String()
+	if _, err := r.Query().Reviews(testContext(), &unknownRun); err == nil ||
 		!strings.Contains(err.Error(), "run not found") {
 		t.Fatalf("err = %v, want the run-not-found reason", err)
 	}
-	byRun, err := r.Query().Reviews(testContext(), run.ID.String())
+	byRunID := run.ID.String()
+	byRun, err := r.Query().Reviews(testContext(), &byRunID)
 	if err != nil {
 		t.Fatalf("Reviews: %v", err)
 	}

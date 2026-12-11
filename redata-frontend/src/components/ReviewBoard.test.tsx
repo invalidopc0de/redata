@@ -5,16 +5,16 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { ReviewBoard } from './ReviewBoard';
 
 // urql's useQuery is the board's only data source: two queries (the
-// running list and the selected review's detail), mocked per document so
+// review list and the selected review's detail), mocked per document so
 // the tests drive each independently and count the poll refetches (D4).
 const mocks = vi.hoisted(() => ({
-  runningDoc: { kind: 'running' },
+  boardDoc: { kind: 'board' },
   detailDoc: { kind: 'detail' },
   channelsDoc: { kind: 'channels' },
-  runningRefetch: vi.fn(),
+  boardRefetch: vi.fn(),
   detailRefetch: vi.fn(),
   channelsRefetch: vi.fn(),
-  runningState: null as unknown,
+  boardState: null as unknown,
   detailState: null as unknown,
   channelsState: null as unknown,
   // The router seam (below): the polling-guard pin holds the selection
@@ -27,8 +27,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('urql', () => ({
   useQuery: ({ query }: { query: unknown }) => {
-    if (query === mocks.runningDoc) {
-      return [mocks.runningState, mocks.runningRefetch];
+    if (query === mocks.boardDoc) {
+      return [mocks.boardState, mocks.boardRefetch];
     }
     if (query === mocks.channelsDoc) {
       return [mocks.channelsState, mocks.channelsRefetch];
@@ -53,7 +53,7 @@ vi.mock('react-router', async (importOriginal) => {
 });
 
 vi.mock('@/api/operations', () => ({
-  runningReviewsQuery: mocks.runningDoc,
+  allReviewsQuery: mocks.boardDoc,
   reviewQuery: mocks.detailDoc,
   runChannelsQuery: mocks.channelsDoc,
 }));
@@ -67,23 +67,44 @@ function LocationProbe() {
 
 const startedAt = '2026-12-11T03:00:00.000000Z';
 
-function runningReview(
+/** A list row in the server's order (newest first). The startedAt defaults
+ * keep the old fixtures stable; order-sensitive tests pass distinct
+ * instants. */
+function reviewRow(
   id: string,
   runId: string,
   runName: string,
   name?: string,
+  overrides: Record<string, unknown> = {},
 ) {
   return {
     id,
     runId,
     run: { id: runId, name: runName },
     name: name ?? `review ${id}`,
-    status: 'RUNNING' as const,
+    status: 'RUNNING',
     verdict: null,
     startedAt,
     finishedAt: null,
     schemaVersion: 1,
+    ...overrides,
   };
+}
+
+function completeRow(
+  id: string,
+  runId: string,
+  runName: string,
+  verdict: string,
+  started: string,
+  finished: string,
+) {
+  return reviewRow(id, runId, runName, `review ${id}`, {
+    status: 'COMPLETE',
+    verdict,
+    startedAt: started,
+    finishedAt: finished,
+  });
 }
 
 function check(status: string, name: string, severity = 'ERROR') {
@@ -142,8 +163,8 @@ function detailReview(
   };
 }
 
-function goodRunning(reviews: unknown[]) {
-  return { data: { runningReviews: reviews }, error: undefined, fetching: false };
+function goodBoard(reviews: unknown[]) {
+  return { data: { reviews }, error: undefined, fetching: false };
 }
 
 function goodDetail(review: unknown) {
@@ -159,10 +180,10 @@ function board(initialEntries = ['/reviews']) {
 }
 
 beforeEach(() => {
-  mocks.runningRefetch.mockClear();
+  mocks.boardRefetch.mockClear();
   mocks.detailRefetch.mockClear();
   mocks.channelsRefetch.mockClear();
-  mocks.runningState = goodRunning([]);
+  mocks.boardState = goodBoard([]);
   mocks.detailState = {
     data: undefined,
     error: undefined,
@@ -183,11 +204,12 @@ afterEach(() => {
 });
 
 describe('ReviewBoard left pane', () => {
-  it('groups running reviews by run', () => {
-    mocks.runningState = goodRunning([
-      runningReview('r1', 'run-a', 'Alpha'),
-      runningReview('r2', 'run-a', 'Alpha', 'second on alpha'),
-      runningReview('r3', 'run-b', 'Beta'),
+  it('groups the reviews by run', () => {
+    // A4: every review, grouped by run — running and complete alike.
+    mocks.boardState = goodBoard([
+      reviewRow('r1', 'run-a', 'Alpha'),
+      reviewRow('r2', 'run-a', 'Alpha', 'second on alpha'),
+      reviewRow('r3', 'run-b', 'Beta'),
     ]);
     render(board());
 
@@ -200,27 +222,50 @@ describe('ReviewBoard left pane', () => {
     expect(names.some((t) => t?.includes('review r3'))).toBe(true);
   });
 
-  it('shows the empty state when no review runs', () => {
+  it('carries no section title; the filter box is the list only chrome', () => {
+    // A4: the visible "Running reviews" title is gone (the list carries
+    // complete reviews, and the runs page carries no section title); the
+    // region keeps its accessible name and the filter box appears.
+    mocks.boardState = goodBoard([reviewRow('r1', 'run-a', 'Alpha')]);
     render(board());
-    expect(screen.getByText('No running reviews.')).toBeTruthy();
+
+    expect(
+      screen.queryByRole('heading', { name: 'Running reviews' }),
+    ).toBeNull();
+    expect(screen.getByRole('complementary', { name: 'Review list' })).toBeTruthy();
+    expect(screen.getByRole('searchbox', { name: 'Filter reviews' })).toBeTruthy();
+  });
+
+  it('shows the empty state when there are no reviews', () => {
+    render(board());
+    expect(screen.getByText('No reviews.')).toBeTruthy();
     // The detail pane prompts for a selection.
     expect(screen.getByText('Select a review.')).toBeTruthy();
   });
 
-  it('auto-selects the first running review when the address carries no selection', () => {
-    // US-review.board's AC: the left pane "groups them by run and selects
-    // the first" — the oldest, the pane's first row — with no click, and
-    // the selection lands in the address (shareable landing state).
-    mocks.runningState = goodRunning([
-      runningReview('r1', 'run-a', 'Alpha'),
-      runningReview('r2', 'run-b', 'Beta'),
+  it('auto-selects the most recent running review, not a newer complete one', () => {
+    // The landing rule under A4's newest-first list: the most recently
+    // started RUNNING review wins over a newer complete review — the
+    // live-ops board lands on what is running.
+    mocks.boardState = goodBoard([
+      completeRow(
+        'c1',
+        'run-b',
+        'Beta',
+        'PASS',
+        '2026-12-11T05:00:00.000000Z',
+        '2026-12-11T05:30:00.000000Z',
+      ),
+      reviewRow('r1', 'run-a', 'Alpha', 'review r1', {
+        startedAt: '2026-12-11T04:00:00.000000Z',
+      }),
     ]);
     mocks.detailState = goodDetail(
       detailReview('r1', 'run-a', 'Alpha', [
         {
           name: 'structural',
           status: 'PASS',
-          firstRecordedAt: startedAt,
+          firstRecordedAt: '2026-12-11T04:00:00.000000Z',
           checks: [check('PASS', 'thrust-in-range')],
         },
       ]),
@@ -235,19 +280,63 @@ describe('ReviewBoard left pane', () => {
     expect(
       screen.getByRole('button', { name: /review r1/ }),
     ).toHaveAttribute('aria-current', 'true');
-    expect(screen.getByRole('button', { name: /review r2/ })).not.toHaveAttribute(
-      'aria-current',
-    );
+    expect(
+      screen.getByRole('button', { name: /review c1/ }),
+    ).not.toHaveAttribute('aria-current');
     expect(screen.getByTestId('loc').textContent).toContain('review=r1');
-    // The detail pane renders the auto-selected review's sections.
-    expect(screen.getByRole('button', { name: /structural/ })).toBeTruthy();
+  });
+
+  it('with nothing running, auto-selects the newest review', () => {
+    mocks.boardState = goodBoard([
+      completeRow(
+        'c1',
+        'run-b',
+        'Beta',
+        'PASS',
+        '2026-12-11T05:00:00.000000Z',
+        '2026-12-11T05:30:00.000000Z',
+      ),
+      completeRow(
+        'c2',
+        'run-a',
+        'Alpha',
+        'FAIL',
+        '2026-12-11T02:00:00.000000Z',
+        '2026-12-11T02:30:00.000000Z',
+      ),
+    ]);
+    render(board());
+
+    // The list's first row (the server's newest first) lands the selection.
+    expect(
+      screen.getByRole('button', { name: /review c1/ }),
+    ).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('a complete row carries its verdict chip so it does not read as stalled', () => {
+    mocks.boardState = goodBoard([
+      completeRow(
+        'c1',
+        'run-a',
+        'Alpha',
+        'INCOMPLETE',
+        '2026-12-11T02:00:00.000000Z',
+        '2026-12-11T02:30:00.000000Z',
+      ),
+    ]);
+    render(board());
+
+    const row = screen.getByRole('button', { name: /review c1/ });
+    expect(row.textContent).toContain('incomplete');
+    // The sr-only status text says complete, not running.
+    expect(row.textContent).toContain('complete');
   });
 
   it('clicking another review moves the selection', async () => {
     const user = userEvent.setup();
-    mocks.runningState = goodRunning([
-      runningReview('r1', 'run-a', 'Alpha'),
-      runningReview('r2', 'run-b', 'Beta'),
+    mocks.boardState = goodBoard([
+      reviewRow('r1', 'run-a', 'Alpha'),
+      reviewRow('r2', 'run-b', 'Beta'),
     ]);
     mocks.detailState = goodDetail(
       detailReview('r1', 'run-a', 'Alpha', [
@@ -275,10 +364,21 @@ describe('ReviewBoard left pane', () => {
     ).not.toHaveAttribute('aria-current');
   });
 
-  it('a deep-linked finished review joins its run group marked complete', () => {
-    // The deep link names a FINISHED review: the left pane must show it
-    // (under its run's group) so the detail pane is never orphaned (D5).
-    mocks.runningState = goodRunning([runningReview('r1', 'run-a', 'Alpha')]);
+  it('a deep-linked complete review is simply in the list (A4)', () => {
+    // D5's extra join is gone with A4: the list carries complete reviews,
+    // so the deep-linked review is just another row — selected, with its
+    // verdict, under its run's group.
+    mocks.boardState = goodBoard([
+      completeRow(
+        'r9',
+        'run-c',
+        'Gamma',
+        'FAIL',
+        '2026-12-11T01:00:00.000000Z',
+        '2026-12-11T01:30:00.000000Z',
+      ),
+      reviewRow('r1', 'run-a', 'Alpha'),
+    ]);
     mocks.detailState = goodDetail(
       detailReview(
         'r9',
@@ -288,25 +388,79 @@ describe('ReviewBoard left pane', () => {
           {
             name: 'structural',
             status: 'FAIL',
-            firstRecordedAt: startedAt,
+            firstRecordedAt: '2026-12-11T01:00:00.000000Z',
             checks: [check('FAIL', 'thrust-in-range')],
           },
         ],
         {
           status: 'COMPLETE',
           verdict: 'FAIL',
-          finishedAt: '2026-12-11T04:30:00.000000Z',
+          finishedAt: '2026-12-11T01:30:00.000000Z',
         },
       ),
     );
     render(board(['/reviews?review=r9']));
 
-    // The finished review's run group appears beside the running one.
     expect(screen.getByText('Gamma')).toBeTruthy();
     expect(screen.getByText('Alpha')).toBeTruthy();
     const selected = screen.getByRole('button', { name: /review r9/ });
     expect(selected).toHaveAttribute('aria-current', 'true');
     expect(selected.textContent).toContain('fail');
+  });
+
+  it('the filter matches review or run names, live as typed', async () => {
+    const user = userEvent.setup();
+    mocks.boardState = goodBoard([
+      reviewRow('r1', 'run-a', 'Alpha'),
+      reviewRow('r2', 'run-b', 'Beta', 'night watch'),
+      reviewRow('r3', 'run-c', 'Alpha', 'third on alpha'),
+    ]);
+    render(board());
+
+    // A review-name substring: only the matching rows survive, and the
+    // run group with no match collapses out.
+    await user.type(screen.getByRole('searchbox', { name: 'Filter reviews' }), 'night');
+    expect(screen.getByRole('button', { name: /night watch/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /review r1/ })).toBeNull();
+    // The match's run group stays (its header carries the run name)...
+    expect(screen.getByText('Beta')).toBeTruthy();
+    // ...and the group with no match collapses out entirely.
+    expect(screen.queryByText('Alpha')).toBeNull();
+
+    // A run-name substring, case-insensitive: every Alpha row matches.
+    await user.clear(screen.getByRole('searchbox', { name: 'Filter reviews' }));
+    await user.type(screen.getByRole('searchbox', { name: 'Filter reviews' }), 'alpha');
+    expect(screen.getByRole('button', { name: /review r1/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /third on alpha/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /night watch/ })).toBeNull();
+  });
+
+  it('a filter with no match says so', async () => {
+    const user = userEvent.setup();
+    mocks.boardState = goodBoard([reviewRow('r1', 'run-a', 'Alpha')]);
+    render(board());
+
+    await user.type(
+      screen.getByRole('searchbox', { name: 'Filter reviews' }),
+      'zzz',
+    );
+    expect(screen.getByText('No reviews match "zzz".')).toBeTruthy();
+  });
+
+  it('caps the list at 100 rows with a visible truncation footer', () => {
+    // A4 addendum: newest 100 rows, and the footer names the overflow so
+    // the cap is never silent.
+    const reviews = Array.from({ length: 105 }, (_, i) =>
+      reviewRow(`r${i}`, 'run-a', 'Alpha', `review r${i}`),
+    );
+    mocks.boardState = goodBoard(reviews);
+    render(board());
+
+    const rows = screen
+      .getAllByRole('button')
+      .filter((b) => /review r\d+/.test(b.textContent ?? ''));
+    expect(rows).toHaveLength(100);
+    expect(screen.getByText(/showing 100 of 105 — refine with the filter/)).toBeTruthy();
   });
 });
 
@@ -330,7 +484,7 @@ describe('ReviewBoard detail pane', () => {
   ];
 
   beforeEach(() => {
-    mocks.runningState = goodRunning([runningReview('r1', 'run-a', 'Alpha')]);
+    mocks.boardState = goodBoard([reviewRow('r1', 'run-a', 'Alpha')]);
     mocks.detailState = goodDetail(
       detailReview('r1', 'run-a', 'Alpha', twoVerifications),
     );
@@ -508,7 +662,7 @@ describe('ReviewBoard detail pane', () => {
         ['agg-pass', 'PASS', 'pass', 'text-green-600'],
         ['agg-skip', 'SKIP', 'skip', 'text-muted-foreground'],
       ];
-    mocks.runningState = goodRunning([runningReview('r1', 'run-a', 'Alpha')]);
+    mocks.boardState = goodBoard([reviewRow('r1', 'run-a', 'Alpha')]);
     mocks.detailState = goodDetail(
       detailReview(
         'r1',
@@ -546,7 +700,7 @@ describe('ReviewBoard detail pane', () => {
   });
 
   it('an unknown deep link reports not found', () => {
-    mocks.runningState = goodRunning([]);
+    mocks.boardState = goodBoard([]);
     mocks.detailState = {
       data: { review: null },
       error: undefined,
@@ -564,7 +718,7 @@ describe('ReviewBoard offense chips (amendment A2)', () => {
     checks: unknown[],
     channels: string[] | null = null,
   ) {
-    mocks.runningState = goodRunning([runningReview('r1', 'run-a', 'Alpha')]);
+    mocks.boardState = goodBoard([reviewRow('r1', 'run-a', 'Alpha')]);
     mocks.detailState = goodDetail(
       detailReview('r1', 'run-a', 'Alpha', [
         {
@@ -697,22 +851,22 @@ describe('ReviewBoard polling (D4)', () => {
   });
 
   it('polls both queries every 3s while any review runs', () => {
-    mocks.runningState = goodRunning([runningReview('r1', 'run-a', 'Alpha')]);
+    mocks.boardState = goodBoard([reviewRow('r1', 'run-a', 'Alpha')]);
     render(board());
     act(() => {
       vi.advanceTimersByTime(6000);
     });
-    expect(mocks.runningRefetch).toHaveBeenCalledTimes(2);
+    expect(mocks.boardRefetch).toHaveBeenCalledTimes(2);
     expect(mocks.detailRefetch).toHaveBeenCalledTimes(2);
   });
 
   it('stops polling when no review runs', () => {
-    mocks.runningState = goodRunning([]);
+    mocks.boardState = goodBoard([]);
     render(board());
     act(() => {
       vi.advanceTimersByTime(9000);
     });
-    expect(mocks.runningRefetch).not.toHaveBeenCalled();
+    expect(mocks.boardRefetch).not.toHaveBeenCalled();
     expect(mocks.detailRefetch).not.toHaveBeenCalled();
   });
 
@@ -724,26 +878,26 @@ describe('ReviewBoard polling (D4)', () => {
     // swallowed) while reviews run: exactly the state the guard exists
     // for.
     mocks.holdSelection = true;
-    mocks.runningState = goodRunning([runningReview('r1', 'run-a', 'Alpha')]);
+    mocks.boardState = goodBoard([reviewRow('r1', 'run-a', 'Alpha')]);
     render(board());
     act(() => {
       vi.advanceTimersByTime(6000);
     });
-    expect(mocks.runningRefetch).toHaveBeenCalledTimes(2);
+    expect(mocks.boardRefetch).toHaveBeenCalledTimes(2);
     expect(mocks.detailRefetch).not.toHaveBeenCalled();
   });
 
   it('keeps polling through a transient error off the last good read', () => {
-    mocks.runningState = goodRunning([runningReview('r1', 'run-a', 'Alpha')]);
+    mocks.boardState = goodBoard([reviewRow('r1', 'run-a', 'Alpha')]);
     const view = render(board());
     act(() => {
       vi.advanceTimersByTime(3000);
     });
-    expect(mocks.runningRefetch).toHaveBeenCalledTimes(1);
+    expect(mocks.boardRefetch).toHaveBeenCalledTimes(1);
 
     // The poll read fails: the callout shows, but the last good read keeps
     // the board honest and polling continues.
-    mocks.runningState = {
+    mocks.boardState = {
       data: undefined,
       error: new Error('network down'),
       fetching: false,
@@ -753,7 +907,7 @@ describe('ReviewBoard polling (D4)', () => {
     act(() => {
       vi.advanceTimersByTime(3000);
     });
-    expect(mocks.runningRefetch).toHaveBeenCalledTimes(2);
+    expect(mocks.boardRefetch).toHaveBeenCalledTimes(2);
     // The pane still lists the last good review.
     expect(screen.getByRole('button', { name: /review r1/ })).toBeTruthy();
   });

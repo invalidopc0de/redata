@@ -855,9 +855,9 @@ type ReviewStore interface {
 	CreateReview(ctx context.Context, in ReviewCreate) (Review, error)
 	// GetReview returns one review. ErrNotFound if missing.
 	GetReview(ctx context.Context, id uuid.UUID) (Review, error)
-	// ListRunningReviews returns every running review, oldest first (the
-	// board's column 1, reviews design D4/D5).
-	ListRunningReviews(ctx context.Context) ([]Review, error)
+	// ListAllReviews returns every review, newest first (the board's
+	// column 1 lists them all — reviews design amendment A4).
+	ListAllReviews(ctx context.Context) ([]Review, error)
 	// ListReviewsForRun returns a run's reviews — running and finished —
 	// newest first (reviews design D6). An unknown run yields an empty
 	// list, not an error (the resolver checks the run's existence to keep

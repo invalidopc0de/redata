@@ -1302,30 +1302,6 @@ func (r *queryResolver) Annotations(ctx context.Context, runID string) ([]*model
 	return models, nil
 }
 
-// RunningReviews is the resolver for the runningReviews field.
-func (r *queryResolver) RunningReviews(ctx context.Context) ([]*model.Review, error) {
-	reviews, err := r.ReviewStore.ListRunningReviews(ctx)
-	if err != nil {
-		return nil, internalError("runningReviews", err)
-	}
-	models := make([]*model.Review, 0, len(reviews))
-	for _, review := range reviews {
-		m, err := toModelReview(review)
-		if err != nil {
-			return nil, internalError("runningReviews", err)
-		}
-		// Column 1 groups by run (D5): the board reads each review's run
-		// off the row. A review's run always exists — run delete cascades.
-		run, err := r.RunStore.GetRun(ctx, review.RunID)
-		if err != nil {
-			return nil, internalError("runningReviews", err)
-		}
-		m.Run = toModelRun(run)
-		models = append(models, m)
-	}
-	return models, nil
-}
-
 // Review is the resolver for the review field.
 func (r *queryResolver) Review(ctx context.Context, id string) (*model.Review, error) {
 	reviewID, err := parseID(id, "id")
@@ -1364,9 +1340,38 @@ func (r *queryResolver) Review(ctx context.Context, id string) (*model.Review, e
 	return m, nil
 }
 
-// Reviews is the resolver for the reviews field.
-func (r *queryResolver) Reviews(ctx context.Context, runID string) ([]*model.Review, error) {
-	id, err := parseID(runID, "runId")
+// Reviews is the resolver for the reviews field. With runId: that run's
+// reviews (the loud-reference convention). Without: every review newest
+// first — the board's column 1 lists them all (amendment A4). The
+// all-reviews path stays lightweight: no per-review check rows, the
+// board selects the list shape only (the old runningReviews query's
+// contract — the poll refetches it every few seconds while any review
+// runs).
+func (r *queryResolver) Reviews(ctx context.Context, runID *string) ([]*model.Review, error) {
+	if runID == nil {
+		reviews, err := r.ReviewStore.ListAllReviews(ctx)
+		if err != nil {
+			return nil, internalError("reviews", err)
+		}
+		models := make([]*model.Review, 0, len(reviews))
+		for _, review := range reviews {
+			m, err := toModelReview(review)
+			if err != nil {
+				return nil, internalError("reviews", err)
+			}
+			// Column 1 groups by run (D5): the board reads each review's
+			// run off the row. A review's run always exists — run delete
+			// cascades.
+			run, err := r.RunStore.GetRun(ctx, review.RunID)
+			if err != nil {
+				return nil, internalError("reviews", err)
+			}
+			m.Run = toModelRun(run)
+			models = append(models, m)
+		}
+		return models, nil
+	}
+	id, err := parseID(*runID, "runId")
 	if err != nil {
 		return nil, err
 	}

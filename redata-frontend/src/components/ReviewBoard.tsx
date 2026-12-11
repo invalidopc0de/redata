@@ -20,10 +20,10 @@ import {
   XCircleIcon,
 } from '@phosphor-icons/react';
 import type {
+  AllReviewsQuery,
   CheckStatus,
   ReviewQuery,
   ReviewVerdict,
-  RunningReviewsQuery,
   VerificationStatus,
 } from '@/api/generated/graphql';
 import {
@@ -33,32 +33,42 @@ import {
   offenseSpanLabel,
 } from '@/api/offenses';
 import {
+  allReviewsQuery,
   reviewQuery,
   runChannelsQuery,
-  runningReviewsQuery,
 } from '@/api/operations';
 import { formatSpanDuration, formatTagStamp } from '@/api/tags';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
+import { TREE_TOKENS } from '@/components/tree/tokens';
 import { cn } from '@/lib/utils';
 
 // The two-pane review board (reviews design amendment A1 — the approved
-// mockup): the left pane lists the running reviews grouped by run; the
-// right pane carries the selected review — header (name, status badge,
-// started/running/schema stamp, per-status chips, client metadata as a
-// properties grid) over the verifications as collapsible sections with
-// their checks nested inside one scroll. Live updates by polling (D4):
-// 3s while any review runs, stopped when none is — the board is the live
-// surface; the Run info section fetches on mount.
+// mockup, column 1 amended by A4): the left pane lists EVERY review —
+// running and complete — grouped by run, newest start first, with a live
+// name filter and a row cap; the right pane carries the selected review —
+// header (name, status badge, started/running/schema stamp, per-status
+// chips, client metadata as a properties grid) over the verifications as
+// collapsible sections with their checks nested inside one scroll. Live
+// updates by polling (D4): 3s while any review runs, stopped when none
+// is — the board is the live surface; the Run info section fetches on
+// mount.
 
 // The design's interval (D4). The telemetry columns poll at 2s for jobs
 // that settle in seconds; reviews settle in minutes.
 const POLL_INTERVAL_MS = 3000;
 
+// A4's addendum: the list shows at most this many review rows, newest
+// first, with a visible truncation footer — the cap is never silent. The
+// cap applies to review ROWS, not run groups (a group without a visible
+// review carries no information).
+const MAX_BOARD_ROWS = 100;
+
 // The generated query shapes carry the selected fields; alias them so the
 // row components stay readable.
-type RunningReviewRow = RunningReviewsQuery['runningReviews'][number];
+type BoardReviewRow = AllReviewsQuery['reviews'][number];
 type DetailReview = NonNullable<ReviewQuery['review']>;
 type Verification = DetailReview['verifications'][number];
 type Check = Verification['checks'][number];
@@ -253,40 +263,27 @@ function verdictDotTone(verdict: ReviewVerdict | null): string {
 interface RunGroup {
   runId: string;
   runName: string;
-  reviews: RunningReviewRow[];
+  reviews: BoardReviewRow[];
 }
 
 /**
- * The left pane's grouping (D5): running reviews grouped by run, in
- * first-appearance order. A deep-linked FINISHED review joins its run's
- * group marked complete (the `extra` argument), so the detail pane is
- * never orphaned — when its run already has a group it joins that one,
- * otherwise the group appears for it alone.
+ * The left pane's grouping (D5, amendment A4): every review grouped by
+ * run, in first-appearance order — the list arrives newest-first, so the
+ * groups order by their newest review and a group with a fresh run leads.
+ * The deep-link join D5 needed is gone with A4: the list carries complete
+ * reviews too, so a deep-linked review is simply in it.
  */
-function groupByRun(
-  reviews: RunningReviewRow[],
-  extra: DetailReview | null,
-): RunGroup[] {
+function groupByRun(reviews: BoardReviewRow[]): RunGroup[] {
   const groups: RunGroup[] = [];
   const byRun = new Map<string, RunGroup>();
-  const add = (review: RunningReviewRow, runName: string) => {
+  for (const review of reviews) {
     let group = byRun.get(review.runId);
     if (!group) {
-      group = { runId: review.runId, runName, reviews: [] };
+      group = { runId: review.runId, runName: review.run.name, reviews: [] };
       byRun.set(review.runId, group);
       groups.push(group);
     }
     group.reviews.push(review);
-  };
-  for (const review of reviews) {
-    add(review, review.run.name);
-  }
-  if (
-    extra &&
-    extra.status !== 'RUNNING' &&
-    !reviews.some((review) => review.id === extra.id)
-  ) {
-    add(extra, extra.run.name);
   }
   return groups;
 }
@@ -297,7 +294,7 @@ function ReviewRow({
   onSelect,
   nowIso,
 }: {
-  review: RunningReviewRow;
+  review: BoardReviewRow;
   selected: boolean;
   onSelect: () => void;
   nowIso: string;
@@ -322,7 +319,11 @@ function ReviewRow({
         aria-current={selected ? 'true' : undefined}
         onClick={onSelect}
         className={cn(
-          'flex w-full items-center gap-2 py-2 pr-3 pl-5 text-left text-xs hover:bg-accent',
+          // The unified tree density (A4 addendum): the shared row tokens'
+          // 11px labels and zero vertical padding, the tree's 24px row
+          // height, and the board's own indent under the group header.
+          TREE_TOKENS.row,
+          'flex w-full items-center gap-2 min-h-6 pl-5 pr-3 text-left hover:bg-accent',
           selected &&
             'bg-accent font-medium shadow-[inset_2px_0_0_0_var(--primary)]',
         )}
@@ -336,9 +337,14 @@ function ReviewRow({
         />
         <span className="sr-only">{dotLabel}</span>
         <span className="min-w-0 flex-1 truncate">{review.name}</span>
-        {!running && review.verdict && <VerdictBadge verdict={review.verdict} />}
+        {!running && (
+          // A complete review always carries its verdict (finishReview
+          // requires one); the fallback keeps a finished row reading as
+          // finished rather than stalled (A4).
+          <VerdictBadge verdict={review.verdict ?? 'INCOMPLETE'} />
+        )}
         <span
-          className="shrink-0 font-mono text-[0.7rem] text-muted-foreground"
+          className="shrink-0 font-mono text-muted-foreground"
           title={formatTagStamp(review.startedAt)}
         >
           {elapsed}
@@ -719,13 +725,15 @@ function ReviewDetail({
 }
 
 /**
- * The /reviews board (amendment A1). The URL carries the selected review
- * (?review=<id>) so a selection is deep-linkable and shareable; with no
- * selection the board auto-selects the first running review (CR-r1-1).
- * Polling runs while any review is running and refetches both queries,
- * so a check recorded elsewhere lands in the open sections without a
- * manual refresh; a transient poll error keeps the last good read (the
- * telemetry columns' rule) and never ends polling.
+ * The /reviews board (amendment A1, column 1 amended by A4). The URL
+ * carries the selected review (?review=<id>) so a selection is deep-linkable
+ * and shareable; with no selection the board auto-selects the most recent
+ * running review (CR-r1-1's landing, under A4's newest-first list). The
+ * list carries every review — running and complete — filtered live by name
+ * and capped at MAX_BOARD_ROWS. Polling runs while any review is running
+ * and refetches both queries, so a check recorded elsewhere lands in the
+ * open sections without a manual refresh; a transient poll error keeps the
+ * last good read (the telemetry columns' rule) and never ends polling.
  */
 export function ReviewBoard() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -733,26 +741,38 @@ export function ReviewBoard() {
   // with id '').
   const selectedReviewId = searchParams.get('review') || null;
 
-  const [runningState, refetchRunning] = useQuery({
-    query: runningReviewsQuery,
+  const [listState, refetchList] = useQuery({
+    query: allReviewsQuery,
   });
-  const runningReviews = useMemo(
-    () => (runningState.data?.runningReviews ?? []) as RunningReviewRow[],
-    [runningState.data],
+  const allReviews = useMemo(
+    () => (listState.data?.reviews ?? []) as BoardReviewRow[],
+    [listState.data],
   );
-  const lastGoodRunning = useRef(runningReviews);
+  const lastGoodList = useRef(allReviews);
   useEffect(() => {
-    if (!runningState.error && runningState.data) {
-      lastGoodRunning.current = runningReviews;
+    if (!listState.error && listState.data) {
+      lastGoodList.current = allReviews;
     }
-  }, [runningState.error, runningState.data, runningReviews]);
-  const reviews = runningState.error
-    ? lastGoodRunning.current
-    : runningReviews;
+  }, [listState.error, listState.data, allReviews]);
+  const reviews = listState.error ? lastGoodList.current : allReviews;
 
-  // The board's landing state (US-review.board's AC): the left pane
-  // selects the FIRST running review — the oldest, the pane's first row —
-  // when the address carries no selection. The selection lands in the URL
+  // A4's filter: live as typed, case-insensitive substring over the review
+  // name or the run name; groups with no match collapse out of the list.
+  const [filter, setFilter] = useState('');
+  const filtered = useMemo(() => {
+    const needle = filter.trim().toLowerCase();
+    if (needle === '') return reviews;
+    return reviews.filter(
+      (review) =>
+        review.name.toLowerCase().includes(needle) ||
+        review.run.name.toLowerCase().includes(needle),
+    );
+  }, [reviews, filter]);
+
+  // The board's landing state (US-review.board's AC, under A4's
+  // newest-first list): the most recently started RUNNING review — what a
+  // live-ops board lands on — and, with none running, the newest review
+  // overall, the list's first row. The selection lands in the URL
   // (replace, not push: the auto-selection is where the board lands, not
   // a navigation the back button should unwind), so every downstream
   // reader — the detail query, the aria-current pins — sees one source of
@@ -760,8 +780,9 @@ export function ReviewBoard() {
   useEffect(() => {
     if (selectedReviewId !== null) return;
     // Wait for the list to settle: a loading board has nothing to select.
-    if (runningState.fetching && !runningState.data) return;
-    const first = reviews[0];
+    if (listState.fetching && !listState.data) return;
+    const first =
+      reviews.find((review) => review.status === 'RUNNING') ?? reviews[0];
     if (!first) return;
     const next = new URLSearchParams(searchParams);
     next.set('review', first.id);
@@ -769,8 +790,8 @@ export function ReviewBoard() {
   }, [
     selectedReviewId,
     reviews,
-    runningState.fetching,
-    runningState.data,
+    listState.fetching,
+    listState.data,
     searchParams,
     setSearchParams,
   ]);
@@ -786,14 +807,14 @@ export function ReviewBoard() {
   useEffect(() => {
     if (!anyRunning) return;
     const id = window.setInterval(() => {
-      void refetchRunning();
+      void refetchList();
       // The paused detail query (no selection) must not be refetched:
       // urql's refetch bypasses pause, so an unguarded tick would fire a
       // doomed review(id: "") request every interval per open board.
       if (selectedReviewId !== null) void refetchDetail();
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(id);
-  }, [anyRunning, selectedReviewId, refetchRunning, refetchDetail]);
+  }, [anyRunning, selectedReviewId, refetchList, refetchDetail]);
 
   const selectReview = (id: string) => {
     const next = new URLSearchParams(searchParams);
@@ -806,35 +827,55 @@ export function ReviewBoard() {
   // are fixed anyway.
   const nowIso = new Date().toISOString();
 
-  const groups = groupByRun(reviews, detail);
-  const runningLoading = runningState.fetching && !runningState.data;
+  // The cap (A4 addendum): the filter applies first, then the newest 100
+  // review rows; the footer names the overflow so the cap is never
+  // silent. Grouping the capped rows keeps the group order (each group's
+  // newest review leads) intact.
+  const visible = filtered.slice(0, MAX_BOARD_ROWS);
+  const groups = groupByRun(visible);
+  const listLoading = listState.fetching && !listState.data;
   const detailLoading =
     selectedReviewId !== null && detailState.fetching && !detailState.data;
 
   return (
     <div className="flex min-h-0 w-full">
       <aside
-        aria-label="Running reviews"
+        aria-label="Review list"
         className="w-[290px] shrink-0 overflow-y-auto border-r border-border bg-card"
       >
-        <h2 className="border-b border-border px-3 py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          Running reviews
-        </h2>
-        {runningLoading && (
+        {/* A4 retires the visible "Running reviews" title: the list now
+            carries complete reviews too, and the runs page carries no
+            section title — the aside's accessible name stays for screen
+            readers, and the filter box is the list's only chrome. */}
+        <div className="border-b border-border px-3 py-2">
+          <Input
+            type="search"
+            aria-label="Filter reviews"
+            placeholder="Filter by review or run…"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            className="h-7 text-xs"
+          />
+        </div>
+        {listLoading && (
           <div className="flex justify-center py-3">
             <Spinner className="size-4" />
           </div>
         )}
-        {runningState.error && (
+        {listState.error && (
           <Alert variant="destructive" className="m-2">
             <WarningOctagonIcon aria-hidden="true" />
-            <AlertDescription>{runningState.error.message}</AlertDescription>
+            <AlertDescription>{listState.error.message}</AlertDescription>
           </Alert>
         )}
-        {!runningLoading &&
-          !runningState.error &&
-          groups.length === 0 && (
-            <PaneNotice>No running reviews.</PaneNotice>
+        {!listLoading && !listState.error && reviews.length === 0 && (
+          <PaneNotice>No reviews.</PaneNotice>
+        )}
+        {!listLoading &&
+          !listState.error &&
+          reviews.length > 0 &&
+          filtered.length === 0 && (
+            <PaneNotice>No reviews match "{filter.trim()}".</PaneNotice>
           )}
         {groups.map((group) => (
           <div key={group.runId}>
@@ -854,6 +895,12 @@ export function ReviewBoard() {
             </ul>
           </div>
         ))}
+        {filtered.length > MAX_BOARD_ROWS && (
+          <p className="px-3 py-2 text-[11px] text-muted-foreground">
+            showing {MAX_BOARD_ROWS} of {filtered.length} — refine with the
+            filter
+          </p>
+        )}
       </aside>
 
       <section

@@ -238,7 +238,7 @@ test.describe('offense chips and the Explore jump', () => {
     await expect(page).toHaveURL(/\/login\?target=%2Fexplore%3F/);
 
     const res = await context.request.post('/query', {
-      data: { query: '{ runningReviews { id } }' },
+      data: { query: '{ reviews { id } }' },
     });
     expect(res.status()).toBe(401);
 

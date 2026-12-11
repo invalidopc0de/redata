@@ -74,10 +74,11 @@ func (p *Postgres) GetReview(ctx context.Context, id uuid.UUID) (Review, error) 
 	return scanReview(row.Scan)
 }
 
-// ListRunningReviews returns every running review, oldest first (the
-// board's column 1).
-func (p *Postgres) ListRunningReviews(ctx context.Context) ([]Review, error) {
-	return p.listReviews(ctx, `WHERE status = 'running' ORDER BY started_at`)
+// ListAllReviews returns every review, newest first (the board's column 1
+// lists them all — reviews design amendment A4; the Run info section
+// filters by run through ListReviewsForRun).
+func (p *Postgres) ListAllReviews(ctx context.Context) ([]Review, error) {
+	return p.listReviews(ctx, `ORDER BY started_at DESC`)
 }
 
 // ListReviewsForRun returns a run's reviews newest first; an unknown run

@@ -117,7 +117,7 @@ func TestReviewListOrders(t *testing.T) {
 			t.Fatalf("CreateReview(%s): %v", name, err)
 		}
 	}
-	// A running review on another run: runningReviews is global, the run
+	// A review on another run: the all-reviews listing is global, the run
 	// listing is not.
 	if _, err := p.CreateReview(ctx, ReviewCreate{
 		RunID: other.ID, Name: "elsewhere", StartedAt: base.Add(30 * time.Minute),
@@ -125,17 +125,17 @@ func TestReviewListOrders(t *testing.T) {
 		t.Fatalf("CreateReview(elsewhere): %v", err)
 	}
 
-	running, err := p.ListRunningReviews(ctx)
+	all, err := p.ListAllReviews(ctx)
 	if err != nil {
-		t.Fatalf("ListRunningReviews: %v", err)
+		t.Fatalf("ListAllReviews: %v", err)
 	}
-	if len(running) != 4 {
-		t.Fatalf("ListRunningReviews returned %d reviews, want 4", len(running))
+	if len(all) != 4 {
+		t.Fatalf("ListAllReviews returned %d reviews, want 4", len(all))
 	}
-	// Oldest first: early (3:00), elsewhere (3:30), mid (4:00), late (5:00).
-	if running[0].Name != "early" || running[1].Name != "elsewhere" || running[3].Name != "late" {
-		t.Errorf("running order = [%s, %s, %s, %s], want oldest first",
-			running[0].Name, running[1].Name, running[2].Name, running[3].Name)
+	// Newest first: late (5:00), mid (4:00), elsewhere (3:30), early (3:00).
+	if all[0].Name != "late" || all[1].Name != "mid" || all[2].Name != "elsewhere" || all[3].Name != "early" {
+		t.Errorf("order = [%s, %s, %s, %s], want newest first",
+			all[0].Name, all[1].Name, all[2].Name, all[3].Name)
 	}
 
 	byRun, err := p.ListReviewsForRun(ctx, run.ID)
