@@ -1,85 +1,76 @@
-import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { issueApiTokenDocument } from '@/api/operations';
 import { AccountMenu } from './AccountMenu';
 
-// The account menu's token surface (auth design: "API tokens"): the urql
-// hooks are stubbed here — the full browser journey (issue shows the
-// plaintext once, revoke empties the list) is pinned by the e2e. The
-// mutation stubs dispatch on the document, so the issue and revoke
-// executes stay distinguishable.
-const { issueExecute, revokeExecute, refetch } = vi.hoisted(() => ({
-  issueExecute: vi.fn(),
-  revokeExecute: vi.fn(),
-  refetch: vi.fn(),
-}));
-
-const ONE_TOKEN = { id: 't1', name: 'ci deploy', createdAt: '2026-12-11T09:00:00Z' };
-
-vi.mock('urql', () => ({
-  useQuery: () => [{ data: { apiTokens: [ONE_TOKEN] }, fetching: false }, refetch],
-  useMutation: (doc: unknown) =>
-    doc === issueApiTokenDocument
-      ? [{ fetching: false }, issueExecute]
-      : [{ fetching: false }, revokeExecute],
-}));
+// The account menu is navigation now (Settings + Sign out); the token
+// surface moved to the settings page, so the menu queries nothing and
+// needs no urql stub. The popover is radix's (the app's idiom): it owns the
+// click-toggle, the Escape/click-away dismiss, and the focus return — the
+// pins below hold it to that keyboard story.
 
 function harness() {
   render(
     <MemoryRouter>
       <AccountMenu />
+      <button type="button">outside</button>
     </MemoryRouter>,
   );
 }
 
-async function openMenu() {
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: 'Account' }));
-  await screen.findByRole('heading', { name: 'API tokens' });
-}
+const trigger = () => screen.getByRole('button', { name: 'Account' });
 
 describe('AccountMenu', () => {
-  it('lists the account tokens with a revoke action each', async () => {
+  it('the icon opens the menu, announces its state, and holds settings + sign out', async () => {
+    const user = userEvent.setup();
     harness();
-    await openMenu();
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
 
-    expect(screen.getByText('ci deploy')).toBeTruthy();
-    revokeExecute.mockResolvedValue({ data: { revokeApiToken: true } });
-    await userEvent
-      .setup()
-      .click(screen.getByRole('button', { name: 'Revoke ci deploy' }));
-    await waitFor(() =>
-      expect(revokeExecute).toHaveBeenCalledWith({ id: 't1' }),
+    await user.click(trigger());
+    expect(trigger()).toHaveAttribute('aria-expanded', 'true');
+    const menu = await screen.findByRole('dialog', { name: 'Account menu' });
+    expect(menu).toBeTruthy();
+
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'href',
+      '/settings',
     );
-    await waitFor(() => expect(refetch).toHaveBeenCalled());
+    expect(screen.getByRole('link', { name: 'Sign out' })).toHaveAttribute(
+      'href',
+      '/auth/logout',
+    );
+    // The token surface is gone from the menu — it lives on settings now.
+    expect(
+      screen.queryByRole('heading', { name: 'API tokens' }),
+    ).toBeNull();
   });
 
-  it('issues a token and shows the plaintext once, with a copy affordance', async () => {
-    harness();
-    await openMenu();
-
-    issueExecute.mockResolvedValue({
-      data: {
-        issueApiToken: {
-          token: ONE_TOKEN,
-          plaintext: 'plaintext-shown-once',
-        },
-      },
-    });
+  it('Escape closes the menu and returns focus to the icon', async () => {
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText('Name'), 'ci deploy');
-    await user.click(screen.getByRole('button', { name: 'Issue' }));
+    harness();
+    await user.click(trigger());
+    await screen.findByRole('dialog', { name: 'Account menu' });
 
-    await screen.findByText('plaintext-shown-once');
-    expect(screen.getByRole('button', { name: 'Copy the new token' })).toBeTruthy();
-    expect(issueExecute).toHaveBeenCalledWith({ name: 'ci deploy' });
+    await user.keyboard('{Escape}');
+    expect(
+      screen.queryByRole('dialog', { name: 'Account menu' }),
+    ).toBeNull();
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+    // Focus returns to the trigger — the icon is where the keyboard lands.
+    expect(document.activeElement).toBe(trigger());
+  });
 
-    // Dismiss clears the one-time plaintext from the surface.
-    await user.click(screen.getByRole('button', { name: 'Dismiss the new token' }));
-    await waitFor(() =>
-      expect(screen.queryByText('plaintext-shown-once')).toBeNull(),
-    );
+  it('clicking away closes the menu', async () => {
+    const user = userEvent.setup();
+    harness();
+    await user.click(trigger());
+    await screen.findByRole('dialog', { name: 'Account menu' });
+
+    await user.click(screen.getByRole('button', { name: 'outside' }));
+    expect(
+      screen.queryByRole('dialog', { name: 'Account menu' }),
+    ).toBeNull();
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
   });
 });

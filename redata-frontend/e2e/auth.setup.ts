@@ -18,9 +18,9 @@ setup('sign in as pilot', async ({ page }) => {
   await page.fill('#password', PILOT.password);
   await page.click('#kc-login');
 
-  // Back at reData, signed in: the nav's sign-out control only renders for
+  // Back at reData, signed in: the nav's account control only renders for
   // an authenticated session.
-  await expect(page.getByRole('link', { name: 'Sign out' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Account' })).toBeVisible();
 
   await page.context().storageState({ path: AUTH_STATE });
 });
