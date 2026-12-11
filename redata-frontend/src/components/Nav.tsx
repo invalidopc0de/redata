@@ -18,16 +18,18 @@ import { brandClasses, DocsLink } from '@/components/shell/top-bar';
 // Explore link: creating a run is reachable from every page.
 function Nav() {
   // The tab title and the bar's active link say where you are: /explore
-  // (and the snapshot share that renders it) reads Explore, /settings reads
-  // User Settings, and every other route — the runs surface and the
-  // redirects that land on it — reads Runs.
+  // (and the snapshot share that renders it) reads Explore, /reviews reads
+  // Reviews, /settings reads User Settings, and every other route — the
+  // runs surface and the redirects that land on it — reads Runs.
   const { pathname } = useLocation();
   useEffect(() => {
     document.title = pathname.startsWith('/explore')
       ? 'Explore — re:Data'
-      : pathname.startsWith('/settings')
-        ? 'User Settings — re:Data'
-        : 'Runs — re:Data';
+      : pathname.startsWith('/reviews')
+        ? 'Reviews — re:Data'
+        : pathname.startsWith('/settings')
+          ? 'User Settings — re:Data'
+          : 'Runs — re:Data';
   }, [pathname]);
 
   return (
@@ -58,6 +60,7 @@ function Nav() {
       navItems={[
         { label: 'Runs', to: '/', end: true },
         { label: 'Explore', to: '/explore' },
+        { label: 'Reviews', to: '/reviews' },
       ]}
       actions={<NewRunAction />}
       right={

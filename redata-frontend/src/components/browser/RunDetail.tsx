@@ -12,6 +12,7 @@ import { Link } from 'react-router';
 import type { RunQuery } from '@/api/generated/graphql';
 import { useInertBackground } from '@/a11y/useInertBackground';
 import { TelemetrySection } from '@/components/TelemetrySection';
+import { ReviewsSection } from '@/components/ReviewsSection';
 import { UploadTelemetryDialog } from '@/components/UploadTelemetryDialog';
 import {
   deleteRunDocument,
@@ -369,6 +370,8 @@ export function RunDetail({ run, onRunChanged, onRunDeleted }: RunDetailProps) {
         onUpload={() => setUploadOpen(true)}
         refreshSignal={uploadCount}
       />
+
+      <ReviewsSection runId={run.id} />
 
       <UploadTelemetryDialog
         runId={run.id}
