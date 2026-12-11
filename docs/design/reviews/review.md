@@ -184,4 +184,5 @@ The two-pane shape of the approved mockup, built and gated:
   content, not contract).
 
 Orchestrator independent re-runs at record time: fast gates 511/511,
-tsc, lint at baseline; full e2e in flight at record time.
+tsc, lint at baseline; full e2e independently re-run at record time:
+96/96 passed.
