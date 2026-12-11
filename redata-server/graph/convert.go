@@ -544,3 +544,27 @@ func toModelRoleState(s store.RoleState) *model.RoleState {
 	}
 	return m
 }
+
+// toModelUserState maps the per-user state bundle. The schema's lists are
+// non-null: a never-written bundle (nil slices) reads back as empty
+// lists, not nulls.
+func toModelUserState(st store.AuthState) *model.UserState {
+	m := &model.UserState{
+		Favorites:     st.Favorites,
+		Views:         make([]*model.SavedView, 0, len(st.Views)),
+		HiddenPresets: st.HiddenPresets,
+	}
+	if m.Favorites == nil {
+		m.Favorites = []string{}
+	}
+	if m.HiddenPresets == nil {
+		m.HiddenPresets = []string{}
+	}
+	for _, v := range st.Views {
+		m.Views = append(m.Views, &model.SavedView{
+			Name:   v.Name,
+			Params: v.Params,
+		})
+	}
+	return m
+}

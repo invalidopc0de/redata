@@ -109,6 +109,7 @@ func main() {
 			AnnotationStore: db,
 			TokenStore:      db,
 			RoleStore:       db,
+			AuthStateStore:  db,
 			Plot:            seriesService,
 			Stats:           statsService,
 		},

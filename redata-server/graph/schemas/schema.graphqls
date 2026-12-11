@@ -369,6 +369,9 @@ type Query {
   # each group, then each system (auth design "Roles"). Instance admins
   # only; the panel assembles names and tree order client-side.
   roles(subject: ID!): [RoleState!]!
+  # The caller's own state bundle (auth design "Per-user state"):
+  # per-user by the session subject — there is no cross-user read.
+  state: UserState!
 }
 
 type Mutation {
@@ -410,6 +413,10 @@ type Mutation {
     scopeId: ID,
     role: Role
   ): Boolean!
+  # Replaces the caller's whole state bundle (auth design "Per-user
+  # state") and returns what is now stored. The client owns the bundle;
+  # the write replaces, it does not merge.
+  putState(input: StateInput!): UserState!
 }
 
 # An API token's metadata (auth design "API tokens"). The plaintext is
@@ -471,4 +478,33 @@ type RoleState {
   effectiveRole: Role
   inheritedFromType: RoleScope
   inheritedFromId: ID
+}
+
+# A saved view (run-browser D6): the name and the filter param set it
+# applies (a URLSearchParams string; the view's own name never rides
+# along).
+type SavedView {
+  name: String!
+  params: String!
+}
+
+input SavedViewInput {
+  name: String!
+  params: String!
+}
+
+# The per-user state bundle (auth design "Per-user state"): favorites
+# order, saved views, hidden preset names — one jsonb row per user. The
+# whole bundle reads and writes as one: single writer per user, no merge
+# semantics in v1.
+input StateInput {
+  favorites: [String!]!
+  views: [SavedViewInput!]!
+  hiddenPresets: [String!]!
+}
+
+type UserState {
+  favorites: [String!]!
+  views: [SavedView!]!
+  hiddenPresets: [String!]!
 }

@@ -669,6 +669,33 @@ func (r *mutationResolver) SetRole(ctx context.Context, subject string, scopeTyp
 	return true, nil
 }
 
+// PutState is the resolver for the putState field: the caller's whole
+// state bundle replaced (auth design: "Per-user state"). The client owns
+// the bundle; the write replaces, it does not merge.
+func (r *mutationResolver) PutState(ctx context.Context, input model.StateInput) (*model.UserState, error) {
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return nil, errors.New("unauthenticated")
+	}
+	st := store.AuthState{
+		Favorites:     input.Favorites,
+		HiddenPresets: input.HiddenPresets,
+	}
+	for _, v := range input.Views {
+		if v == nil {
+			continue
+		}
+		st.Views = append(st.Views, store.AuthStateView{
+			Name:   v.Name,
+			Params: v.Params,
+		})
+	}
+	if err := r.AuthStateStore.PutAuthState(ctx, subject, st); err != nil {
+		return nil, internalError("putState", err)
+	}
+	return toModelUserState(st), nil
+}
+
 // Systems is the resolver for the systems field.
 func (r *queryResolver) Systems(ctx context.Context) ([]*model.System, error) {
 	systems, err := r.SystemStore.ListSystems(ctx)
@@ -1185,6 +1212,21 @@ func (r *queryResolver) Roles(ctx context.Context, subject string) ([]*model.Rol
 		models = append(models, toModelRoleState(s))
 	}
 	return models, nil
+}
+
+// State is the resolver for the state field: the caller's own state
+// bundle (auth design: "Per-user state") — per-user by the session
+// subject, with no cross-user read.
+func (r *queryResolver) State(ctx context.Context) (*model.UserState, error) {
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return nil, errors.New("unauthenticated")
+	}
+	st, err := r.AuthStateStore.GetAuthState(ctx, subject)
+	if err != nil {
+		return nil, internalError("state", err)
+	}
+	return toModelUserState(st), nil
 }
 
 // The RunChannel stats fields (timestamp-precision D9) share one path —

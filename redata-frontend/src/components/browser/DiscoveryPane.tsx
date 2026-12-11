@@ -10,17 +10,12 @@ import {
   type BrowserState,
   type DateRange,
 } from '@/lib/browserState';
-import {
-  loadFavoriteSystems,
-  toggleFavoriteSystem,
-} from '@/lib/favoriteSystems';
+import { toggleFavoriteSystem } from '@/lib/favoriteSystems';
 import type { MatchableRun } from '@/lib/runMatch';
 import {
   collidesWithPreset,
   deleteView,
   hidePreset,
-  loadHiddenPresets,
-  loadSavedViews,
   paramsMatchView,
   PRESET_VIEWS,
   saveView,
@@ -32,6 +27,7 @@ import {
 } from '@/lib/treeModel';
 import { cn } from '@/lib/utils';
 import { RunTree } from './RunTree';
+import { useUserState } from './useUserState';
 
 interface DiscoveryPaneProps {
   state: BrowserState;
@@ -156,31 +152,41 @@ export function DiscoveryPane({
     onChange({ q: value });
   };
 
-  // Saved views (D6): user-saved live in localStorage; presets render
-  // alongside. The active chip is the one whose name is in the URL and
-  // whose params still match (a drifted set shows "modified").
-  const [savedViews, setSavedViews] = useState<SavedView[]>(() =>
-    loadSavedViews(),
-  );
-  // Presets the user hid (persisted; v1 has no restore UI — hiding a
-  // preset is one-way until the browser's storage is cleared).
-  const [hiddenPresets, setHiddenPresets] = useState<string[]>(() =>
-    loadHiddenPresets(),
-  );
-  // Favorite systems: the pinned systems that mirror into the tree's top
-  // section. localStorage, like saved views and hidden presets — v1 has
-  // no auth model for server-side favorites.
-  const [favoriteSystems, setFavoriteSystems] = useState<string[]>(() =>
-    loadFavoriteSystems(),
-  );
+  // Saved views (D6) + hidden presets + favorite systems ride the
+  // per-user state bundle (auth design: "Per-user state"): the server
+  // row is the truth, changes apply optimistically, and a failed write
+  // rolls back to the server's bundle with its reason announced.
+  const {
+    bundle,
+    loadError: stateLoadError,
+    mutationError,
+    change: changeState,
+  } = useUserState();
+  const savedViews = bundle.views;
+  const hiddenPresets = bundle.hiddenPresets;
+  const favoriteSystems = bundle.favorites;
+
+  const [announcement, setAnnouncement] = useState('');
+  // A rejected write announces (the live region needs a change: clear
+  // then set so a repeated identical rejection still speaks).
+  useEffect(() => {
+    if (!mutationError) return;
+    setAnnouncement('');
+    const timer = window.setTimeout(() => setAnnouncement(mutationError), 100);
+    return () => window.clearTimeout(timer);
+  }, [mutationError]);
+
   const toggleFavorite = (systemId: string) => {
-    const next = toggleFavoriteSystem(systemId);
-    setFavoriteSystems(next);
+    const starring = !favoriteSystems.includes(systemId);
+    changeState((cur) => ({
+      ...cur,
+      favorites: toggleFavoriteSystem(cur.favorites, systemId),
+    }));
     // Starring opens the Favorites section, so the system appears at the
     // top at once. The section's own default stays collapsed (Recent's
     // idiom — one `?? false` toggle base everywhere); unstar to the empty
     // hides it, and the next star reopens it.
-    if (next.includes(systemId)) {
+    if (starring) {
       setExpanded((prev) =>
         prev.favorites ? prev : { ...prev, favorites: true },
       );
@@ -223,7 +229,10 @@ export function DiscoveryPane({
       return;
     }
     setSaveError(null);
-    setSavedViews(saveView(name, addressParams));
+    changeState((cur) => ({
+      ...cur,
+      views: saveView(cur.views, name, addressParams),
+    }));
     onSaveView(name);
     setSavingOpen(false);
     setSaveName('');
@@ -306,7 +315,12 @@ export function DiscoveryPane({
                   type="button"
                   aria-label={`Delete saved view ${view.name}`}
                   title={`Delete saved view ${view.name}`}
-                  onClick={() => setSavedViews(deleteView(view.name))}
+                  onClick={() =>
+                    changeState((cur) => ({
+                      ...cur,
+                      views: deleteView(cur.views, view.name),
+                    }))
+                  }
                   className="ml-0.5 grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
                 >
                   <XIcon aria-hidden="true" className="size-3" />
@@ -317,7 +331,12 @@ export function DiscoveryPane({
                   type="button"
                   aria-label={`Hide preset ${view.name}`}
                   title={`Hide preset ${view.name}`}
-                  onClick={() => setHiddenPresets(hidePreset(view.name))}
+                  onClick={() =>
+                    changeState((cur) => ({
+                      ...cur,
+                      hiddenPresets: hidePreset(cur.hiddenPresets, view.name),
+                    }))
+                  }
                   className="ml-0.5 grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
                 >
                   <XIcon aria-hidden="true" className="size-3" />
@@ -462,11 +481,24 @@ export function DiscoveryPane({
         </p>
       )}
 
-      {error && (
+      {(error ?? stateLoadError) && (
         <Alert variant="destructive" className="mx-2 mt-2 shrink-0 py-1.5 text-xs">
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>
+            {[error, stateLoadError].filter(Boolean).join('; ')}
+          </AlertDescription>
         </Alert>
       )}
+
+      {/* A rejected state write: the server's reason, verbatim — visible
+          AND announced (the announcement idiom). */}
+      {mutationError && (
+        <Alert variant="destructive" className="mx-2 mt-2 shrink-0 py-1.5 text-xs">
+          <AlertDescription>{mutationError}</AlertDescription>
+        </Alert>
+      )}
+      <div role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </div>
 
       {loading && (
         <div className="flex shrink-0 items-center gap-1.5 px-2 pt-2 text-[11px] text-muted-foreground">

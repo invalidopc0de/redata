@@ -696,6 +696,35 @@ type RoleStore interface {
 	RoleStates(ctx context.Context, subject string) ([]RoleState, error)
 }
 
+// AuthState is the per-user state bundle (auth design: "Per-user state"):
+// favorites order, saved views, hidden preset names — one jsonb row per
+// user. The whole bundle reads and writes as one: single writer per user,
+// no merge semantics in v1.
+type AuthState struct {
+	Favorites     []string        `json:"favorites"`
+	Views         []AuthStateView `json:"views"`
+	HiddenPresets []string        `json:"hiddenPresets"`
+}
+
+// AuthStateView is one saved view (run-browser D6): the name and the
+// param set it applies.
+type AuthStateView struct {
+	Name   string `json:"name"`
+	Params string `json:"params"`
+}
+
+// AuthStateStore persists the per-user state bundle (auth design:
+// "Per-user state"). The row is migration 00013's redata_auth_state.
+type AuthStateStore interface {
+	// GetAuthState returns the subject's bundle. A user who never wrote
+	// state reads back the empty bundle — the state query is not a
+	// loud-reference surface (every signed-in user has a state, even if
+	// it is empty).
+	GetAuthState(ctx context.Context, subject string) (AuthState, error)
+	// PutAuthState upserts the subject's whole bundle.
+	PutAuthState(ctx context.Context, subject string, st AuthState) error
+}
+
 // Compile-time checks that the PostgreSQL store satisfies the interfaces.
 var (
 	_ SystemStore       = (*Postgres)(nil)
@@ -708,4 +737,5 @@ var (
 	_ AnnotationStore   = (*Postgres)(nil)
 	_ AuthTokenStore    = (*Postgres)(nil)
 	_ RoleStore         = (*Postgres)(nil)
+	_ AuthStateStore    = (*Postgres)(nil)
 )

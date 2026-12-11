@@ -69,6 +69,45 @@ async function cleanup(page: Page, seeds: Seed[]) {
 
 const SEARCH = 'Search runs, systems, and properties';
 
+/** Resolves when a putState write lands server-side. The pane's state
+ * writes are optimistic — the UI moves before the server does — so a
+ * journey that reloads after one (the reload re-reads the state bundle)
+ * waits for the write first. Call BEFORE the action that triggers it:
+ * a response that already arrived would never match. */
+function stateWriteLanded(page: Page) {
+  return page.waitForResponse(
+    (res) =>
+      res.url().includes('/query') &&
+      (res.request().postData() ?? '').includes('putState'),
+  );
+}
+
+type StateShape = {
+  favorites: string[];
+  views: { name: string; params: string }[];
+  hiddenPresets: string[];
+};
+
+const STATE_Q = '{ state { favorites views { name params } hiddenPresets } }';
+const PUT_STATE_MUT = `mutation($input: StateInput!) {
+  putState(input: $input) { favorites }
+}`;
+
+/** Journeys that write the state bundle (a saved view, a hidden preset)
+ * restore it afterwards: the server row outlives the test context — the
+ * old localStorage died with it — and v1 has no restore UI for hides. */
+async function readPilotState(page: Page): Promise<StateShape> {
+  const data = await gql<{ state: StateShape }>(page.request, STATE_Q);
+  return data.state;
+}
+
+async function restorePilotState(
+  page: Page,
+  state: StateShape,
+): Promise<void> {
+  await gql(page.request, PUT_STATE_MUT, { input: state });
+}
+
 test.describe('US-runb.find — find a recent run fast', () => {
   test('search narrows the tree live across names, systems, and properties', async ({
     page,
@@ -183,6 +222,7 @@ test.describe('US-runb.find — find a recent run fast', () => {
     const errors = watchConsoleErrors(page);
     const tag = uniqueName('propview');
     const seeds: Seed[] = [];
+    const before = await readPilotState(page);
     try {
       // Two runs carrying vehicle=V42. The facet wall and the detail
       // pane's Found-via block are both gone (amendments A3/A4), so the
@@ -195,10 +235,14 @@ test.describe('US-runb.find — find a recent run fast', () => {
       const bar = page.getByRole('group', { name: 'Active filters' });
       await expect(bar).toContainText('vehicle=V42');
 
-      // Save the property selection as a view, then clear it away.
+      // Save the property selection as a view, then clear it away. The
+      // save is a server write — land it before the reload below, so
+      // the restore in the finally cannot be overwritten by a straggler.
       await page.getByRole('button', { name: 'Save view' }).click();
       await page.getByLabel('View name').fill(`${tag} propview`);
+      const saveLanded = stateWriteLanded(page);
       await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await saveLanded;
       await page.getByRole('button', { name: 'Clear all' }).click();
       await expect(bar).toHaveCount(0);
 
@@ -219,6 +263,9 @@ test.describe('US-runb.find — find a recent run fast', () => {
       await expect(bar).toHaveCount(0);
     } finally {
       await cleanup(page, seeds);
+      // The saved view outlives the test context; restore the bundle so
+      // it does not leak into the journeys after this one.
+      await restorePilotState(page, before);
     }
     expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
   });
@@ -371,11 +418,14 @@ test.describe('US-runb.saved-views + the URL contract', () => {
         page.getByRole('button', { name: 'HITL — this month', exact: true }),
       ).toBeVisible();
 
-      // Set a filter, save it under a name.
+      // Set a filter, save it under a name. The save is a server write
+      // (the state bundle); the reload below re-reads it.
       await page.getByRole('searchbox', { name: SEARCH }).fill('HITL');
       await page.getByRole('button', { name: 'Save view' }).click();
       await page.getByLabel('View name').fill(`${tag} view`);
+      const saveLanded = stateWriteLanded(page);
       await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await saveLanded;
       const chip = page.getByRole('button', { name: `${tag} view`, exact: true });
       await expect(chip).toBeVisible();
       await expect(chip).toHaveAttribute('aria-pressed', 'true');
@@ -398,10 +448,13 @@ test.describe('US-runb.saved-views + the URL contract', () => {
       ).toHaveCount(0);
 
       // The × deletes the saved view, and the deletion sticks: after a
-      // reload the chip is gone for good.
+      // reload the chip is gone for good. The deletion is a server
+      // write — the reload re-reads the bundle, so wait for it.
+      const deleteLanded = stateWriteLanded(page);
       await page
         .getByRole('button', { name: `Delete saved view ${tag} view` })
         .click();
+      await deleteLanded;
       await expect(chip).toHaveCount(0);
       await page.reload();
       await expect(chip).toHaveCount(0);
@@ -415,28 +468,39 @@ test.describe('US-runb.saved-views + the URL contract', () => {
     page,
   }) => {
     const errors = watchConsoleErrors(page);
-    await page.goto('/');
+    const before = await readPilotState(page);
+    try {
+      await page.goto('/');
 
-    // (exact: the hide button's name contains the preset's.)
-    const preset = page.getByRole('button', {
-      name: 'Vehicle V42',
-      exact: true,
-    });
-    await expect(preset).toBeVisible();
+      // (exact: the hide button's name contains the preset's.)
+      const preset = page.getByRole('button', {
+        name: 'Vehicle V42',
+        exact: true,
+      });
+      await expect(preset).toBeVisible();
 
-    // The × hides the preset — no confirm, and v1 has no restore UI.
-    await page
-      .getByRole('button', { name: 'Hide preset Vehicle V42' })
-      .click();
-    await expect(preset).toHaveCount(0);
-    // The other preset is untouched.
-    await expect(
-      page.getByRole('button', { name: 'HITL — this month', exact: true }),
-    ).toBeVisible();
+      // The × hides the preset — no confirm, and v1 has no restore UI.
+      // The hide is a server write — the reload below re-reads the
+      // bundle, so wait for it.
+      const hideLanded = stateWriteLanded(page);
+      await page
+        .getByRole('button', { name: 'Hide preset Vehicle V42' })
+        .click();
+      await hideLanded;
+      await expect(preset).toHaveCount(0);
+      // The other preset is untouched.
+      await expect(
+        page.getByRole('button', { name: 'HITL — this month', exact: true }),
+      ).toBeVisible();
 
-    // The hide is persisted: a reload keeps it hidden.
-    await page.reload();
-    await expect(preset).toHaveCount(0);
+      // The hide is persisted: a reload keeps it hidden.
+      await page.reload();
+      await expect(preset).toHaveCount(0);
+    } finally {
+      // The hide outlives the test context; restore the bundle so it
+      // does not leak into the journeys after this one.
+      await restorePilotState(page, before);
+    }
 
     expect(errors, `console errors: ${errors.join('; ')}`).toEqual([]);
   });
@@ -592,11 +656,15 @@ test.describe('favorite systems', () => {
       await expectNoViolations(page, 'run browser with favorites');
 
       // Unstar (either copy toggles the same system): the section goes
-      // away entirely, and the system is back to its single copy.
+      // away entirely, and the system is back to its single copy. The
+      // unstar is the last server write — wait for it to land, so the
+      // bundle is clean before the context tears down.
+      const unstarLanded = stateWriteLanded(page);
       await page
         .getByRole('button', { name: `Unfavorite ${tag} pad` })
         .first()
         .click();
+      await unstarLanded;
       await expect(
         page.getByRole('treeitem', { name: 'Favorites' }),
       ).toHaveCount(0);
