@@ -19,20 +19,29 @@ import (
 
 type fakeStore struct {
 	sessions   map[string]string // token hash -> subject
+	idTokens   map[string]string // token hash -> the session's stored ID token
+	tokens     map[string]string // API token hash -> subject
+	revokedBy  map[string]bool   // subjects whose sessions a back-channel logout cleared
 	admins     int
 	grantCalls int
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{sessions: map[string]string{}}
+	return &fakeStore{
+		sessions:  map[string]string{},
+		idTokens:  map[string]string{},
+		tokens:    map[string]string{},
+		revokedBy: map[string]bool{},
+	}
 }
 
 func (f *fakeStore) UpsertAuthUser(_ context.Context, _, _, _ string) error {
 	return nil
 }
 
-func (f *fakeStore) CreateAuthSession(_ context.Context, tokenHash, subject string, _ time.Time) error {
+func (f *fakeStore) CreateAuthSession(_ context.Context, tokenHash, subject, idToken string, _ time.Time) error {
 	f.sessions[tokenHash] = subject
+	f.idTokens[tokenHash] = idToken
 	return nil
 }
 
@@ -44,9 +53,29 @@ func (f *fakeStore) LookupAuthSession(_ context.Context, tokenHash string) (stri
 	return subject, nil
 }
 
-func (f *fakeStore) DeleteAuthSession(_ context.Context, tokenHash string) error {
-	delete(f.sessions, tokenHash)
+func (f *fakeStore) LookupApiTokenByHash(_ context.Context, tokenHash string) (string, error) {
+	subject, ok := f.tokens[tokenHash]
+	if !ok {
+		return "", errors.New("not found")
+	}
+	return subject, nil
+}
+
+func (f *fakeStore) DeleteAuthSessionsBySubject(_ context.Context, subject string) error {
+	for hash, s := range f.sessions {
+		if s == subject {
+			delete(f.sessions, hash)
+		}
+	}
+	f.revokedBy[subject] = true
 	return nil
+}
+
+func (f *fakeStore) DeleteAuthSession(_ context.Context, tokenHash string) (string, error) {
+	delete(f.sessions, tokenHash)
+	hint := f.idTokens[tokenHash]
+	delete(f.idTokens, tokenHash)
+	return hint, nil
 }
 
 func (f *fakeStore) CountInstanceAdmins(_ context.Context) (int, error) {
@@ -81,27 +110,27 @@ func TestValidTarget(t *testing.T) {
 }
 
 func TestHashToken(t *testing.T) {
-	got := hashToken("session-value")
+	got := HashToken("session-value")
 	if len(got) != 64 {
 		t.Fatalf("hash length %d, want 64 hex chars", len(got))
 	}
 	if _, err := hex.DecodeString(got); err != nil {
 		t.Fatalf("hash is not hex: %v", err)
 	}
-	if hashToken("session-value") != got {
+	if HashToken("session-value") != got {
 		t.Fatal("hash is not deterministic")
 	}
-	if hashToken("other") == got {
+	if HashToken("other") == got {
 		t.Fatal("distinct tokens hash alike")
 	}
 }
 
-func TestRandomToken(t *testing.T) {
+func TestNewToken(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 100; i++ {
-		tok := randomToken(32)
+		tok := NewToken()
 		if seen[tok] {
-			t.Fatal("randomToken repeated a value")
+			t.Fatal("NewToken repeated a value")
 		}
 		seen[tok] = true
 		if strings.ContainsAny(tok, "+/=") {
@@ -143,7 +172,7 @@ func TestStateStore(t *testing.T) {
 func TestWallDecisions(t *testing.T) {
 	store := newFakeStore()
 	const token = "session-token"
-	store.sessions[hashToken(token)] = "subject-1"
+	store.sessions[HashToken(token)] = "subject-1"
 
 	svc := &Service{store: store}
 	stub := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -204,6 +233,157 @@ func TestWallDecisions(t *testing.T) {
 	// An unknown cookie value is anonymous.
 	if rec := do(http.MethodGet, "/explore", "forged"); rec.Code != http.StatusFound {
 		t.Errorf("forged cookie = %d, want the wall", rec.Code)
+	}
+}
+
+func TestWallBearer(t *testing.T) {
+	store := newFakeStore()
+	const apiToken = "api-token-value"
+	store.tokens[HashToken(apiToken)] = "subject-token"
+
+	svc := &Service{cfg: Config{BootstrapToken: "bootstrap-secret"}, store: store}
+	stub := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if subject, ok := Subject(r); ok {
+			w.Header().Set("X-Subject", subject)
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	wall := svc.Wall(stub)
+
+	do := func(bearer string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/query", nil)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		wall.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// A stored token authenticates as its subject.
+	rec := do(apiToken)
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Subject") != "subject-token" {
+		t.Errorf("valid bearer = %d subject %q", rec.Code, rec.Header().Get("X-Subject"))
+	}
+
+	// The bootstrap token authenticates as the bootstrap subject.
+	rec = do("bootstrap-secret")
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Subject") != BootstrapSubject {
+		t.Errorf("bootstrap bearer = %d subject %q", rec.Code, rec.Header().Get("X-Subject"))
+	}
+
+	// An unknown token, a wrong bootstrap value, and malformed headers are
+	// all anonymous — the API answers 401, never a redirect.
+	for _, bearer := range []string{"unknown-token", "Bootstrap-secret", "not-the-bootstrap"} {
+		if rec := do(bearer); rec.Code != http.StatusUnauthorized {
+			t.Errorf("bearer %q = %d, want 401", bearer, rec.Code)
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, "/query", nil)
+	req.Header.Set("Authorization", "Token "+apiToken)
+	rec = httptest.NewRecorder()
+	wall.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("wrong scheme = %d, want 401", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/query", nil)
+	req.Header.Set("Authorization", "Bearer")
+	rec = httptest.NewRecorder()
+	wall.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("empty bearer = %d, want 401", rec.Code)
+	}
+
+	// A revoked token (gone from the store) is anonymous again.
+	delete(store.tokens, HashToken(apiToken))
+	if rec := do(apiToken); rec.Code != http.StatusUnauthorized {
+		t.Errorf("revoked bearer = %d, want 401", rec.Code)
+	}
+}
+
+func TestBackChannelLogout(t *testing.T) {
+	// The handler's plumbing: a missing token is a 400 and a non-POST is
+	// a 405. The verification paths need a real provider's verifier (a
+	// hand-built Service has none) — the live stack exercises them: the
+	// e2e logout flow drives end_session, which Keycloak answers with a
+	// back-channel token, and a garbage token against the endpoint gets
+	// the verification rejection.
+	store := newFakeStore()
+	svc := &Service{store: store}
+
+	rec := httptest.NewRecorder()
+	svc.BackChannelLogout(rec, httptest.NewRequest(http.MethodPost, "/auth/backchannel/logout", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("missing logout_token = %d, want 400", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	svc.BackChannelLogout(rec, httptest.NewRequest(http.MethodGet, "/auth/backchannel/logout", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET = %d, want 405", rec.Code)
+	}
+}
+
+func TestLogoutRedirects(t *testing.T) {
+	// Local revocation is the contract; the IdP leg is a redirect to the
+	// discovery document's end_session endpoint when one exists, and the
+	// plain login landing when it does not. The session's stored ID token
+	// rides as id_token_hint — Keycloak skips its confirmation screen
+	// only for a hint that matches the client.
+	store := newFakeStore()
+	const token = "session-token"
+	if err := store.CreateAuthSession(context.Background(), HashToken(token),
+		"subject-1", "the-id-token", time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("CreateAuthSession: %v", err)
+	}
+
+	do := func(endSessionURL string) *httptest.ResponseRecorder {
+		svc := &Service{
+			cfg:           Config{ClientID: "redata-browser", RedirectBase: "http://localhost:8080"},
+			store:         store,
+			endSessionURL: endSessionURL,
+		}
+		req := httptest.NewRequest(http.MethodGet, "/auth/logout", nil)
+		req.AddCookie(&http.Cookie{Name: CookieName, Value: token})
+		rec := httptest.NewRecorder()
+		svc.Logout(rec, req)
+		return rec
+	}
+
+	rec := do("http://localhost:8082/realms/redata/protocol/openid-connect/logout")
+	loc := rec.Header().Get("Location")
+	if rec.Code != http.StatusFound ||
+		!strings.HasPrefix(loc, "http://localhost:8082/realms/redata/protocol/openid-connect/logout?") ||
+		!strings.Contains(loc, "client_id=redata-browser") ||
+		!strings.Contains(loc, "post_logout_redirect_uri=http") ||
+		!strings.Contains(loc, "id_token_hint=the-id-token") {
+		t.Errorf("logout with end_session = %d %q", rec.Code, loc)
+	}
+	// The session died locally even though the IdP leg is a redirect.
+	if _, ok := store.sessions[HashToken(token)]; ok {
+		t.Fatal("logout left the session row alive")
+	}
+
+	// A session without a stored hint (created before the hint column)
+	// redirects without the parameter — the client_id-only fallback.
+	const bareToken = "bare-session-token"
+	store.sessions[HashToken(bareToken)] = "subject-2"
+	svc := &Service{
+		cfg:           Config{ClientID: "redata-browser", RedirectBase: "http://localhost:8080"},
+		store:         store,
+		endSessionURL: "http://localhost:8082/realms/redata/protocol/openid-connect/logout",
+	}
+	req := httptest.NewRequest(http.MethodGet, "/auth/logout", nil)
+	req.AddCookie(&http.Cookie{Name: CookieName, Value: bareToken})
+	rec = httptest.NewRecorder()
+	svc.Logout(rec, req)
+	if strings.Contains(rec.Header().Get("Location"), "id_token_hint") {
+		t.Errorf("hintless session carried id_token_hint: %q", rec.Header().Get("Location"))
+	}
+
+	rec = do("")
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login" {
+		t.Errorf("logout without end_session = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 }
 

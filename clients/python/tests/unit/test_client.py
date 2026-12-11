@@ -11,6 +11,7 @@ import pytest
 
 from redata import (
     ApiError,
+    AuthenticationError,
     Client,
     NotFoundError,
     RedataConnectionError,
@@ -311,6 +312,67 @@ def test_auth_provider_attaches_headers_to_every_request() -> None:
     assert len(router.requests) == 2
     for request in router.requests:
         assert request.headers["X-Test-Auth"] == "token-123"
+
+
+def test_token_attaches_bearer_to_every_request() -> None:
+    router = Router({"runs(limit": lambda body: {"runs": [RUN_A]}})
+    c = make_client(router, token="tok-123")
+
+    c.runs()
+    c.runs()
+    assert len(router.requests) == 2
+    for request in router.requests:
+        assert request.headers["Authorization"] == "Bearer tok-123"
+
+
+def test_token_falls_back_to_env_and_the_parameter_wins(monkeypatch) -> None:
+    monkeypatch.setenv("REDATA_TOKEN", "env-tok")
+    router = Router({"runs(limit": lambda body: {"runs": []}})
+
+    c = make_client(router)
+    c.runs()
+    assert router.requests[-1].headers["Authorization"] == "Bearer env-tok"
+
+    c = make_client(router, token="param-tok")
+    c.runs()
+    assert router.requests[-1].headers["Authorization"] == "Bearer param-tok"
+
+
+def test_no_token_attaches_no_authorization_header() -> None:
+    router = Router({"runs(limit": lambda body: {"runs": []}})
+    c = make_client(router)
+
+    c.runs()
+    assert "Authorization" not in router.requests[-1].headers
+
+
+def test_auth_provider_runs_after_the_token_and_can_override() -> None:
+    def provider(request: httpx.Request) -> None:
+        request.headers["Authorization"] = "Bearer overridden"
+
+    router = Router({"runs(limit": lambda body: {"runs": []}})
+    c = make_client(router, token="tok-123", auth_provider=provider)
+
+    c.runs()
+    assert router.requests[-1].headers["Authorization"] == "Bearer overridden"
+
+
+def test_401_without_a_token_names_the_missing_credential() -> None:
+    router = Router({
+        "runs(limit": httpx.Response(401, json={"error": "unauthenticated"}),
+    })
+    c = make_client(router)
+    with pytest.raises(AuthenticationError, match=r"\$REDATA_TOKEN"):
+        c.runs()
+
+
+def test_401_with_a_token_names_the_rejection() -> None:
+    router = Router({
+        "runs(limit": httpx.Response(401, json={"error": "unauthenticated"}),
+    })
+    c = make_client(router, token="revoked-tok")
+    with pytest.raises(AuthenticationError, match="rejected"):
+        c.runs()
 
 
 # -- typed errors -------------------------------------------------------------

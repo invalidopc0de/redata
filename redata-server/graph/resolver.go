@@ -26,6 +26,7 @@ type Resolver struct {
 	IngestStore     store.IngestStore
 	SnapshotStore   store.PlotSnapshotStore
 	AnnotationStore store.AnnotationStore
+	TokenStore      store.AuthTokenStore
 
 	// Plot is nil when the server has no timeseries configuration; the
 	// series query then reports that plainly instead of failing obscurely.

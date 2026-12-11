@@ -58,8 +58,9 @@ def upload_parquet(
 
     202 (new job) and 200 (the chunk_id was already accepted — the retry
     landed on the server's idempotency) are both successes. Raises
-    `RedataHTTPError` when the endpoint rejects the upload outright (4xx —
-    permanent; carries `status` and `body`) and `UploadError` when the
+    `AuthenticationError` when the server rejects the credentials (401),
+    `RedataHTTPError` when the endpoint rejects the upload outright (other
+    4xx — permanent; carries `status` and `body`) and `UploadError` when the
     retries are exhausted (5xx/transport); the caller's data stays wherever
     it was — nothing is dropped silently."""
     if max_attempts < 1:
@@ -87,6 +88,10 @@ def upload_parquet(
                     raise UploadError(
                         f"server accepted the upload but the response is unusable: {exc}"
                     ) from exc
+            if resp.status_code == 401:
+                # The wall's answer on the REST surface too: permanent,
+                # cause-named (retrying will not help).
+                raise client._auth_error()
             if 400 <= resp.status_code < 500:
                 # Permanent client error (run unknown, chunk belongs to
                 # another run, file too large, bad request): retrying will

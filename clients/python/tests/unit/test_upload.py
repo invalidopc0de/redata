@@ -6,7 +6,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from redata import Client, RedataHTTPError, UploadError
+from redata import AuthenticationError, Client, RedataHTTPError, UploadError
 from redata.upload import upload_parquet
 
 from helpers import field, file_part
@@ -90,6 +90,31 @@ def test_upload_4xx_fails_loud_without_retry() -> None:
     assert excinfo.value.status == 409
     assert "already used by a different run" in excinfo.value.body
     assert len(router.requests) == 1  # no retry on a permanent client error
+
+
+def test_upload_401_raises_authentication_error() -> None:
+    router = UploadRouter([
+        httpx.Response(401, json={"error": "unauthenticated"}),
+    ] * 5)
+    c = Client(
+        "http://testserver",
+        token="revoked-tok",
+        transport=httpx.MockTransport(router),
+    )
+    # The wall's answer on the REST surface: typed, cause-named, and
+    # permanent — retrying a rejected credential will not help.
+    with pytest.raises(AuthenticationError, match="rejected"):
+        do_upload(c)
+    assert len(router.requests) == 1
+
+
+def test_upload_401_without_a_token_names_the_missing_credential() -> None:
+    router = UploadRouter([
+        httpx.Response(401, json={"error": "unauthenticated"}),
+    ] * 5)
+    c = Client("http://testserver", transport=httpx.MockTransport(router))
+    with pytest.raises(AuthenticationError, match=r"\$REDATA_TOKEN"):
+        do_upload(c)
 
 
 def test_upload_rejects_zero_attempts() -> None:

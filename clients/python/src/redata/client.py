@@ -18,6 +18,7 @@ import httpx
 from . import query
 from .errors import (
     ApiError,
+    AuthenticationError,
     NotFoundError,
     RedataConnectionError,
     RedataError,
@@ -32,8 +33,8 @@ from .upload import JobHandle, upload_parquet
 _RUNS_PAGE = 500
 
 # auth_provider(request) — mutate request.headers to attach credentials
-# (design D9: the seam exists so the auth slice can land server-side without
-# a client change; the server is open in v1).
+# (design D9). The server's bearer token (Client(token=...) or
+# $REDATA_TOKEN) rides the same seam: one hook list, token first.
 AuthProvider = Callable[[httpx.Request], None]
 
 
@@ -44,10 +45,14 @@ class Client:
         base_url: the server's base URL (e.g. "http://redata.example:18090").
             When None, `$REDATA_URL` is used; when neither exists,
             construction fails loud.
+        token: API token for the server's bearer auth (auth design: "API
+            tokens"). When None, `$REDATA_TOKEN` is used. A configured
+            token rides every request as `Authorization: Bearer <token>`;
+            a 401 raises `AuthenticationError` naming the cause.
         auth_provider: optional callable invoked with every outgoing request
             before it is sent — mutate `request.headers` to attach
-            credentials (design D9). The server is open in v1; the hook
-            exists so clients ship auth-aware.
+            credentials (design D9). Runs after the token hook, so it can
+            override it.
         timeout: per-request timeout in seconds (default 30).
         transport: httpx transport override — a test seam (unit tests inject
             `httpx.MockTransport`); production code leaves it None.
@@ -57,6 +62,7 @@ class Client:
         self,
         base_url: str | None = None,
         *,
+        token: str | None = None,
         auth_provider: AuthProvider | None = None,
         timeout: float = 30.0,
         transport: httpx.BaseTransport | None = None,
@@ -65,14 +71,36 @@ class Client:
         if not url:
             raise RedataError("no server URL: pass base_url or set $REDATA_URL")
         self._base_url = url.rstrip("/")
+        self._token = token or os.environ.get("REDATA_TOKEN")
         hooks: dict[str, list] = {}
+        providers: list[AuthProvider] = []
+        if self._token:
+            providers.append(self._attach_bearer)
         if auth_provider is not None:
-            hooks["request"] = [auth_provider]
+            providers.append(auth_provider)
+        if providers:
+            hooks["request"] = providers
         self._http = httpx.Client(
             base_url=self._base_url,
             timeout=timeout,
             transport=transport,
             event_hooks=hooks,
+        )
+
+    def _attach_bearer(self, request: httpx.Request) -> None:
+        """Attach the configured API token as the bearer credential."""
+        request.headers["Authorization"] = f"Bearer {self._token}"
+
+    def _auth_error(self) -> AuthenticationError:
+        """The 401's cause, named: no credential was configured, or the
+        one presented was rejected."""
+        if not self._token:
+            return AuthenticationError(
+                "server requires authentication: pass token=... or set "
+                "$REDATA_TOKEN"
+            )
+        return AuthenticationError(
+            "server rejected the API token (invalid, revoked, or expired)"
         )
 
     # -- lifecycle ---------------------------------------------------------
@@ -109,6 +137,10 @@ class Client:
             # RuntimeError covers the spent-client case (httpx raises it for
             # requests after close()); every failure exits typed.
             raise RedataConnectionError(f"cannot reach {self._base_url}: {exc}") from exc
+        if resp.status_code == 401:
+            # The wall's answer: no session and no usable token. Typed and
+            # cause-named — callers fix credentials, not retry logic.
+            raise self._auth_error()
         if resp.status_code != 200:
             # A status-bearing answer is an HTTP error, not a connection
             # error: callers branch on `status`/`body`, not on message text.

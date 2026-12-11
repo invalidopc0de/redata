@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router';
 import { cn } from 'cn';
+import { AccountMenu } from './AccountMenu';
 import { NewRunAction } from './NewRunAction';
 import ShortcutGuide from './ShortcutGuide';
 
@@ -87,9 +88,12 @@ function Nav() {
         >
           Docs
         </a>
-        {/* Sign out is a full navigation: the server revokes the session
-            and lands on the login page (auth design — local revocation is
-            the contract). */}
+        {/* The account menu (API tokens) sits beside sign-out: both are
+            identity actions, and the nav only renders inside the walled
+            app, so the menu is an authenticated-only surface. */}
+        <AccountMenu />
+        {/* Sign out is a full navigation: the server revokes the session,
+            ends the IdP session, and returns to the login page. */}
         <a
           href="/auth/logout"
           className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"

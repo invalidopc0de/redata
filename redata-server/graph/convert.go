@@ -459,3 +459,14 @@ func toModelAnnotation(a store.Annotation) *model.Annotation {
 	}
 	return m
 }
+
+// toModelAPIToken maps a store token row. Timestamps are RFC3339 strings
+// (the createdAt/updatedAt convention); the row carries no plaintext —
+// the database keeps only the hash.
+func toModelAPIToken(tok store.AuthToken) *model.APIToken {
+	return &model.APIToken{
+		ID:        tok.ID.String(),
+		Name:      tok.Name,
+		CreatedAt: tok.CreatedAt.Format(time.RFC3339),
+	}
+}

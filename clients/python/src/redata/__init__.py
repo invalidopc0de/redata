@@ -15,6 +15,7 @@ from __future__ import annotations
 from .client import Client
 from .errors import (
     ApiError,
+    AuthenticationError,
     JobFailedError,
     JobTimeoutError,
     NotFoundError,
@@ -36,7 +37,7 @@ from .models import (
 from .session import Session
 from .upload import JobHandle
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "Client",
@@ -52,6 +53,7 @@ __all__ = [
     "RedataError",
     "RedataConnectionError",
     "RedataHTTPError",
+    "AuthenticationError",
     "NotFoundError",
     "ApiError",
     "UploadError",

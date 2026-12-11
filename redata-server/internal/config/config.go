@@ -88,6 +88,10 @@ type Auth struct {
 	// AdminEmail names the first admin; unset, the first login becomes
 	// admin.
 	AdminEmail string `yaml:"admin_email"`
+	// BootstrapToken is the dev stack's headless credential (a bearer
+	// token equal to it authenticates as the bootstrap subject). A static
+	// shared secret by design — dev-stack only; empty disables it.
+	BootstrapToken string `yaml:"bootstrap_token"`
 }
 
 // Config is the full server configuration.
@@ -266,6 +270,7 @@ func applyEnvOverrides(cfg *Config) error {
 		{"REDATA_AUTH_CLIENT_ID", &cfg.Auth.ClientID},
 		{"REDATA_AUTH_REDIRECT_BASE", &cfg.Auth.RedirectBase},
 		{"REDATA_ADMIN_EMAIL", &cfg.Auth.AdminEmail},
+		{"REDATA_BOOTSTRAP_TOKEN", &cfg.Auth.BootstrapToken},
 	}
 	for _, o := range stringOverrides {
 		if v, ok := os.LookupEnv(o.env); ok && v != "" {

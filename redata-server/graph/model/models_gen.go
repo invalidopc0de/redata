@@ -33,6 +33,17 @@ type AnnotationInput struct {
 	Metadata  []*KeyValueInput `json:"metadata,omitempty"`
 }
 
+type APIToken struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	CreatedAt string `json:"createdAt"`
+}
+
+type APITokenIssue struct {
+	Token     *APIToken `json:"token"`
+	Plaintext string    `json:"plaintext"`
+}
+
 type Blob struct {
 	ID           string     `json:"id"`
 	Parent       BlobParent `json:"parent"`

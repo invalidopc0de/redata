@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/invalidopc0de/redata-server/graph/model"
+	"github.com/invalidopc0de/redata-server/internal/auth"
 	"github.com/invalidopc0de/redata-server/internal/series"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
@@ -396,6 +397,50 @@ func (r *mutationResolver) DeleteAnnotation(ctx context.Context, id string) (boo
 			return false, errors.New("tag not found")
 		}
 		return false, internalError("deleteAnnotation", err)
+	}
+	return true, nil
+}
+
+// IssueAPIToken is the resolver for the issueApiToken field.
+func (r *mutationResolver) IssueAPIToken(ctx context.Context, name string) (*model.APITokenIssue, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("token name must not be empty")
+	}
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return nil, errors.New("unauthenticated")
+	}
+	// The plaintext exists only in this answer: generated, hashed for the
+	// store, returned once — the database never sees it (auth design:
+	// "API tokens").
+	plaintext := auth.NewToken()
+	tok, err := r.TokenStore.IssueApiToken(ctx, subject, name, auth.HashToken(plaintext))
+	if err != nil {
+		return nil, internalError("issueApiToken", err)
+	}
+	return &model.APITokenIssue{
+		Token:     toModelAPIToken(tok),
+		Plaintext: plaintext,
+	}, nil
+}
+
+// RevokeAPIToken is the resolver for the revokeApiToken field.
+func (r *mutationResolver) RevokeAPIToken(ctx context.Context, id string) (bool, error) {
+	tokID, err := parseID(id, "token id")
+	if err != nil {
+		return false, err
+	}
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return false, errors.New("unauthenticated")
+	}
+	revoked, err := r.TokenStore.RevokeApiToken(ctx, subject, tokID)
+	if err != nil {
+		return false, internalError("revokeApiToken", err)
+	}
+	if !revoked {
+		return false, errors.New("token not found")
 	}
 	return true, nil
 }
@@ -835,6 +880,23 @@ func (r *queryResolver) Annotations(ctx context.Context, runID string) ([]*model
 	models := make([]*model.Annotation, 0, len(annotations))
 	for _, annotation := range annotations {
 		models = append(models, toModelAnnotation(annotation))
+	}
+	return models, nil
+}
+
+// APITokens is the resolver for the apiTokens field.
+func (r *queryResolver) APITokens(ctx context.Context) ([]*model.APIToken, error) {
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return nil, errors.New("unauthenticated")
+	}
+	tokens, err := r.TokenStore.ListApiTokens(ctx, subject)
+	if err != nil {
+		return nil, internalError("apiTokens", err)
+	}
+	models := make([]*model.APIToken, 0, len(tokens))
+	for _, tok := range tokens {
+		models = append(models, toModelAPIToken(tok))
 	}
 	return models, nil
 }

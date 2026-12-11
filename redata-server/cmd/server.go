@@ -63,6 +63,7 @@ func main() {
 		ClientID:       cfg.Auth.ClientID,
 		RedirectBase:   cfg.Auth.RedirectBase,
 		AdminEmail:     cfg.Auth.AdminEmail,
+		BootstrapToken: cfg.Auth.BootstrapToken,
 	}, db)
 	if aerr != nil {
 		log.Fatalf("redata-server: auth: %v", aerr)
@@ -106,6 +107,7 @@ func main() {
 			IngestStore:     db,
 			SnapshotStore:   db,
 			AnnotationStore: db,
+			TokenStore:      db,
 			Plot:            seriesService,
 			Stats:           statsService,
 		},
@@ -172,7 +174,7 @@ func startTimeseries(ctx context.Context, cfg *config.Config, jobs ingest.JobSto
 // Compile-time wiring checks: the concrete types satisfy the pipeline's
 // seams as passed above.
 var (
-	_ auth.AuthStore = (*store.Postgres)(nil)
+	_ auth.AuthStore    = (*store.Postgres)(nil)
 	_ ingest.JobStore   = (*store.Postgres)(nil)
 	_ ingest.FileStore  = (*ingest.ObjectStore)(nil)
 	_ ingest.SQLBackend = (*trino.Client)(nil)

@@ -34,6 +34,14 @@ class RedataHTTPError(RedataError):
         self.body = body
 
 
+class AuthenticationError(RedataError):
+    """The server rejected the request's credentials (HTTP 401 — the
+    wall's answer for a missing session and a missing or revoked API
+    token alike). The message names the cause: no token was configured
+    (pass `token=...` or set `$REDATA_TOKEN`), or the token presented was
+    rejected (invalid, revoked, or expired)."""
+
+
 class NotFoundError(RedataError):
     """A referenced run or channel does not exist (design D8)."""
 

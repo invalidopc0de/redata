@@ -6,6 +6,8 @@ import { gql, type TypedDocumentNode } from '@urql/core';
 import type {
   AnnotationsQuery,
   AnnotationsQueryVariables,
+  ApiTokensQuery,
+  ApiTokensQueryVariables,
   CreateAnnotationMutation,
   CreateAnnotationMutationVariables,
   CreatePlotSnapshotMutation,
@@ -22,10 +24,14 @@ import type {
   GroupsQueryVariables,
   IngestJobsQuery,
   IngestJobsQueryVariables,
+  IssueApiTokenMutation,
+  IssueApiTokenMutationVariables,
   MetadataRunsQuery,
   MetadataRunsQueryVariables,
   PlotSnapshotQuery,
   PlotSnapshotQueryVariables,
+  RevokeApiTokenMutation,
+  RevokeApiTokenMutationVariables,
   RunChannelsQuery,
   RunChannelsQueryVariables,
   RunQuery,
@@ -479,5 +485,46 @@ export const deleteAnnotationDocument: TypedDocumentNode<
 > = gql`
   mutation DeleteAnnotation($id: ID!) {
     deleteAnnotation(id: $id)
+  }
+`;
+
+// API tokens (auth design "API tokens"): the account menu's surface. The
+// issue mutation's plaintext rides the answer once — the store keeps only
+// the sha256, and no later read returns it.
+export const apiTokensQuery: TypedDocumentNode<
+  ApiTokensQuery,
+  ApiTokensQueryVariables
+> = gql`
+  query ApiTokens {
+    apiTokens {
+      id
+      name
+      createdAt
+    }
+  }
+`;
+
+export const issueApiTokenDocument: TypedDocumentNode<
+  IssueApiTokenMutation,
+  IssueApiTokenMutationVariables
+> = gql`
+  mutation IssueApiToken($name: String!) {
+    issueApiToken(name: $name) {
+      token {
+        id
+        name
+        createdAt
+      }
+      plaintext
+    }
+  }
+`;
+
+export const revokeApiTokenDocument: TypedDocumentNode<
+  RevokeApiTokenMutation,
+  RevokeApiTokenMutationVariables
+> = gql`
+  mutation RevokeApiToken($id: ID!) {
+    revokeApiToken(id: $id)
   }
 `;
