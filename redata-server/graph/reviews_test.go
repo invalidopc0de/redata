@@ -514,6 +514,15 @@ func TestReviewQueries(t *testing.T) {
 	if len(byRun) != 1 || byRun[0].Run == nil || byRun[0].Run.ID != run.ID.String() {
 		t.Errorf("Reviews = %v, want the run's review carrying the run", byRun)
 	}
+	// The run's reviews carry their derived verifications (the offense
+	// anchors ride the check rows, amendment A3) — the same detail payload
+	// the singular resolver builds, so a run's offenses come through here.
+	if len(byRun[0].Verifications) != 1 || byRun[0].Verifications[0].Name != "structural" {
+		t.Errorf("verifications = %v, want the derived structural verification", byRun[0].Verifications)
+	}
+	if len(byRun[0].Verifications[0].Checks) != 1 {
+		t.Errorf("checks = %d, want 1", len(byRun[0].Verifications[0].Checks))
+	}
 }
 
 func TestReviewResolverStoreErrorsAreInternal(t *testing.T) {
