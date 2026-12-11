@@ -291,3 +291,33 @@ since a run group without a visible review carries no information.
   density round (24px rows, 11px labels, the shared row tokens), so the
   board's list reads at the same density as the run-browser and explore
   trees instead of its own scale.
+
+## Amendment A5 — deleting a review from the Run info UI (Mark, 2026-12-12)
+
+Mark: "could you also add the ability to delete a review from the Run
+info UI?"
+
+- **A deleteReview mutation exists for the first time**, and it is the
+  first review mutation that destroys evidence: it cascades the review's
+  check rows (and with them their offenses, and therefore any
+  A3-derived bands), because a review without its checks is not a review.
+- **Gate: admin, or the review's creator.** Reviews gain a `created_by`
+  column at this migration (backfilled NULL — pre-existing reviews are
+  admin-only deletable, which is the safe reading of a missing author).
+  The authorship axis idiom again: creator-or-admin, like annotations
+  and artifacts.
+- **A confirm dialog, always.** Unlike saved views (recreatable chips,
+  no confirm), a deleted review is gone; the dialog names the review,
+  its check count, and states that the deletion is permanent. No undo in
+  v1.
+- **Placement:** the Run info Reviews section's row controls (the place
+  Mark asked for), not the board — the board is a live operations view,
+  not an administration surface.
+- **E2E pins:** delete removes the review and its checks (the review
+  query then misses loudly); a non-creator non-admin is refused with the
+  reason; the confirm dialog cancels cleanly; axe on the dialog.
+- **Deferred, noted:** an audit record of deletions (who deleted what,
+  when) — evidence deletion eventually wants a tombstone; v1 ships
+  without it and the register says so.
+- Queue: folds into the combined micro-round after the A3 follow-up as
+  its own commit.
