@@ -12,6 +12,8 @@ import (
 	"github.com/99designs/gqlgen/graphql/handler"
 	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/google/uuid"
+
+	"github.com/invalidopc0de/redata-server/internal/auth"
 )
 
 // These tests drive the real gqlgen handler over the fake stores: the full
@@ -30,6 +32,10 @@ func execGraphQL(t *testing.T, r *Resolver, query string) map[string]any {
 	}
 	req := httptest.NewRequest("POST", "/query", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
+	// The wall puts the subject on the request context; these tests drive
+	// the handler directly, so they inject the exempt bootstrap subject —
+	// the enforcement pins live in resolver_test.go with fake role stores.
+	req = req.WithContext(auth.WithSubject(req.Context(), auth.BootstrapSubject))
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)

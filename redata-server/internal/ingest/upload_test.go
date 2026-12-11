@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/invalidopc0de/redata-server/internal/auth"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
 
@@ -163,9 +164,31 @@ func (f *fakeQueue) drained() []uuid.UUID {
 type uploadHarness struct {
 	runs   *fakeRuns
 	jobs   *fakeJobWrites
+	roles  *fakeRoles
 	sink   *fakeSink
 	queue  *fakeQueue
 	server *httptest.Server
+}
+
+// fakeRoles is the RoleResolver seam's test double: one canned role for
+// every resolution.
+type fakeRoles struct {
+	role store.Role
+	err  error
+}
+
+func (f *fakeRoles) ResolveRole(_ context.Context, _ string, _, _ *uuid.UUID) (store.Role, error) {
+	return f.role, f.err
+}
+
+// withTestSubject injects the subject the wall would have put on the
+// request — the harness serves the handler directly, with no wall in
+// front. The bootstrap subject keeps the RBAC check exempt, so the
+// upload-journey tests stay about the upload journey.
+func withTestSubject(subject string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(auth.WithSubject(r.Context(), subject)))
+	})
 }
 
 func newUploadHarness(t *testing.T, maxBytes int64) *uploadHarness {
@@ -173,12 +196,13 @@ func newUploadHarness(t *testing.T, maxBytes int64) *uploadHarness {
 	h := &uploadHarness{
 		runs:  &fakeRuns{known: map[uuid.UUID]bool{}},
 		jobs:  newFakeJobWrites(),
+		roles: &fakeRoles{role: store.RoleAdmin},
 		sink:  newFakeSink(),
 		queue: &fakeQueue{},
 	}
-	handler := NewUploadHandler(h.runs, h.jobs, h.sink, h.queue, maxBytes)
+	handler := NewUploadHandler(h.runs, h.jobs, h.roles, h.sink, h.queue, maxBytes)
 	mux := http.NewServeMux()
-	mux.Handle("POST /api/v1/runs/{runId}/timeseries", handler)
+	mux.Handle("POST /api/v1/runs/{runId}/timeseries", withTestSubject(auth.BootstrapSubject, handler))
 	h.server = httptest.NewServer(mux)
 	t.Cleanup(h.server.Close)
 	return h
@@ -579,5 +603,69 @@ func TestUploadFieldBytesCap(t *testing.T) {
 	status, body := h.upload(t, runID, fields, "chunk.parquet", parquetish(32), false)
 	if status != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400 (body %v)", status, body)
+	}
+}
+
+// TestAuthorizeUpload pins the REST surface's RBAC (auth design: "Roles"):
+// an upload is an editor write on the run's system; the reason names the
+// system; the bootstrap subject is exempt; a run with no system resolves
+// against the instance tier alone.
+func TestAuthorizeUpload(t *testing.T) {
+	sysID := uuid.New()
+	run := store.Run{System: &store.System{ID: sysID, Name: "launch pad"}}
+	ungrouped := store.Run{}
+
+	cases := []struct {
+		name       string
+		role       store.Role
+		subject    string
+		target     store.Run
+		wantStatus int
+		wantReason string
+	}{
+		{
+			name:       "a viewer is refused with the reason",
+			role:       store.RoleViewer,
+			subject:    "alice",
+			target:     run,
+			wantStatus: http.StatusForbidden,
+			wantReason: `uploading to a run requires the editor role on system "launch pad"`,
+		},
+		{
+			name:       "an editor passes",
+			role:       store.RoleEditor,
+			subject:    "alice",
+			target:     run,
+			wantStatus: 0,
+		},
+		{
+			name:       "the bootstrap subject is exempt",
+			role:       store.RoleNone,
+			subject:    auth.BootstrapSubject,
+			target:     run,
+			wantStatus: 0,
+		},
+		{
+			name:       "a system-less run resolves instance-wide",
+			role:       store.RoleNone,
+			subject:    "alice",
+			target:     ungrouped,
+			wantStatus: http.StatusForbidden,
+			wantReason: "uploading to a run requires the editor role instance-wide",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &UploadHandler{roles: &fakeRoles{role: tc.role}}
+			req := httptest.NewRequest("POST", "/api/v1/runs/x/timeseries", nil)
+			req = req.WithContext(auth.WithSubject(req.Context(), tc.subject))
+			status, reason := h.authorizeUpload(req, tc.target)
+			if status != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (reason %q)", status, tc.wantStatus, reason)
+			}
+			if tc.wantReason != "" && reason != tc.wantReason {
+				t.Errorf("reason = %q, want %q", reason, tc.wantReason)
+			}
+		})
 	}
 }

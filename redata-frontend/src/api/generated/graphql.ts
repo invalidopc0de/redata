@@ -42,6 +42,16 @@ export type PlotSnapshotInput = {
   zoomTo?: string | null | undefined;
 };
 
+export type Role =
+  | 'ADMIN'
+  | 'EDITOR'
+  | 'VIEWER';
+
+export type RoleScope =
+  | 'GROUP'
+  | 'INSTANCE'
+  | 'SYSTEM';
+
 export type SeriesInput = {
   buckets?: number | null | undefined;
   channelIds: Array<string | number>;
@@ -229,3 +239,30 @@ export type RevokeApiTokenMutationVariables = Exact<{
 
 
 export type RevokeApiTokenMutation = { revokeApiToken: boolean };
+
+export type MeQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type MeQuery = { me: { subject: string, isAdmin: boolean } };
+
+export type UsersQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type UsersQuery = { users: Array<{ subject: string, email: string, name: string }> };
+
+export type RolesQueryVariables = Exact<{
+  subject: string | number;
+}>;
+
+
+export type RolesQuery = { roles: Array<{ scopeType: RoleScope, scopeId: string | null, role: Role | null, effectiveRole: Role | null, inheritedFromType: RoleScope | null, inheritedFromId: string | null }> };
+
+export type SetRoleMutationVariables = Exact<{
+  subject: string | number;
+  scopeType: RoleScope;
+  scopeId?: string | number | null | undefined;
+  role?: Role | null | undefined;
+}>;
+
+
+export type SetRoleMutation = { setRole: boolean };

@@ -128,7 +128,14 @@ type contextKey int
 const subjectKey contextKey = iota
 
 func withSubject(r *http.Request, subject string) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), subjectKey, subject))
+	return r.WithContext(WithSubject(r.Context(), subject))
+}
+
+// WithSubject puts a subject on a context — the pair of SubjectFromContext
+// for callers that build contexts directly (the tests drive resolvers
+// without the wall's request path).
+func WithSubject(ctx context.Context, subject string) context.Context {
+	return context.WithValue(ctx, subjectKey, subject)
 }
 
 // Subject is the authenticated user's IdP subject, on requests that came

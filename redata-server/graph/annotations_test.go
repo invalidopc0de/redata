@@ -36,9 +36,22 @@ func (f *fakeAnnotationStore) CreateAnnotation(_ context.Context, in store.Annot
 		TEnd:      in.TEnd,
 		Name:      in.Name,
 		Metadata:  in.Metadata,
+		CreatedBy: in.CreatedBy,
 	}
 	f.annotations = append(f.annotations, a)
 	return a, nil
+}
+
+func (f *fakeAnnotationStore) GetAnnotation(_ context.Context, id uuid.UUID) (store.Annotation, error) {
+	if f.err != nil {
+		return store.Annotation{}, f.err
+	}
+	for _, a := range f.annotations {
+		if a.ID == id {
+			return a, nil
+		}
+	}
+	return store.Annotation{}, store.ErrNotFound
 }
 
 func (f *fakeAnnotationStore) UpdateAnnotation(_ context.Context, id uuid.UUID, up store.AnnotationUpdate) (store.Annotation, error) {
@@ -91,11 +104,11 @@ func (f *fakeAnnotationStore) ListAnnotations(_ context.Context, runID uuid.UUID
 func annotationFixture(t *testing.T) (*Resolver, *fakeRuns, *fakeChannelStore, *fakeAnnotationStore, uuid.UUID, uuid.UUID, uuid.UUID) {
 	t.Helper()
 	runs := &fakeRuns{}
-	run, err := runs.CreateRun(context.Background(), "annot run", nil)
+	run, err := runs.CreateRun(testContext(), "annot run", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := runs.CreateRun(context.Background(), "other run", nil)
+	other, err := runs.CreateRun(testContext(), "other run", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +128,7 @@ func annotationFixture(t *testing.T) (*Resolver, *fakeRuns, *fakeChannelStore, *
 
 func TestCreateAnnotationPointAndSpan(t *testing.T) {
 	r, _, _, ann, runID, channelID, _ := annotationFixture(t)
-	ctx := context.Background()
+	ctx := testContext()
 
 	// A point: no end, run-level (no channel).
 	point, err := r.Mutation().CreateAnnotation(ctx, model.AnnotationInput{
@@ -172,7 +185,7 @@ func TestCreateAnnotationPointAndSpan(t *testing.T) {
 
 func TestCreateAnnotationRejections(t *testing.T) {
 	r, _, _, ann, runID, channelID, otherChannelID := annotationFixture(t)
-	ctx := context.Background()
+	ctx := testContext()
 
 	cases := []struct {
 		name  string
@@ -256,7 +269,7 @@ func TestCreateAnnotationRejections(t *testing.T) {
 
 func TestUpdateAnnotationFields(t *testing.T) {
 	r, _, _, ann, runID, _, _ := annotationFixture(t)
-	ctx := context.Background()
+	ctx := testContext()
 	created, err := r.Mutation().CreateAnnotation(ctx, model.AnnotationInput{
 		RunID: runID.String(), Start: "2026-12-10T08:00:00Z", Name: "old",
 		Metadata: []*model.KeyValueInput{{Key: "a", Value: "1"}},
@@ -302,7 +315,7 @@ func TestUpdateAnnotationFields(t *testing.T) {
 
 func TestDeleteAnnotation(t *testing.T) {
 	r, _, _, ann, runID, _, _ := annotationFixture(t)
-	ctx := context.Background()
+	ctx := testContext()
 	created, err := r.Mutation().CreateAnnotation(ctx, model.AnnotationInput{
 		RunID: runID.String(), Start: "2026-12-10T08:00:00Z", Name: "doomed",
 	})
@@ -324,7 +337,7 @@ func TestDeleteAnnotation(t *testing.T) {
 
 func TestAnnotationsQueryOrderingAndUnknownRun(t *testing.T) {
 	r, _, _, ann, runID, _, _ := annotationFixture(t)
-	ctx := context.Background()
+	ctx := testContext()
 	// Seed out of order: the store's ORDER BY is pinned by the integration
 	// test; the fake returns seed order, and the resolver passes it through.
 	start := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
@@ -375,7 +388,7 @@ func TestCreatePlotSnapshotFreezesTags(t *testing.T) {
 
 	from := base.Add(-time.Hour)
 	to := base.Add(2 * time.Hour)
-	got, err := r.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+	got, err := r.Mutation().CreatePlotSnapshot(testContext(), model.PlotSnapshotInput{
 		ChannelIds: []string{ch.ID.String()},
 		From:       from.Format(time.RFC3339),
 		To:         to.Format(time.RFC3339),
@@ -417,7 +430,7 @@ func TestCreatePlotSnapshotFreezesTags(t *testing.T) {
 	// A run with no tags freezes the empty set, not a failure.
 	r2 := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
 	_, ch2 := tsChannelFixture(r2)
-	got2, err := r2.Mutation().CreatePlotSnapshot(context.Background(), model.PlotSnapshotInput{
+	got2, err := r2.Mutation().CreatePlotSnapshot(testContext(), model.PlotSnapshotInput{
 		ChannelIds: []string{ch2.ID.String()},
 		From:       from.Format(time.RFC3339),
 		To:         to.Format(time.RFC3339),
@@ -436,7 +449,7 @@ func TestCreatePlotSnapshotFreezesTags(t *testing.T) {
 // create → list → update → delete cycle in one JSON round trip each.
 func TestAnnotationLifecycleOverGraphQL(t *testing.T) {
 	runs := &fakeRuns{}
-	run, err := runs.CreateRun(context.Background(), "wire run", nil)
+	run, err := runs.CreateRun(testContext(), "wire run", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

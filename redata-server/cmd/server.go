@@ -80,7 +80,7 @@ func main() {
 			log.Fatalf("redata-server: timeseries startup: %v", serr)
 		}
 		tsBundle = ts
-		uploadHandler = ingest.NewUploadHandler(db, db, ts.files, ts.service, cfg.Ingest.MaxUploadBytes)
+		uploadHandler = ingest.NewUploadHandler(db, db, db, ts.files, ts.service, cfg.Ingest.MaxUploadBytes)
 	}
 
 	var seriesService *series.Service
@@ -108,6 +108,7 @@ func main() {
 			SnapshotStore:   db,
 			AnnotationStore: db,
 			TokenStore:      db,
+			RoleStore:       db,
 			Plot:            seriesService,
 			Stats:           statsService,
 		},
