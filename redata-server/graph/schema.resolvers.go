@@ -1392,6 +1392,20 @@ func (r *queryResolver) Reviews(ctx context.Context, runID string) ([]*model.Rev
 		// One run fetch serves the whole list (the Run info section
 		// already knows its run; the field is here for uniformity).
 		m.Run = toModelRun(run)
+		// Verifications derived from each review's check rows — the same
+		// detail payload the singular resolver builds. The offense anchors
+		// ride the check rows (amendment A3), so a run's offenses come
+		// through this query; consumers select what they need (the Run info
+		// section the header fields only).
+		checks, err := r.ReviewStore.ListReviewChecks(ctx, review.ID)
+		if err != nil {
+			return nil, internalError("reviews", err)
+		}
+		verifications, err := deriveVerifications(checks)
+		if err != nil {
+			return nil, internalError("reviews", err)
+		}
+		m.Verifications = verifications
 		models = append(models, m)
 	}
 	return models, nil
