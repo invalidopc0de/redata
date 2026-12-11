@@ -1211,7 +1211,10 @@ test.describe('row stack (row-plot)', () => {
     // and the existing series query are the whole surface — plus the
     // annotations slice's tag feeds (one Annotations query per plotted
     // run, the markers' data source; the tag-mode toggle is off here, so
-    // it is the feeds alone).
+    // it is the feeds alone) and the inspector's Offenses section (one
+    // RunReviewOffenses query for the inspected run — amendment A3:
+    // focusing a channel to plot it also selects it, so its run is
+    // inspected and its offenses read).
     const allowed = new Set([
       'Runs',
       'Run',
@@ -1219,6 +1222,7 @@ test.describe('row stack (row-plot)', () => {
       'RunChannels',
       'Series',
       'Annotations',
+      'RunReviewOffenses',
     ]);
     for (const name of opNames) {
       expect(allowed.has(name), `unexpected GraphQL operation: ${name}`).toBe(
