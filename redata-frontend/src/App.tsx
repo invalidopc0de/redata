@@ -10,6 +10,7 @@ import {
   useSearchParams,
 } from 'react-router';
 import Explore from './pages/Explore.tsx';
+import LoginPage from './pages/LoginPage.tsx';
 
 // The standalone Search page merged into the runs surface; keep old
 // bookmarks and shared links working by mapping /search?q=… onto the
@@ -43,6 +44,9 @@ function App() {
           <Route path={'run/:runId'} element={<RunDeepLink />} />
           <Route path={'explore'} element={<Explore />} />
           <Route path={'explore/snapshot/:code'} element={<Explore />} />
+          {/* The wall's landing: anonymous UI navigations park here with
+              their target; the sign-in handoff starts the OIDC round trip. */}
+          <Route path={'login'} element={<LoginPage />} />
         </Routes>
       </BrowserRouter>
     </Provider>

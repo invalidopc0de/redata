@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
+  AUTH_STATE,
   createRun,
   deleteRunById,
   rowWithLegend,
@@ -29,7 +30,7 @@ test.describe('annotations (tags)', () => {
   const baseURL = process.env.REDATA_E2E_BASE_URL ?? 'http://localhost:8080';
 
   test.beforeAll(async ({ playwright }) => {
-    const api = await playwright.request.newContext({ baseURL });
+    const api = await playwright.request.newContext({ baseURL, storageState: AUTH_STATE });
     try {
       const name = uniqueName('e2e annot');
       const id = await createRun(api, name);
@@ -41,7 +42,7 @@ test.describe('annotations (tags)', () => {
   });
 
   test.afterAll(async ({ playwright }) => {
-    const api = await playwright.request.newContext({ baseURL });
+    const api = await playwright.request.newContext({ baseURL, storageState: AUTH_STATE });
     try {
       if (run) await deleteRunById(api, run.id);
     } finally {

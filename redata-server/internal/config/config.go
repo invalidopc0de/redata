@@ -67,6 +67,29 @@ type Ingest struct {
 	MaxUploadBytes int64 `yaml:"max_upload_bytes"`
 }
 
+// Auth configures the identity edge (auth design): the OIDC relying party
+// against Keycloak and the login wall. The server refuses to start without
+// it — the wall has no auth-off mode.
+type Auth struct {
+	// Issuer is the canonical OIDC issuer: the origin the browser reaches
+	// (discovery's document, the authorization redirect, and every token's
+	// iss all carry it).
+	Issuer string `yaml:"issuer"`
+	// InternalOrigin is the origin the server's own HTTP calls connect to
+	// in place of the issuer's — the compose stack publishes Keycloak at
+	// localhost:8082 while the server container reaches it at
+	// keycloak:8082, and one issuer must serve both horizons. Empty: the
+	// issuer is directly reachable from the server (no rewriting).
+	InternalOrigin string `yaml:"internal_origin"`
+	ClientID       string `yaml:"client_id"`
+	// RedirectBase is the server's public origin; the callback URL is
+	// RedirectBase + /auth/callback.
+	RedirectBase string `yaml:"redirect_base"`
+	// AdminEmail names the first admin; unset, the first login becomes
+	// admin.
+	AdminEmail string `yaml:"admin_email"`
+}
+
 // Config is the full server configuration.
 type Config struct {
 	Postgres  Postgres `yaml:"postgres"`
@@ -75,6 +98,7 @@ type Config struct {
 	Trino     Trino    `yaml:"trino"`
 	S3        S3       `yaml:"s3"`
 	Ingest    Ingest   `yaml:"ingest"`
+	Auth      Auth     `yaml:"auth"`
 }
 
 // Load reads configuration from path (or $REDATA_CONFIG, or
@@ -136,6 +160,26 @@ func (c *Config) Validate() error {
 	}
 	if c.Postgres.Port < 1 || c.Postgres.Port > 65535 {
 		return fmt.Errorf("postgres.port %d out of range 1-65535", c.Postgres.Port)
+	}
+	return nil
+}
+
+// ValidateAuth checks the settings the identity edge needs. The wall has
+// no auth-off mode: a server that cannot authenticate anyone is not a
+// server, so the caller fails fast on this error.
+func (c *Config) ValidateAuth() error {
+	var missing []string
+	if c.Auth.Issuer == "" {
+		missing = append(missing, "auth.issuer")
+	}
+	if c.Auth.ClientID == "" {
+		missing = append(missing, "auth.client_id")
+	}
+	if c.Auth.RedirectBase == "" {
+		missing = append(missing, "auth.redirect_base")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("auth not configured, missing: %s", strings.Join(missing, ", "))
 	}
 	return nil
 }
@@ -217,6 +261,11 @@ func applyEnvOverrides(cfg *Config) error {
 		{"REDATA_S3_SECRET_KEY", &cfg.S3.SecretKey},
 		{"REDATA_S3_STAGING_BUCKET", &cfg.S3.StagingBucket},
 		{"REDATA_S3_WAREHOUSE_BUCKET", &cfg.S3.WarehouseBucket},
+		{"REDATA_AUTH_ISSUER", &cfg.Auth.Issuer},
+		{"REDATA_AUTH_INTERNAL_ORIGIN", &cfg.Auth.InternalOrigin},
+		{"REDATA_AUTH_CLIENT_ID", &cfg.Auth.ClientID},
+		{"REDATA_AUTH_REDIRECT_BASE", &cfg.Auth.RedirectBase},
+		{"REDATA_ADMIN_EMAIL", &cfg.Auth.AdminEmail},
 	}
 	for _, o := range stringOverrides {
 		if v, ok := os.LookupEnv(o.env); ok && v != "" {

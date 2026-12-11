@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
+  AUTH_STATE,
   createRun,
   deleteRunById,
   expectNoViolations,
@@ -70,7 +71,7 @@ test.describe('row stack (row-plot)', () => {
   const baseURL = process.env.REDATA_E2E_BASE_URL ?? 'http://localhost:8080';
 
   test.beforeAll(async ({ playwright }) => {
-    const api = await playwright.request.newContext({ baseURL });
+    const api = await playwright.request.newContext({ baseURL, storageState: AUTH_STATE });
     try {
       const nameA = uniqueName('e2e row A');
       const nameB = uniqueName('e2e row B');
@@ -86,7 +87,7 @@ test.describe('row stack (row-plot)', () => {
   });
 
   test.afterAll(async ({ playwright }) => {
-    const api = await playwright.request.newContext({ baseURL });
+    const api = await playwright.request.newContext({ baseURL, storageState: AUTH_STATE });
     try {
       if (runA) await deleteRunById(api, runA.id);
       if (runB) await deleteRunById(api, runB.id);

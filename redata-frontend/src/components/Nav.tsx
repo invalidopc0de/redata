@@ -4,7 +4,11 @@ import { NewRunAction } from './NewRunAction';
 import ShortcutGuide from './ShortcutGuide';
 
 import { RouterTopBar } from '@/components/shell/router-top-bar';
-import { brandClasses, DocsLink } from '@/components/shell/top-bar';
+import {
+  brandClasses,
+  DocsLink,
+  navLinkClasses,
+} from '@/components/shell/top-bar';
 
 // Dense canonical app bar: brand + primary navigation, left-justified across
 // the full screen width (no centered max-width column). Links keep the
@@ -60,6 +64,12 @@ function Nav() {
         <>
           <DocsLink href="/docs/" />
           <ShortcutGuide />
+          {/* Sign out is a full navigation: the server revokes the session
+              and lands on the login page (auth design — local revocation is
+              the contract). */}
+          <a href="/auth/logout" className={navLinkClasses}>
+            Sign out
+          </a>
         </>
       }
     />

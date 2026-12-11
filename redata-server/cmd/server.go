@@ -12,6 +12,7 @@ import (
 	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/99designs/gqlgen/graphql/playground"
 	"github.com/invalidopc0de/redata-server/graph"
+	"github.com/invalidopc0de/redata-server/internal/auth"
 	"github.com/invalidopc0de/redata-server/internal/config"
 	"github.com/invalidopc0de/redata-server/internal/ingest"
 	"github.com/invalidopc0de/redata-server/internal/series"
@@ -48,6 +49,23 @@ func main() {
 	}
 	if marked > 0 {
 		log.Printf("redata-server: marked %d interrupted ingest job(s) failed; re-upload to ingest", marked)
+	}
+
+	// Auth (the full login wall, auth design): the server refuses to start
+	// without the OIDC configuration — the wall has no auth-off mode, and
+	// discovery needs the IdP up (compose gates the start on its health).
+	if verr := cfg.ValidateAuth(); verr != nil {
+		log.Fatalf("redata-server: %v", verr)
+	}
+	authSvc, aerr := auth.NewService(ctx, auth.Config{
+		Issuer:         cfg.Auth.Issuer,
+		InternalOrigin: cfg.Auth.InternalOrigin,
+		ClientID:       cfg.Auth.ClientID,
+		RedirectBase:   cfg.Auth.RedirectBase,
+		AdminEmail:     cfg.Auth.AdminEmail,
+	}, db)
+	if aerr != nil {
+		log.Fatalf("redata-server: auth: %v", aerr)
 	}
 
 	var uploadHandler http.Handler
@@ -105,6 +123,9 @@ func main() {
 	})
 
 	router := server.NewRouter(srv, playground.Handler("reData GraphQL", "/query"), uploadHandler, cfg.StaticDir, cfg.DocsDir)
+	// The wall fronts the whole router: the auth routes live on the edge,
+	// everything else requires a session (docs and static assets public).
+	handler := auth.Mount(authSvc, router)
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -112,7 +133,7 @@ func main() {
 	}
 
 	log.Printf("redata-server: listening on :%s (GraphQL at /query, playground at /playground)", port)
-	log.Fatal(http.ListenAndServe(":"+port, router))
+	log.Fatal(http.ListenAndServe(":"+port, handler))
 }
 
 // timeseries bundles the running ingest pipeline's pieces.
@@ -151,6 +172,7 @@ func startTimeseries(ctx context.Context, cfg *config.Config, jobs ingest.JobSto
 // Compile-time wiring checks: the concrete types satisfy the pipeline's
 // seams as passed above.
 var (
+	_ auth.AuthStore = (*store.Postgres)(nil)
 	_ ingest.JobStore   = (*store.Postgres)(nil)
 	_ ingest.FileStore  = (*ingest.ObjectStore)(nil)
 	_ ingest.SQLBackend = (*trino.Client)(nil)
