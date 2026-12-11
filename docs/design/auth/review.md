@@ -172,3 +172,47 @@ e2e independently re-run at record time: 77/77 passed.
 Orchestrator independent re-runs at record time: fast gates 488/488,
 tsc, lint at baseline, go build/vet clean; full e2e independently re-run
 at record time: 81/81 passed.
+
+## Commit 4 (2026-12-11): per-user state — `07b615e` (slice complete)
+
+- **Gates:** go build/vet/test (TestAuthStateRoundTrip integration);
+  tsc; unit **484/484** (488 minus the six localStorage I/O pins — 2 in
+  favoriteSystems, 4 in savedViews — deleted with the I/O, plus 2
+  DiscoveryPane pins on the in-memory fake server); lint at baseline;
+  client code untouched; full e2e **84/84, 0 skipped**, re-run clean
+  post-commit.
+- **Mutation shape:** whole-bundle — `state: UserState!` query plus
+  `putState(input: StateInput!)` that REPLACES the bundle. The server
+  stays trivial (stores and returns; no merge semantics) and the client
+  owns the merge: `useUserState` treats the server row as truth over an
+  optimistic pending layer and serializes writes through a queue so a
+  change landing mid-flight cannot lose an update to the whole-bundle
+  write. No RBAC gate — personal data, the subject is the only key. A
+  missing row reads as the empty bundle.
+- **localStorage removal:** favoriteSystems loses its storage key and
+  loader (toggle is now pure); savedViews loses both keys, its loaders,
+  the store writer, and `isSavedView` (the server types the bundle now);
+  DiscoveryPane's three storage-seeded state slices become useUserState
+  with a mutation-error Alert and an sr-only status region (the pane had
+  none). `usePersistedWidth` (splitter width) STAYS on localStorage —
+  device state, outside the design's bundle.
+- **Star keyboard:** left as-is — the run-browser register already logs
+  it as the channel tree's remove-button trade-off, and async mutations
+  do not make the focus fix free.
+- **What resisted:** the preset-hide journey had relied on localStorage
+  dying with its context; server-side hiding leaked across journeys and
+  was fixed by snapshot/restore of the pilot bundle around every
+  state-writing journey. Reload-persistence journeys raced the
+  optimistic write → `stateWriteLanded` (waitForResponse on the putState
+  POST) before each reload. The unit harness's localStorage mocks became
+  an in-memory fake server (putState mutates; a fresh mount re-reads —
+  the persistence path). Copilot's bundle leaked across runs →
+  snapshot/restore plus a deterministic reset-to-empty.
+- **Correction to the register's environment note:** `redata-test-pg`
+  on :55432 is the repo's DOCUMENTED test postgres (the store-test
+  header names it), not a stray — the integration suites ran against it
+  and it stays.
+
+Orchestrator independent re-runs at record time: fast gates 484/484,
+tsc, lint at baseline, go build/vet clean; full e2e in flight at record
+time.
