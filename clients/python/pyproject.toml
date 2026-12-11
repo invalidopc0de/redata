@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "redata"
-version = "0.3.0"
+version = "0.4.0"
 description = "reData reference client — sync Python API for the reData telemetry server"
 readme = "README.md"
 requires-python = ">=3.11"

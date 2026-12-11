@@ -6,6 +6,7 @@ a context manager (or holds `close()`): one client per process is the
 expected shape, and the underlying httpx client pools connections."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import uuid
@@ -24,7 +25,20 @@ from .errors import (
     RedataError,
     RedataHTTPError,
 )
-from .models import IngestJob, Run, RunChannel, RunProperty, Series, Stream, parse_time
+from .models import (
+    CheckSeverity,
+    CheckStatus,
+    IngestJob,
+    Review,
+    ReviewCheck,
+    ReviewVerdict,
+    Run,
+    RunChannel,
+    RunProperty,
+    Series,
+    Stream,
+    parse_time,
+)
 from .session import Session
 from .upload import JobHandle, upload_parquet
 
@@ -230,6 +244,93 @@ class Client:
         if data["ingestJob"] is None:
             raise NotFoundError(f"ingest job {job_id} not found")
         return query.parse_ingest_job(data["ingestJob"])
+
+    # -- reviews ---------------------------------------------------------------
+
+    def create_review(
+        self,
+        run: Run,
+        name: str,
+        *,
+        schema_version: int | None = None,
+        metadata: dict | None = None,
+        started_at: datetime | None = None,
+    ) -> Review:
+        """Start a review against `run` (reviews design D1: this is
+        review_started on the wire). The server mints the review id;
+        `schema_version` rides per review (design D9 — the server stores
+        and reports it, rejecting nothing) and defaults to the server's
+        (pyreviewer's SCHEMA_VERSION, 1). `metadata` is the review's
+        metadata object; the pyreviewer sink adapter records its own
+        review_id under `"producer_id"` (design D10). `started_at`
+        defaults to the server's clock."""
+        input_: dict[str, Any] = {"runId": run.id, "name": name}
+        if schema_version is not None:
+            input_["schemaVersion"] = schema_version
+        if metadata is not None:
+            input_["metadata"] = json.dumps(metadata)
+        if started_at is not None:
+            input_["startedAt"] = _rfc3339(started_at)
+        data = self._gql(query.CREATE_REVIEW_MUTATION, {"input": input_})
+        return query.parse_review(data["createReview"])
+
+    def record_check(
+        self,
+        review: Review,
+        verification: str,
+        check: str,
+        *,
+        status: CheckStatus,
+        message: str,
+        params: dict | None = None,
+        severity: CheckSeverity | None = None,
+        details: dict | None = None,
+        recorded_at: datetime | None = None,
+    ) -> ReviewCheck:
+        """Record one check result (reviews design D1: this is
+        result_recorded on the wire).
+
+        The recording is idempotent on the natural key — review,
+        verification, check, params, recorded_at (design D8): pass the
+        event's own `recorded_at` and a retried call cannot duplicate the
+        row. Absent, the server stamps its clock, and a retry of that
+        shape is not idempotent. `severity` defaults to the server's
+        (pyreviewer's default: error)."""
+        input_: dict[str, Any] = {
+            "reviewId": review.id,
+            "verification": verification,
+            "check": check,
+            "status": status.value,
+            "message": message,
+        }
+        if params is not None:
+            input_["params"] = json.dumps(params)
+        if severity is not None:
+            input_["severity"] = severity.value
+        if details is not None:
+            input_["details"] = json.dumps(details)
+        if recorded_at is not None:
+            input_["recordedAt"] = _rfc3339(recorded_at)
+        data = self._gql(query.RECORD_CHECK_MUTATION, {"input": input_})
+        return query.parse_review_check(data["recordCheckResult"])
+
+    def finish(
+        self,
+        review: Review,
+        verdict: ReviewVerdict,
+        *,
+        finished_at: datetime | None = None,
+    ) -> Review:
+        """Finish the review with its verdict (reviews design D1: this is
+        review_finished on the wire). `finished_at` defaults to the
+        server's clock. Finishing an already-complete review overwrites
+        the verdict and time — a retried finish resends the same values
+        (design D8's rationale applies to the whole lifecycle)."""
+        variables: dict[str, Any] = {"id": review.id, "verdict": verdict.value}
+        if finished_at is not None:
+            variables["finishedAt"] = _rfc3339(finished_at)
+        data = self._gql(query.FINISH_REVIEW_MUTATION, variables)
+        return query.parse_review(data["finishReview"])
 
     def series(
         self,

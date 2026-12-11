@@ -10,8 +10,14 @@ import json
 from typing import TYPE_CHECKING
 
 from .models import (
+    CheckSeverity,
+    CheckStatus,
     IngestJob,
     IngestJobStatus,
+    Review,
+    ReviewCheck,
+    ReviewStatus,
+    ReviewVerdict,
     Run,
     RunChannel,
     RunProperty,
@@ -295,4 +301,94 @@ def parse_series(payload: list[dict]) -> Series:
         timestamps=timestamps or [],
         values=values,
         timestamps_us=timestamps_us,
+    )
+
+
+# --- Reviews (reviews design D1) ---------------------------------------------
+#
+# The review lifecycle: the wire vocabulary is pyreviewer's —
+# createReview <- review_started, recordCheckResult <- result_recorded,
+# finishReview <- review_finished. The plain-method surface (Client.
+# create_review / record_check / finish) calls these directly, with no
+# pyreviewer involved; the optional sink adapter (redata.review_sink)
+# streams pyreviewer's events through the same three operations.
+
+CREATE_REVIEW_MUTATION = """
+mutation CreateReview($input: CreateReviewInput!) {
+  createReview(input: $input) {
+    id
+    runId
+    name
+    status
+    verdict
+    startedAt
+    finishedAt
+    metadata
+    schemaVersion
+  }
+}
+"""
+
+# Idempotent on the natural key (design D8): a retried recording resends
+# the same event and cannot duplicate the check row.
+RECORD_CHECK_MUTATION = """
+mutation RecordCheckResult($input: RecordCheckResultInput!) {
+  recordCheckResult(input: $input) {
+    verification
+    check
+    params
+    status
+    severity
+    message
+    details
+    recordedAt
+  }
+}
+"""
+
+FINISH_REVIEW_MUTATION = """
+mutation FinishReview($id: ID!, $verdict: ReviewVerdict!, $finishedAt: String) {
+  finishReview(id: $id, verdict: $verdict, finishedAt: $finishedAt) {
+    id
+    runId
+    name
+    status
+    verdict
+    startedAt
+    finishedAt
+    metadata
+    schemaVersion
+  }
+}
+"""
+
+
+def parse_review(payload: dict) -> Review:
+    return Review(
+        id=payload["id"],
+        run_id=payload["runId"],
+        name=payload["name"],
+        status=ReviewStatus(payload["status"]),
+        # The verdict is null until the review finishes; the parse tolerates
+        # a payload without the key the way the rest of the models do.
+        verdict=ReviewVerdict(payload["verdict"]) if payload.get("verdict") else None,
+        started_at=parse_time(payload["startedAt"]),
+        finished_at=parse_time(payload.get("finishedAt")),
+        # metadata/params/details ride as JSON strings (the schema's
+        # convention); parsed tolerantly, like the channel metadata.
+        metadata=parse_metadata(payload.get("metadata")),
+        schema_version=payload["schemaVersion"],
+    )
+
+
+def parse_review_check(payload: dict) -> ReviewCheck:
+    return ReviewCheck(
+        verification=payload["verification"],
+        check=payload["check"],
+        params=parse_metadata(payload.get("params")),
+        status=CheckStatus(payload["status"]),
+        severity=CheckSeverity(payload["severity"]),
+        message=payload["message"],
+        details=parse_metadata(payload.get("details")),
+        recorded_at=parse_time(payload["recordedAt"]),
     )
