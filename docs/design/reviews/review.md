@@ -125,4 +125,5 @@ CR-r1-2 (the role gate) untouched by design: it is the morning CDR's
 agenda.
 
 Orchestrator independent re-runs at record time: fast gates 507/507,
-tsc, lint at baseline; full e2e in flight at record time.
+tsc, lint at baseline; full e2e independently re-run at record time:
+95/95 passed.
