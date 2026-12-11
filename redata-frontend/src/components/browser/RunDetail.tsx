@@ -12,6 +12,7 @@ import { Link } from 'react-router';
 import type { RunQuery } from '@/api/generated/graphql';
 import { useInertBackground } from '@/a11y/useInertBackground';
 import { TelemetrySection } from '@/components/TelemetrySection';
+import { ArtifactsSection } from '@/components/ArtifactsSection';
 import { ReviewsSection } from '@/components/ReviewsSection';
 import { UploadTelemetryDialog } from '@/components/UploadTelemetryDialog';
 import {
@@ -21,10 +22,11 @@ import {
   updateRunDocument,
   updateRunPropertyDocument,
 } from '@/api/operations';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -214,12 +216,13 @@ export function RunDetail({ run, onRunChanged, onRunDeleted }: RunDetailProps) {
           {/* The Explore jump rides with the run (Mark's demo pass): top of
               the details, always available — Explore scopes to this run
               either way. */}
-          <Button variant="outline" size="sm" asChild>
-            <Link to={`/explore?run=${run.id}`}>
-              <ChartLineUpIcon aria-hidden="true" data-icon="inline-start" />
-              Explore channels
-            </Link>
-          </Button>
+          <Link
+            to={`/explore?run=${run.id}`}
+            className={buttonVariants({ variant: 'outline', size: 'sm' })}
+          >
+            <ChartLineUpIcon aria-hidden="true" data-icon="inline-start" />
+            Explore channels
+          </Link>
           <Button
             variant="outline"
             size="sm"
@@ -233,27 +236,25 @@ export function RunDetail({ run, onRunChanged, onRunDeleted }: RunDetailProps) {
             Rename
           </Button>
           <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-            <AlertDialogTrigger asChild>
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => setDialogError(null)}
-              >
-                <TrashIcon aria-hidden="true" data-icon="inline-start" />
-                Delete run
-              </Button>
-            </AlertDialogTrigger>
-            {/* Destructive confirmation: alertdialog semantics; Radix
+            <AlertDialogTrigger
+              render={
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => setDialogError(null)}
+                >
+                  <TrashIcon aria-hidden="true" data-icon="inline-start" />
+                  Delete run
+                </Button>
+              }
+            />
+            {/* Destructive confirmation: alertdialog semantics; the dialog
                 autofocuses the first focusable control (Cancel — the safe
                 action); Delete stays put. Action prevents its default close
                 so the async failure path can render inside the dialog. */}
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle asChild>
-                  <h2 className="font-heading text-sm font-medium">
-                    Delete run
-                  </h2>
-                </AlertDialogTitle>
+                <AlertDialogTitle>Delete run</AlertDialogTitle>
                 <AlertDialogDescription>
                   Delete run <strong>{run.name}</strong> and all of its
                   properties? This cannot be undone.
@@ -371,6 +372,8 @@ export function RunDetail({ run, onRunChanged, onRunDeleted }: RunDetailProps) {
         refreshSignal={uploadCount}
       />
 
+      <ArtifactsSection runId={run.id} />
+
       <ReviewsSection runId={run.id} />
 
       <UploadTelemetryDialog
@@ -383,15 +386,20 @@ export function RunDetail({ run, onRunChanged, onRunDeleted }: RunDetailProps) {
         }}
       />
 
-      <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
-        <DialogContent
-          className="sm:max-w-md"
-          onInteractOutside={(e) => e.preventDefault()}
-        >
+      <Dialog
+        open={renameOpen}
+        onOpenChange={(next, details) => {
+          // Outside clicks never dismiss the form; Esc and the controls do.
+          if (!next && details.reason === 'outside-press') return;
+          setRenameOpen(next);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle asChild>
-              <h2 className="font-heading text-sm font-medium">Rename run</h2>
-            </DialogTitle>
+            <DialogTitle>Rename run</DialogTitle>
+            <DialogDescription className="sr-only">
+              Change the run's name.
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={submitRename}>
             <FieldGroup className="gap-3">
@@ -431,17 +439,20 @@ export function RunDetail({ run, onRunChanged, onRunDeleted }: RunDetailProps) {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={addPropOpen} onOpenChange={setAddPropOpen}>
-        <DialogContent
-          className="sm:max-w-md"
-          onInteractOutside={(e) => e.preventDefault()}
-        >
+      <Dialog
+        open={addPropOpen}
+        onOpenChange={(next, details) => {
+          // Outside clicks never dismiss the form; Esc and the controls do.
+          if (!next && details.reason === 'outside-press') return;
+          setAddPropOpen(next);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle asChild>
-              <h2 className="font-heading text-sm font-medium">
-                Add property
-              </h2>
-            </DialogTitle>
+            <DialogTitle>Add property</DialogTitle>
+            <DialogDescription className="sr-only">
+              Attach a key/value property to the run.
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={submitAddProperty}>
             <FieldGroup className="gap-3">
@@ -492,20 +503,18 @@ export function RunDetail({ run, onRunChanged, onRunDeleted }: RunDetailProps) {
 
       <Dialog
         open={editing !== null}
-        onOpenChange={(open) => {
-          if (!open) setEditing(null);
+        onOpenChange={(next, details) => {
+          // Outside clicks never dismiss the form; Esc and the controls do.
+          if (!next && details.reason === 'outside-press') return;
+          if (!next) setEditing(null);
         }}
       >
-        <DialogContent
-          className="sm:max-w-md"
-          onInteractOutside={(e) => e.preventDefault()}
-        >
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle asChild>
-              <h2 className="font-heading text-sm font-medium">
-                Edit property: {editing?.name}
-              </h2>
-            </DialogTitle>
+            <DialogTitle>Edit property: {editing?.name}</DialogTitle>
+            <DialogDescription className="sr-only">
+              Change the property's key or value.
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={submitEditProperty}>
             <FieldGroup className="gap-3">
