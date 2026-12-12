@@ -1,7 +1,7 @@
 # reData build interface.
 #
 # The target set and behavior follow the family standard
-# (~/Projects/marktonics-design/REPO.md): help is the default goal and
+# (~/Projects/marktronics-design/REPO.md): help is the default goal and
 # every target carries a ## description. Docker compose commands pin the
 # project name so they address the running stack identically from this
 # worktree, the main checkout, or any clone.
@@ -13,7 +13,7 @@ SERVER_DIR := redata-server
 WEB_DIR    := redata-frontend
 DOCS_SITE  := docs/site
 SERVER_BIN := bin/redata-server
-DESIGN_KIT := $(HOME)/Projects/marktonics-design/sync.ts
+DESIGN_KIT := $(HOME)/Projects/marktronics-design/sync.ts
 
 .PHONY: help build test lint fmt vet run web-install web-dev web-build \
 	db-up db-down docker-up docker-down docker-logs e2e \
@@ -107,7 +107,7 @@ docs-serve: ## Serve the docs site locally (DOCS_PORT overrides 3013)
 docs-build: ## Build the docs site
 	cd $(DOCS_SITE) && yarn build
 
-design-check: ## Check the frontend against the design kit (marktonics-design)
+design-check: ## Check the frontend against the design kit (marktronics-design)
 	bun $(DESIGN_KIT) check --root $(CURDIR)/$(WEB_DIR) --as redata
 
 design-sync: ## Adopt design kit updates into the frontend

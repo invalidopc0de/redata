@@ -209,7 +209,7 @@ make build
 ```
 
 `make help` lists the full target set; the Makefile interface follows the
-family repo standard (the marktonics design kit, private).
+family repo standard (the marktronics design kit, private).
 
 ### Running Tests
 
@@ -229,7 +229,7 @@ make test    # Go unit tests + frontend vitest; no external services
 
 Identity is the family IAM: one Keycloak serving every family app — the
 design kit's `iam/` stack, its own compose project, published at
-http://localhost:8180 with the `marktonics` realm. Start it before the
+http://localhost:8180 with the `marktronics` realm. Start it before the
 app stack (the server discovers the IdP at boot); the stack joins its
 `family-iam` network. Sign in once at any family app as `demo` and the
 others pick up the same IdP session.
@@ -475,7 +475,7 @@ the phase-2 objects)**
 re:Data is a single-maintainer project — there is no contributor pipeline
 yet. The [AGENTS.md](AGENTS.md) documents how development actually runs:
 the agent-assisted workflow, the design kit
-(`~/Projects/marktonics-design`, private), and the merge gates. Kit-managed
+(`~/Projects/marktronics-design`, private), and the merge gates. Kit-managed
 frontend files (`redata-frontend/src/components/ui|shell/` and friends) are
 synced from the design kit and never hand-edited — `make design-check`
 verifies before a merge.

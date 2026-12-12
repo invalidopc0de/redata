@@ -91,7 +91,7 @@ services:
       # Keycloak differently than browsers do. The redirect base must
       # match the client's registered redirect URI (the family realm's
       # redata-browser client).
-      REDATA_AUTH_ISSUER: http://localhost:8180/realms/marktonics
+      REDATA_AUTH_ISSUER: http://localhost:8180/realms/marktronics
       REDATA_AUTH_INTERNAL_ORIGIN: http://keycloak:8080
       REDATA_AUTH_CLIENT_ID: redata-browser
       REDATA_AUTH_REDIRECT_BASE: http://localhost:${REDATA_HTTP_PORT:-8080}

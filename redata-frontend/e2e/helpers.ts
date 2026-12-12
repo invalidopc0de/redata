@@ -27,7 +27,7 @@ export const AUTH_STATE = path.join(
   'state.json',
 );
 
-/** The family realm's seeded dev users (marktonics — the one IdP every
+/** The family realm's seeded dev users (marktronics — the one IdP every
  * family app runs) — the suite's only credentials; dev-only, never used
  * outside development. */
 export const PILOT = { username: 'pilot', password: 'demo' };

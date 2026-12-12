@@ -23,7 +23,7 @@ after Mark's direction-round cards; verdict held in `pdr.md`.
 
 Keycloak is the demo OAuth provider (Mark) — and the family's one IdP:
 the design kit's `iam/` stack runs a single Keycloak importing the
-merged `marktonics` realm, every family app a client, so one login
+merged `marktronics` realm, every family app a client, so one login
 carries across apps. redata's compose runs no Keycloak of its own; it
 joins the stack's network as an external one and reaches it at the
 internal origin, while browsers and tokens see the published one. The
