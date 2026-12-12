@@ -126,6 +126,14 @@ export function NewRunAction() {
                   onValueChange={(v) =>
                     setRunSystemId(v !== null && v !== 'none' ? v : '')
                   }
+                  // Children mode keeps no label registry, so the trigger's
+                  // label resolves from the value: the sentinel reads as its
+                  // item's text, a pick as the system's name.
+                  itemToStringLabel={(v) =>
+                    v === 'none'
+                      ? 'No system'
+                      : systems.find((system) => system.id === v)?.name ?? v
+                  }
                 >
                   <SelectTrigger
                     id="new-run-system"

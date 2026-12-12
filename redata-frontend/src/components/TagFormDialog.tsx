@@ -106,6 +106,14 @@ export function TagFormDialog({
     setChannelId(editing?.channelId ?? '');
   }, [open, editing]);
 
+  // Children mode keeps no label registry, so both pickers resolve the
+  // trigger's label from the value: the sentinel reads as its item's
+  // text, a channel as its name.
+  const channelLabel = (v: string): string =>
+    v === 'none'
+      ? 'Run-level (no channel)'
+      : channels.find((channel) => channel.id === v)?.name ?? v;
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
@@ -246,7 +254,11 @@ export function TagFormDialog({
                   <FieldDescription id="tag-channel-hint">
                     Immutable after placement.
                   </FieldDescription>
-                  <Select value={channelId || 'none'} disabled>
+                  <Select
+                    value={channelId || 'none'}
+                    disabled
+                    itemToStringLabel={channelLabel}
+                  >
                     <SelectTrigger
                       id="tag-channel"
                       aria-describedby="tag-channel-hint"
@@ -274,6 +286,7 @@ export function TagFormDialog({
                   onValueChange={(v) =>
                     setChannelId(v !== null && v !== 'none' ? v : '')
                   }
+                  itemToStringLabel={channelLabel}
                 >
                   <SelectTrigger id="tag-channel" className="w-full">
                     <SelectValue />

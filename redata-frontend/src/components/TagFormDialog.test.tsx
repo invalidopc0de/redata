@@ -169,6 +169,23 @@ describe('TagFormDialog (create)', () => {
     expect(onNotice).toHaveBeenCalledWith('tag name must not be empty');
     expect(onSaved).not.toHaveBeenCalled();
   });
+
+  it('the channel trigger shows labels, not raw values', async () => {
+    harness({ anchor: { startMs: 1_000, endMs: null } });
+
+    // The sentinel reads as its item's text — never the raw "none".
+    const trigger = screen.getByRole('combobox');
+    expect(trigger).toHaveTextContent('Run-level (no channel)');
+    expect(trigger).not.toHaveTextContent('none');
+
+    await userEvent.click(trigger);
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'thrust' }),
+    );
+    // The pick reads as the channel's name — never the raw id.
+    expect(trigger).toHaveTextContent('thrust');
+    expect(trigger).not.toHaveTextContent('ch-a');
+  });
 });
 
 describe('TagFormDialog (edit)', () => {
@@ -185,6 +202,10 @@ describe('TagFormDialog (edit)', () => {
     // disabled (design D2's update surface carries name and metadata).
     const trigger = screen.getByRole('combobox').closest('button');
     expect(trigger).toBeDisabled();
+    // The disabled trigger still shows the current link's label — the
+    // channel's name, never the raw id.
+    expect(trigger).toHaveTextContent('thrust');
+    expect(trigger).not.toHaveTextContent('ch-a');
   });
 
   it('submits the update with the edited fields', async () => {
