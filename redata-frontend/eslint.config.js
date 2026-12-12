@@ -39,17 +39,19 @@ export default tseslint.config(
   // `configs.recommended` is eslintrc-style and rejected by flat config).
   jsxA11y.flatConfigs.recommended,
   {
-    // The tree scaffold (src/components/tree) implements the canonical
-    // WAI-ARIA treeview pattern, which ChannelTree and the run browser's
-    // RunTree consume: focus lives on the treeitems (roving tabindex), and
-    // a single keydown/keyup handler on the tree container serves whichever
-    // item is focused via event bubbling. jsx-a11y only inspects an
-    // element's own props, so it cannot see the ancestor handler (or that
-    // the tree container is not meant to be focusable) and false-positives
-    // on both. axe-core — the runtime gate the e2e suite enforces — accepts
-    // the markup as written.
+    // The tree scaffold — kit-managed at src/components/ui/tree.tsx now
+    // (sync overwrites it, so it can never be lint-patched in place) —
+    // implements the canonical WAI-ARIA treeview pattern, which
+    // ChannelTree and the run browser's RunTree consume: focus lives on
+    // the treeitems (roving tabindex), and a single keydown/keyup handler
+    // on the tree container serves whichever item is focused via event
+    // bubbling. jsx-a11y only inspects an element's own props, so it
+    // cannot see the ancestor handler (or that the tree container is not
+    // meant to be focusable) and false-positives on both. axe-core — the
+    // runtime gate the e2e suite enforces — accepts the markup as
+    // written.
     files: [
-      'src/components/tree/scaffold.tsx',
+      'src/components/ui/tree.tsx',
       'src/components/ChannelTree.tsx',
       'src/components/browser/RunTree.tsx',
     ],
