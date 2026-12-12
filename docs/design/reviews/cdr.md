@@ -31,9 +31,12 @@ round's evidence and resisted list.
    invert). **Q2 and Q4 are resolved by direction**: A4 lists every
    review (no trailing window) and the Run info section lists all of a
    run's reviews.
-3. **CR-r1-2** (no role gate on the review mutations) — ratify
-   "no gate in v1" or let the RBAC slice (next, per Mark's pause
-   note) fold review gating into the role model.
+3. **CR-r1-2** (no role gate on the review mutations) — resolved by
+   direction: the RBAC slice folded review gating into the role model
+   (`9589827`) — create/record/finish reviews require the reviewer tier,
+   per the confirmed capability mapping, and the A5 delete gate kept its
+   authorship axis (creator-or-admin-tier). The "no gate in v1"
+   ratification is moot; confirm the fold or veto it in the RBAC verdict.
 4. On pass, the REQ-review.* and REQ-plot-tpl-adjacent statuses flip as
    the ledger says; A5's deletion audit (tombstone) stays deferred.
 
