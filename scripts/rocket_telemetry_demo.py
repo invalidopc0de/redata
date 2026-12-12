@@ -2,17 +2,18 @@
 """Rocket-telemetry demo loader for reData.
 
 Loads a realistic 10-minute suborbital test flight into a fresh stack:
-ONE run (the flight) carrying FIVE concurrent telemetry streams — the
+ONE run (the flight) carrying SIX concurrent telemetry streams — the
 stream-hierarchy shape — at sample rates spanning 1 Hz to 5000 Hz:
 
     stream         rate     channels  rows (10 min)   subsystem
     nav.gps        1 Hz     8           600          GPS/nav receiver
     prop.thrmcl   10 Hz    16         6,000          propulsion thermocouples
+    veh.state     10 Hz     4         6,000          flight-computer state word
     struct.strain 100 Hz    8        60,000          strain-gauge bridge
     imu.core    1000 Hz    12       600,000          IMU A/B (redundant)
     eng.vib     5000 Hz     4     3,000,000          engine vibration/acoustic
     ---------------------------------------------------------------
-    total                    48    3,666,600 rows on the run's one table
+    total                    52    3,672,600 rows on the run's one table
 
 The flight is a small sounding-rocket profile: pad hold, ignition at
 T+45 s, liftoff T+50 s, MECO T+125 s, apogee ~44 km at ~T+3 min,
@@ -24,6 +25,17 @@ bridges, heats the thermocouples, spikes the IMU, and lights up the
 vibration channels at the same instants, exactly as a real TM downlink
 would.
 
+The veh.state stream carries the demo's non-float channel types: the
+flight computer's state word — a state-machine mode code (an enum: the
+code→label map rides the CHANNEL's metadata — the ingest contract's
+file-level declaration, distributed by column at discovery — since
+reData stays config-agnostic), two digital states as booleans (main
+valve, gimbal limit switch), and the recorder clock as epoch
+nanoseconds (int64, past 2^53 — the float64 wire's documented ceiling).
+The run records a config_hash property too: the catalog holds no
+vehicle config (REQ-arch.config-agnostic), only a hash of the database
+the flight flew with.
+
 Data path: the recorded-file path a ground recorder hands over — per
 stream, Parquet chunks of <= 300k rows (what Trino's 1 GiB heap takes
 comfortably), each carrying the reserved `stream_id`/`msg_id` string
@@ -33,14 +45,15 @@ Iceberg table widens additively as each stream's chunks arrive, and
 every row carries its stream's own monotonically increasing message
 counter (zero-padded, as transmitters do).
 
-Device timing: no two devices share a clock. The GPS/nav receiver is
-PPS-disciplined to GPS time — the campaign reference — while the other
-four free-run on their own crystals: a constant offset plus a skew in
-ppm (DEVICE_TIMING). Cross-stream events therefore land up to ~240 ms
-apart in recorded time, and the gap grows across the flight with the
-skew. That is what real multi-device TM looks like — and what the
-sub-second plot resolution is for: zoom into ignition on two streams
-and watch the transient stagger.
+Device timing: no two devices share a crystal. The GPS/nav receiver and
+the flight computer's state word are PPS-disciplined to GPS time — the
+campaign reference — while the other four free-run on their own
+crystals: a constant offset plus a skew in ppm (DEVICE_TIMING).
+Cross-stream events therefore land up to ~240 ms apart in recorded
+time, and the gap grows across the flight with the skew. That is what
+real multi-device TM looks like — and what the sub-second plot
+resolution is for: zoom into ignition on two streams and watch the
+transient stagger.
 
 Usage:
     clients/python/.venv/bin/python scripts/rocket_telemetry_demo.py \
@@ -50,6 +63,10 @@ Usage:
         [--run-name NAME]               # default pf07-<variant>
         [--job-timeout SECONDS]         # default 900
         [--keep-files]                  # keep the Parquet chunks
+
+The server sits behind the login wall: export REDATA_TOKEN with an
+issued API token (or the dev stack's REDATA_BOOTSTRAP_TOKEN value) —
+the client attaches it to every request.
 
 The run is KEPT on success (it is the demo); failures keep everything
 for diagnosis. Rerun after a stack wipe, or pass --run-name for more.
@@ -78,6 +95,8 @@ envelope and the null contract are for:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import math
 import shutil
 import sys
@@ -100,25 +119,79 @@ from redata import Client, IngestJobStatus  # noqa: E402
 # Campaign identity
 # --------------------------------------------------------------------------
 SYSTEM_NAME = "pathfinder"
+
+# The state word's state machine: the codes gen_state assigns to
+# veh.state.mode. reData is config-agnostic (REQ-arch) — the code→label
+# map is not catalog metadata; it rides the channel's metadata, declared
+# by the source at ingest (CHANNEL_METADATA below).
+MODE_LABELS = {
+    0: "PAD_HOLD",
+    1: "IGNITION",
+    2: "BOOST",
+    3: "COAST",
+    4: "APOGEE",
+    5: "DESCENT",
+    6: "DROGUE",
+    7: "LANDED",
+}
+
+# The per-channel metadata the ingest contract carries: the state word's
+# enum map rides the mode CHANNEL (the round-2 follow-up moved it off the
+# run's properties — the encoding belongs to the source system, and the
+# source system belongs to the channel). Keys are Parquet source columns,
+# values the channels' metadata objects; they ride the files as
+# file-level key-value metadata (the Parquet format carries no per-column
+# schema metadata) and discovery distributes them by column.
+CHANNEL_METADATA = {
+    "veh.state": {
+        "mode": {
+            "enum_map": {str(code): label for code, label in MODE_LABELS.items()}
+        },
+    },
+}
+
+# The vehicle config database the flight flew with. reData never stores
+# it (REQ-arch.config-agnostic); the run records a hash of it for
+# traceability — which config a run flew with, without holding the
+# config. The windows mirror the state word's behavior below.
+CONFIG_DB = {
+    "vehicle": "PF07",
+    "motor": "HRP-7 solid (RP-1/LOX)",
+    "burn_time_s": 75.0,
+    "tvc_authority_deg": 8.0,
+    "gimbal_slew_windows_s": [[50.0, 58.0], [62.0, 72.0]],
+    "valve_window_s": [45.0, 125.0],
+    "telemetry": {"frame_ms": 20, "interleave": "tdm"},
+}
+CONFIG_HASH = hashlib.sha256(
+    json.dumps(CONFIG_DB, sort_keys=True).encode("utf-8")).hexdigest()
+
 RUN_PROPERTIES = {
     "vehicle": "Pathfinder SLV (sounding rocket)",
     "test-id": "PF07",
     "site": "White Sands Range",
     "propellant": "LOX / RP-1",
     "operator": "reData demo",
+    # Hash of the config database the flight flew with (the config
+    # itself lives outside reData). Genuinely run-level values stay
+    # run properties; the enum map moved to the channel's metadata
+    # (CHANNEL_METADATA).
+    "config_hash": CONFIG_HASH,
 }
 
-# Inter-device timing: no two devices share a clock. The GPS/nav receiver
-# is PPS-disciplined to GPS time — the campaign reference — so it gets
-# (0, 0); the other four free-run on their own crystals: a constant
-# offset (s) plus a skew (ppm) relative to the reference. Over the 600 s
-# flight the skew adds up to ~11 ms; the worst cross-device
-# misalignment stays under ~250 ms — well inside the ±2 s timing-bound
-# checks below, and exactly the scale the sub-second plot resolution
-# exposes (zoom into ignition on two streams: the transient staggers).
+# Inter-device timing: no two devices share a crystal. The GPS/nav
+# receiver and the flight computer's state word are PPS-disciplined to
+# GPS time — the campaign reference — so they get (0, 0); the other
+# four free-run on their own crystals: a constant offset (s) plus a
+# skew (ppm) relative to the reference. Over the 600 s flight the skew
+# adds up to ~11 ms; the worst cross-device misalignment stays under
+# ~250 ms — well inside the ±2 s timing-bound checks below, and exactly
+# the scale the sub-second plot resolution exposes (zoom into ignition
+# on two streams: the transient staggers).
 DEVICE_TIMING = {
     # label: (offset seconds, skew ppm)
     "nav.gps":       (0.0,    0.0),   # PPS-disciplined reference
+    "veh.state":     (0.0,    0.0),   # PPS-disciplined (flight computer)
     "prop.thrmcl":   (0.042, -6.0),   # thermocouple scanner
     "struct.strain": (-0.115, 11.0),  # strain-bridge recorder
     "imu.core":      (0.008, -2.5),   # IMU A/B unit
@@ -183,9 +256,13 @@ def _thrust(t: np.ndarray) -> np.ndarray:
 
 
 class Flight:
-    """The shared profile, simulated once on a 10 Hz grid."""
+    """The shared profile, simulated once on a 10 Hz grid.
 
-    def __init__(self) -> None:
+    `start_epoch` is the campaign's wall start (epoch seconds); the
+    state word's recorder-clock channel derives from it."""
+
+    def __init__(self, start_epoch: float = 0.0) -> None:
+        self.start_epoch = start_epoch
         n = int(DURATION * GRID_HZ) + 1
         self.t = np.arange(n) / GRID_HZ
         self.th = np.where((self.t >= T_IGN) & (self.t <= T_MECO),
@@ -330,6 +407,37 @@ def gen_thrmcl(f: Flight, t: np.ndarray, rng: np.random.Generator) -> dict:
     return out
 
 
+def gen_state(f: Flight, t: np.ndarray, rng: np.random.Generator) -> dict:
+    """The flight computer's state word (veh.state): the enum mode code,
+    two digital states, and the recorder clock — the demo's non-float
+    channel types (MODE_LABELS carries the enum's code→label map)."""
+    landed = f.at(t, f.landed.astype(np.float64)) > 0.5
+    # The state machine, stepwise: each transition overwrites the
+    # earlier states (the codes match MODE_LABELS).
+    mode = np.zeros(t.size, dtype=np.int64)                  # PAD_HOLD
+    mode[t >= T_IGN] = 1                                     # IGNITION
+    mode[t >= T_LIFTOFF] = 2                                 # BOOST
+    mode[t >= T_MECO] = 3                                    # COAST
+    mode[(t >= f.t_apo) & (t < f.t_apo + 10.0)] = 4          # APOGEE
+    mode[(t >= f.t_apo + 10.0) & (t < f.t_drogue)] = 5       # DESCENT
+    mode[(t >= f.t_drogue) & ~landed] = 6                    # DROGUE
+    mode[landed] = 7                                         # LANDED
+    return {
+        "mode": mode,
+        # Main valve: open through the burn window (CONFIG_DB).
+        "valve_open": (t >= T_IGN) & (t < T_MECO),
+        # Gimbal limit switch: the pitch program's two slew windows —
+        # the kick off the pad and the mid-course ease.
+        "limit_switch": ((t >= 50.0) & (t <= 58.0))
+        | ((t >= 62.0) & (t <= 72.0)),
+        # Recorder clock: epoch nanoseconds as int64 — past 2^53 (~104
+        # days of ns), the float64 wire's documented ceiling. The state
+        # word shares the GPS/PPS reference, so this is device wall time.
+        "clock_ns": np.round((f.start_epoch + t) * 1_000_000_000.0
+                             ).astype(np.int64),
+    }
+
+
 # Strain channels: (thrust coeff, bending coeff, 43 Hz, 118 Hz, MECO shock,
 # drogue shock), microstrain.
 STRAIN = {
@@ -428,6 +536,7 @@ def gen_vib(f: Flight, t: np.ndarray, rng: np.random.Generator) -> dict:
 STREAMS = [
     ("nav.gps", 1, 8, gen_gps, 1042, 101),
     ("prop.thrmcl", 10, 16, gen_thrmcl, 77, 202),
+    ("veh.state", 10, 4, gen_state, 4242, 606),
     ("struct.strain", 100, 8, gen_strain, 3311, 303),
     ("imu.core", 1000, 12, gen_imu, 5150, 404),
     ("eng.vib", 5000, 4, gen_vib, 90210, 505),
@@ -440,7 +549,8 @@ STREAMS = [
 def write_chunks(stream_label: str, rate: int, msg_offset: int,
                  channels: dict, n: int, start_epoch: float,
                  out_dir: Path, ts_us: np.ndarray | None = None,
-                 msg_idx: np.ndarray | None = None) -> list[Path]:
+                 msg_idx: np.ndarray | None = None,
+                 column_metadata: dict | None = None) -> list[Path]:
     """Slice one stream's channels into <= SEGMENT_ROWS-row Parquet chunks
     with the reserved stream_id/msg_id columns, client-convention types.
 
@@ -450,6 +560,11 @@ def write_chunks(stream_label: str, rate: int, msg_offset: int,
     ORIGINAL ones (the transmitter kept counting through the blackout).
     The defaults (the uniform arange(n)/rate grid) remain for standalone
     use.
+
+    column_metadata declares the stream's per-channel metadata (source
+    column → metadata object): it rides every chunk as file-level
+    key-value metadata under the ingest contract's key, and discovery
+    distributes it to the channels by column.
     """
     slug = stream_label.replace(".", "_")
     paths: list[Path] = []
@@ -471,6 +586,16 @@ def write_chunks(stream_label: str, rate: int, msg_offset: int,
             [f"{msg_offset + i:08d}" for i in msg_idx[lo:hi]], type=pa.string())
         arrays["stream_id"] = pa.array([stream_label] * (hi - lo), type=pa.string())
         schema = pa.schema([(k, v.type) for k, v in arrays.items()])
+        if column_metadata:
+            # The ingest contract's declaration: file-level key-value
+            # metadata mapping source columns to metadata objects —
+            # pyarrow's schema metadata lands in the Parquet file's
+            # key-value metadata, which discovery reads and distributes
+            # by column.
+            schema = schema.with_metadata({
+                b"redata.channel_metadata":
+                    json.dumps(column_metadata).encode("utf-8"),
+            })
         table = pa.Table.from_arrays(list(arrays.values()), schema=schema)
         path = out_dir / f"pf07_{slug}_seg{seg:03d}.parquet"
         pq.write_table(table, path, compression="snappy")
@@ -517,12 +642,11 @@ def main() -> int:
         print(f"    {label:<14} {off_s * 1000.0:+7.1f} ms  "
               f"{skew_ppm:+5.1f} ppm{ref}")
     print("  profile: pad hold → ignition T+45 → liftoff T+50 → MECO T+125")
-    flight = Flight()
-    print(f"           → apogee {flight.h.max()/1000:.1f} km at T+{flight.t_apo:.0f}s,"
-          f" drogue T+{flight.t_drogue:.0f}s, impact T+{flight.t_impact:.0f}s")
-
     start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=DURATION)
     start_epoch = start.timestamp()
+    flight = Flight(start_epoch)
+    print(f"           → apogee {flight.h.max()/1000:.1f} km at T+{flight.t_apo:.0f}s,"
+          f" drogue T+{flight.t_drogue:.0f}s, impact T+{flight.t_impact:.0f}s")
 
     tmp = Path(tempfile.mkdtemp(prefix="pf07-"))
     handles: list = []
@@ -575,7 +699,9 @@ def main() -> int:
             n_out = len(next(iter(channels.values())))
             expected_rows[label] = n_out
             paths = write_chunks(label, rate, msg_offset, channels, n_out,
-                                 start_epoch, tmp, ts_us=ts_us, msg_idx=msg_idx)
+                                 start_epoch, tmp, ts_us=ts_us,
+                                 msg_idx=msg_idx,
+                                 column_metadata=CHANNEL_METADATA.get(label))
             elapsed = time.monotonic() - tg
             gen_total += elapsed
             total_rows += n_out
@@ -668,6 +794,26 @@ def main() -> int:
             az = by_q.get("imu.core.accel_z_a")
             check(az is not None and az.unit == "m/s2",
                   "IMU unit 'm/s2' parsed", f"unit={getattr(az, 'unit', None)}")
+            # Channel types: the catalog records what Iceberg holds — the
+            # state word's enum codes and recorder clock are bigint, the
+            # digital states boolean.
+            for qname, want_type in (("veh.state.mode", "bigint"),
+                                     ("veh.state.valve_open", "boolean"),
+                                     ("veh.state.limit_switch", "boolean"),
+                                     ("veh.state.clock_ns", "bigint")):
+                ch = by_q.get(qname)
+                check(ch is not None and ch.value_type == want_type,
+                      f"{qname}: value_type {want_type}",
+                      f"got {getattr(ch, 'value_type', None)}")
+            # The enum map rides the CHANNEL now (the round-2 follow-up):
+            # the mode channel's metadata declares it; the run's
+            # properties no longer carry it.
+            mode_ch = by_q.get("veh.state.mode")
+            emap = (mode_ch.metadata or {}).get("enum_map") if mode_ch else None
+            check(isinstance(emap, dict) and len(emap) == len(MODE_LABELS)
+                  and emap.get("0") == "PAD_HOLD",
+                  "mode channel carries the enum map (per-channel metadata)",
+                  f"metadata={getattr(mode_ch, 'metadata', None)}")
 
             # Stored-data spot checks against the flight profile.
             def iso(off: float) -> str:
@@ -727,6 +873,38 @@ def main() -> int:
                    if vib_vals else 0.0)
             check(sane, f"engine vibration queries sane mid-burn "
                         f"(bucket-mean RMS {rms:.3f} g)", "")
+
+            # The channel-type proofs: a boolean bucket's average is a
+            # duty cycle (open through the burn, closed on the pad), the
+            # state machine steps through its enum codes, and the ns
+            # epoch rides the float64 wire past 2^53 — exact in storage
+            # (bigint), rounded on the wire (the documented ceiling). The
+            # clock window sits clear of the dropout variant's blackout.
+            valve_burn = mean_of("veh.state.valve_open", 60, 110, 25)
+            check(valve_burn is not None and valve_burn > 0.9,
+                  f"valve duty cycle mid-burn ≈ 1 ({valve_burn:.2f})"
+                  if valve_burn is not None else "valve burn value missing", "")
+            valve_pad = mean_of("veh.state.valve_open", 5, 40, 10)
+            check(valve_pad is not None and valve_pad < 0.1,
+                  f"valve closed on the pad (duty {valve_pad:.2f})"
+                  if valve_pad is not None else "valve pad value missing", "")
+            mode_series = client.series([by_q["veh.state.mode"]],
+                                        since=iso(0), until=iso(DURATION),
+                                        buckets=600)
+            mode_vals = [v for v in mode_series.values["mode"]
+                         if v is not None]
+            codes = {round(v) for v in mode_vals}
+            check(len(codes) >= 4 and all(0.0 <= v <= 7.0 for v in mode_vals),
+                  f"state machine steps its enum codes ({len(codes)} distinct)",
+                  f"codes={sorted(codes)}")
+            clock_series = client.series([by_q["veh.state.clock_ns"]],
+                                         since=iso(340), until=iso(342),
+                                         buckets=5)
+            ns_vals = [v for v in clock_series.values["clock_ns"]
+                       if v is not None]
+            check(bool(ns_vals) and all(v > 2.0 ** 53 for v in ns_vals),
+                  "clock_ns queries past 2^53 (the float64 wire ceiling)",
+                  f"{len(ns_vals)} non-null buckets")
 
             # -- variant-specific proofs (the fault must be IN the data) ----
             if variant == "dropout":

@@ -12,6 +12,8 @@ import (
 	"github.com/99designs/gqlgen/graphql/handler"
 	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/google/uuid"
+
+	"github.com/invalidopc0de/redata-server/internal/auth"
 )
 
 // These tests drive the real gqlgen handler over the fake stores: the full
@@ -30,6 +32,10 @@ func execGraphQL(t *testing.T, r *Resolver, query string) map[string]any {
 	}
 	req := httptest.NewRequest("POST", "/query", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
+	// The wall puts the subject on the request context; these tests drive
+	// the handler directly, so they inject the exempt bootstrap subject —
+	// the enforcement pins live in resolver_test.go with fake role stores.
+	req = req.WithContext(auth.WithSubject(req.Context(), auth.BootstrapSubject))
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -178,6 +184,26 @@ func TestGraphQLValidationAndNotFoundErrors(t *testing.T) {
 	}
 }
 
+func TestRunChannelMetadataOverGraphQL(t *testing.T) {
+	channels := &fakeChannelStore{}
+	r := newTsTestResolver(channels, &fakeIngestStore{}, &fakeSeriesReader{})
+	runID, _ := tsChannelFixture(r)
+	// A channel declaring an enum label map (the round-2 follow-up's
+	// shape): the wire carries the declared object verbatim.
+	cs := r.ChannelStore.(*fakeChannelStore)
+	cs.byRun[runID][0].Metadata = []byte(`{"enum_map":{"0":"PAD_HOLD","1":"IGNITION"}}`)
+
+	data := execGraphQL(t, r, `{ runChannels(runId: "`+runID.String()+`") { name metadata } }`)
+	list := data["runChannels"].([]any)
+	if len(list) != 1 {
+		t.Fatalf("runChannels = %v, want 1 channel", list)
+	}
+	item := list[0].(map[string]any)
+	if item["metadata"] != `{"enum_map":{"0":"PAD_HOLD","1":"IGNITION"}}` {
+		t.Errorf("metadata = %v, want the declared object verbatim", item["metadata"])
+	}
+}
+
 func TestTimeseriesQueriesOverGraphQL(t *testing.T) {
 	channels := &fakeChannelStore{}
 	reader := &fakeSeriesReader{}
@@ -187,7 +213,7 @@ func TestTimeseriesQueriesOverGraphQL(t *testing.T) {
 	// runChannels returns the channel with its display metadata — and, per
 	// design D6, its qualified identity and stream (non-null on the wire).
 	data := execGraphQL(t, r, `{ runChannels(runId: "`+runID.String()+`") {
-		id name unit sourceColumn rowCount tsMin createdAt qualifiedName stream { label channelCount }
+		id name unit sourceColumn rowCount tsMin createdAt qualifiedName metadata stream { label channelCount }
 	} }`)
 	list := data["runChannels"].([]any)
 	if len(list) != 1 {
@@ -202,6 +228,9 @@ func TestTimeseriesQueriesOverGraphQL(t *testing.T) {
 	}
 	if item["tsMin"] != nil {
 		t.Errorf("tsMin = %v, want null (not set on the fixture)", item["tsMin"])
+	}
+	if item["metadata"] != "{}" {
+		t.Errorf("metadata = %v, want {} (the fixture declares none — the floor)", item["metadata"])
 	}
 	if item["qualifiedName"] != "thrust" {
 		t.Errorf("qualifiedName = %v, want the implicit stream's bare name", item["qualifiedName"])

@@ -27,3 +27,5 @@ dist-ssr
 test-results/
 playwright-report/
 blob-report/
+# The setup project's shared session (written by auth.setup.ts).
+e2e/.auth/

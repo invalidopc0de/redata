@@ -12,11 +12,70 @@ type BlobParent interface {
 	IsBlobParent()
 }
 
+type Annotation struct {
+	ID        string      `json:"id"`
+	RunID     string      `json:"runId"`
+	ChannelID *string     `json:"channelId,omitempty"`
+	Start     string      `json:"start"`
+	End       *string     `json:"end,omitempty"`
+	Name      string      `json:"name"`
+	Metadata  []*KeyValue `json:"metadata"`
+	CreatedAt string      `json:"createdAt"`
+	UpdatedAt string      `json:"updatedAt"`
+}
+
+type AnnotationInput struct {
+	RunID     string           `json:"runId"`
+	Start     string           `json:"start"`
+	End       *string          `json:"end,omitempty"`
+	ChannelID *string          `json:"channelId,omitempty"`
+	Name      string           `json:"name"`
+	Metadata  []*KeyValueInput `json:"metadata,omitempty"`
+}
+
+type APIToken struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	CreatedAt string `json:"createdAt"`
+}
+
+type APITokenIssue struct {
+	Token     *APIToken `json:"token"`
+	Plaintext string    `json:"plaintext"`
+}
+
+type Artifact struct {
+	ID          string  `json:"id"`
+	RunID       string  `json:"runId"`
+	Name        string  `json:"name"`
+	SizeBytes   int     `json:"sizeBytes"`
+	Sha256      string  `json:"sha256"`
+	ContentType *string `json:"contentType,omitempty"`
+	UploadedBy  string  `json:"uploadedBy"`
+	UploadedAt  string  `json:"uploadedAt"`
+}
+
 type Blob struct {
 	ID           string     `json:"id"`
 	Parent       BlobParent `json:"parent"`
 	Name         string     `json:"name"`
 	DataLocation string     `json:"data_location"`
+}
+
+type CapabilityProbe struct {
+	Subject      string       `json:"subject"`
+	FullAccess   bool         `json:"fullAccess"`
+	Tags         []*ProbeTag  `json:"tags"`
+	Tiers        []*ProbeTier `json:"tiers"`
+	Capabilities []string     `json:"capabilities"`
+}
+
+type CreateReviewInput struct {
+	RunID         string  `json:"runId"`
+	Name          string  `json:"name"`
+	SchemaVersion *int32  `json:"schemaVersion,omitempty"`
+	Metadata      *string `json:"metadata,omitempty"`
+	StartedAt     *string `json:"startedAt,omitempty"`
 }
 
 type IngestJob struct {
@@ -33,6 +92,23 @@ type IngestJob struct {
 	SessionID        *string         `json:"sessionId,omitempty"`
 	CreatedAt        string          `json:"createdAt"`
 	UpdatedAt        string          `json:"updatedAt"`
+}
+
+type KeyValue struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+type KeyValueInput struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+type Me struct {
+	Subject string  `json:"subject"`
+	IsAdmin bool    `json:"isAdmin"`
+	Name    *string `json:"name,omitempty"`
+	Email   *string `json:"email,omitempty"`
 }
 
 type Mutation struct {
@@ -53,6 +129,18 @@ type NewSystem struct {
 	Name string `json:"name"`
 }
 
+type OffenseAnchor struct {
+	Channel string  `json:"channel"`
+	From    string  `json:"from"`
+	To      *string `json:"to,omitempty"`
+}
+
+type OffenseAnchorInput struct {
+	Channel string  `json:"channel"`
+	From    string  `json:"from"`
+	To      *string `json:"to,omitempty"`
+}
+
 type PlotSnapshot struct {
 	Code      string                 `json:"code"`
 	CreatedAt string                 `json:"createdAt"`
@@ -62,6 +150,7 @@ type PlotSnapshot struct {
 	ZoomFrom  *string                `json:"zoomFrom,omitempty"`
 	ZoomTo    *string                `json:"zoomTo,omitempty"`
 	Channels  []*PlotSnapshotChannel `json:"channels"`
+	Tags      []*Annotation          `json:"tags"`
 }
 
 type PlotSnapshotChannel struct {
@@ -85,7 +174,96 @@ type PlotSnapshotInput struct {
 	ZoomTo     *string  `json:"zoomTo,omitempty"`
 }
 
+type ProbeGrant struct {
+	TagName  string   `json:"tagName"`
+	RoleName string   `json:"roleName"`
+	Direct   bool     `json:"direct"`
+	Groups   []string `json:"groups"`
+}
+
+type ProbeTag struct {
+	Name          string  `json:"name"`
+	InheritedFrom *string `json:"inheritedFrom,omitempty"`
+}
+
+type ProbeTier struct {
+	Tier    Tier          `json:"tier"`
+	Granted bool          `json:"granted"`
+	Grants  []*ProbeGrant `json:"grants"`
+}
+
 type Query struct {
+}
+
+type RbacRole struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type RbacRoleMember struct {
+	RoleID string     `json:"roleId"`
+	Kind   MemberKind `json:"kind"`
+	Member string     `json:"member"`
+}
+
+type RbacTag struct {
+	ID    string    `json:"id"`
+	Name  string    `json:"name"`
+	Owner *RbacRole `json:"owner"`
+}
+
+type RbacTagGrant struct {
+	TagID string    `json:"tagId"`
+	Tier  Tier      `json:"tier"`
+	Role  *RbacRole `json:"role"`
+}
+
+type RecordCheckResultInput struct {
+	ReviewID     string                `json:"reviewId"`
+	Verification string                `json:"verification"`
+	Check        string                `json:"check"`
+	Params       *string               `json:"params,omitempty"`
+	Status       CheckStatus           `json:"status"`
+	Severity     *CheckSeverity        `json:"severity,omitempty"`
+	Message      string                `json:"message"`
+	Details      *string               `json:"details,omitempty"`
+	Offenses     []*OffenseAnchorInput `json:"offenses,omitempty"`
+	RecordedAt   *string               `json:"recordedAt,omitempty"`
+}
+
+type Review struct {
+	ID            string                `json:"id"`
+	RunID         string                `json:"runId"`
+	Run           *Run                  `json:"run"`
+	Name          string                `json:"name"`
+	Status        ReviewStatus          `json:"status"`
+	Verdict       *ReviewVerdict        `json:"verdict,omitempty"`
+	StartedAt     string                `json:"startedAt"`
+	FinishedAt    *string               `json:"finishedAt,omitempty"`
+	Metadata      string                `json:"metadata"`
+	SchemaVersion int32                 `json:"schemaVersion"`
+	CreatedBy     *string               `json:"createdBy,omitempty"`
+	Verifications []*ReviewVerification `json:"verifications"`
+}
+
+type ReviewCheck struct {
+	Verification      string           `json:"verification"`
+	Check             string           `json:"check"`
+	Params            string           `json:"params"`
+	Status            CheckStatus      `json:"status"`
+	Severity          CheckSeverity    `json:"severity"`
+	Message           string           `json:"message"`
+	Details           *string          `json:"details,omitempty"`
+	RecordedAt        string           `json:"recordedAt"`
+	Offenses          []*OffenseAnchor `json:"offenses"`
+	OffensesTruncated int32            `json:"offensesTruncated"`
+}
+
+type ReviewVerification struct {
+	Name            string             `json:"name"`
+	Status          VerificationStatus `json:"status"`
+	FirstRecordedAt string             `json:"firstRecordedAt"`
+	Checks          []*ReviewCheck     `json:"checks"`
 }
 
 type Run struct {
@@ -107,6 +285,8 @@ type RunChannel struct {
 	Stream           *Stream  `json:"stream"`
 	Unit             *string  `json:"unit,omitempty"`
 	SourceColumn     string   `json:"sourceColumn"`
+	ValueType        *string  `json:"valueType,omitempty"`
+	Metadata         string   `json:"metadata"`
 	RowCount         *int     `json:"rowCount,omitempty"`
 	TsMin            *string  `json:"tsMin,omitempty"`
 	TsMax            *string  `json:"tsMax,omitempty"`
@@ -130,6 +310,16 @@ type RunTag struct {
 	Value string `json:"value"`
 }
 
+type SavedView struct {
+	Name   string `json:"name"`
+	Params string `json:"params"`
+}
+
+type SavedViewInput struct {
+	Name   string `json:"name"`
+	Params string `json:"params"`
+}
+
 type Series struct {
 	Channel      *RunChannel `json:"channel"`
 	Timestamps   []float64   `json:"timestamps"`
@@ -146,6 +336,12 @@ type SeriesInput struct {
 	Buckets    *int32   `json:"buckets,omitempty"`
 }
 
+type StateInput struct {
+	Favorites     []string          `json:"favorites"`
+	Views         []*SavedViewInput `json:"views"`
+	HiddenPresets []string          `json:"hiddenPresets"`
+}
+
 type Stream struct {
 	ID           string `json:"id"`
 	Run          *Run   `json:"run"`
@@ -155,11 +351,20 @@ type Stream struct {
 }
 
 type System struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	GroupID *string `json:"groupId,omitempty"`
 }
 
 func (System) IsBlobParent() {}
+
+type SystemGroup struct {
+	GroupID     string  `json:"groupId"`
+	Name        string  `json:"name"`
+	ParentID    *string `json:"parentId,omitempty"`
+	SystemCount int32   `json:"systemCount"`
+	RunCount    int32   `json:"runCount"`
+}
 
 type UpdateRun struct {
 	ID   string `json:"id"`
@@ -169,6 +374,104 @@ type UpdateRun struct {
 type UpdateRunProperty struct {
 	ID    string `json:"id"`
 	Value string `json:"value"`
+}
+
+type User struct {
+	Subject string `json:"subject"`
+	Email   string `json:"email"`
+	Name    string `json:"name"`
+}
+
+type UserState struct {
+	Favorites     []string     `json:"favorites"`
+	Views         []*SavedView `json:"views"`
+	HiddenPresets []string     `json:"hiddenPresets"`
+}
+
+type CheckSeverity string
+
+const (
+	CheckSeverityError   CheckSeverity = "ERROR"
+	CheckSeverityWarning CheckSeverity = "WARNING"
+)
+
+var AllCheckSeverity = []CheckSeverity{
+	CheckSeverityError,
+	CheckSeverityWarning,
+}
+
+func (e CheckSeverity) IsValid() bool {
+	switch e {
+	case CheckSeverityError, CheckSeverityWarning:
+		return true
+	}
+	return false
+}
+
+func (e CheckSeverity) String() string {
+	return string(e)
+}
+
+func (e *CheckSeverity) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = CheckSeverity(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid CheckSeverity", str)
+	}
+	return nil
+}
+
+func (e CheckSeverity) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type CheckStatus string
+
+const (
+	CheckStatusPass  CheckStatus = "PASS"
+	CheckStatusFail  CheckStatus = "FAIL"
+	CheckStatusError CheckStatus = "ERROR"
+	CheckStatusSkip  CheckStatus = "SKIP"
+)
+
+var AllCheckStatus = []CheckStatus{
+	CheckStatusPass,
+	CheckStatusFail,
+	CheckStatusError,
+	CheckStatusSkip,
+}
+
+func (e CheckStatus) IsValid() bool {
+	switch e {
+	case CheckStatusPass, CheckStatusFail, CheckStatusError, CheckStatusSkip:
+		return true
+	}
+	return false
+}
+
+func (e CheckStatus) String() string {
+	return string(e)
+}
+
+func (e *CheckStatus) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = CheckStatus(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid CheckStatus", str)
+	}
+	return nil
+}
+
+func (e CheckStatus) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 
 type IngestJobStatus string
@@ -213,5 +516,267 @@ func (e *IngestJobStatus) UnmarshalGQL(v any) error {
 }
 
 func (e IngestJobStatus) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type MemberKind string
+
+const (
+	MemberKindUser  MemberKind = "USER"
+	MemberKindGroup MemberKind = "GROUP"
+)
+
+var AllMemberKind = []MemberKind{
+	MemberKindUser,
+	MemberKindGroup,
+}
+
+func (e MemberKind) IsValid() bool {
+	switch e {
+	case MemberKindUser, MemberKindGroup:
+		return true
+	}
+	return false
+}
+
+func (e MemberKind) String() string {
+	return string(e)
+}
+
+func (e *MemberKind) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = MemberKind(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid MemberKind", str)
+	}
+	return nil
+}
+
+func (e MemberKind) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type ReviewStatus string
+
+const (
+	ReviewStatusRunning  ReviewStatus = "RUNNING"
+	ReviewStatusComplete ReviewStatus = "COMPLETE"
+)
+
+var AllReviewStatus = []ReviewStatus{
+	ReviewStatusRunning,
+	ReviewStatusComplete,
+}
+
+func (e ReviewStatus) IsValid() bool {
+	switch e {
+	case ReviewStatusRunning, ReviewStatusComplete:
+		return true
+	}
+	return false
+}
+
+func (e ReviewStatus) String() string {
+	return string(e)
+}
+
+func (e *ReviewStatus) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ReviewStatus(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ReviewStatus", str)
+	}
+	return nil
+}
+
+func (e ReviewStatus) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type ReviewVerdict string
+
+const (
+	ReviewVerdictPass       ReviewVerdict = "PASS"
+	ReviewVerdictFail       ReviewVerdict = "FAIL"
+	ReviewVerdictIncomplete ReviewVerdict = "INCOMPLETE"
+)
+
+var AllReviewVerdict = []ReviewVerdict{
+	ReviewVerdictPass,
+	ReviewVerdictFail,
+	ReviewVerdictIncomplete,
+}
+
+func (e ReviewVerdict) IsValid() bool {
+	switch e {
+	case ReviewVerdictPass, ReviewVerdictFail, ReviewVerdictIncomplete:
+		return true
+	}
+	return false
+}
+
+func (e ReviewVerdict) String() string {
+	return string(e)
+}
+
+func (e *ReviewVerdict) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ReviewVerdict(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ReviewVerdict", str)
+	}
+	return nil
+}
+
+func (e ReviewVerdict) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type TaggableObject string
+
+const (
+	TaggableObjectRun    TaggableObject = "RUN"
+	TaggableObjectSystem TaggableObject = "SYSTEM"
+	TaggableObjectGroup  TaggableObject = "GROUP"
+)
+
+var AllTaggableObject = []TaggableObject{
+	TaggableObjectRun,
+	TaggableObjectSystem,
+	TaggableObjectGroup,
+}
+
+func (e TaggableObject) IsValid() bool {
+	switch e {
+	case TaggableObjectRun, TaggableObjectSystem, TaggableObjectGroup:
+		return true
+	}
+	return false
+}
+
+func (e TaggableObject) String() string {
+	return string(e)
+}
+
+func (e *TaggableObject) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = TaggableObject(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid TaggableObject", str)
+	}
+	return nil
+}
+
+func (e TaggableObject) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type Tier string
+
+const (
+	TierViewer   Tier = "VIEWER"
+	TierReviewer Tier = "REVIEWER"
+	TierUploader Tier = "UPLOADER"
+	TierEditor   Tier = "EDITOR"
+	TierAdmin    Tier = "ADMIN"
+)
+
+var AllTier = []Tier{
+	TierViewer,
+	TierReviewer,
+	TierUploader,
+	TierEditor,
+	TierAdmin,
+}
+
+func (e Tier) IsValid() bool {
+	switch e {
+	case TierViewer, TierReviewer, TierUploader, TierEditor, TierAdmin:
+		return true
+	}
+	return false
+}
+
+func (e Tier) String() string {
+	return string(e)
+}
+
+func (e *Tier) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = Tier(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid Tier", str)
+	}
+	return nil
+}
+
+func (e Tier) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type VerificationStatus string
+
+const (
+	VerificationStatusPass    VerificationStatus = "PASS"
+	VerificationStatusFail    VerificationStatus = "FAIL"
+	VerificationStatusError   VerificationStatus = "ERROR"
+	VerificationStatusWarning VerificationStatus = "WARNING"
+	VerificationStatusSkip    VerificationStatus = "SKIP"
+)
+
+var AllVerificationStatus = []VerificationStatus{
+	VerificationStatusPass,
+	VerificationStatusFail,
+	VerificationStatusError,
+	VerificationStatusWarning,
+	VerificationStatusSkip,
+}
+
+func (e VerificationStatus) IsValid() bool {
+	switch e {
+	case VerificationStatusPass, VerificationStatusFail, VerificationStatusError, VerificationStatusWarning, VerificationStatusSkip:
+		return true
+	}
+	return false
+}
+
+func (e VerificationStatus) String() string {
+	return string(e)
+}
+
+func (e *VerificationStatus) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = VerificationStatus(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid VerificationStatus", str)
+	}
+	return nil
+}
+
+func (e VerificationStatus) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }

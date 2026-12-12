@@ -6,11 +6,18 @@ actually use — extra server fields are ignored, and the models' optional
 fields stay None when the server omits them."""
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 from .models import (
+    CheckSeverity,
+    CheckStatus,
     IngestJob,
     IngestJobStatus,
+    Review,
+    ReviewCheck,
+    ReviewStatus,
+    ReviewVerdict,
     Run,
     RunChannel,
     RunProperty,
@@ -72,6 +79,8 @@ query RunChannels($runId: ID!) {
     }
     unit
     sourceColumn
+    valueType
+    metadata
     rowCount
     tsMin
     tsMax
@@ -144,6 +153,8 @@ query Series($input: SeriesInput!) {
       }
       unit
       sourceColumn
+      valueType
+      metadata
       rowCount
       tsMin
       tsMax
@@ -175,11 +186,34 @@ def parse_run_channel(payload: dict) -> RunChannel:
         stream=parse_stream(payload["stream"]),
         unit=payload.get("unit"),
         source_column=payload["sourceColumn"],
+        # Additive on the wire: the bundled query selects it (clients and
+        # the server ship together — a server predating the field rejects
+        # the selection set at validation, it does not degrade), and the
+        # parse tolerates a payload without the key, leaving it None
+        # ("not recorded") — the parse_series framing.
+        value_type=payload.get("valueType"),
+        # The declared metadata object (the round-2 follow-up): the wire
+        # carries it as a JSON string ("{}" when undeclared); parsed
+        # tolerantly, like the rest of the payload.
+        metadata=parse_metadata(payload.get("metadata")),
         row_count=payload.get("rowCount"),
         ts_min=parse_time(payload.get("tsMin")),
         ts_max=parse_time(payload.get("tsMax")),
         created_at=parse_time(payload["createdAt"]),
     )
+
+
+def parse_metadata(raw: object) -> dict | None:
+    """The channel's declared metadata object; None when absent or not a
+    JSON object (a server predating the field, or a malformed payload —
+    the parse tolerates, the way the rest of the channel parse does)."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def parse_run_property(payload: dict) -> RunProperty:
@@ -267,4 +301,102 @@ def parse_series(payload: list[dict]) -> Series:
         timestamps=timestamps or [],
         values=values,
         timestamps_us=timestamps_us,
+    )
+
+
+# --- Reviews (reviews design D1) ---------------------------------------------
+#
+# The review lifecycle: the wire vocabulary is pyreviewer's —
+# createReview <- review_started, recordCheckResult <- result_recorded,
+# finishReview <- review_finished. The plain-method surface (Client.
+# create_review / record_check / finish) calls these directly, with no
+# pyreviewer involved; the optional sink adapter (redata.review_sink)
+# streams pyreviewer's events through the same three operations.
+
+CREATE_REVIEW_MUTATION = """
+mutation CreateReview($input: CreateReviewInput!) {
+  createReview(input: $input) {
+    id
+    runId
+    name
+    status
+    verdict
+    startedAt
+    finishedAt
+    metadata
+    schemaVersion
+  }
+}
+"""
+
+# Idempotent on the natural key (design D8): a retried recording resends
+# the same event and cannot duplicate the check row.
+RECORD_CHECK_MUTATION = """
+mutation RecordCheckResult($input: RecordCheckResultInput!) {
+  recordCheckResult(input: $input) {
+    verification
+    check
+    params
+    status
+    severity
+    message
+    details
+    offenses {
+      channel
+      from
+      to
+    }
+    offensesTruncated
+    recordedAt
+  }
+}
+"""
+
+FINISH_REVIEW_MUTATION = """
+mutation FinishReview($id: ID!, $verdict: ReviewVerdict!, $finishedAt: String) {
+  finishReview(id: $id, verdict: $verdict, finishedAt: $finishedAt) {
+    id
+    runId
+    name
+    status
+    verdict
+    startedAt
+    finishedAt
+    metadata
+    schemaVersion
+  }
+}
+"""
+
+
+def parse_review(payload: dict) -> Review:
+    return Review(
+        id=payload["id"],
+        run_id=payload["runId"],
+        name=payload["name"],
+        status=ReviewStatus(payload["status"]),
+        # The verdict is null until the review finishes; the parse tolerates
+        # a payload without the key the way the rest of the models do.
+        verdict=ReviewVerdict(payload["verdict"]) if payload.get("verdict") else None,
+        started_at=parse_time(payload["startedAt"]),
+        finished_at=parse_time(payload.get("finishedAt")),
+        # metadata/params/details ride as JSON strings (the schema's
+        # convention); parsed tolerantly, like the channel metadata.
+        metadata=parse_metadata(payload.get("metadata")),
+        schema_version=payload["schemaVersion"],
+    )
+
+
+def parse_review_check(payload: dict) -> ReviewCheck:
+    return ReviewCheck(
+        verification=payload["verification"],
+        check=payload["check"],
+        params=parse_metadata(payload.get("params")),
+        status=CheckStatus(payload["status"]),
+        severity=CheckSeverity(payload["severity"]),
+        message=payload["message"],
+        details=parse_metadata(payload.get("details")),
+        offenses=payload.get("offenses"),
+        offenses_truncated=payload.get("offensesTruncated", 0),
+        recorded_at=parse_time(payload["recordedAt"]),
     )

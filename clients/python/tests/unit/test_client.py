@@ -11,6 +11,7 @@ import pytest
 
 from redata import (
     ApiError,
+    AuthenticationError,
     Client,
     NotFoundError,
     RedataConnectionError,
@@ -154,6 +155,7 @@ def test_run_channels_parses() -> None:
         },
         "unit": "lbf",
         "sourceColumn": "thrust [lbf]",
+        "valueType": "double",
         "rowCount": 600,
         "tsMin": "2026-12-01T00:00:00Z",
         "tsMax": "2026-12-01T00:09:59Z",
@@ -174,6 +176,10 @@ def test_run_channels_parses() -> None:
     assert ch.row_count == 600
     assert ch.ts_min is not None and ch.ts_min.tzinfo is not None
     assert ch.ts_max.minute == 9
+    # The channel's Iceberg/Trino type (channel-types slice): the bundled
+    # query selects it and the parse carries it.
+    assert "valueType" in router.bodies[-1]["query"]
+    assert ch.value_type == "double"
     # Stream association + the qualified name (stream-hierarchy D3/D6).
     assert ch.stream.id == "55555555-5555-5555-5555-555555555555"
     assert ch.stream.label == "fc1.imu_data"
@@ -181,6 +187,39 @@ def test_run_channels_parses() -> None:
     assert ch.qualified_name == "fc1.imu_data.thrust"
     # bodies[0] is the run(id:) resolution; the channels query is last.
     assert router.bodies[-1]["variables"] == {"runId": RUN_A["id"]}
+
+
+def test_run_channels_value_type_missing_key_parses_as_none() -> None:
+    # The parse tolerates a payload without the valueType key (the
+    # parse_series framing): the bundled query selects the field —
+    # clients and the server ship together, and a server predating it
+    # rejects the selection set at validation rather than degrading —
+    # so a missing key is defense, not a path. An unrecorded channel's
+    # null parses the same way.
+    channel = {
+        "id": "44444444-4444-4444-4444-444444444444",
+        "name": "thrust",
+        "qualifiedName": "thrust",
+        "stream": {
+            "id": "55555555-5555-5555-5555-555555555555",
+            "label": "",
+            "channelCount": 1,
+            "createdAt": "2026-12-01T00:00:00Z",
+        },
+        "unit": "lbf",
+        "sourceColumn": "thrust [lbf]",
+        "rowCount": 600,
+        "tsMin": "2026-12-01T00:00:00Z",
+        "tsMax": "2026-12-01T00:09:59Z",
+        "createdAt": "2026-12-01T00:10:00Z",
+    }
+    router = Router({
+        "run(id": lambda body: {"run": RUN_A},
+        "runChannels": lambda body: {"runChannels": [channel]},
+    })
+    c = make_client(router)
+    ch = c.run(RUN_A["id"]).channels()[0]
+    assert ch.value_type is None
 
 
 def test_run_streams_parses() -> None:
@@ -273,6 +312,67 @@ def test_auth_provider_attaches_headers_to_every_request() -> None:
     assert len(router.requests) == 2
     for request in router.requests:
         assert request.headers["X-Test-Auth"] == "token-123"
+
+
+def test_token_attaches_bearer_to_every_request() -> None:
+    router = Router({"runs(limit": lambda body: {"runs": [RUN_A]}})
+    c = make_client(router, token="tok-123")
+
+    c.runs()
+    c.runs()
+    assert len(router.requests) == 2
+    for request in router.requests:
+        assert request.headers["Authorization"] == "Bearer tok-123"
+
+
+def test_token_falls_back_to_env_and_the_parameter_wins(monkeypatch) -> None:
+    monkeypatch.setenv("REDATA_TOKEN", "env-tok")
+    router = Router({"runs(limit": lambda body: {"runs": []}})
+
+    c = make_client(router)
+    c.runs()
+    assert router.requests[-1].headers["Authorization"] == "Bearer env-tok"
+
+    c = make_client(router, token="param-tok")
+    c.runs()
+    assert router.requests[-1].headers["Authorization"] == "Bearer param-tok"
+
+
+def test_no_token_attaches_no_authorization_header() -> None:
+    router = Router({"runs(limit": lambda body: {"runs": []}})
+    c = make_client(router)
+
+    c.runs()
+    assert "Authorization" not in router.requests[-1].headers
+
+
+def test_auth_provider_runs_after_the_token_and_can_override() -> None:
+    def provider(request: httpx.Request) -> None:
+        request.headers["Authorization"] = "Bearer overridden"
+
+    router = Router({"runs(limit": lambda body: {"runs": []}})
+    c = make_client(router, token="tok-123", auth_provider=provider)
+
+    c.runs()
+    assert router.requests[-1].headers["Authorization"] == "Bearer overridden"
+
+
+def test_401_without_a_token_names_the_missing_credential() -> None:
+    router = Router({
+        "runs(limit": httpx.Response(401, json={"error": "unauthenticated"}),
+    })
+    c = make_client(router)
+    with pytest.raises(AuthenticationError, match=r"\$REDATA_TOKEN"):
+        c.runs()
+
+
+def test_401_with_a_token_names_the_rejection() -> None:
+    router = Router({
+        "runs(limit": httpx.Response(401, json={"error": "unauthenticated"}),
+    })
+    c = make_client(router, token="revoked-tok")
+    with pytest.raises(AuthenticationError, match="rejected"):
+        c.runs()
 
 
 # -- typed errors -------------------------------------------------------------

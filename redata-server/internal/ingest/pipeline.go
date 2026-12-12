@@ -348,9 +348,18 @@ func (s *Service) runJob(ctx context.Context, job store.IngestJob) error {
 			Unit:          unit,
 			SourceColumn:  ch.SourceColumn,
 			IcebergColumn: ch.IcebergColumn,
-			RowCount:      &rowCount,
-			TsMin:         schema.TsMin,
-			TsMax:         schema.TsMax,
+			// The DDL's type, recorded instead of discarded
+			// (channel-types Option 2): the catalog holds the fact
+			// Iceberg already carries.
+			ValueType: ch.SQLType,
+			// The declared metadata object (the ingest contract's
+			// file-level declaration, distributed by column at
+			// discovery): recorded on the channel; nil stores as
+			// the column's '{}' default.
+			Metadata: ch.Metadata,
+			RowCount: &rowCount,
+			TsMin:    schema.TsMin,
+			TsMax:    schema.TsMax,
 		}); err != nil {
 			return fmt.Errorf("registering channel %q: %w", ch.QualifiedName, err)
 		}

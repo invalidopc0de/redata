@@ -187,19 +187,12 @@ export function RunSelectorDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="sm:max-w-2xl"
-        onOpenAutoFocus={(event) => {
-          // Focus starts on the search field (Radix would otherwise focus
-          // the first tabbable control — a system disclosure button).
-          event.preventDefault();
-          searchRef.current?.focus();
-        }}
+        // Focus starts on the search field rather than the first tabbable
+        // control (a system disclosure button).
+        initialFocus={searchRef}
       >
         <DialogHeader>
-          <DialogTitle asChild>
-            <h1 className="font-heading text-sm font-medium">
-              Add runs to explore
-            </h1>
-          </DialogTitle>
+          <DialogTitle render={<h1>Add runs to explore</h1>} />
         </DialogHeader>
         <form
           onSubmit={(event) => {

@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { CheckCircleIcon, CopyIcon } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   Popover,
-  PopoverAnchor,
   PopoverContent,
+  PopoverTrigger,
 } from '@/components/ui/popover';
 
 interface CapturePopoverProps {
@@ -19,9 +19,11 @@ interface CapturePopoverProps {
   copied: boolean;
   /** Polite live-region announcements (the page owns the single status region). */
   announce: (text: string) => void;
-  /** The anchor element (the toolbar's Snapshot button) — wrapped as the
-   *  popover's positioning anchor. */
-  children: ReactNode;
+  /** The anchor element (the toolbar's Snapshot button). Base UI anchors
+   *  popovers to their trigger, so this renders as the PopoverTrigger; its
+   *  press is filtered out of onOpenChange below, so only the page's
+   *  capture flow opens the popover. */
+  children: ReactElement;
 }
 
 /**
@@ -32,8 +34,8 @@ interface CapturePopoverProps {
  * the automatic clipboard write was refused (permissions, non-secure
  * origin); if that write is also refused, the URL drops into a selectable
  * read-only field (the strip's fallback idiom). Dismissed by click-away or
- * Escape (radix); focus moves into the content on open and returns to the
- * anchor on close.
+ * Escape; focus moves into the content on open and returns to the anchor on
+ * close.
  */
 export function CapturePopover({
   open,
@@ -74,8 +76,17 @@ export function CapturePopover({
   };
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverAnchor asChild>{children}</PopoverAnchor>
+    <Popover
+      open={open}
+      onOpenChange={(next, details) => {
+        // The anchor button's own press must not toggle the popup: the page
+        // opens it only after a successful capture. Click-away and Escape
+        // still reach the page and close it.
+        if (details.reason === 'trigger-press') return;
+        onOpenChange(next);
+      }}
+    >
+      <PopoverTrigger render={children} />
       <PopoverContent
         side="bottom"
         align="end"

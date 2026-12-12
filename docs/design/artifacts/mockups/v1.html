@@ -1,0 +1,116 @@
+<!-- Run artifacts mockup v1 — APPROVED by Mark 2026-12-12 ("this looks
+     fantastic! can we start that implementation too?"). Self-contained; the
+     implementation builds against this look in the run details pane. -->
+<style>
+  .ab { --bg:#0a0a0b; --panel:#101113; --head:#16181b; --border:#26282c; --text:#e8e8e8; --muted:#98a0a8; --accent:#4ba3f7; --pass:#3fb950; --warn:#d29922;
+    background:var(--bg); color:var(--text); font-family:var(--font-sans,system-ui,sans-serif); font-size:13px; border:1px solid var(--border); border-radius:8px; overflow:hidden; height:900px; display:flex; flex-direction:column; }
+  .ab * { box-sizing:border-box; }
+  .ab .nav { display:flex; align-items:center; gap:1.1rem; padding:0.55rem 0.9rem; background:var(--panel); border-bottom:1px solid var(--border); flex:none; }
+  .ab .logo { font-weight:700; font-size:0.95rem; }
+  .ab .logo b { color:var(--accent); }
+  .ab .nav a { color:var(--muted); text-decoration:none; font-size:0.85rem; }
+  .ab .nav a.on { color:var(--text); background:var(--head); border:1px solid var(--border); border-radius:5px; padding:0.15rem 0.55rem; }
+  .ab .body { display:flex; flex:1; min-height:0; }
+  .ab .tree { width:230px; flex:none; border-right:1px solid var(--border); background:var(--panel); padding:0.7rem 0.8rem; font-size:0.78rem; color:var(--muted); opacity:0.75; }
+  .ab .tree .sys { color:var(--text); margin:0.3rem 0 0.2rem; }
+  .ab .tree .run { padding-left:0.9rem; color:var(--text); background:#1b2735; box-shadow:inset 2px 0 0 var(--accent); margin:0.15rem -0.8rem; padding-right:0.8rem; }
+  .ab .detail { flex:1; min-width:0; overflow-y:auto; }
+  .ab .dhead { padding:0.8rem 1.1rem; border-bottom:1px solid var(--border); background:var(--panel); }
+  .ab .dhead h2 { margin:0; font-size:1.05rem; }
+  .ab .dhead .sub { font-size:0.75rem; color:var(--muted); margin-top:0.25rem; }
+  .ab .acts { display:flex; gap:0.4rem; margin-top:0.6rem; }
+  .ab .act { font-size:0.75rem; border:1px solid var(--border); background:var(--head); color:var(--text); border-radius:5px; padding:0.25rem 0.6rem; }
+  .ab .act.primary { background:#1f6feb; border-color:#1f6feb; color:#fff; }
+  .ab section { padding:0.9rem 1.1rem; border-bottom:1px solid var(--border); }
+  .ab h3 { margin:0 0 0.6rem; font-size:0.85rem; display:flex; align-items:center; gap:0.6rem; }
+  .ab h3 .meta { font-weight:400; font-size:0.72rem; color:var(--muted); }
+  .ab .kv { display:grid; grid-template-columns:120px 1fr; gap:0.25rem 1rem; font-size:0.78rem; }
+  .ab .kv .k { color:var(--muted); }
+  .ab .tel { font-size:0.75rem; color:var(--muted); }
+  .ab .art-head { display:flex; align-items:center; gap:0.7rem; margin-bottom:0.6rem; flex-wrap:wrap; }
+  .ab .art-head h3 { margin:0; }
+  .ab .up { margin-left:auto; background:#1f6feb; border:none; color:#fff; border-radius:5px; padding:0.28rem 0.7rem; font-size:0.75rem; }
+  .ab .hint { font-size:0.7rem; color:var(--muted); }
+  .ab .row { display:flex; align-items:center; gap:0.8rem; padding:0.45rem 0.6rem; border:1px solid var(--border); border-radius:6px; background:var(--head); margin-bottom:0.4rem; }
+  .ab .ficon { width:1.4rem; text-align:center; flex:none; color:var(--muted); }
+  .ab .fname { font-family:ui-monospace,monospace; font-size:0.78rem; flex:none; max-width:38%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ab .fsize { font-size:0.72rem; color:var(--muted); font-family:ui-monospace,monospace; flex:none; width:5.5rem; text-align:right; }
+  .ab .fwhen { font-size:0.7rem; color:var(--muted); font-family:ui-monospace,monospace; flex:none; }
+  .ab .fby { font-size:0.72rem; color:var(--muted); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ab .dl { font-size:0.72rem; color:var(--accent); background:none; border:1px solid var(--border); border-radius:5px; padding:0.15rem 0.55rem; flex:none; }
+  .ab .prog { flex:1; min-width:0; }
+  .ab .bar { height:5px; border-radius:3px; background:#22262b; overflow:hidden; }
+  .ab .bar i { display:block; height:100%; width:62%; background:var(--accent); }
+  .ab .ptext { font-size:0.7rem; color:var(--muted); margin-top:0.2rem; font-family:ui-monospace,monospace; }
+  .ab .cancel { font-size:0.7rem; color:var(--muted); background:none; border:none; text-decoration:underline; flex:none; }
+  .ab .drop { border:1px dashed var(--border); border-radius:6px; padding:0.5rem 0.7rem; font-size:0.72rem; color:var(--muted); text-align:center; margin-top:0.5rem; }
+  .ab .note { padding:0.6rem 1.1rem; font-size:0.72rem; color:var(--muted); }
+</style>
+<div class="ab">
+  <div class="nav">
+    <span class="logo">re<b>:</b>Data</span>
+    <a class="on" href="#">Runs</a><a href="#">Explore</a><a href="#">Reviews</a>
+  </div>
+  <div class="body">
+    <aside class="tree">
+      <div class="sys">▸ pathfinder</div>
+      <div class="run">pf07-flight-v6</div>
+      <div style="padding-left:0.9rem">pf07-flight-v5</div>
+      <div class="sys" style="margin-top:0.5rem">▸ digitizer</div>
+    </aside>
+    <section class="detail" style="padding:0">
+      <div class="dhead">
+        <h2>pf07-flight-v6</h2>
+        <div class="sub">System: pathfinder · Created 2026-12-11 11:54 AM · Updated 2026-12-11 13:49 PM</div>
+        <div class="acts"><span class="act primary">Upload telemetry</span><span class="act">Explore channels</span><span class="act">Rename</span><span class="act">Delete run</span></div>
+      </div>
+      <section>
+        <h3>Properties <span class="meta">6 properties</span></h3>
+        <div class="kv"><span class="k">operator</span><span>reData demo</span><span class="k">campaign</span><span>PF07</span><span class="k">test-id</span><span>PF07</span></div>
+      </section>
+      <section>
+        <h3>Telemetry <span class="meta">16 ingested files · 3.67M rows</span></h3>
+        <div class="tel">Ingest jobs settled — queued 0 · in progress 0 · ingested 16. Channel tree and series live in Explore.</div>
+      </section>
+      <section style="background:#0d0e10">
+        <div class="art-head">
+          <h3>Artifacts <span class="meta">3 files · 163.4 MB</span></h3>
+          <button class="up">Upload artifact</button>
+          <span class="hint">report files, videos, test data — raw files kept with the run</span>
+        </div>
+        <div class="row">
+          <span class="ficon">▤</span>
+          <span class="fname">flight-report-v6.pdf</span>
+          <span class="fsize">2.4 MB</span>
+          <span class="fwhen">2026-12-12 09:14 UTC</span>
+          <span class="fby">pilot@redata.example</span>
+          <button class="dl">Download</button>
+        </div>
+        <div class="row">
+          <span class="ficon">▶</span>
+          <span class="fname">flight-video-boot.mp4</span>
+          <span class="fsize">148.2 MB</span>
+          <span class="fwhen">2026-12-12 08:02 UTC</span>
+          <span class="fby">pilot@redata.example</span>
+          <button class="dl">Download</button>
+        </div>
+        <div class="row">
+          <span class="ficon">▦</span>
+          <span class="fname">hitl-window.csv</span>
+          <span class="fsize">12.8 MB</span>
+          <span class="fwhen">2026-12-11 22:47 UTC</span>
+          <span class="fby">copilot@redata.example</span>
+          <button class="dl">Download</button>
+        </div>
+        <div class="row">
+          <span class="ficon">▤</span>
+          <span class="fname">range-safety-report.docx</span>
+          <div class="prog"><div class="bar"><i></i></div><div class="ptext">uploading… 4.1 MB of 6.6 MB · 62%</div></div>
+          <button class="cancel">Cancel</button>
+        </div>
+        <div class="drop">drop files here to attach them to this run</div>
+      </section>
+      <div class="note">Mockup v1 — the Artifacts section sits after Telemetry in the run details pane. v1 is raw files only (REQ-artifact.manage's "just allow raw files"): no taxonomy, no preview; download for any logged-in user, upload gated by the role matrix (open question). Drag-drop shown as the upload affordance alongside the button; size cap and storage backend (Postgres bytea vs the object store already in the stack) are design decisions for the artifact PDR.</div>
+    </section>
+  </div>
+</div>

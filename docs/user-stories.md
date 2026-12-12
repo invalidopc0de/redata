@@ -195,7 +195,7 @@ jump to the campaign I'm reviewing without remembering URLs.
 - **States:** empty / loading (spinner) / error (callout) / success (table).
 - **Entry/exit:** app entry; exits via row links, New Run dialog, navbar.
 - **Derived requirements:** REQ-runs.list, REQ-frontend.wired
-- **Status:** implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
+- **Status:** superseded by US-runb.* (the run browser replaces the home list, 2026-12-10); was implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
 
 ### US-runs.create: Register a new run
 
@@ -241,7 +241,7 @@ key/value properties so that I can review what was recorded for a test.
 - **Entry/exit:** Home links, Search results, deep links; exits via navbar,
   back link, or run mutations.
 - **Derived requirements:** REQ-runs.list, REQ-frontend.wired
-- **Status:** implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
+- **Status:** superseded by US-runb.inspect (the browser's detail pane lifts this view whole, 2026-12-10); was implemented & verified — CDR 2026-12-05 (review records under `docs/design/`)
 
 ### US-props.manage: Record and maintain run properties
 
@@ -400,9 +400,9 @@ navigating away from the plot.
 ### US-ts.plot: Plot channels by drag — and by keyboard
 
 As a test engineer, I want to add a channel's series to the plot by an
-**explicit** action (drag, `+`, the inspector button, or Enter), with a
-keyboard-equivalent path, so that plotting is fast with a mouse, works
-without one, and never fires by accident while I'm browsing.
+**explicit** action (drag, Enter on a focused channel, or the inspector
+button), with a keyboard-equivalent path, so that plotting is fast with a
+mouse, works without one, and never fires by accident while I'm browsing.
 
 - **Priority:** 1 (must ship)
 - **Screen(s):** Explore — tree nodes / inspector → plot panel.
@@ -413,28 +413,30 @@ without one, and never fires by accident while I'm browsing.
   - Given a **pointer drag** from a channel's grip (role=button, accessible
     name "Drag {name} to plot"), when the pointer moves ≥4px, then the cursor
     is grabbing and the plot panel highlights as a drop target; released over
-    the panel, the channel's series is fetched (`series` query; range defaults
-    to the channel's tsMin..tsMax, buckets default 1200) and plotted;
+    the panel, a drop on empty space starts a row and a drop on an existing
+    row merges into it (REQ-ts.row-create / REQ-ts.row-merge), and the
+    channel's series is fetched (`series` query; range defaults to the
+    plotted set's bounds, buckets default 1200 before the first measurement);
     released elsewhere, nothing changes.
-  - Given the channel node's **`+`** button, or the inspector's **"Add to
-    plot"** button, when activated, then the same series is added.
+  - Given the inspector's **"Add to plot"** button, when activated, then the
+    same series is added — in its own row.
   - Given a **keyboard** user with a channel node focused, then Enter/Space
-    adds its series (the keyboard shortcut for `+`) — **parity is a hard
-    requirement** (design decision D9). Every add path is reachable and
-    operable without a mouse.
+    adds its series — **parity is a hard requirement** (design decision D9).
+    Every add path is reachable and operable without a mouse.
   - Given channels from **different runs**, when both are added, then both
     series plot together (the query accepts channel ids across runs).
   - Given an add succeeds or fails, then a polite live region announces it
-    ("Added thrust to plot" / the error message); a failed `series` query
-    renders an alert-role callout and plots nothing.
+    ("Added thrust to plot" / the error message); a failed add commits no
+    row and leaves the stack unchanged.
   - Given a range with no samples, then the plot shows its no-data state
     rather than a blank canvas with no explanation.
   - Given the window is resized, then the plot reflows to the new viewport
     (canvas and axes redraw at the container's size) at any zoom level —
     round-6 defect fix (Mark, 2026-12-06: "the plot view isn't responsive
     to window resizes").
-- **States:** plot empty ("Drag a channel here, or select one and press +") /
-  loading (spinner over panel) / error (callout) / success (canvas).
+- **States:** stack empty ("Drag a channel here, or focus one in the tree
+  and press Enter — each drop starts a row.") / loading (per-row spinners) /
+  error (per-row callout with retry) / success (the row stack).
 - **Entry/exit:** tree/inspector actions; exits stay on Explore.
 - **Derived requirements:** REQ-ts.plot-query, REQ-ts.explore-page
 - **Status:** implemented & verified — CDR 2026-12-06 (review records under `docs/design/`)
@@ -1101,3 +1103,782 @@ zoom level or window size.
 - **Entry/exit:** Explore; exits via tree changes or navbar.
 - **Derived requirements:** REQ-ts.plot-resolution
 - **Status:** implemented (CDR passed 2026-12-09; verified on `feature/plot-resolution`, merged to `develop`; map-zoom amendment A1, 2026-12-09 — settled zooms auto re-query; field-report round, 2026-12-09 — density floor + full-run lens ceiling)
+
+## Stories — row plot (slice: row-plot — approved)
+
+The main plot becomes a **row stack**, in the spirit of Surfer's lanes or the
+QuestaSim Wave window (from memory, unverified): drag a channel from the tree
+and it lands in its own **row** (lane); drag onto an existing row to add it to
+that row's group; every row shares one time cursor and one zoom lens, so
+signals compare at the same instant. A per-row **expand** control focuses one
+row at full plot height — today's-view detail — with the other rows collapsing
+to header strips. The row model carries a kind discriminator so enum (text),
+log, and digital-bus rows — and eventually FPGA simulation data — can join
+later without rework. Slice 1 is numeric rows only, session-only (no snapshot
+or schema change); the row stack replaces the overlaid multi-channel plot
+(Mark, direction round 2026-12-09).
+
+Flow map (screens and states; the data flow lives in
+`docs/design/row-plot/design.md`):
+
+```d2
+direction: right
+
+explore: Explore page {
+  tree: Channel tree {
+    drag: drag channel row
+    keys: Enter on focused channel
+  }
+  stack: Row stack {
+    empty: empty state (drop hint)
+    row: row (numeric lane) {
+      loading: per-row loading (traces stay)
+      error: per-row error (retry)
+      loaded: loaded (traces + legend)
+    }
+    focus: focus mode (one row full height, others collapsed strips)
+  }
+  inspector: Inspector
+}
+
+explore.tree.drag -> explore.stack.row: create row / merge into row
+explore.tree.keys -> explore.stack.row: create row
+explore.stack.row.loaded -> explore.stack.focus: expand control
+explore.stack.focus -> explore.stack.row.loaded: expand control (restore)
+explore.stack.row.loaded -> explore.stack.row.loaded: hover = shared cursor + legend values; settled zoom/pan = shared lens re-query
+```
+
+### US-ts.row-create: Every channel lands in its own lane
+
+As a test engineer reviewing telemetry, I want dragging a channel from the
+tree onto the plot area to create a **row** (lane) containing it — with the
+same keyboard path as today's add actions — so that each signal gets its own
+time-aligned lane, the way a waveform viewer lays them out, instead of being
+squeezed onto one shared y-axis.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the Explore plot area (row stack); the channel tree's drag
+  and keyboard add actions; the `series` GraphQL query unchanged.
+- **Acceptance criteria:**
+  - Given an empty plot area, when a channel row is dragged and dropped onto
+    it, then a new row appears containing that channel, drawn as a trace on a
+    y-axis auto-fit to the row's channels, with a legend naming the channel
+    and its unit.
+  - Given a channel row focused in the tree, pressing Enter creates the
+    same row — no pointer required. The tree's trailing ✓/＋ widget is
+    removed with this slice (design amendment A2): the add paths are the
+    drag, Enter, and the inspector's Add button.
+  - Given a channel already plotted, dragging it onto empty plot space moves
+    it into a new row: a channel lives in exactly one row.
+  - Given a row, its controls remove the row (and its channels) from the plot
+    with no dead ends (parity with today's chip removal, including the
+    confirm pattern where a loss is involved).
+  - Given a channel drag in flight over the plot area, the stack previews the
+    drop target: the row under the pointer keeps its highlight, and a drop
+    onto empty space shows a placeholder footprint where the new row will
+    land (CDR feedback, 2026-12-09).
+  - Given a snapshot replay or RunInfo deep link, the captured channels seed
+    preserving the snapshot's captured row grouping; a payload carrying no
+    grouping (captured before row layouts persisted) seeds them as a single
+    row. The payload's rows field is a server-side addition scheduled as a
+    follow-on slice (CDR feedback, 2026-12-09).
+  - Given the stack, its state set is complete: stack-level empty (drop
+    hint), per-row loading (previous traces stay until new ones land),
+    per-row error with a retry that never kills the rest of the stack.
+- **States:** stack empty; row loading / error / loaded.
+- **Entry/exit:** Explore; exits via tree changes, navbar, or snapshot /
+  RunInfo deep links.
+- **Derived requirements:** REQ-ts.row-create, REQ-ts.row-query
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
+
+### US-ts.row-merge: Related signals share a lane
+
+As a test engineer, I want to drag a channel onto an existing row to add it
+to that row's group, so that related signals compare on one auto-scaled axis
+while the rest of the stack stays out of the way.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the row stack's drop surfaces; the `series` query unchanged.
+- **Acceptance criteria:**
+  - Given an existing row, when a channel is dropped onto it (legend column
+    or plot area — the whole row is the drop surface, matching today's row
+    drag semantics), then the channel joins that row's traces and legend and
+    the row's y-scale refits to include it.
+  - Given a row already holding the series query's channel cap (20), a
+    further add is rejected with a visible reason naming the cap — a row never
+    silently loses a channel.
+- **States:** unchanged from US-ts.row-create.
+- **Entry/exit:** within Explore.
+- **Derived requirements:** REQ-ts.row-merge
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
+
+### US-ts.row-cursor: One instant across every lane
+
+As a test engineer, I want one shared zoom lens across all rows, and a
+cursor that reads the hovered row at the pointer's exact time while every
+other row shows a second, distinctly colored cursor snapped down to its own
+data, so that I can see what every channel was doing at a given instant and
+the whole stack re-queries to the visible range together.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the row stack; the `series` query (one per row, shared
+  range); the legend values read from the returned buckets.
+- **Acceptance criteria:**
+  - Given any row, when the pointer hovers, then that row's crosshair tracks
+    the pointer's own time, every other row draws a second cursor in a
+    distinct color snapped down in time to its latest data point at or before
+    the pointer time, and each row's legend shows its channels' value at
+    that row's cursor time (null where the bucket is empty).
+  - Given any row, when a zoom or pan gesture settles, then every row
+    re-queries at the shared visible window under the existing settle /
+    deadband rules — a row that cannot resolve a finer window burns no query
+    — and the previous traces stay on screen until the new ones land (in-place
+    swap, per row).
+  - Given the stack, the time axis renders once at the bottom of the stack
+    for the shared lens; each row keeps its own auto-scaled y-axis.
+- **States:** per-row loading during a shared re-query.
+- **Entry/exit:** within Explore.
+- **Derived requirements:** REQ-ts.row-cursor, REQ-ts.row-query
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
+
+### US-ts.row-expand: Focus one group at full height
+
+As a test engineer, I want a button on a row that expands it to the full plot
+area — the other rows collapsing to thin header strips — and the same button
+restores the stack, so that I can examine one group at today's level of
+detail and return to the comparison view.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the row stack; focus mode is a layout state, not a new view.
+- **Acceptance criteria:**
+  - Given a stack of at least two rows, when the expand control on row R is
+    activated, then R fills the plot area and every other row collapses to a
+    header strip (name, channel count, its own expand control); the control's
+    state is announced to assistive tech (expanded/collapsed).
+  - Given the expanded row, activating its control again — or any collapsed
+    strip's control — restores the stack.
+  - Given focus mode, cursor and zoom semantics are unchanged: the shared
+    cursor still spans the stack's lens; collapsed strips draw no traces.
+- **States:** stack vs focus; otherwise unchanged.
+- **Entry/exit:** within Explore.
+- **Derived requirements:** REQ-ts.row-expand
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
+
+### US-ts.row-arrange: The stack lays out and orders itself
+
+As a test engineer, I want rows to keep a readable minimum height — the
+stack scrolling as a list when it outgrows the plot area — and to reorder
+rows by dragging them, so that a long stack stays legible and the lanes sit
+in the order that matches my analysis.
+
+- **Priority:** 2 (should ship)
+- **Interface:** the row stack's layout; the legend column as the reorder
+  drag surface.
+- **Acceptance criteria:**
+  - Given the stack, each row holds at least its kind's minimum height
+    (numeric: 180 px) and rows share the available height when the stack is
+    short; a stack taller than the plot area scrolls as a list — no row is
+    ever crushed below its minimum.
+  - Given a stack of at least two rows, when a row's legend column is
+    dragged onto another row and released, then the dragged row takes the
+    target's slot — an upper-half drop inserts above the target, a
+    lower-half drop below — with an insertion line marking the drop during
+    the drag.
+  - Given a plain press (under the 4 px drag threshold) or a press on a
+    row's buttons, no reorder happens — the row's controls keep their
+    native clicks.
+  - Given focus mode, reordering is disabled (the expanded row fills the
+    area; the strips are labels).
+- **States:** stack filling vs scrolling; reorder drag in flight.
+- **Entry/exit:** within Explore.
+- **Derived requirements:** REQ-ts.row-arrange
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
+
+### US-ts.row-types: The stack grows new row kinds
+
+As a maintainer — and as an engineer who will eventually plot FPGA simulation
+data — I want the row model to carry a row-kind discriminator with numeric as
+the only implemented kind, so that enum (text), log, and digital-bus row
+types can be added later without reworking the stack or existing rows.
+
+- **Priority:** 2 (should ship)
+- **Interface:** the client row model and the stack's row renderer dispatch.
+- **Acceptance criteria:**
+  - Given the row model, each row carries a `kind`; the stack renders rows
+    through a kind-dispatched renderer; slice 1 ships `numeric` only.
+  - Given a future kind, the numeric path and existing rows are untouched
+    (design-level contract, verified by inspection at review).
+- **States:** n/a.
+- **Entry/exit:** n/a.
+- **Derived requirements:** REQ-ts.row-types
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
+
+### US-ts.row-view: Fold rows and channels to compare what matters
+
+As an engineer comparing many channels, I want to fold individual channels
+and whole rows out of the view without losing them, so that the signals I'm
+comparing fill the space and the ones I'm not stay one click away.
+
+- **Priority:** 2 (should ship)
+- **Screen(s):** Explore row stack (legends + row controls).
+- **Acceptance criteria:**
+  - Given a row with several channels, when a legend entry's toggle folds a
+    channel, then its trace leaves the plot, the row's y-axis refits to the
+    visible channels, the entry dims with its value hidden, and the header
+    counts "N of M channels" with an expand-all control.
+  - Given a folded channel, when the row is queried or captured, then the
+    channel stays in the query and in the capture — folding is view state.
+  - Given a row, when its fold control is pressed, then just that row
+    collapses to a header strip; the other rows absorb its share; the strip
+    restores, stays drag-reorderable, and a channel dropped onto it restores
+    the row.
+  - Given a manually folded row, when another row is focused and focus is
+    exited, then the folded row returns as a strip — the fold survives focus
+    cycles independently.
+  - The row's controls order fold, focus, close; the focus glyph is
+    full-screen-style; the × closes and nothing else.
+- **States:** expanded / folded (per channel and per row) / focus mode.
+- **Entry/exit:** row legends and controls; no dedicated surface.
+- **Derived requirements:** REQ-ts.row-view
+- **Status:** implemented (CDR passed 2026-12-10; review records under `docs/design/row-plot/`)
+
+## Stories — annotations (slice: annotations — proposed)
+
+Tags anchored at specific points in a run's timeline — each with a name and
+user-configurable key/value metadata (Mark, chat 2026-12-09: "essentially
+tags at specific data point in a run, with a name and some user-configurable
+key/value metadata associated with them"). Annotations are the data-review
+workflow's marking object: phase 1 engineers flag events by hand while
+reviewing; phase 2 analysis jobs record their results back as annotations
+(three-phase model, `~/mark-kb` data-review-phases note). This slice starts
+what the plot-link scope round deferred. Stated assumptions the scope round
+confirms or corrects: tags are server-persisted and shared (not session-only,
+unlike row layouts); the anchor is a point at the run's storage time
+precision (spans and channel association stay possible as additive schema
+evolution); metadata is free-form ordered string key/value; creation happens
+from the plot at an anchor time; tags render as markers plus a browsable
+list; any user manages any tag (no auth model); the Python client's tag
+methods are a fast-follow behind the GraphQL contract; snapshots do not embed
+tags.
+
+Flow map (screens and states; the data flow lives in
+`docs/design/annotations/design.md` once the scope round closes):
+
+```d2
+direction: right
+
+engineer: Test engineer {
+  explore: Explore (row stack)
+  tags: Tag list
+}
+server: reData server {
+  gql: GraphQL surface
+  pg: Postgres (annotations table)
+}
+pipeline: Analysis pipeline (phase 2 seam) {
+  client: Python client (fast-follow)
+}
+
+engineer.explore -> server.gql: place tag at an anchor time (name + metadata)
+engineer.tags -> server.gql: edit / delete
+server.gql -> server.pg: persist run-scoped tags
+engineer.explore: markers at anchor times; jump-to from the list
+pipeline.client -> server.gql: create / read tags
+```
+
+### US-ann.place: Tag the moment that mattered
+
+As a test engineer reviewing a run, I want to place a named tag at a point in
+the run's timeline — with whatever key/value notes I need — so that the
+events I care about stay marked where I'll look for them, and the marking
+survives my session.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the plot (placement gesture at an anchor time + a composer
+  for name and metadata); the `annotations` GraphQL surface.
+- **Acceptance criteria:**
+  - Given a run with data, when I mark a point in its timeline, then a tag
+    exists anchored to that run at that time, carrying the name I gave and
+    the key/value metadata I configured — the keys are mine to choose.
+  - Given a tag, its anchor is the run's data time (storage precision), not
+    a screen position or a session: it persists and is visible to anyone who
+    opens the run.
+  - Given an invalid placement (empty name, unknown run), the tag is
+    rejected with a visible reason and nothing persists.
+- **States:** composing (name + metadata) / placed / rejected.
+- **Entry/exit:** from Explore's plot; exits stay in place (the tag appears).
+- **Derived requirements:** REQ-ann.model, REQ-ann.create
+- **Status:** proposed (scope round pending)
+
+### US-ann.view: See the flags when I look at the data
+
+As a test engineer, I want tags visible at their anchor times on the plot and
+browsable as a list, so that I can scan a run for flagged moments, read what
+they say, and jump to any of them.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the plot (markers at anchor times); the tag list; the
+  `annotations` GraphQL surface.
+- **Acceptance criteria:**
+  - Given a run with tags, when its data is plotted, then each tag appears
+    as a marker at its anchor time, carrying its name.
+  - Given the tag list for a run, I see each tag's name and metadata and can
+    select one to bring its anchor into view (the plot moves to its time).
+  - Given a run without tags, the list is quiet and the plot unmarked — no
+    empty-state dead ends.
+- **States:** no tags / tags present.
+- **Entry/exit:** Explore (markers), the list surface (browse); exits stay.
+- **Derived requirements:** REQ-ann.view
+- **Status:** proposed (scope round pending)
+
+### US-ann.manage: Keep the flags honest
+
+As a test engineer, I want to edit a tag's name and metadata or delete a tag,
+so that annotations stay true as my understanding of the run evolves.
+
+- **Priority:** 1 (must ship)
+- **Interface:** the tag list / composer; the `annotations` GraphQL surface.
+- **Acceptance criteria:**
+  - Given a tag, I can change its name and its key/value metadata; the
+    change is visible to every viewer of the run.
+  - Given a tag, I can delete it — confirmed, because the deletion is
+    permanent (the codebase's confirm pattern for losses) — and it leaves the
+    plot and the list.
+  - Given no auth model (REQ-security.no-auth), any user manages any tag;
+    there is no ownership or permission layer to design around.
+- **States:** editing / deleted.
+- **Entry/exit:** the list surface; exits stay.
+- **Derived requirements:** REQ-ann.manage
+- **Status:** proposed (scope round pending)
+
+### US-ann.record: Results recorded as annotations (the phase-2 seam)
+
+As an analysis-pipeline engineer, I want to create and read tags through the
+same public API the UI uses, so that automated review results get recorded
+along with the run without a private path.
+
+- **Priority:** 2 (should ship) — the GraphQL contract is slice 1; the
+  Python client's tag methods are a fast-follow.
+- **Interface:** the `annotations` GraphQL surface; the Python client
+  (fast-follow).
+- **Acceptance criteria:**
+  - Given the GraphQL surface, tags are created, read, updated, and deleted
+    through public operations — the UI rides the same contract, no private
+    write path exists.
+  - Given the Python client (fast-follow), an analysis job records its
+    results as tags on the run it analysed.
+- **States:** n/a.
+- **Entry/exit:** n/a.
+- **Derived requirements:** REQ-ann.api
+- **Status:** proposed (scope round pending)
+
+## Stories — run browser (slice: run-browser — proposed; design in `docs/design/run-browser/`)
+
+### US-runb.find: Find a recent run fast
+
+As an engineer, I want to narrow 1000s of runs across 50+ systems by
+search, date, system group, and properties so that I find the flight or
+HITL run I need in one glance instead of the list → details → back loop.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** the run browser's discovery pane (left, `/`).
+- **Acceptance criteria:**
+  - Given runs exist, when the engineer types in search, then the tree,
+    counts, and detail update live; search matches run names, system
+    names, and property values (try "V42").
+  - Given date quick-ranges (all / 7d / 30d), when one is picked, then
+    only runs created in that window show.
+  - Property facets are DEFERRED (amendment A3, 2026-12-10): the
+    cross-filtered facet wall is removed from the pane; property
+    filtering stays reachable through search and through saved-view
+    chips in the active-filter bar. The facet journey (click a value,
+    every other count cross-filters) returns with the re-add slice.
+  - Given the fetch cap truncates the filtered set, then the pane says
+    so ("showing first N — narrow to see more"), never silently.
+  - Given no runs match, then an empty state offers Clear filters.
+- **States:** empty / loading / truncated / filtered-to-nothing / success.
+- **Entry/exit:** app entry; exits via tree selection, saved views, the
+  detail pane's Explore jump.
+- **Derived requirements:** REQ-runb.discover, REQ-runb.browse
+- **Status:** approved (PDR passed 2026-12-09)
+
+### US-runb.tree: Browse by system group
+
+As an engineer, I want the systems organized in a group tree (locations,
+types) with runs under them by date, so that I can browse the world's
+structure instead of remembering run names.
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** the discovery pane's tree section.
+- **Acceptance criteria:**
+  - Given the seeded group tree, when the browser loads, then groups
+    render with subtree run counts; groups and systems expand/collapse;
+    a system's runs group by day (Today / Yesterday / date).
+  - Given a system expands, then its runs lazy-load (the query fetches
+    per expansion at scale — no full-tree dump).
+  - Given a system expands, then its runs render nested one tier
+    deeper: visible per-tier indent, no expand caret on run leaves,
+    and aria-level tracking the true tier (amendment A4's hierarchy
+    fix — the tree must never render as one flat list).
+  - Given a run is clicked, then it selects (accent highlight) and the
+    detail pane fills; the selection syncs to the URL.
+  - Given the recent-runs smart list (top 5 by created, respecting
+    active filters), when a recent is clicked, then it selects like a
+    tree run.
+- **States:** collapsed / expanded / loading (per system) / empty group.
+- **Entry/exit:** discovery pane; exits via selection or filters.
+- **Derived requirements:** REQ-runb.groups, REQ-runb.browse, REQ-runb.deeplink
+- **Status:** approved (PDR passed 2026-12-09)
+
+### US-runb.inspect: Inspect a run in place
+
+As an engineer, I want the run's details beside the tree — properties,
+telemetry summary, the Explore jump, and how the run connects to others —
+so that I never leave the browse flow to answer "what is this run?"
+
+- **Priority:** 1 (must ship)
+- **Screen(s):** the browser's detail pane (right).
+- **Acceptance criteria:**
+  - Given a selected run, then the pane shows its system/group crumb,
+    name, created time, the properties table, the telemetry
+    summary (streams, channels, size, jobs), and the Explore-channels
+    jump + run deep link — RunInfo's content lifted whole.
+  - The "Found via" provenance block is REMOVED (amendment A4,
+    2026-12-10 — Mark: not needed): the shared-property association
+    and the review-document citation count go with it; property
+    discovery stays in search and saved views.
+  - Given no run is selected, then the pane invites selection.
+- **States:** placeholder / loading / success / run-deleted (loud).
+- **Entry/exit:** detail pane; exits via Explore jump or deep link.
+- **Derived requirements:** REQ-runb.browse, REQ-runb.discover
+- **Status:** approved (PDR passed 2026-12-09)
+
+### US-runb.saved-views: Save and share discovery views
+
+As an engineer, I want to name the filter combinations I use repeatedly
+("HITL — this month", "Vehicle V42") and share them, so that recurring
+discovery is one click.
+
+- **Priority:** 2 (should ship)
+- **Screen(s):** the discovery pane's saved-view chips.
+- **Acceptance criteria:**
+  - Given active filters, when the engineer saves the view with a name,
+    then it persists (localStorage v1) and appears as a chip.
+  - Given a saved-view chip, when clicked, then the filter combo
+    applies; clicking the active chip clears it.
+  - Given a view's URL, when opened, then the filters reconstruct from
+    the URL (views are shareable; URL state is the source of truth).
+  - Given preset views (code-defined), then they render alongside saved
+    ones.
+- **States:** none saved / saved / applied / modified-since-saved.
+- **Entry/exit:** discovery pane.
+- **Derived requirements:** REQ-runb.saved-views
+- **Status:** approved (PDR passed 2026-12-09)
+
+## Stories — auth + per-user state
+
+### US-auth.login
+
+As an engineer I want to sign in with the org identity provider so the
+run data is only reachable by people who are entitled to see it.
+
+- **Flow:** the wall redirects to the login page; login hands off to
+  Keycloak (authorization code + PKCE); the callback establishes a
+  server session and returns to the page that was asked for.
+- **ACs:**
+  - Given no session, when any app route is requested, then the UI
+    redirects to login and the API answers 401.
+  - Given a successful login, when the callback lands, then the
+    original route resumes (the wall remembers the target).
+  - Given a logout, when confirmed, then the session row is revoked
+    and the next request hits the wall.
+- **Derived requirements:** REQ-auth.identity, REQ-auth.wall,
+  REQ-auth.session
+- **Status:** proposed (PDR held)
+
+### US-auth.token
+
+As an automation author (e2e suite, python client, recorder script) I
+want a long-lived per-user token so scripts authenticate without a
+browser.
+
+- **ACs:**
+  - Given a signed-in user, when a token is issued from the account
+    menu, then it is shown once and stored hashed server-side.
+  - Given a bearer token, when a GraphQL request carries it, then the
+    request is authorized as that user with full user access (no
+    scopes in v1).
+  - Given a revoked token, when it is presented, then the request 401s.
+  - Given the python client with a token, when a call 401s, then the
+    client raises an auth error naming the cause.
+- **Derived requirements:** REQ-auth.api-tokens
+- **Status:** proposed (PDR held)
+
+### US-auth.roles
+
+As an admin I want roles per system or group so write access follows
+ownership; as an editor I want to write the systems I own without
+touching anyone else's runs.
+
+- **ACs:**
+  - Given a group-tier role, when a system sits in its subtree, then
+    the role inherits to that system.
+  - Given a per-system role, when it differs from the inherited one,
+    then the per-system role wins for that system.
+  - Given an editor on system A, when they write to a run of system B,
+    then the write is rejected and the surface says why.
+  - Given an admin, when they open the Roles panel, then every group
+    and system row offers a role dropdown and group rows show the
+    inherited state.
+  - Given a non-admin, when they browse, then the Roles panel is
+    absent.
+- **Derived requirements:** REQ-auth.roles (amends REQ-ann.manage)
+- **Status:** proposed (PDR held)
+
+### US-auth.user-state
+
+As a returning user I want my favorites, saved views, and hidden
+presets to follow me to any browser, stored server-side.
+
+- **ACs:**
+  - Given a signed-in user with favorites, when they open re:Data on
+    another machine, then the Favorites section and chips are there.
+  - Given the cutover, when an old browser's localStorage holds state,
+    then it is ignored (fresh start; no import path).
+  - Given two users, when one favorites a system, then the other's
+    tree is unchanged.
+- **Derived requirements:** REQ-auth.user-state
+- **Status:** proposed (PDR held)
+
+## Stories — reviews
+
+### US-review.board
+
+As an engineer mid-program I want a live board of running reviews so I
+can see which flights and runs are under review right now without
+asking the analysis lead.
+
+- **ACs:**
+  - Given running reviews across several runs, when the board opens,
+    then column 1 groups them by run and selects the first.
+  - Given a selected review, when a check result lands server-side,
+    then the board reflects it within the polling interval without a
+    manual refresh.
+  - Given no running reviews, then column 1 says so and the detail
+    columns stay empty rather than erroring.
+- **Derived requirements:** REQ-review.board
+- **Status:** proposed (at-risk build 2026-12-11 night)
+
+### US-review.detail
+
+As an engineer I want to drill from a review to its verifications and
+then to each check's message so I can see WHY a review failed without
+reading logs.
+
+- **ACs:**
+  - Given a selected review, when a verification is picked in column 2,
+    then column 3 lists its checks with status and, expanded, the
+    message and details.
+  - Given a verification with a failed check, then its column-2 icon
+    carries the fail aggregate and the row is distinguishable from a
+    warning or error aggregate.
+  - Given a deep link to a finished review, then the board opens with
+    that review selected under its run's group.
+- **Derived requirements:** REQ-review.board, REQ-review.model
+- **Status:** proposed (at-risk build 2026-12-11 night)
+
+### US-review.run-section
+
+As an engineer inspecting a run I want its reviews listed on the Run
+info page, grouped by status, linking to the board.
+
+- **ACs:**
+  - Given a run with reviews, when its Run info opens, then the
+    Reviews section lists them grouped running / complete-pass /
+    complete-fail / complete-incomplete with counts.
+  - Given a review row, when clicked, then the board opens with it
+    selected.
+- **Derived requirements:** REQ-review.run-section, REQ-review.status
+- **Status:** proposed (at-risk build 2026-12-11 night)
+
+### US-review.report
+
+As an analysis author I want the redata library to record my review's
+checks and verdict so runs carry review status without my service
+learning GraphQL.
+
+- **ACs:**
+  - Given the client with a token, when a review is created, checks
+    recorded, and finished, then the server holds the review with
+    pyreviewer's statuses, severities, and verdict verbatim.
+  - Given a retry of the same record call, when it repeats, then no
+    duplicate check row appears (natural-key idempotency).
+  - Given pyreviewer installed, when its sink adapter is attached,
+    then its streamed events land as the same rows without pyreviewer
+    knowing reData exists beyond the protocol.
+- **Derived requirements:** REQ-review.report, REQ-review.model
+- **Status:** proposed (at-risk build 2026-12-11 night)
+
+## Stories — artifacts
+
+### US-artifact.upload
+
+As an engineer I want to attach report files, videos, and test data to
+a run so the evidence lives with the data it describes.
+
+- **ACs:**
+  - Given a signed-in user with editor-or-admin on the run's system,
+    when a file is uploaded (button or drag-drop), then it appears in
+    the run's Artifacts section with its name, size, stamp, and uploader.
+  - Given an over-cap file, when the upload is attempted, then it is
+    refused before buffering with the server's reason in the row's error
+    state.
+  - Given a viewer-tier user, when they attempt an upload, then the
+    write is rejected and the surface says why.
+- **Derived requirements:** REQ-artifact.manage, REQ-artifact.gating
+- **Status:** proposed (design drafted 2026-12-12)
+
+### US-artifact.browse
+
+As any engineer I want to download a run's artifacts so I can read the
+report or replay the video away from the UI.
+
+- **ACs:**
+  - Given a signed-in user, when a download is clicked, then the bytes
+    stream with the original filename and the downloaded bytes hash to
+    the stored sha256.
+  - Given the section with no files, then the empty state names what
+    artifacts are for.
+- **Derived requirements:** REQ-artifact.manage, REQ-artifact.integrity
+- **Status:** proposed (design drafted 2026-12-12)
+
+### US-artifact.manage
+
+As the uploader or an admin I want to delete an artifact I attached by
+mistake.
+
+- **ACs:**
+  - Given a file's uploader (or an admin), when they delete it, then
+    the row and the stored object are gone and the list reflects it.
+  - Given any other user, when they attempt deletion, then it is
+    rejected and the surface says why.
+- **Derived requirements:** REQ-artifact.manage
+- **Status:** proposed (design drafted 2026-12-12)
+
+## Stories — RBAC redesign
+
+### US-rbac.manage
+
+As an instance admin I want to manage roles and tag grants on one page
+so access follows how the org is actually shaped.
+
+- **ACs:**
+  - Given a domain role, when a user or Keycloak group is added, then
+    its members gain the role's attachments to tags, today.
+  - Given a tag, when an owner-permission user applies it to a run or
+    system from that object's page, then the object inherits the tag's
+    tier grants down the hierarchy.
+  - Given a non-admin, when /admin is requested, then the wall rejects
+    it and the nav tab is absent.
+- **Derived requirements:** REQ-rbac.model, REQ-rbac.tiers
+- **Status:** proposed (PDR held 2026-12-12)
+
+### US-rbac.probe
+
+As an admin I want to ask "what can this person do on this object?" and
+get the answer with its grants, so access questions stop being
+archaeology.
+
+- **ACs:**
+  - Given a user and an object, when resolved, then the probe lists the
+    effective capabilities and the grants behind them (direct and via
+    group), including what is NOT granted.
+  - Given a union case (reviewer and uploader on one tag), when
+    resolved, then both bundles appear unioned, never nested.
+- **Derived requirements:** REQ-rbac.probe
+- **Status:** proposed (PDR held 2026-12-12)
+
+## Stories — row types
+
+### US-ts.row-kinds
+
+As an engineer I want channels plotted in the shape they actually have
+so a boolean reads as a waveform and an enum reads as its states,
+without me configuring anything.
+
+- **ACs:**
+  - Given a boolean channel, when added by hint, then the row renders
+    binary waveform lanes with 1/0 rails.
+  - Given an enum-coded channel, when added by hint, then the row
+    renders value lanes labeled from the channel's enum map.
+  - Given an analog channel, when added by hint, then the row renders
+    as it does today.
+- **Derived requirements:** REQ-ts.row-kinds
+- **Status:** proposed (PDR held 2026-12-12)
+
+### US-ts.row-type-force
+
+As an engineer I want to override the hinted row type per row, visibly,
+so a counter can read as discrete lanes when that is the useful shape.
+
+- **ACs:**
+  - Given a row, when a kind is forced from the header menu, then the
+    row re-renders and carries a forced badge naming the conflict, with
+    a clear-override entry in the menu.
+  - Given a non-boolean channel forced binary, then the cast is
+    announced in the header, never silent.
+  - Given a numeric discrete row, when the base changes, then the lane
+    labels re-render in hex, dec, or bin.
+- **Derived requirements:** REQ-ts.row-type-force
+- **Status:** proposed (PDR held 2026-12-12)
+
+### US-ts.tree-add-as
+
+As an engineer I want to add a channel to the plot in a chosen kind
+straight from the tree, so the first look at a channel is in the right
+shape.
+
+- **ACs:**
+  - Given a channel in the tree, when right-clicked (or Shift+F10),
+    then the context menu offers Add to plot and Add to plot as → with
+    the kinds and the hint shown.
+  - Given Add to plot as → discrete on an enum channel, when chosen,
+    then the row lands rendered discrete.
+  - Given the menu open, when Escape is pressed, then it closes and
+    focus returns to the channel row.
+- **Derived requirements:** REQ-ts.tree-add-as
+- **Status:** proposed (PDR held 2026-12-12)
+
+## Stories — plot templates
+
+### US-plot-tpl.save
+
+As an engineer I want to save the row stack I built as a named template
+with its runs parameterized, so the next flight's plot is one popup away.
+
+- **ACs:**
+  - Given a built row stack, when Save Template is used and a name and
+    slot labels are given, then the template is stored per user with the
+    full row configuration (kinds incl. forced, order, heights, focus,
+    visibility) and the slot mapping.
+  - Given the library, when a template is listed, then its meta shows
+    rows, slots, and updated-at.
+  - Given a template, when deleted, then it is gone without a confirm
+    (recorded judgment call).
+- **Derived requirements:** REQ-plot-tpl.model, REQ-plot-tpl.save
+- **Status:** proposed (PDR held 2026-12-12)
+
+### US-plot-tpl.apply
+
+As an engineer I want to apply a template against new runs, choosing a
+run per slot, so the same configuration opens against this flight.
+
+- **ACs:**
+  - Given Apply Template, when a template is picked, then one run picker
+    appears per slot.
+  - Given rows already plotted, when Apply is clicked, then the override
+    warning shows first and the apply proceeds only after it.
+  - Given a channel path absent from its slot's run, when applied, then
+    the row is dropped and the announcement lists the misses loudly.
+- **Derived requirements:** REQ-plot-tpl.apply
+- **Status:** proposed (PDR held 2026-12-12)

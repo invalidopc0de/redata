@@ -1,8 +1,5 @@
 import { Fragment, useMemo, useRef, useState, type RefObject } from 'react';
 import {
-  CaretDownIcon,
-  CaretRightIcon,
-  CheckIcon,
   CubeIcon,
   FolderIcon,
   PlusIcon,
@@ -17,6 +14,13 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
+import {
+  TreeGroup,
+  TreeRow,
+  TREE_TOKENS,
+  useTreeNav,
+  type TreeFocusEntry,
+} from '@/components/ui/tree';
 import { nodeKey, type TreeNodeRef } from '@/lib/treeKeys';
 import { cn } from '@/lib/utils';
 
@@ -78,9 +82,13 @@ interface ChannelTreeProps {
   streamsByRun: Record<string, StreamLoadState>;
   channelsByStream: Record<string, ChannelLoadState>;
   selection: TreeSelection | null;
-  plottedChannelIds: ReadonlySet<string>;
   onSelect: (selection: TreeSelection) => void;
   onToggleExpand: (node: TreeNodeRef) => void;
+  /**
+   * Adds a channel to the plot — the keyboard path (Enter/Space on a
+   * focused channel row); the tree drag and the inspector's button are
+   * the other add paths.
+   */
   onAddToPlot: (channel: PlotChannel) => void;
   /**
    * Drag start for a channel row: the dragged channels — one, or the whole
@@ -103,9 +111,9 @@ interface ChannelTreeProps {
   emptyNotice?: string;
 }
 
-// ---------------------------------------------------------------------------
+//
 // The trie
-// ---------------------------------------------------------------------------
+//
 
 /**
  * One trie node: a path segment under the run. A node is a boundary when it
@@ -200,9 +208,9 @@ function buildTrie(
   return root;
 }
 
-// ---------------------------------------------------------------------------
+//
 // Display projection (filter + expansion)
-// ---------------------------------------------------------------------------
+//
 
 interface Projected {
   node: TrieNode;
@@ -292,9 +300,9 @@ function projectChildren(
   return out;
 }
 
-// ---------------------------------------------------------------------------
+//
 // The component
-// ---------------------------------------------------------------------------
+//
 
 interface RunModel {
   run: RunNodeData;
@@ -308,23 +316,24 @@ interface RunModel {
   implicitLoad?: ChannelLoadState;
 }
 
-interface FocusEntry {
-  key: string;
+interface FocusEntry extends TreeFocusEntry {
   ref: TreeNodeRef;
-  parentKey: string | null;
-  expandable: boolean;
-  expanded: boolean;
 }
 
 /**
- * Runs → qualified-path trie → channels (stream-hierarchy D7), hand-built
- * against the WAI-ARIA tree view pattern (shadcn/Radix ship no tree
- * component). Expanding a run loads its streams (the skeleton: one boundary
- * node per declared stream, built from the labels' segment chains); expanding
- * a boundary lazy-loads that stream's channels (`runChannels(runId:,
- * streamId:)`) and extends the trie below it. The implicit '' stream's
- * channels render directly under the run, so a legacy single-stream run looks
- * exactly as it always did. Keyboard model:
+ * Runs → qualified-path trie → channels (stream-hierarchy D7), built
+ * against the WAI-ARIA tree view pattern on the kit's shared tree
+ * scaffold (src/components/ui/tree): the keyboard model, the row shell,
+ * and the caret idiom come from there.
+ * What stays here is the explore surface's own machinery: the trie and
+ * its filter projection, the drag multi-selection, the inspector
+ * selection, and the plot integration. Expanding a run loads its streams
+ * (the skeleton: one boundary node per declared stream, built from the
+ * labels' segment chains); expanding a boundary lazy-loads that stream's
+ * channels (`runChannels(runId:, streamId:)`) and extends the trie below
+ * it. The implicit '' stream's channels render directly under the run, so
+ * a legacy single-stream run looks exactly as it always did. Keyboard
+ * model (the scaffold's, shared with the run browser):
  *
  * - The tree is a single Tab stop (roving tabindex on the active node, per
  *   the pattern); arrows move focus, Home/End jump, ArrowRight expands (or
@@ -358,7 +367,6 @@ export function ChannelTree({
   streamsByRun,
   channelsByStream,
   selection,
-  plottedChannelIds,
   onSelect,
   onToggleExpand,
   onAddToPlot,
@@ -367,7 +375,6 @@ export function ChannelTree({
   onRemoveRun,
   emptyNotice,
 }: ChannelTreeProps) {
-  const [activeKey, setActiveKey] = useState<string | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   // The drag/plot multi-selection (Mark, 2026-12-07): ctrl/cmd-click toggles
   // a channel row in or out, shift-click extends from the anchor, a plain
@@ -462,36 +469,6 @@ export function ChannelTree({
             path: selection.channel.qualifiedName,
           });
 
-  // Roving tabindex: the active node is the Tab stop. Follows focus; falls
-  // back to the selection, then the first node.
-  const activeNodeKey = useMemo(() => {
-    const keys = focusable.map((n) => n.key);
-    if (activeKey !== null && keys.includes(activeKey)) return activeKey;
-    if (selectionKey !== null && keys.includes(selectionKey)) return selectionKey;
-    return keys[0] ?? null;
-  }, [activeKey, focusable, selectionKey]);
-
-  const focusNode = (key: string) => {
-    setActiveKey(key);
-    const el = treeRef.current?.querySelector<HTMLElement>(
-      `[data-node-key="${key}"]`,
-    );
-    if (!el) return;
-    el.focus(); // onFocus syncs the active key.
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  };
-
-  const entryFromEvent = (event: React.SyntheticEvent): FocusEntry | null => {
-    // Interactive children (+ / grip / caret buttons) keep their native activation.
-    if ((event.target as HTMLElement).closest('button, a, input')) return null;
-    const item = (event.target as HTMLElement).closest<HTMLElement>(
-      '[data-node-key]',
-    );
-    if (!item) return null;
-    const key = item.dataset.nodeKey ?? '';
-    return focusable.find((n) => n.key === key) ?? null;
-  };
-
   const plotChannelFor = (ref: TreeNodeRef): TreeChannel | null => {
     if (!ref.channel) return null;
     const runName = models.find((m) => m.run.id === ref.runId)?.run.name ?? '';
@@ -508,7 +485,7 @@ export function ChannelTree({
   };
 
   const selectEntry = (entry: FocusEntry) => {
-    setActiveKey(entry.key);
+    nav.setActiveKey(entry.key);
     if (entry.ref.kind === 'run') {
       onSelect({ kind: 'run', id: entry.ref.runId });
     } else if (entry.ref.kind === 'channel') {
@@ -582,93 +559,75 @@ export function ChannelTree({
     selectEntry(entry);
   };
 
-  const handleKeyDown = (event: React.KeyboardEvent) => {
-    const entry = entryFromEvent(event);
-    if (!entry) return;
-    const index = focusable.findIndex((n) => n.key === entry.key);
-
+  /** Keys the scaffold does not own: Delete/Backspace removes the focused
+   * run (keyboard parity for the row's ×; runs only — plotted channels are
+   * removed from the row stack, never the tree), and Escape clears the
+   * drag/plot multi-selection — the only tree state Escape owns (a dialog's
+   * Escape never reaches the tree; Radix stops it). Returning false lets
+   * the navigation keys take over for the rest. */
+  const handleExtraKey = (
+    event: React.KeyboardEvent,
+    entry: FocusEntry,
+  ): boolean => {
     switch (event.key) {
-      case 'ArrowDown':
-        // At the boundary: don't prevent — the pane scrolls natively.
-        if (index < focusable.length - 1) {
-          event.preventDefault();
-          focusNode(focusable[index + 1].key);
-        }
-        break;
-      case 'ArrowUp':
-        if (index > 0) {
-          event.preventDefault();
-          focusNode(focusable[index - 1].key);
-        }
-        break;
-      case 'ArrowRight':
-        if (entry.expandable && !entry.expanded) {
-          event.preventDefault();
-          onToggleExpand(entry.ref);
-        } else if (index < focusable.length - 1) {
-          event.preventDefault();
-          focusNode(focusable[index + 1].key);
-        }
-        break;
-      case 'ArrowLeft':
-        if (entry.expanded) {
-          event.preventDefault();
-          onToggleExpand(entry.ref);
-        } else if (entry.parentKey !== null) {
-          event.preventDefault();
-          focusNode(entry.parentKey);
-        }
-        break;
       case 'Delete':
       case 'Backspace':
-        // Keyboard parity for the run row's × (scope removal). Runs only —
-        // a plotted channel is removed via its chip, never from the tree.
         if (entry.ref.kind === 'run' && onRemoveRun) {
           event.preventDefault();
           onRemoveRun(entry.ref.runId);
+          return true;
         }
-        break;
+        return false;
       case 'Escape':
-        // Clear the drag/plot multi-selection — the only tree state Escape
-        // owns (a dialog's Escape never reaches the tree; Radix stops it).
         if (dragSet.size > 0) {
           event.preventDefault();
           setDragSet(new Set());
           anchorRef.current = null;
+          return true;
         }
-        break;
-      case 'Home':
-        if (focusable.length > 0) {
-          event.preventDefault();
-          focusNode(focusable[0].key);
-        }
-        break;
-      case 'End':
-        if (focusable.length > 0) {
-          event.preventDefault();
-          focusNode(focusable[focusable.length - 1].key);
-        }
-        break;
-      case 'Enter':
-        event.preventDefault();
-        activate(entry);
-        break;
-      case ' ':
-        // Activate on keyup (native-button parity); block page scroll here.
-        event.preventDefault();
-        break;
+        return false;
+      default:
+        return false;
     }
   };
 
-  const handleKeyUp = (event: React.KeyboardEvent) => {
-    if (event.key !== ' ') return;
-    const entry = entryFromEvent(event);
-    if (entry) activate(entry);
-  };
+  // The shared tree scaffold (Amendment A1): the roving-tabindex keyboard
+  // model both trees run on. Enter/Space activate (a channel adds its
+  // series to the plot, a folder toggles); ArrowRight/ArrowLeft expand and
+  // collapse through onToggleExpand.
+  const nav = useTreeNav<FocusEntry>({
+    focusable,
+    treeRef,
+    selectionKey,
+    onToggleExpand: (entry) => onToggleExpand(entry.ref),
+    onActivate: activate,
+    onExtraKey: handleExtraKey,
+  });
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-1.5 border-b p-2">
+      {/* The pane's titled bar — the title and the Add-run control. Same
+          padding and control height as the plot toolbar's and the
+          inspector's title bars, so the three panes' borders align
+          horizontally. */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b px-2 py-1.5">
+        <h2 className="text-xs font-medium text-muted-foreground">Run Data</h2>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Add run to explore"
+          title="Add a run to the tree"
+          onClick={onAddRun}
+        >
+          <PlusIcon aria-hidden="true" />
+        </Button>
+      </div>
+      {/* The channel filter below the title: always visible, and
+          type="search" keeps its native clear (×). The filter narrows the
+          loaded tree, never fetches; a matched boundary shows its loaded
+          subtree. */}
+      <div className="flex shrink-0 items-center gap-1.5 px-2 py-1.5">
         <Input
           ref={filterInputRef}
           type="search"
@@ -678,16 +637,6 @@ export function ChannelTree({
           onChange={(event) => onFilterChange(event.target.value)}
           className="h-7 flex-1 text-xs"
         />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label="Add run to explore"
-          title="Add a run to the tree"
-          onClick={onAddRun}
-        >
-          <PlusIcon aria-hidden="true" />
-        </Button>
       </div>
       {/* `relative` is load-bearing: the rows' sr-only spans are
           position:absolute, and with no positioned ancestor their
@@ -698,7 +647,7 @@ export function ChannelTree({
           so they clip with everything else. */}
       <div
         ref={treeRef}
-        className="relative min-h-0 flex-1 overflow-y-auto p-1"
+        className="relative min-h-0 flex-1 overflow-y-auto scrollbar-gutter-stable p-1"
       >
         {/* The empty states render OUTSIDE the role="tree" element: a tree
             whose only children are plain text violates ARIA's
@@ -724,8 +673,8 @@ export function ChannelTree({
         <div
           role="tree"
           aria-label="Runs and telemetry channels"
-          onKeyDown={handleKeyDown}
-          onKeyUp={handleKeyUp}
+          onKeyDown={nav.handleKeyDown}
+          onKeyUp={nav.handleKeyUp}
           className="min-h-full"
         >
           {models.map((model) => (
@@ -734,15 +683,13 @@ export function ChannelTree({
               model={model}
               onRemoveRun={onRemoveRun}
               channelsByStream={channelsByStream}
-              plottedChannelIds={plottedChannelIds}
               selection={selection}
-              activeNodeKey={activeNodeKey}
+              activeNodeKey={nav.activeNodeKey}
               dragSet={dragSet}
               onSelect={selectEntry}
               onChannelClick={handleChannelClick}
               onRowPointerDown={handleRowPointerDown}
               onToggleExpand={onToggleExpand}
-              onAddToPlot={onAddToPlot}
               onDragStart={onDragStart}
             />
           ))}
@@ -752,12 +699,11 @@ export function ChannelTree({
   );
 }
 
-// ---------------------------------------------------------------------------
+//
 // Rendering
-// ---------------------------------------------------------------------------
+//
 
 interface RowHandlers {
-  plottedChannelIds: ReadonlySet<string>;
   selection: TreeSelection | null;
   activeNodeKey: string | null;
   channelsByStream: Record<string, ChannelLoadState>;
@@ -769,42 +715,11 @@ interface RowHandlers {
   /** Channel-row pointerdown (guards applied): collapse-or-drag the set. */
   onRowPointerDown: (id: string, event: React.PointerEvent) => void;
   onToggleExpand: (node: TreeNodeRef) => void;
-  onAddToPlot: (channel: PlotChannel) => void;
   /**
    * Drag start for a channel row: the dragged channels — one, or the whole
    * visible multi-selection the pressed row belongs to — in visible order.
    */
   onDragStart: (channels: PlotChannel[], event: React.PointerEvent) => void;
-}
-
-/** The row's caret button (expandable nodes only). */
-function Caret({
-  expanded,
-  label,
-  onToggle,
-}: {
-  expanded: boolean;
-  label: string;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      tabIndex={-1}
-      aria-label={expanded ? `Collapse ${label}` : `Expand ${label}`}
-      onClick={(event) => {
-        event.stopPropagation();
-        onToggle();
-      }}
-      className="grid size-6 shrink-0 place-items-center text-muted-foreground hover:text-foreground"
-    >
-      {expanded ? (
-        <CaretDownIcon aria-hidden="true" className="size-3" />
-      ) : (
-        <CaretRightIcon aria-hidden="true" className="size-3" />
-      )}
-    </button>
-  );
 }
 
 /** A loading placeholder row (not focusable, not a treeitem). */
@@ -849,49 +764,29 @@ function RunRows({
   };
   return (
     <Fragment>
-      <div
-        role="treeitem"
-        aria-expanded={expanded}
-        aria-selected={runSelected}
-        aria-level={1}
-        aria-labelledby={`run-name-${run.id}`}
-        {...(expanded ? { 'aria-owns': groupId } : {})}
-        data-node-key={runKey}
-        tabIndex={handlers.activeNodeKey === runKey ? 0 : -1}
-        onClick={(event) => {
-          if (
-            (event.target as HTMLElement).closest('[data-node-key]') ===
-            event.currentTarget
-          ) {
-            handlers.onSelect(runEntry);
-          }
-        }}
-        onFocus={(event) => {
-          if (event.target === event.currentTarget) handlers.onSelect(runEntry);
-        }}
-        className={cn(
-          'cursor-default px-1 py-0.5 text-sm',
-          runSelected && 'bg-accent font-medium',
-        )}
-      >
-        <div className="flex items-center gap-1">
-          <Caret
-            expanded={expanded}
-            label={run.name}
-            onToggle={() => handlers.onToggleExpand(runEntry.ref)}
-          />
+      <TreeRow
+        nodeKey={runKey}
+        level={1}
+        expandable
+        expanded={expanded}
+        ownsId={groupId}
+        selected={runSelected}
+        labelId={`run-name-${run.id}`}
+        isActive={handlers.activeNodeKey === runKey}
+        caretLabel={run.name}
+        onToggle={() => handlers.onToggleExpand(runEntry.ref)}
+        glyph={
           <CubeIcon
             aria-hidden="true"
-            className="size-3.5 shrink-0 text-muted-foreground"
+            className={cn(TREE_TOKENS.glyph, 'text-muted-foreground')}
           />
-          <span className="truncate" id={`run-name-${run.id}`}>
-            {run.name}
-          </span>
-          {/* Scope removal (D11 amendment): always visible but muted — the
-              complaint that prompted it was not finding the affordance.
-              tabIndex -1 like the other row buttons: the row is the tree's
-              tab stop, and Delete/Backspace on it is the keyboard path. */}
-          {onRemoveRun && (
+        }
+        trailing={
+          onRemoveRun ? (
+            /* Scope removal (D11 amendment): always visible but muted — the
+               complaint that prompted it was not finding the affordance.
+               tabIndex -1 like the other row buttons: the row is the tree's
+               tab stop, and Delete/Backspace on it is the keyboard path. */
             <button
               type="button"
               tabIndex={-1}
@@ -905,11 +800,19 @@ function RunRows({
             >
               <XIcon aria-hidden="true" className="size-3.5" />
             </button>
-          )}
-        </div>
-      </div>
+          ) : undefined
+        }
+        onFocusRow={() => handlers.onSelect(runEntry)}
+        onRowClick={() => handlers.onSelect(runEntry)}
+        className={cn(
+          'cursor-default',
+          runSelected && 'bg-accent font-medium',
+        )}
+      >
+        {run.name}
+      </TreeRow>
       {expanded && (
-        <div role="group" id={groupId} className="ml-2.5 border-l pl-1.5">
+        <TreeGroup id={groupId}>
           {streamsLoad?.loading && <LoadingRow text="Loading streams…" />}
           {streamsLoad?.error && <ErrorRow message={streamsLoad.error} />}
           {/* The implicit stream's channels load with the skeleton; while
@@ -934,7 +837,7 @@ function RunRows({
               no channels
             </div>
           )}
-        </div>
+        </TreeGroup>
       )}
     </Fragment>
   );
@@ -994,7 +897,6 @@ function NodeRow({
   const plotChannel: PlotChannel | null = channel
     ? { ...channel, runId, runName }
     : null;
-  const plotted = plotChannel !== null && handlers.plottedChannelIds.has(plotChannel.id);
   const selected =
     isChannel && handlers.selection?.kind === 'channel'
       ? handlers.selection.channel.id === channel!.id
@@ -1011,9 +913,8 @@ function NodeRow({
 
   // The whole channel row is the drag surface (Mark's nit: no grip button —
   // press anywhere on the row and it grabs; startDrag's 4px threshold keeps
-  // plain clicks clicks, and interactive children like the + button opt out).
-  // Modifier presses are selection gestures (the click handler toggles or
-  // extends the drag set) — never drag starts.
+  // plain clicks clicks). Modifier presses are selection gestures (the click
+  // handler toggles or extends the drag set) — never drag starts.
   const rowPointerDown =
     isChannel && plotChannel
       ? (event: React.PointerEvent<HTMLDivElement>) => {
@@ -1030,24 +931,41 @@ function NodeRow({
 
   return (
     <Fragment>
-      <div
-        role="treeitem"
-        aria-expanded={expandable ? expanded : undefined}
-        aria-selected={isChannel ? selected : undefined}
-        aria-level={depth + 1}
-        aria-labelledby={labelId}
-        title={isBoundary ? `${node.path} (stream)` : node.path}
-        {...(expanded ? { 'aria-owns': groupId } : {})}
-        data-node-key={key}
-        {...(inDragSet ? { 'data-in-drag-set': 'true' } : {})}
-        tabIndex={handlers.activeNodeKey === key ? 0 : -1}
-        onClick={(event) => {
-          if (
-            (event.target as HTMLElement).closest('[data-node-key]') !==
-            event.currentTarget
-          ) {
-            return;
-          }
+      <TreeRow
+        nodeKey={key}
+        level={depth + 1}
+        expandable={expandable}
+        expanded={expanded}
+        ownsId={groupId}
+        selected={isChannel ? selected : undefined}
+        labelId={labelId}
+        isActive={handlers.activeNodeKey === key}
+        caretLabel={node.label}
+        onToggle={() => handlers.onToggleExpand(ref)}
+        /* No grip button: the row itself is the drag surface (see
+           rowPointerDown above). The empty caret-column slot keeps icon
+           alignment with sibling rows. */
+        leafSpacer={!expandable}
+        glyph={
+          isChannel ? (
+            <PulseIcon
+              aria-hidden="true"
+              className={cn(TREE_TOKENS.glyph, 'text-muted-foreground')}
+            />
+          ) : isBoundary ? (
+            <WaveformIcon
+              aria-hidden="true"
+              className={cn(TREE_TOKENS.glyph, 'text-link')}
+            />
+          ) : (
+            <FolderIcon
+              aria-hidden="true"
+              className={cn(TREE_TOKENS.glyph, 'text-muted-foreground')}
+            />
+          )
+        }
+        onFocusRow={() => handlers.onSelect(entry)}
+        onRowClick={(event) => {
           if (isChannel) {
             handlers.onChannelClick(entry, event);
           } else if (expandable) {
@@ -1055,92 +973,37 @@ function NodeRow({
             handlers.onToggleExpand(ref);
           }
         }}
-        onFocus={(event) => {
-          if (event.target === event.currentTarget) handlers.onSelect(entry);
-        }}
-        onPointerDown={rowPointerDown}
         className={cn(
-          'px-1 py-0.5 text-sm',
           isChannel
             ? 'cursor-grab select-none active:cursor-grabbing'
             : 'cursor-default',
           selected && 'bg-accent',
           inDragSet && !selected && 'bg-accent/40',
         )}
+        rowProps={{
+          title: isBoundary ? `${node.path} (stream)` : node.path,
+          ...(inDragSet ? { 'data-in-drag-set': 'true' } : {}),
+          onPointerDown: rowPointerDown,
+        }}
       >
-        <div className="flex items-center gap-1">
-          {/* No grip button: the row itself is the drag surface (above). The
-              empty caret-column slot keeps icon alignment with sibling rows. */}
-          {expandable ? (
-            <Caret
-              expanded={expanded}
-              label={node.label}
-              onToggle={() => handlers.onToggleExpand(ref)}
-            />
-          ) : (
-            <span className="size-6 shrink-0" aria-hidden="true" />
-          )}
-          {isChannel ? (
-            <PulseIcon
-              aria-hidden="true"
-              className="size-3.5 shrink-0 text-muted-foreground"
-            />
-          ) : isBoundary ? (
-            <WaveformIcon
-              aria-hidden="true"
-              className="size-3.5 shrink-0 text-link"
-            />
-          ) : (
-            <FolderIcon
-              aria-hidden="true"
-              className="size-3.5 shrink-0 text-muted-foreground"
-            />
-          )}
-          {/* One referenced span: the visible text stays a substring of the
-              accessible name (axe label-content-name-mismatch). The leaf
-              shows the LAST path segment + unit — never the row count (Mark,
-              PDR follow-up: it stays in the catalog and in plot-capture
-              citations); the full qualified name rides the row's title.
-              Boundary rows carry an sr-only "stream" so assistive tech hears
-              the one semantically meaningful level (D1's dedup scope). */}
-          <span className="truncate" id={labelId}>
-            {node.label}
-            {isChannel && channel!.unit && (
-              <>
-                {' '}
-                <span className="text-muted-foreground">({channel!.unit})</span>
-              </>
-            )}
-            {isBoundary && <span className="sr-only"> stream</span>}
-          </span>
-          {isChannel && plotChannel !== null && (
-            plotted ? (
-              <span className="grid size-6 shrink-0 place-items-center text-link">
-                <CheckIcon aria-hidden="true" className="size-3.5" />
-                <span className="sr-only" id={`ch-plotted-${channel!.id}`}>
-                  plotted
-                </span>
-              </span>
-            ) : (
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={`Add ${channel!.name} to plot`}
-                onClick={() => handlers.onAddToPlot(plotChannel)}
-                className="grid size-6 shrink-0 cursor-default place-items-center text-muted-foreground hover:text-foreground"
-              >
-                <PlusIcon aria-hidden="true" className="size-3.5" />
-              </button>
-            )
-          )}
-        </div>
-      </div>
+        {/* One referenced span: the visible text stays a substring of the
+            accessible name (axe label-content-name-mismatch). The leaf
+            shows the LAST path segment + unit — never the row count (Mark,
+            PDR follow-up: it stays in the catalog and in plot-capture
+            citations); the full qualified name rides the row's title.
+            Boundary rows carry an sr-only "stream" so assistive tech hears
+            the one semantically meaningful level (D1's dedup scope). */}
+        {node.label}
+        {isChannel && channel!.unit && (
+          <>
+            {' '}
+            <span className="text-muted-foreground">({channel!.unit})</span>
+          </>
+        )}
+        {isBoundary && <span className="sr-only"> stream</span>}
+      </TreeRow>
       {expanded && (
-        <div
-          role="group"
-          id={groupId}
-          className="ml-2.5 border-l pl-1.5"
-        >
+        <TreeGroup id={groupId}>
           {boundaryLoad?.loading && <LoadingRow text="Loading channels…" />}
           {boundaryLoad?.error && <ErrorRow message={boundaryLoad.error} />}
           {isBoundary &&
@@ -1166,7 +1029,7 @@ function NodeRow({
               {...handlers}
             />
           )}
-        </div>
+        </TreeGroup>
       )}
     </Fragment>
   );

@@ -40,6 +40,9 @@ atlassian-ide-plugin.xml
 # Editor-based Rest Client
 .idea/httpRequests
 
+# Go build output (make build)
+/bin/
+
 # Rust
 # =======================================
 

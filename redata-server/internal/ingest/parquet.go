@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,43 @@ type ChannelSpec struct {
 	// column per qualified channel (design D3).
 	IcebergColumn string
 	SQLType       string // Trino type for the generated DDL
+	// Metadata is the channel's declared metadata object, as raw JSON —
+	// nil when the file declares none. The Parquet format gives a column
+	// no schema metadata of its own (a SchemaElement carries no
+	// key-value field), so the ingest contract declares it at file level
+	// (channelMetadataKV) and discovery distributes it by source column;
+	// the pipeline records it on the channel's metadata column.
+	Metadata json.RawMessage
+}
+
+// channelMetadataKV is the file-level Parquet key the ingest contract
+// carries per-channel metadata under: its value is a JSON object mapping
+// each channel's source column to that channel's metadata object. The
+// declaration rides the file's key-value metadata because the Parquet
+// format has no per-column schema metadata to read.
+const channelMetadataKV = "redata.channel_metadata"
+
+// channelMetadata parses the ingest contract's declaration: the file's
+// key-value metadata entry for channelMetadataKV, as source column → raw
+// metadata JSON. A file without the entry — or one carrying something
+// that is not a JSON object — declares nothing: the metadata is additive,
+// and a malformed declaration must not fail the ingest of otherwise good
+// data.
+func channelMetadata(md *format.FileMetaData) map[string]json.RawMessage {
+	if md == nil {
+		return nil
+	}
+	for _, kv := range md.KeyValueMetadata {
+		if kv.Key != channelMetadataKV {
+			continue
+		}
+		var out map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(kv.Value), &out); err != nil {
+			return nil
+		}
+		return out
+	}
+	return nil
 }
 
 // Reserved dedup column names (design D11, docs/design/python-client):
@@ -68,7 +106,7 @@ type FileSchema struct {
 // DiscoverFileSchema reads a Parquet footer through ra (a ranged S3 reader
 // or a local file) and resolves the channel set per design D6: an explicit
 // timeColumn override wins, else the first logical-timestamp column, else an
-// error listing the candidates. Value columns must be numeric; booleans,
+// error listing the candidates. Value columns must be numeric or boolean;
 // strings, dates, and extra timestamps are rejected by name. The reserved
 // dedup columns msg_id/stream_id (design D11) are detected as a both-or-
 // neither pair of string columns and excluded from the channel set. Only the
@@ -113,6 +151,17 @@ func DiscoverFileSchema(ra io.ReaderAt, size int64, timeColumnOverride string) (
 		// reserved columns is three leaves, but there is no telemetry in
 		// it. Fail loud rather than complete a job with zero channels.
 		return FileSchema{}, fmt.Errorf("file has no value channels: a telemetry file needs a time column plus at least one value channel (the reserved %s/%s columns are not channels)", ReservedMsgIDColumn, ReservedStreamIDColumn)
+	}
+
+	// The ingest contract's per-channel metadata declaration, distributed
+	// by source column (the file carries none per column — see
+	// channelMetadataKV). A column the declaration does not name keeps a
+	// nil Metadata.
+	metaByColumn := channelMetadata(f.Metadata())
+	for i := range channels {
+		if raw, ok := metaByColumn[channels[i].SourceColumn]; ok {
+			channels[i].Metadata = raw
+		}
 	}
 
 	tsMin, tsMax := timeRange(f.Metadata(), timeIdx, leaves[timeIdx].Type())
@@ -248,10 +297,10 @@ func isReservedName(name string) bool {
 	return name == ReservedMsgIDColumn || name == ReservedStreamIDColumn
 }
 
-// valueChannels classifies every non-time column: numeric types map to their
-// Trino equivalents, the unit convention splits name/unit (D6b), and both
-// duplicate channel names and sanitize collisions are rejected with the
-// offending columns named.
+// valueChannels classifies every non-time column: numeric and boolean
+// types map to their Trino equivalents, the unit convention splits
+// name/unit (D6b), and both duplicate channel names and sanitize
+// collisions are rejected with the offending columns named.
 func valueChannels(leaves []parquet.Field, timeIdx int) ([]ChannelSpec, error) {
 	var channels []ChannelSpec
 	byName := map[string]string{}    // channel name -> source column
@@ -309,8 +358,9 @@ func valueChannels(leaves []parquet.Field, timeIdx int) ([]ChannelSpec, error) {
 }
 
 // sqlTypeOf maps a parquet leaf type to the Trino type used in generated
-// DDL. v1 accepts numeric channels only (design: telemetry = numbers);
-// timestamps belong to the time column, and everything else is rejected.
+// DDL. Value channels are numeric or boolean (the channel-types slice
+// opened booleans: a digital state is telemetry); timestamps belong to the
+// time column, and strings, dates, and everything else are rejected.
 func sqlTypeOf(t parquet.Type) (string, error) {
 	if lt := t.LogicalType(); lt != nil && lt.Value != nil {
 		switch v := lt.Value.(type) {
@@ -319,10 +369,12 @@ func sqlTypeOf(t parquet.Type) (string, error) {
 		case *format.DecimalType:
 			return fmt.Sprintf("decimal(%d, %d)", v.Precision, v.Scale), nil
 		case *format.DateType, *format.TimeType:
-			return "", fmt.Errorf("%s columns are not supported as value channels (telemetry values must be numeric)", t)
+			return "", fmt.Errorf("%s columns are not supported as value channels (telemetry values must be numeric or boolean)", t)
 		}
 	}
 	switch t.Kind() {
+	case parquet.Boolean:
+		return "boolean", nil
 	case parquet.Int32:
 		switch t.Length() {
 		case 8:
@@ -339,7 +391,7 @@ func sqlTypeOf(t parquet.Type) (string, error) {
 	case parquet.Double:
 		return "double", nil
 	}
-	return "", fmt.Errorf("unsupported value type %s (telemetry channels must be numeric)", t)
+	return "", fmt.Errorf("unsupported value type %s (telemetry channels must be numeric or boolean)", t)
 }
 
 // splitUnit applies the D6b naming convention: a trailing " [unit]" or

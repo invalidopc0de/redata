@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   fractionDigits,
+  thinTickLabels,
+  timeAxisLadder,
   timeAxisSplits,
   timeAxisValues,
   timeIncrFor,
@@ -150,11 +152,13 @@ describe('timeAxisValues', () => {
     ]);
   });
 
-  it('carries the minute where the second rolls over', () => {
+  it('carries the full clock face where the minute rolls over (UR-1-3)', () => {
+    // The minute rolls 13 → 14; the bare "14:00.0001" would read as a
+    // different clock face (2 PM), so the hour comes back with it.
     const splits = [base + 44_999.9, base + 45_000.1];
     expect(timeAxisValues(splits, utc)).toEqual([
       '22:13:59.9999',
-      '14:00.0001',
+      '22:14:00.0001',
     ]);
   });
 
@@ -188,5 +192,90 @@ describe('timeAxisValues', () => {
 
   it('falls back to full µs digits for a lone split', () => {
     expect(timeAxisValues([base + 215.3], utc)).toEqual(['22:13:15.215300']);
+  });
+});
+
+describe('timeAxisLadder', () => {
+  it('pins both ends of the range: the walk alone stops short', () => {
+    // The 15s walk over [0, 100s] ends at 90s — the ruler must reach the
+    // 100s end as well.
+    expect(timeAxisLadder(0, 100_000, 500)).toEqual([
+      0, 15_000, 30_000, 45_000, 60_000, 75_000, 100_000,
+    ]);
+  });
+
+  it('drops the interior tick crowding a pinned end', () => {
+    // The 90s tick sits 50px from the 100s end — under one label spacing
+    // (61.6px at this increment), so the edge wins and the tick drops.
+    const ladder = timeAxisLadder(0, 100_000, 500);
+    expect(ladder).not.toContain(90_000);
+    // The next tick in stays clear (the walk's spacing is ≥ the same gap).
+    expect(ladder).toContain(75_000);
+  });
+
+  it('reaches the exact end of a sub-second-deep run', () => {
+    // The register's repro shape: a one-second run whose walk stops at
+    // :02.8 against a 02.999999 end.
+    const ladder = timeAxisLadder(2000, 2999.999, 500);
+    expect(ladder[0]).toBe(2000);
+    expect(ladder[ladder.length - 1]).toBe(2999.999);
+    expect(ladder).toContain(2800);
+  });
+
+  it('leaves a walk that already lands on both ends alone', () => {
+    expect(timeAxisLadder(0, 90_000, 500)).toEqual([
+      0, 15_000, 30_000, 45_000, 60_000, 75_000, 90_000,
+    ]);
+  });
+
+  it('returns nothing for a degenerate range or space', () => {
+    expect(timeAxisLadder(5000, 5000, 100)).toEqual([]);
+    expect(timeAxisLadder(0, 100_000, 0)).toEqual([]);
+  });
+
+  it('labels consistently with the splits it keeps', () => {
+    const ladder = timeAxisLadder(0, 100_000, 500);
+    expect(timeAxisValues(ladder, utc)).toHaveLength(ladder.length);
+  });
+});
+
+describe('thinTickLabels', () => {
+  // The no-DOM fallback measures a label at 7px per character, so the
+  // boxes below are exact (an 8-character face is 56px wide). The margins
+  // are wide enough that the real measured widths (ui-monospace at 12px)
+  // thin to the same set.
+
+  it('drops a label that would touch the previous kept one', () => {
+    // The pinned first label hangs right of its tick: [0, 56]. The second
+    // (also a full face) centres at 70 → [42, 98] — it touches. The
+    // tick-to-tick gap clears the ladder's estimate; the glyphs do not.
+    const labels = [
+      'AAAAAAAA',
+      'BBBBBBBB',
+      'BB',
+      'BB',
+      'BB',
+      'BBBBBBBB',
+    ];
+    const posOf = (i: number) => [0, 70, 140, 210, 280, 400][i];
+    expect(thinTickLabels(labels.length, labels, posOf)).toEqual([
+      0, 2, 3, 4, 5,
+    ]);
+  });
+
+  it('the last label makes the previous kept one give way', () => {
+    // The last hangs left of its tick: [94, 150]. The middle "BB" at 100
+    // ([93, 107]) touches it — the middle gives way, the ends stay.
+    const labels = ['AAAAAAAA', 'BB', 'BBBBBBBB'];
+    const posOf = (i: number) => [0, 100, 150][i];
+    expect(thinTickLabels(labels.length, labels, posOf)).toEqual([0, 2]);
+  });
+
+  it('passes one or two labels through untouched', () => {
+    expect(thinTickLabels(0, [], () => 0)).toEqual([]);
+    expect(thinTickLabels(1, ['A'], () => 0)).toEqual([0]);
+    expect(thinTickLabels(2, ['AAAAAAAA', 'BBBBBBBB'], () => 0)).toEqual([
+      0, 1,
+    ]);
   });
 });

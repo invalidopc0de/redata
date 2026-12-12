@@ -25,6 +25,10 @@ export default defineConfig({
       // served same-origin at /docs; without a docs-enabled dev server
       // the link falls through to the SPA (see docs/site/docs/development.md).
       '/docs': process.env.REDATA_DEV_PROXY ?? 'http://localhost:8080',
+      // The auth routes (login handoff, callback, logout) are the server's;
+      // the wall redirects browsers through them, so dev needs them proxied
+      // like the rest of the server surface.
+      '/auth': process.env.REDATA_DEV_PROXY ?? 'http://localhost:8080',
     },
   },
 });

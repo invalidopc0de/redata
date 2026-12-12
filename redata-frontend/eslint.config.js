@@ -39,14 +39,21 @@ export default tseslint.config(
   // `configs.recommended` is eslintrc-style and rejected by flat config).
   jsxA11y.flatConfigs.recommended,
   {
-    // ChannelTree implements the canonical WAI-ARIA treeview pattern: focus
-    // lives on the treeitems (roving tabindex), and a single keydown/keyup
-    // handler on the tree container serves whichever item is focused via
-    // event bubbling. jsx-a11y only inspects an element's own props, so it
-    // cannot see the ancestor handler (or that the tree container is not
-    // meant to be focusable) and false-positives on both. axe-core — the
-    // runtime gate the e2e suite enforces — accepts the markup as written.
-    files: ['src/components/ChannelTree.tsx'],
+    // The app-side tree consumers — ChannelTree and the run browser's
+    // RunTree — build on the kit's tree scaffold following the canonical
+    // WAI-ARIA treeview pattern: focus lives on the treeitems (roving
+    // tabindex), and a single keydown/keyup handler on the tree container
+    // serves whichever item is focused via event bubbling. jsx-a11y only
+    // inspects an element's own props, so it cannot see the ancestor
+    // handler (or that the tree container is not meant to be focusable)
+    // and false-positives on both. axe-core — the runtime gate the e2e
+    // suite enforces — accepts the markup as written. The kit's tree.tsx
+    // carries its own source-level disable for the row shell's click
+    // handler, so it needs no entry here.
+    files: [
+      'src/components/ChannelTree.tsx',
+      'src/components/browser/RunTree.tsx',
+    ],
     rules: {
       'jsx-a11y/interactive-supports-focus': 'off',
       'jsx-a11y/click-events-have-key-events': 'off',
@@ -73,6 +80,16 @@ export default tseslint.config(
     rules: {
       'jsx-a11y/click-events-have-key-events': 'off',
       'jsx-a11y/no-noninteractive-element-interactions': 'off',
+    },
+  },
+  {
+    // The design kit's Label renders a bare <label> and forwards htmlFor
+    // through props; the file is kit-managed (sync overwrites it), so the
+    // rule's definition-site association can never be satisfied here.
+    // Every app usage pairs the label with htmlFor on the control side.
+    files: ['src/components/ui/label.tsx'],
+    rules: {
+      'jsx-a11y/label-has-associated-control': 'off',
     },
   },
   // Must stay last: switches off every ESLint rule that conflicts with

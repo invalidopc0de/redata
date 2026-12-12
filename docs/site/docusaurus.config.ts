@@ -1,7 +1,7 @@
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
 
-// Site URL: the site ships inside the reData server image and is served
+// Site URL: the site ships inside the re:Data server image and is served
 // same-origin at /docs (REDATA_DOCS_DIR); baseUrl is the mount point, and
 // the empty routeBasePath puts docs at <baseUrl>/<page> (no /docs/docs
 // doubling — docs/index.md is the /docs/ landing). For a GitHub Pages
@@ -10,7 +10,7 @@ import type * as Preset from '@docusaurus/preset-classic';
 const config: Config = {
   url: 'https://invalidopc0de.github.io',
   baseUrl: '/docs/',
-  title: 'reData',
+  title: 're:Data',
   tagline: 'Self-hosted storage for hardware test data',
   // Contract-grade docs: broken links fail the build.
   onBrokenLinks: 'throw',

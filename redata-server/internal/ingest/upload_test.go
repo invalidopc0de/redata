@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/invalidopc0de/redata-server/internal/auth"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
 
@@ -163,9 +164,31 @@ func (f *fakeQueue) drained() []uuid.UUID {
 type uploadHarness struct {
 	runs   *fakeRuns
 	jobs   *fakeJobWrites
+	caps   *fakeCaps
 	sink   *fakeSink
 	queue  *fakeQueue
 	server *httptest.Server
+}
+
+// fakeCaps is the CapabilityResolver seam's test double: one canned
+// resolution for every call (design.md: "Enforcement").
+type fakeCaps struct {
+	res store.Resolution
+	err error
+}
+
+func (f *fakeCaps) ResolveCapabilities(_ context.Context, _ string, _ store.ObjectRef) (store.Resolution, error) {
+	return f.res, f.err
+}
+
+// withTestSubject injects the subject the wall would have put on the
+// request — the harness serves the handler directly, with no wall in
+// front. The bootstrap subject keeps the RBAC check exempt, so the
+// upload-journey tests stay about the upload journey.
+func withTestSubject(subject string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(auth.WithSubject(r.Context(), subject)))
+	})
 }
 
 func newUploadHarness(t *testing.T, maxBytes int64) *uploadHarness {
@@ -173,12 +196,13 @@ func newUploadHarness(t *testing.T, maxBytes int64) *uploadHarness {
 	h := &uploadHarness{
 		runs:  &fakeRuns{known: map[uuid.UUID]bool{}},
 		jobs:  newFakeJobWrites(),
+		caps:  &fakeCaps{res: store.Resolution{FullAccess: true}},
 		sink:  newFakeSink(),
 		queue: &fakeQueue{},
 	}
-	handler := NewUploadHandler(h.runs, h.jobs, h.sink, h.queue, maxBytes)
+	handler := NewUploadHandler(h.runs, h.jobs, h.caps, h.sink, h.queue, maxBytes)
 	mux := http.NewServeMux()
-	mux.Handle("POST /api/v1/runs/{runId}/timeseries", handler)
+	mux.Handle("POST /api/v1/runs/{runId}/timeseries", withTestSubject(auth.BootstrapSubject, handler))
 	h.server = httptest.NewServer(mux)
 	t.Cleanup(h.server.Close)
 	return h
@@ -579,5 +603,73 @@ func TestUploadFieldBytesCap(t *testing.T) {
 	status, body := h.upload(t, runID, fields, "chunk.parquet", parquetish(32), false)
 	if status != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400 (body %v)", status, body)
+	}
+}
+
+// TestAuthorizeUpload pins the REST surface's RBAC (v5 design.md): an
+// upload is an uploader-tier write on the run (the confirmed mapping);
+// the reason names the system; the bootstrap subject is exempt; a run
+// with no system has no tags and resolves to nothing.
+func TestAuthorizeUpload(t *testing.T) {
+	sysID := uuid.New()
+	run := store.Run{System: &store.System{ID: sysID, Name: "launch pad"}}
+	ungrouped := store.Run{}
+
+	cases := []struct {
+		name       string
+		res        store.Resolution
+		subject    string
+		target     store.Run
+		wantStatus int
+		wantReason string
+	}{
+		{
+			name:       "a subject with no tiers is refused with the reason",
+			res:        store.Resolution{Subject: "alice"},
+			subject:    "alice",
+			target:     run,
+			wantStatus: http.StatusForbidden,
+			wantReason: `uploading to a run requires the uploader tier on system "launch pad"`,
+		},
+		{
+			name: "an uploader-tier subject passes",
+			res: store.Resolution{
+				Subject:      "alice",
+				Tiers:        map[store.Tier]bool{store.TierUploader: true},
+				Capabilities: map[store.Capability]bool{store.CapIngestPush: true},
+			},
+			subject:    "alice",
+			target:     run,
+			wantStatus: 0,
+		},
+		{
+			name:       "the bootstrap subject is exempt",
+			res:        store.Resolution{Subject: auth.BootstrapSubject},
+			subject:    auth.BootstrapSubject,
+			target:     run,
+			wantStatus: 0,
+		},
+		{
+			name:       "a system-less run has no tags and is refused",
+			res:        store.Resolution{Subject: "alice"},
+			subject:    "alice",
+			target:     ungrouped,
+			wantStatus: http.StatusForbidden,
+			wantReason: "uploading to a run requires the uploader tier instance-wide",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &UploadHandler{caps: &fakeCaps{res: tc.res}}
+			req := httptest.NewRequest("POST", "/api/v1/runs/x/timeseries", nil)
+			req = req.WithContext(auth.WithSubject(req.Context(), tc.subject))
+			status, reason := h.authorizeUpload(req, tc.target)
+			if status != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (reason %q)", status, tc.wantStatus, reason)
+			}
+			if tc.wantReason != "" && reason != tc.wantReason {
+				t.Errorf("reason = %q, want %q", reason, tc.wantReason)
+			}
+		})
 	}
 }

@@ -59,6 +59,10 @@ type S3 struct {
 	PathStyle       *bool  `yaml:"path_style"`
 	StagingBucket   string `yaml:"staging_bucket"`
 	WarehouseBucket string `yaml:"warehouse_bucket"`
+	// ArtifactsBucket holds the raw files kept with runs (artifacts
+	// design D1) — a bucket of its own: the staging bucket's lifecycle
+	// belongs to telemetry provenance, user files to the runs.
+	ArtifactsBucket string `yaml:"artifacts_bucket"`
 }
 
 // Ingest configures the asynchronous ingest worker pool and upload limits.
@@ -67,14 +71,51 @@ type Ingest struct {
 	MaxUploadBytes int64 `yaml:"max_upload_bytes"`
 }
 
+// Artifacts configures the artifacts slice (artifacts design D4/D5).
+type Artifacts struct {
+	// MaxBytes is the per-file upload cap. Over-cap uploads are refused
+	// before the body is buffered (D5): a Content-Length check up front
+	// plus a streaming guard during the multipart copy.
+	MaxBytes int64 `yaml:"max_bytes"`
+}
+
+// Auth configures the identity edge (auth design): the OIDC relying party
+// against Keycloak and the login wall. The server refuses to start without
+// it — the wall has no auth-off mode.
+type Auth struct {
+	// Issuer is the canonical OIDC issuer: the origin the browser reaches
+	// (discovery's document, the authorization redirect, and every token's
+	// iss all carry it).
+	Issuer string `yaml:"issuer"`
+	// InternalOrigin is the origin the server's own HTTP calls connect to
+	// in place of the issuer's — the family IAM publishes Keycloak at
+	// localhost:8180 while the server container reaches it at
+	// keycloak:8080, and one issuer must serve both horizons. Empty: the
+	// issuer is directly reachable from the server (no rewriting).
+	InternalOrigin string `yaml:"internal_origin"`
+	ClientID       string `yaml:"client_id"`
+	// RedirectBase is the server's public origin; the callback URL is
+	// RedirectBase + /auth/callback.
+	RedirectBase string `yaml:"redirect_base"`
+	// AdminEmail names the first admin; unset, the first login becomes
+	// admin.
+	AdminEmail string `yaml:"admin_email"`
+	// BootstrapToken is the dev stack's headless credential (a bearer
+	// token equal to it authenticates as the bootstrap subject). A static
+	// shared secret by design — dev-stack only; empty disables it.
+	BootstrapToken string `yaml:"bootstrap_token"`
+}
+
 // Config is the full server configuration.
 type Config struct {
-	Postgres  Postgres `yaml:"postgres"`
-	StaticDir string   `yaml:"static_dir"`
-	DocsDir   string   `yaml:"docs_dir"`
-	Trino     Trino    `yaml:"trino"`
-	S3        S3       `yaml:"s3"`
-	Ingest    Ingest   `yaml:"ingest"`
+	Postgres  Postgres  `yaml:"postgres"`
+	StaticDir string    `yaml:"static_dir"`
+	DocsDir   string    `yaml:"docs_dir"`
+	Trino     Trino     `yaml:"trino"`
+	S3        S3        `yaml:"s3"`
+	Ingest    Ingest    `yaml:"ingest"`
+	Artifacts Artifacts `yaml:"artifacts"`
+	Auth      Auth      `yaml:"auth"`
 }
 
 // Load reads configuration from path (or $REDATA_CONFIG, or
@@ -136,6 +177,26 @@ func (c *Config) Validate() error {
 	}
 	if c.Postgres.Port < 1 || c.Postgres.Port > 65535 {
 		return fmt.Errorf("postgres.port %d out of range 1-65535", c.Postgres.Port)
+	}
+	return nil
+}
+
+// ValidateAuth checks the settings the identity edge needs. The wall has
+// no auth-off mode: a server that cannot authenticate anyone is not a
+// server, so the caller fails fast on this error.
+func (c *Config) ValidateAuth() error {
+	var missing []string
+	if c.Auth.Issuer == "" {
+		missing = append(missing, "auth.issuer")
+	}
+	if c.Auth.ClientID == "" {
+		missing = append(missing, "auth.client_id")
+	}
+	if c.Auth.RedirectBase == "" {
+		missing = append(missing, "auth.redirect_base")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("auth not configured, missing: %s", strings.Join(missing, ", "))
 	}
 	return nil
 }
@@ -217,6 +278,13 @@ func applyEnvOverrides(cfg *Config) error {
 		{"REDATA_S3_SECRET_KEY", &cfg.S3.SecretKey},
 		{"REDATA_S3_STAGING_BUCKET", &cfg.S3.StagingBucket},
 		{"REDATA_S3_WAREHOUSE_BUCKET", &cfg.S3.WarehouseBucket},
+		{"REDATA_S3_ARTIFACTS_BUCKET", &cfg.S3.ArtifactsBucket},
+		{"REDATA_AUTH_ISSUER", &cfg.Auth.Issuer},
+		{"REDATA_AUTH_INTERNAL_ORIGIN", &cfg.Auth.InternalOrigin},
+		{"REDATA_AUTH_CLIENT_ID", &cfg.Auth.ClientID},
+		{"REDATA_AUTH_REDIRECT_BASE", &cfg.Auth.RedirectBase},
+		{"REDATA_ADMIN_EMAIL", &cfg.Auth.AdminEmail},
+		{"REDATA_BOOTSTRAP_TOKEN", &cfg.Auth.BootstrapToken},
 	}
 	for _, o := range stringOverrides {
 		if v, ok := os.LookupEnv(o.env); ok && v != "" {
@@ -251,6 +319,13 @@ func applyEnvOverrides(cfg *Config) error {
 			return fmt.Errorf("REDATA_INGEST_MAX_UPLOAD_BYTES %q is not a number", v)
 		}
 		cfg.Ingest.MaxUploadBytes = maxBytes
+	}
+	if v, ok := os.LookupEnv("REDATA_ARTIFACT_MAX_BYTES"); ok && v != "" {
+		maxBytes, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return fmt.Errorf("REDATA_ARTIFACT_MAX_BYTES %q is not a number", v)
+		}
+		cfg.Artifacts.MaxBytes = maxBytes
 	}
 	return nil
 }
@@ -291,10 +366,18 @@ func applyDefaults(cfg *Config) {
 	if cfg.S3.WarehouseBucket == "" {
 		cfg.S3.WarehouseBucket = "redata-timeseries-storage"
 	}
+	if cfg.S3.ArtifactsBucket == "" {
+		cfg.S3.ArtifactsBucket = "redata-artifacts"
+	}
 	if cfg.Ingest.Workers == 0 {
 		cfg.Ingest.Workers = 2
 	}
 	if cfg.Ingest.MaxUploadBytes == 0 {
 		cfg.Ingest.MaxUploadBytes = 8 << 30 // 8 GiB
+	}
+	if cfg.Artifacts.MaxBytes == 0 {
+		// The mockup's 148 MB video passes; a gigabyte wants multipart
+		// resumable uploads, which is v2 territory (artifacts design D4).
+		cfg.Artifacts.MaxBytes = 512 << 20
 	}
 }

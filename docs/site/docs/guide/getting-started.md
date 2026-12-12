@@ -8,7 +8,7 @@ From an empty machine to a plotted run in about five minutes.
 
 ## 1. Bring up the stack
 
-The Compose stack runs everything reData needs — the server, PostgreSQL
+The Compose stack runs everything re:Data needs — the server, PostgreSQL
 (metadata), SeaweedFS (S3: staged chunks + the Iceberg warehouse), and Trino
 (the query engine):
 
@@ -41,7 +41,7 @@ its details, properties, and telemetry sections.
 
 ## 3. Upload telemetry
 
-reData takes Parquet telemetry files. For a first taste the repo ships a
+re:Data takes Parquet telemetry files. For a first taste the repo ships a
 fixture — `redata-frontend/e2e/fixtures/telemetry-fixture.parquet`: two
 channels (`thrust` with unit `lbf`, and `ego`) at 1 Hz for ten minutes.
 
@@ -66,11 +66,11 @@ existing channels, a file mixing two stream labels) are covered in
 In the run page's header, choose **Explore channels** — the run lands
 scoped and expanded in the [Explore](exploring-and-plotting.md) tree.
 
-1. Choose a channel's **+** button (or drag its row onto the plot) to put
-   its series on the graph.
-2. Scroll to zoom or drag-select a range — the plot re-queries the series
-   at the visible window on its own; hover for the snapped crosshair with
-   full UTC timestamps.
+1. Drag a channel's row onto the plot — it starts its own row (or focus the
+   row and press **Enter**, or use the inspector's **Add to plot**).
+2. Wheel-pans along time; Ctrl/Cmd+wheel or drag-select zooms — the stack
+   re-queries the visible window on its own; hover for the snapped
+   crosshair, with every row's legend showing its values at the cursor.
 3. Choose **Snapshot** → **Copy link** to freeze the current plot's
    definition as a shareable short-code URL.
 

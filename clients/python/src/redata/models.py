@@ -113,7 +113,23 @@ class RunChannel:
     belongs to, so the client neither requests nor carries it. (The server
     populates the schema's nested `run` field — it used not to, a
     pre-existing server gap (S-1 in the slice's review register) fixed
-    server-side in this slice.)"""
+    server-side in this slice.)
+
+    `value_type` is the channel's Iceberg/Trino column type (the
+    channel-types slice): "tinyint"/"smallint"/"integer"/"bigint"/
+    "real"/"double"/"boolean"/"decimal(p, s)" — decimals carry the
+    space, exactly as the ingest path renders them (the enumeration is
+    what the server records today; a future type could join). None
+    means "not recorded": channels registered before the server
+    recorded types (the catalog holds NULL).
+
+    `metadata` is the channel's declared metadata object (the
+    round-2 follow-up): the source system's per-channel declarations the
+    ingest contract carries — today the enum label map under
+    "enum_map" ({"0": "PAD_HOLD", ...}), which rode the run's properties
+    until the map moved to the channel it encodes. An undeclared channel
+    carries {} (the catalog column is NOT NULL DEFAULT '{}'); None only
+    when a server predates the field."""
 
     id: str
     name: str
@@ -121,6 +137,8 @@ class RunChannel:
     stream: Stream
     unit: str | None
     source_column: str
+    value_type: str | None
+    metadata: dict | None
     row_count: int | None
     ts_min: datetime | None
     ts_max: datetime | None
@@ -187,3 +205,82 @@ class IngestJob:
     @property
     def settled(self) -> bool:
         return self.status.settled
+
+
+class ReviewStatus(enum.Enum):
+    """The server's review lifecycle (schema: ReviewStatus): running from
+    creation until the review is finished."""
+
+    RUNNING = "RUNNING"
+    COMPLETE = "COMPLETE"
+
+
+class ReviewVerdict(enum.Enum):
+    """A finished review's overall verdict (schema: ReviewVerdict —
+    pyreviewer's Verdict vocabulary)."""
+
+    PASS = "PASS"
+    FAIL = "FAIL"
+    INCOMPLETE = "INCOMPLETE"
+
+
+class CheckStatus(enum.Enum):
+    """A check result's state (schema: CheckStatus — pyreviewer's Status
+    vocabulary)."""
+
+    PASS = "PASS"
+    FAIL = "FAIL"
+    ERROR = "ERROR"
+    SKIP = "SKIP"
+
+
+class CheckSeverity(enum.Enum):
+    """A check's severity (schema: CheckSeverity — pyreviewer's Severity
+    vocabulary): ERROR is the default; WARNING is visible but never
+    verdict-changing."""
+
+    ERROR = "ERROR"
+    WARNING = "WARNING"
+
+
+@dataclass
+class Review:
+    """One review session against a run (reviews design D1/D2): the
+    lifecycle (``status``), the verdict it ended with (``verdict`` — None
+    while running), and the provenance the producer declared (``metadata``
+    — parsed from the server's JSON string; the pyreviewer sink adapter
+    records its own review_id under ``"producer_id"``) plus the recorded
+    schema version (``schema_version``)."""
+
+    id: str
+    run_id: str
+    name: str
+    status: ReviewStatus
+    verdict: ReviewVerdict | None
+    started_at: datetime
+    finished_at: datetime | None
+    metadata: dict | None
+    schema_version: int
+
+
+@dataclass
+class ReviewCheck:
+    """One recorded check result (reviews design D2). Its identity is the
+    natural key — review, verification, check, params, recorded_at — so a
+    retried recording cannot duplicate it (design D8). ``params``/
+    ``details`` are parsed from the server's JSON strings (None when the
+    server omitted them). ``offenses`` are the offending anchors the
+    check reported (reviews amendment A2): the raw ``{channel, from, to}``
+    dicts, None when the server omitted them; ``offenses_truncated`` is
+    the record-time cap's overflow count (0 when under the cap)."""
+
+    verification: str
+    check: str
+    params: dict | None
+    status: CheckStatus
+    severity: CheckSeverity
+    message: str
+    details: dict | None
+    recorded_at: datetime
+    offenses: list[dict] | None = None
+    offenses_truncated: int = 0

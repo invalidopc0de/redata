@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,10 +17,13 @@ import (
 // gqlgen rewrites that file and comments out any non-resolver code it finds.
 
 // Run list bounds: unbounded lists are a footgun, so clamp instead of
-// failing. Callers paging past the end get an empty list.
+// failing. Callers paging past the end get an empty list. The cap is the
+// run browser's bounded metadata fetch (run-browser D3: 5000 rows ≈ a few
+// hundred KB — the client-side facet universe); existing callers pass
+// smaller limits and are untouched.
 const (
 	defaultRunLimit = 50
-	maxRunLimit     = 500
+	maxRunLimit     = 5000
 )
 
 // Plot-snapshot bounds (design D10). The channel cap is the series query's
@@ -73,8 +77,72 @@ func (r *Resolver) parentRunModel(ctx context.Context, runID uuid.UUID) (*model.
 	return toModelRun(run), nil
 }
 
+// frozenRunTags collects the tags of every run the snapshot's frozen
+// channels carry (annotations design D3): the embedded set is ALL of the
+// captured runs' tags as of capture, ordered by start then name — the
+// list query's contract — so the frozen set is deterministic even when a
+// capture spans several runs. One list per distinct run: captures span one
+// run in practice, and the distinct-run count is small even when it
+// doesn't.
+func (r *Resolver) frozenRunTags(ctx context.Context, channels []store.PlotSnapshotChannel) ([]store.PlotSnapshotTag, error) {
+	seen := make(map[uuid.UUID]bool, len(channels))
+	var runIDs []uuid.UUID
+	for _, ch := range channels {
+		if !seen[ch.RunID] {
+			seen[ch.RunID] = true
+			runIDs = append(runIDs, ch.RunID)
+		}
+	}
+	var tags []store.PlotSnapshotTag
+	for _, runID := range runIDs {
+		annotations, err := r.AnnotationStore.ListAnnotations(ctx, runID)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range annotations {
+			tags = append(tags, store.PlotSnapshotTag{
+				ID:        a.ID,
+				RunID:     a.RunID,
+				ChannelID: a.ChannelID,
+				Start:     a.TStart,
+				End:       a.TEnd,
+				Name:      a.Name,
+				Metadata:  a.Metadata,
+				CreatedAt: a.CreatedAt,
+				UpdatedAt: a.UpdatedAt,
+			})
+		}
+	}
+	sort.SliceStable(tags, func(i, j int) bool {
+		if tags[i].Start.Equal(tags[j].Start) {
+			return tags[i].Name < tags[j].Name
+		}
+		return tags[i].Start.Before(tags[j].Start)
+	})
+	return tags, nil
+}
+
 func toModelSystem(s store.System) *model.System {
-	return &model.System{ID: s.ID.String(), Name: s.Name}
+	m := &model.System{ID: s.ID.String(), Name: s.Name}
+	if s.GroupID != nil {
+		groupID := s.GroupID.String()
+		m.GroupID = &groupID
+	}
+	return m
+}
+
+func toModelSystemGroup(g store.SystemGroup) *model.SystemGroup {
+	m := &model.SystemGroup{
+		GroupID:     g.ID.String(),
+		Name:        g.Name,
+		SystemCount: int32(g.SystemCount),
+		RunCount:    int32(g.RunCount),
+	}
+	if g.ParentID != nil {
+		parentID := g.ParentID.String()
+		m.ParentID = &parentID
+	}
+	return m
 }
 
 func toModelProperty(p store.RunProperty) *model.RunProperty {
@@ -110,17 +178,39 @@ func toModelRun(run store.Run) *model.Run {
 	return m
 }
 
+// orEmptyJSONObject upholds the metadata field's documented floor: the
+// wire always carries a JSON object ("{}" for an undeclared channel). A
+// real store read always does (the column is NOT NULL DEFAULT '{}'); the
+// guard covers stores that hand an empty value.
+func orEmptyJSONObject(s string) string {
+	if s == "" {
+		return "{}"
+	}
+	return s
+}
+
 func toModelRunChannel(ch store.TsChannel) *model.RunChannel {
 	m := &model.RunChannel{
 		ID:            ch.ID.String(),
 		Name:          ch.Name,
 		QualifiedName: ch.QualifiedName,
 		SourceColumn:  ch.SourceColumn,
-		CreatedAt:     ch.CreatedAt.Format(time.RFC3339),
+		// The declared metadata object rides as its raw JSON string;
+		// the catalog column is NOT NULL DEFAULT '{}', so a store read
+		// always carries one (the fake stores in tests may hand nil —
+		// the wire then carries the empty object, the honest floor).
+		Metadata:  orEmptyJSONObject(string(ch.Metadata)),
+		CreatedAt: ch.CreatedAt.Format(time.RFC3339),
 	}
 	if ch.Unit != nil {
 		unit := *ch.Unit
 		m.Unit = &unit
+	}
+	if ch.ValueType != nil {
+		// Null stays null on the wire: "not recorded" (legacy channels),
+		// the same honesty the stats fields carry.
+		valueType := *ch.ValueType
+		m.ValueType = &valueType
 	}
 	if ch.RowCount != nil {
 		// The Int64 scalar binds to Go int (64-bit); row counts fit.
@@ -260,6 +350,7 @@ func toModelPlotSnapshot(snap store.PlotSnapshot) *model.PlotSnapshot {
 		To:        snap.RangeTo.UTC().Format(snapshotTimeLayout),
 		Buckets:   int32(snap.Buckets),
 		Channels:  make([]*model.PlotSnapshotChannel, 0, len(snap.Channels)),
+		Tags:      make([]*model.Annotation, 0, len(snap.Tags)),
 	}
 	// The zoom window rides alongside the queried range (D7's zoom
 	// refinement): nil for an unzoomed capture — absent on the wire.
@@ -274,7 +365,29 @@ func toModelPlotSnapshot(snap store.PlotSnapshot) *model.PlotSnapshot {
 	for _, ch := range snap.Channels {
 		m.Channels = append(m.Channels, toModelPlotSnapshotChannel(ch))
 	}
+	for _, t := range snap.Tags {
+		m.Tags = append(m.Tags, toModelPlotSnapshotTag(t))
+	}
 	return m
+}
+
+// toModelPlotSnapshotTag maps a frozen tag. The shape is the live
+// Annotation's (design D3: the payload mirrors the GraphQL type), so the
+// mapping reuses toModelAnnotation's renderings — the frozen set echoes
+// the same six-digit anchor strings and ordered metadata the live query
+// carries.
+func toModelPlotSnapshotTag(t store.PlotSnapshotTag) *model.Annotation {
+	return toModelAnnotation(store.Annotation{
+		ID:        t.ID,
+		RunID:     t.RunID,
+		ChannelID: t.ChannelID,
+		TStart:    t.Start,
+		TEnd:      t.End,
+		Name:      t.Name,
+		Metadata:  t.Metadata,
+		CreatedAt: t.CreatedAt,
+		UpdatedAt: t.UpdatedAt,
+	})
 }
 
 func toModelPlotSnapshotChannel(ch store.PlotSnapshotChannel) *model.PlotSnapshotChannel {
@@ -301,6 +414,83 @@ func toModelPlotSnapshotChannel(ch store.PlotSnapshotChannel) *model.PlotSnapsho
 	if ch.TsMax != nil {
 		tsMax := ch.TsMax.UTC().Format(store.TsBoundLayout)
 		m.TsMax = &tsMax
+	}
+	return m
+}
+
+// toStoreKeyValues maps the wire's key/value pairs to the store shape.
+// The result is always non-nil: an absent metadata list and an empty one
+// both store as the empty JSONB array (the column's default).
+func toStoreKeyValues(kvs []*model.KeyValueInput) []store.AnnotationKeyValue {
+	out := make([]store.AnnotationKeyValue, 0, len(kvs))
+	for _, kv := range kvs {
+		out = append(out, store.AnnotationKeyValue{Key: kv.Key, Value: kv.Value})
+	}
+	return out
+}
+
+// toModelAnnotation maps a store tag (annotations design D2). The anchor
+// times render at the shared six-digit microsecond layout (store.
+// TsBoundLayout) in UTC — the same shape the catalog bounds and the
+// snapshot payload carry, so the UI's epoch parser is one function.
+// createdAt/updatedAt stay at the second-precision display convention
+// (they are labels, not query parameters). Metadata is always a non-nil
+// slice because the schema field is a non-null list.
+func toModelAnnotation(a store.Annotation) *model.Annotation {
+	m := &model.Annotation{
+		ID:        a.ID.String(),
+		RunID:     a.RunID.String(),
+		Start:     a.TStart.UTC().Format(store.TsBoundLayout),
+		Name:      a.Name,
+		Metadata:  make([]*model.KeyValue, 0, len(a.Metadata)),
+		CreatedAt: a.CreatedAt.Format(time.RFC3339),
+		UpdatedAt: a.UpdatedAt.Format(time.RFC3339),
+	}
+	if a.ChannelID != nil {
+		channelID := a.ChannelID.String()
+		m.ChannelID = &channelID
+	}
+	if a.TEnd != nil {
+		end := a.TEnd.UTC().Format(store.TsBoundLayout)
+		m.End = &end
+	}
+	for _, kv := range a.Metadata {
+		m.Metadata = append(m.Metadata, &model.KeyValue{Key: kv.Key, Value: kv.Value})
+	}
+	return m
+}
+
+// toModelAPIToken maps a store token row. Timestamps are RFC3339 strings
+// (the createdAt/updatedAt convention); the row carries no plaintext —
+// the database keeps only the hash.
+func toModelAPIToken(tok store.AuthToken) *model.APIToken {
+	return &model.APIToken{
+		ID:        tok.ID.String(),
+		Name:      tok.Name,
+		CreatedAt: tok.CreatedAt.Format(time.RFC3339),
+	}
+}
+
+// toModelUserState maps the per-user state bundle. The schema's lists are
+// non-null: a never-written bundle (nil slices) reads back as empty
+// lists, not nulls.
+func toModelUserState(st store.AuthState) *model.UserState {
+	m := &model.UserState{
+		Favorites:     st.Favorites,
+		Views:         make([]*model.SavedView, 0, len(st.Views)),
+		HiddenPresets: st.HiddenPresets,
+	}
+	if m.Favorites == nil {
+		m.Favorites = []string{}
+	}
+	if m.HiddenPresets == nil {
+		m.HiddenPresets = []string{}
+	}
+	for _, v := range st.Views {
+		m.Views = append(m.Views, &model.SavedView{
+			Name:   v.Name,
+			Params: v.Params,
+		})
 	}
 	return m
 }
