@@ -869,7 +869,267 @@ func (r *mutationResolver) SetRole(ctx context.Context, subject string, scopeTyp
 	return true, nil
 }
 
-// PutState is the resolver for the putState field: the caller's whole
+// CreateRbacRole is the resolver for the createRbacRole field (design.md
+// "The model"): a domain role for the admin surface. Instance admins only.
+func (r *mutationResolver) CreateRbacRole(ctx context.Context, name string) (*model.RbacRole, error) {
+	if err := r.requireInstanceAdmin(ctx, "creating a role"); err != nil {
+		return nil, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("role name must not be empty")
+	}
+	role, err := r.RbacStore.CreateRole(ctx, name)
+	if err != nil {
+		if errors.Is(err, store.ErrAlreadyExists) {
+			return nil, fmt.Errorf("role %q already exists", name)
+		}
+		return nil, internalError("createRole", err)
+	}
+	return toModelRbacRole(role), nil
+}
+
+// AddRbacRoleMember is the resolver for the addRbacRoleMember field: a
+// user's subject or a Keycloak group name joins a role. Instance admins
+// only; the user member must have signed in (the loud-reference
+// convention), a group member is the mirrored name and takes effect the
+// moment a login carries it.
+func (r *mutationResolver) AddRbacRoleMember(ctx context.Context, roleID string, kind model.MemberKind, member string) (bool, error) {
+	if err := r.requireInstanceAdmin(ctx, "managing role members"); err != nil {
+		return false, err
+	}
+	id, err := parseID(roleID, "roleId")
+	if err != nil {
+		return false, err
+	}
+	if _, err := r.RbacStore.GetRole(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("role not found")
+		}
+		return false, internalError("getRole", err)
+	}
+	member = strings.TrimSpace(member)
+	if member == "" {
+		return false, errors.New("member must not be empty")
+	}
+	memberKind, err := fromModelMemberKind(kind)
+	if err != nil {
+		return false, err
+	}
+	if memberKind == store.MemberUser {
+		exists, err := r.userExists(ctx, member)
+		if err != nil {
+			return false, err
+		}
+		if !exists {
+			return false, errors.New("user not found")
+		}
+	}
+	if err := r.RbacStore.AddRoleMember(ctx, id, memberKind, member); err != nil {
+		return false, internalError("addRoleMember", err)
+	}
+	return true, nil
+}
+
+// RemoveRbacRoleMember is the resolver for the removeRbacRoleMember
+// field: detaching a member. Idempotent — removing an attachment that is
+// not there changes nothing. Instance admins only.
+func (r *mutationResolver) RemoveRbacRoleMember(ctx context.Context, roleID string, kind model.MemberKind, member string) (bool, error) {
+	if err := r.requireInstanceAdmin(ctx, "managing role members"); err != nil {
+		return false, err
+	}
+	id, err := parseID(roleID, "roleId")
+	if err != nil {
+		return false, err
+	}
+	if _, err := r.RbacStore.GetRole(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("role not found")
+		}
+		return false, internalError("getRole", err)
+	}
+	memberKind, err := fromModelMemberKind(kind)
+	if err != nil {
+		return false, err
+	}
+	member = strings.TrimSpace(member)
+	if err := r.RbacStore.RemoveRoleMember(ctx, id, memberKind, member); err != nil {
+		return false, internalError("removeRoleMember", err)
+	}
+	return true, nil
+}
+
+// CreateRbacTag is the resolver for the createRbacTag field: a
+// classification tag with its owner role. Instance admins only.
+func (r *mutationResolver) CreateRbacTag(ctx context.Context, name string, ownerRoleID string) (*model.RbacTag, error) {
+	if err := r.requireInstanceAdmin(ctx, "creating a tag"); err != nil {
+		return nil, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("tag name must not be empty")
+	}
+	ownerID, err := parseID(ownerRoleID, "ownerRoleId")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := r.RbacStore.GetRole(ctx, ownerID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("role not found")
+		}
+		return nil, internalError("getRole", err)
+	}
+	tag, err := r.RbacStore.CreateTag(ctx, name, ownerID)
+	if err != nil {
+		if errors.Is(err, store.ErrAlreadyExists) {
+			return nil, fmt.Errorf("tag %q already exists", name)
+		}
+		return nil, internalError("createTag", err)
+	}
+	return toModelRbacTag(tag), nil
+}
+
+// SetRbacTagOwner is the resolver for the setRbacTagOwner field: the tag's
+// owner role re-points. Instance admins only.
+func (r *mutationResolver) SetRbacTagOwner(ctx context.Context, tagID string, ownerRoleID string) (*model.RbacTag, error) {
+	if err := r.requireInstanceAdmin(ctx, "setting the tag owner"); err != nil {
+		return nil, err
+	}
+	id, err := parseID(tagID, "tagId")
+	if err != nil {
+		return nil, err
+	}
+	ownerID, err := parseID(ownerRoleID, "ownerRoleId")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := r.RbacStore.GetTag(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("tag not found")
+		}
+		return nil, internalError("getTag", err)
+	}
+	if _, err := r.RbacStore.GetRole(ctx, ownerID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("role not found")
+		}
+		return nil, internalError("getRole", err)
+	}
+	if err := r.RbacStore.SetTagOwner(ctx, id, ownerID); err != nil {
+		return nil, internalError("setTagOwner", err)
+	}
+	tag, err := r.RbacStore.GetTag(ctx, id)
+	if err != nil {
+		return nil, internalError("getTag", err)
+	}
+	return toModelRbacTag(tag), nil
+}
+
+// SetRbacTagGrant is the resolver for the setRbacTagGrant field: one role
+// granted or revoked at one tier of one tag. Instance admins only.
+func (r *mutationResolver) SetRbacTagGrant(ctx context.Context, tagID string, tier model.Tier, roleID string, granted bool) (bool, error) {
+	if err := r.requireInstanceAdmin(ctx, "setting tag grants"); err != nil {
+		return false, err
+	}
+	id, err := parseID(tagID, "tagId")
+	if err != nil {
+		return false, err
+	}
+	roleUUID, err := parseID(roleID, "roleId")
+	if err != nil {
+		return false, err
+	}
+	storeTier, err := fromModelTier(tier)
+	if err != nil {
+		return false, err
+	}
+	if _, err := r.RbacStore.GetTag(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("tag not found")
+		}
+		return false, internalError("getTag", err)
+	}
+	if _, err := r.RbacStore.GetRole(ctx, roleUUID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("role not found")
+		}
+		return false, internalError("getRole", err)
+	}
+	if err := r.RbacStore.SetTagGrant(ctx, id, storeTier, roleUUID, granted); err != nil {
+		return false, internalError("setTagGrant", err)
+	}
+	return true, nil
+}
+
+// ApplyRbacTag is the resolver for the applyRbacTag field (design.md:
+// "The model"): the tag's owner role applies it to the object, or an
+// instance admin does. Application happens on the object's page — the
+// admin surface never applies tags.
+func (r *mutationResolver) ApplyRbacTag(ctx context.Context, tagID string, objectType model.TaggableObject, objectID string) (bool, error) {
+	tag, objType, targetID, err := r.resolveTagApplication(ctx, tagID, objectType, objectID, "applying this tag")
+	if err != nil {
+		return false, err
+	}
+	if err := r.RbacStore.ApplyTagToObject(ctx, tag.ID, objType, targetID); err != nil {
+		return false, internalError("applyTag", err)
+	}
+	return true, nil
+}
+
+// RemoveRbacTag is the resolver for the removeRbacTag field: lifting a
+// tag off an object. The owner role or an instance admin; idempotent.
+func (r *mutationResolver) RemoveRbacTag(ctx context.Context, tagID string, objectType model.TaggableObject, objectID string) (bool, error) {
+	tag, objType, targetID, err := r.resolveTagApplication(ctx, tagID, objectType, objectID, "removing this tag")
+	if err != nil {
+		return false, err
+	}
+	if err := r.RbacStore.RemoveTagFromObject(ctx, tag.ID, objType, targetID); err != nil {
+		return false, internalError("removeTag", err)
+	}
+	return true, nil
+}
+
+// resolveTagApplication is the shared target resolution for tag
+// application: the tag (loud), the owner-role gate, and the object's
+// existence (loud, named by type).
+func (r *mutationResolver) resolveTagApplication(
+	ctx context.Context,
+	tagID string,
+	objectType model.TaggableObject,
+	objectID string,
+	action string,
+) (store.RbacTag, store.ObjectType, uuid.UUID, error) {
+	id, err := parseID(tagID, "tagId")
+	if err != nil {
+		return store.RbacTag{}, "", uuid.UUID{}, err
+	}
+	objType, err := fromModelTaggable(objectType)
+	if err != nil {
+		return store.RbacTag{}, "", uuid.UUID{}, err
+	}
+	targetID, err := parseID(objectID, "objectId")
+	if err != nil {
+		return store.RbacTag{}, "", uuid.UUID{}, err
+	}
+	tag, err := r.RbacStore.GetTag(ctx, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return store.RbacTag{}, "", uuid.UUID{}, errors.New("tag not found")
+		}
+		return store.RbacTag{}, "", uuid.UUID{}, internalError("getTag", err)
+	}
+	if err := r.authorizeTagApplication(ctx, tag, action); err != nil {
+		return store.RbacTag{}, "", uuid.UUID{}, err
+	}
+	exists, err := r.RbacStore.ObjectExists(ctx, store.ObjectRef{Type: objType, ID: targetID})
+	if err != nil {
+		return store.RbacTag{}, "", uuid.UUID{}, internalError("objectExists", err)
+	}
+	if !exists {
+		return store.RbacTag{}, "", uuid.UUID{}, fmt.Errorf("%s not found", objectTypeName(objType))
+	}
+	return tag, objType, targetID, nil
+}// PutState is the resolver for the putState field: the caller's whole
 // state bundle replaced (auth design: "Per-user state"). The client owns
 // the bundle; the write replaces, it does not merge.
 func (r *mutationResolver) PutState(ctx context.Context, input model.StateInput) (*model.UserState, error) {
@@ -1553,7 +1813,197 @@ func (r *queryResolver) Roles(ctx context.Context, subject string) ([]*model.Rol
 	return models, nil
 }
 
-// State is the resolver for the state field: the caller's own state
+// RbacRoles is the resolver for the rbacRoles field: the v5 model's roles.
+// Instance admins only — the admin surface is a global surface.
+func (r *queryResolver) RbacRoles(ctx context.Context) ([]*model.RbacRole, error) {
+	if err := r.requireInstanceAdmin(ctx, "reading the access model"); err != nil {
+		return nil, err
+	}
+	roles, err := r.RbacStore.ListRoles(ctx)
+	if err != nil {
+		return nil, internalError("rbacRoles", err)
+	}
+	models := make([]*model.RbacRole, 0, len(roles))
+	for _, role := range roles {
+		models = append(models, toModelRbacRole(role))
+	}
+	return models, nil
+}
+
+// RbacRoleMembers is the resolver for the rbacRoleMembers field: every
+// role attachment (the admin page's member chips). Instance admins only.
+func (r *queryResolver) RbacRoleMembers(ctx context.Context) ([]*model.RbacRoleMember, error) {
+	if err := r.requireInstanceAdmin(ctx, "reading the access model"); err != nil {
+		return nil, err
+	}
+	members, err := r.RbacStore.ListRoleMembers(ctx)
+	if err != nil {
+		return nil, internalError("rbacRoleMembers", err)
+	}
+	models := make([]*model.RbacRoleMember, 0, len(members))
+	for _, m := range members {
+		models = append(models, &model.RbacRoleMember{
+			RoleID: m.RoleID.String(),
+			Kind:   toModelMemberKind(m.Kind),
+			Member: m.Member,
+		})
+	}
+	return models, nil
+}
+
+// RbacTags is the resolver for the rbacTags field: the v5 model's tags
+// with their owner roles. Instance admins only.
+func (r *queryResolver) RbacTags(ctx context.Context) ([]*model.RbacTag, error) {
+	if err := r.requireInstanceAdmin(ctx, "reading the access model"); err != nil {
+		return nil, err
+	}
+	tags, err := r.RbacStore.ListTags(ctx)
+	if err != nil {
+		return nil, internalError("rbacTags", err)
+	}
+	models := make([]*model.RbacTag, 0, len(tags))
+	for _, tag := range tags {
+		models = append(models, toModelRbacTag(tag))
+	}
+	return models, nil
+}
+
+// RbacTagGrants is the resolver for the rbacTagGrants field: every
+// (tag, tier) → role grant — the admin page's grant cells. Instance
+// admins only.
+func (r *queryResolver) RbacTagGrants(ctx context.Context) ([]*model.RbacTagGrant, error) {
+	if err := r.requireInstanceAdmin(ctx, "reading the access model"); err != nil {
+		return nil, err
+	}
+	grants, err := r.RbacStore.ListTagGrants(ctx)
+	if err != nil {
+		return nil, internalError("rbacTagGrants", err)
+	}
+	models := make([]*model.RbacTagGrant, 0, len(grants))
+	for _, g := range grants {
+		models = append(models, &model.RbacTagGrant{
+			TagID: g.TagID.String(),
+			Tier:  toModelTier(g.Tier),
+			Role:  toModelRbacRole(store.RbacRole{ID: g.RoleID, Name: g.RoleName}),
+		})
+	}
+	return models, nil
+}
+
+// CapabilityProbe is the resolver for the capabilityProbe field: the
+// compiled answer to "what can this person do on this object?". The
+// probe runs the SAME resolution the enforcement seams run (design.md:
+// "Enforcement") — not a second opinion about it. Instance admins only.
+func (r *queryResolver) CapabilityProbe(ctx context.Context, subject string, objectType model.TaggableObject, objectID string) (*model.CapabilityProbe, error) {
+	if err := r.requireInstanceAdmin(ctx, "probing capabilities"); err != nil {
+		return nil, err
+	}
+	exists, err := r.userExists(ctx, subject)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, errors.New("user not found")
+	}
+	objType, err := fromModelTaggable(objectType)
+	if err != nil {
+		return nil, err
+	}
+	targetID, err := parseID(objectID, "objectId")
+	if err != nil {
+		return nil, err
+	}
+	objExists, err := r.RbacStore.ObjectExists(ctx, store.ObjectRef{Type: objType, ID: targetID})
+	if err != nil {
+		return nil, internalError("objectExists", err)
+	}
+	if !objExists {
+		return nil, fmt.Errorf("%s not found", objectTypeName(objType))
+	}
+	res, err := r.RbacStore.ResolveCapabilities(ctx, subject, store.ObjectRef{Type: objType, ID: targetID})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("%s not found", objectTypeName(objType))
+		}
+		return nil, internalError("resolveCapabilities", err)
+	}
+	return r.probeModel(ctx, subject, res)
+}
+
+// probeModel assembles the wire probe from the resolution: the effective
+// tags (each inherited tag naming the ancestor it reaches through), every
+// tier granted or not with the grants behind it, and the union's
+// capabilities.
+func (r *queryResolver) probeModel(ctx context.Context, subject string, res store.Resolution) (*model.CapabilityProbe, error) {
+	out := &model.CapabilityProbe{
+		Subject:      subject,
+		FullAccess:   res.FullAccess,
+		Tags:         []*model.ProbeTag{},
+		Tiers:        []*model.ProbeTier{},
+		Capabilities: []string{},
+	}
+	for _, t := range res.Tags {
+		tag := &model.ProbeTag{Name: t.Name}
+		if t.InheritedFrom != nil {
+			label, err := r.ancestorLabel(ctx, *t.InheritedFrom)
+			if err != nil {
+				return nil, err
+			}
+			tag.InheritedFrom = &label
+		}
+		out.Tags = append(out.Tags, tag)
+	}
+	for _, tier := range store.Tiers {
+		pt := &model.ProbeTier{
+			Tier:    toModelTier(tier),
+			Granted: res.HoldsTier(tier),
+			Grants:  []*model.ProbeGrant{},
+		}
+		for _, g := range res.Grants {
+			if g.Tier != tier {
+				continue
+			}
+			pt.Grants = append(pt.Grants, &model.ProbeGrant{
+				TagName:  g.TagName,
+				RoleName: g.RoleName,
+				Direct:   g.Direct,
+				Groups:   g.Groups,
+			})
+		}
+		out.Tiers = append(out.Tiers, pt)
+	}
+	for _, c := range res.CapabilityList() {
+		out.Capabilities = append(out.Capabilities, string(c))
+	}
+	return out, nil
+}
+
+// ancestorLabel names an inherited-from ancestor for the probe ("system:
+// pathfinder"). An ancestor that vanished under the tag reads as its bare
+// kind and id.
+func (r *queryResolver) ancestorLabel(ctx context.Context, ref store.ObjectRef) (string, error) {
+	switch ref.Type {
+	case store.ObjectRun:
+		if run, err := r.RunStore.GetRun(ctx, ref.ID); err == nil {
+			return "run: " + run.Name, nil
+		}
+	case store.ObjectSystem:
+		if sys, err := r.SystemStore.GetSystem(ctx, ref.ID); err == nil {
+			return "system: " + sys.Name, nil
+		}
+	case store.ObjectGroup:
+		groups, err := r.GroupStore.ListGroups(ctx)
+		if err != nil {
+			return "", internalError("listGroups", err)
+		}
+		for _, g := range groups {
+			if g.ID == ref.ID {
+				return "group: " + g.Name, nil
+			}
+		}
+	}
+	return string(ref.Type) + ": " + ref.ID.String(), nil
+}// State is the resolver for the state field: the caller's own state
 // bundle (auth design: "Per-user state") — per-user by the session
 // subject, with no cross-user read.
 func (r *queryResolver) State(ctx context.Context) (*model.UserState, error) {

@@ -371,6 +371,11 @@ func TestReviewDeleteCascadesAndStampsAuthor(t *testing.T) {
 	}
 	base := time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC)
 	author := "subject-delete-test"
+	// The authorship column's FK needs the user row: production stamps a
+	// signed-in subject (the wall's guarantee); the test seeds the row.
+	if err := p.UpsertAuthUser(ctx, author, author+"@example.com", "Delete Test"); err != nil {
+		t.Fatalf("UpsertAuthUser: %v", err)
+	}
 	created, err := p.CreateReview(ctx, ReviewCreate{
 		RunID: run.ID, Name: "doomed", StartedAt: base, CreatedBy: &author,
 	})
