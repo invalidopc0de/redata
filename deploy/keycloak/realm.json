@@ -35,7 +35,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "pilot-redata-dev",
+          "value": "demo",
           "temporary": false
         }
       ]
@@ -50,7 +50,22 @@
       "credentials": [
         {
           "type": "password",
-          "value": "copilot-redata-dev",
+          "value": "demo",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "demo",
+      "enabled": true,
+      "firstName": "Demo",
+      "lastName": "User",
+      "email": "demo@example.com",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo",
           "temporary": false
         }
       ]

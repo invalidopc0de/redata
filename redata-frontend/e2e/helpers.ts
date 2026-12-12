@@ -29,8 +29,8 @@ export const AUTH_STATE = path.join(
 
 /** The realm's seeded dev users (deploy/keycloak/realm.json) — the
  * suite's only credentials; dev-only, never used outside development. */
-export const PILOT = { username: 'pilot', password: 'pilot-redata-dev' };
-export const COPILOT = { username: 'copilot', password: 'copilot-redata-dev' };
+export const PILOT = { username: 'pilot', password: 'demo' };
+export const COPILOT = { username: 'copilot', password: 'demo' };
 
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
