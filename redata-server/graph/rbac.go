@@ -116,21 +116,6 @@ func (r *Resolver) requireCapability(ctx context.Context, target writeTarget, ne
 	return fmt.Errorf("%s requires the %s tier%s", action, capabilityTier(need), target.phrase())
 }
 
-// requireAdminTier gates the writes the confirmed mapping lists under no
-// tier's additions but the shipped surface gates at admin: snapshot
-// capture. A capture can span runs — every captured run's system must
-// hold the admin tier (the shipped conservative reading).
-func (r *Resolver) requireAdminTier(ctx context.Context, target writeTarget, action string) error {
-	res, err := r.resolveCapabilities(ctx, target)
-	if err != nil {
-		return err
-	}
-	if res.HoldsTier(store.TierAdmin) {
-		return nil
-	}
-	return fmt.Errorf("%s requires the admin tier%s", action, target.phrase())
-}
-
 // requireInstanceAdmin gates the role-management surface: the roles
 // query, the users list, and system creation. The matrix's admin is the
 // instance tier (migration 00013) — the panel is a global surface.

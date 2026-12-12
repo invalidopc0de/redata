@@ -1790,6 +1790,28 @@ func TestCreatePlotSnapshotHappyPath(t *testing.T) {
 	}
 }
 
+func TestCreatePlotSnapshotIsAnyAuthenticated(t *testing.T) {
+	// design.md's tier semantics: snapshots stay any-authenticated — a
+	// snapshot is a view-share, not a data write. The wall is the gate:
+	// the resolver resolves no capabilities, so a subject with no roles,
+	// no tags, and no RBAC wiring at all captures just the same.
+	r := newTsTestResolver(&fakeChannelStore{}, &fakeIngestStore{}, &fakeSeriesReader{})
+	_, ch := tsChannelFixture(r)
+	if r.RbacStore != nil {
+		t.Fatal("the fixture wired an RBAC store; this pin needs none")
+	}
+
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+	if _, err := r.Mutation().CreatePlotSnapshot(subjectCtx("alice"), model.PlotSnapshotInput{
+		ChannelIds: []string{ch.ID.String()},
+		From:       from.Format(time.RFC3339),
+		To:         to.Format(time.RFC3339),
+	}); err != nil {
+		t.Fatalf("CreatePlotSnapshot as a non-admin subject: %v", err)
+	}
+}
+
 func TestCreatePlotSnapshotBucketsClamp(t *testing.T) {
 	tests := []struct {
 		name    string
