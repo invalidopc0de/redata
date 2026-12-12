@@ -71,6 +71,16 @@ function Home() {
   });
   const [systemsState] = useQuery({ query: systemsQuery });
 
+  // The New Run dialog's system choices. The "none" sentinel maps to no
+  // system, matching the filter bar's empty-value convention.
+  const systemItems = [
+    { label: 'No system', value: 'none' },
+    ...(systemsState.data?.systems ?? []).map((system) => ({
+      label: system.name,
+      value: system.id,
+    })),
+  ];
+
   // Run-list filters live in the URL — shareable, surviving refresh and
   // back/forward — and are the single source of truth for the RunFilterBar.
   // Empty values are omitted so the address stays clean.
@@ -265,19 +275,18 @@ function Home() {
           ))}
       </main>
 
-      <Dialog open={newRunOpen} onOpenChange={setNewRunOpen}>
+      <Dialog
+        open={newRunOpen}
+        onOpenChange={setNewRunOpen}
+        disablePointerDismissal
+      >
         {/* Draft is preserved on error/dismiss; outside clicks never
                     close the form (slice-1 behavior), Esc still does. */}
-        <DialogContent
-          className="sm:max-w-md"
-          onInteractOutside={(e) => e.preventDefault()}
-        >
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle asChild>
-              {/* h1: the modal is its own heading scope
-                                (Modern Web Guidance; slice-1 titleTagName="h1"). */}
-              <h1 className="font-heading text-sm font-medium">New Run</h1>
-            </DialogTitle>
+            {/* h1: the modal is its own heading scope
+                (Modern Web Guidance; slice-1 titleTagName="h1"). */}
+            <DialogTitle render={<h1>New Run</h1>} />
           </DialogHeader>
           <form onSubmit={submitNewRun}>
             <FieldGroup className="gap-3">
@@ -300,8 +309,11 @@ function Home() {
                   Optional. Immutable after creation.
                 </FieldDescription>
                 <Select
+                  items={systemItems}
                   value={runSystemId || 'none'}
-                  onValueChange={(v) => setRunSystemId(v === 'none' ? '' : v)}
+                  onValueChange={(v) =>
+                    setRunSystemId(v && v !== 'none' ? v : '')
+                  }
                 >
                   <SelectTrigger
                     id="new-run-system"
@@ -312,10 +324,9 @@ function Home() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
-                      <SelectItem value="none">No system</SelectItem>
-                      {(systemsState.data?.systems ?? []).map((system) => (
-                        <SelectItem key={system.id} value={system.id}>
-                          {system.name}
+                      {systemItems.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
                         </SelectItem>
                       ))}
                     </SelectGroup>
@@ -330,10 +341,8 @@ function Home() {
               )}
             </FieldGroup>
             <DialogFooter className="mt-3">
-              <DialogClose asChild>
-                <Button type="button" variant="outline">
-                  Cancel
-                </Button>
+              <DialogClose render={<Button type="button" variant="outline" />}>
+                Cancel
               </DialogClose>
               <Button type="submit" disabled={submitting}>
                 {submitting ? (

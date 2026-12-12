@@ -814,9 +814,9 @@ function Explore() {
   // input is the stable neighbor (mounted while any run is scoped); the
   // ref rides into ChannelTree so both removal paths can reach it.
   const filterInputRef = useRef<HTMLInputElement>(null);
-  // Set by confirmScopeRemoval so the dialog's onCloseAutoFocus can tell a
+  // Set by confirmScopeRemoval so the dialog's finalFocus can tell a
   // confirm (trigger unmounted — restore focus here) from a cancel (trigger
-  // still mounted — Radix's own restore is correct).
+  // still mounted — the default restore is correct).
   const removalConfirmedRef = useRef(false);
 
   const applyRunRemoval = useCallback((runId: string) => {
@@ -1625,28 +1625,25 @@ function Explore() {
         onOpenChange={(open) => {
           if (!open) setScopeRemoval(null);
         }}
+        disablePointerDismissal
       >
         <DialogContent
           className="sm:max-w-md"
-          onInteractOutside={(e) => e.preventDefault()}
-          onCloseAutoFocus={(event) => {
-            // CR-5-2: cancel → Radix returns focus to the × trigger, which
-            // is still mounted (nothing was removed) — correct, leave it.
-            // Confirm → the trigger unmounted with the row and Radix would
-            // drop focus on <body>; land it on the tree pane's filter input
-            // (if the scope went empty the input is gone too, and there is
-            // nothing to land on — the announcement already fired).
-            if (!removalConfirmedRef.current) return;
+          finalFocus={() => {
+            // CR-5-2: cancel → the default close behavior returns focus to
+            // the × trigger, which is still mounted (nothing was removed).
+            // Confirm → the trigger unmounted with the row, so land focus on
+            // the tree pane's filter input (if the scope went empty the
+            // input is gone too, and the default fallback is the best there
+            // is — the announcement already fired).
+            if (!removalConfirmedRef.current) return true;
             removalConfirmedRef.current = false;
-            event.preventDefault();
-            filterInputRef.current?.focus();
+            return filterInputRef.current ?? null;
           }}
         >
           <DialogHeader>
-            <DialogTitle asChild>
-              <h2 className="font-heading text-sm font-medium">
-                Remove {scopeRemoval?.runName} from explore?
-              </h2>
+            <DialogTitle>
+              Remove {scopeRemoval?.runName} from explore?
             </DialogTitle>
             <DialogDescription>
               Removing the run also removes{' '}

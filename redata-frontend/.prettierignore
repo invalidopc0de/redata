@@ -10,3 +10,11 @@ src/api/generated/graphql.ts
 # Lockfile and static binary fixtures.
 bun.lock
 e2e/fixtures
+
+# Design-kit managed files: overwritten by `sync` from the canonical kit,
+# which formats its own way. Reformatting them here would only create
+# sync drift; the kit is the single source of truth for their style.
+src/components/ui
+src/components/shell
+src/lib/utils.ts
+components.json

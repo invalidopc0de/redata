@@ -9,6 +9,7 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -44,6 +45,10 @@ export function RunFilterBar({
   // announces both the field and the active value to AT.
   const systemLabel =
     systems.find((s) => s.id === filters.system)?.name ?? 'All systems';
+  const systemItems = [
+    { label: 'All systems', value: 'all' },
+    ...systems.map((system) => ({ label: system.name, value: system.id })),
+  ];
   return (
     <div
       role="group"
@@ -66,20 +71,22 @@ export function RunFilterBar({
       {/* The visible "System:" prefix and the value stay as content for
           sighted users; the aria-label carries label + value for AT. */}
       <Select
+        items={systemItems}
         value={filters.system || 'all'}
-        onValueChange={(v) => onChange({ system: v === 'all' ? '' : v })}
+        onValueChange={(v) => onChange({ system: v && v !== 'all' ? v : '' })}
       >
         <SelectTrigger className="w-38" aria-label={`System: ${systemLabel}`}>
           <span className="text-muted-foreground">System:</span>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="all">All systems</SelectItem>
-          {systems.map((system) => (
-            <SelectItem key={system.id} value={system.id}>
-              {system.name}
-            </SelectItem>
-          ))}
+          <SelectGroup>
+            {systemItems.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
         </SelectContent>
       </Select>
 

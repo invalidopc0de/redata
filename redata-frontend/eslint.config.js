@@ -75,6 +75,16 @@ export default tseslint.config(
       'jsx-a11y/no-noninteractive-element-interactions': 'off',
     },
   },
+  {
+    // The design kit's Label renders a bare <label> and forwards htmlFor
+    // through props; the file is kit-managed (sync overwrites it), so the
+    // rule's definition-site association can never be satisfied here.
+    // Every app usage pairs the label with htmlFor on the control side.
+    files: ['src/components/ui/label.tsx'],
+    rules: {
+      'jsx-a11y/label-has-associated-control': 'off',
+    },
+  },
   // Must stay last: switches off every ESLint rule that conflicts with
   // Prettier's formatting, so the two never fight.
   prettierConfig,

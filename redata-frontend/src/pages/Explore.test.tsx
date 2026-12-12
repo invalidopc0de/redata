@@ -1987,8 +1987,8 @@ describe('Explore run scope removal (CR-4-1 + Mark confirm ask)', () => {
     await user.click(within(dialog).getByRole('button', { name: /^add/i }));
     await screen.findByRole('treeitem', { name: RUN_B.name });
     // Plot run A's thrust, then remove it: the confirm path's trigger also
-    // unmounts — the dialog's onCloseAutoFocus must land focus on the
-    // filter input (Radix would otherwise drop it on <body>).
+    // unmounts — the dialog's finalFocus must land focus on the filter
+    // input (the default restore would otherwise drop it on <body>).
     await user.click(
       screen.getByRole('button', { name: 'Add thrust to plot' }),
     );

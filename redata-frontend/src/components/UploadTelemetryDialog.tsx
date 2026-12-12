@@ -99,23 +99,16 @@ export function UploadTelemetryDialog({
           requestClose();
         }
       }}
+      disablePointerDismissal
     >
       <DialogContent
         className="sm:max-w-md"
-        onInteractOutside={(event) => event.preventDefault()}
-        onOpenAutoFocus={(event) => {
-          // The story's focus rule: focus starts on the file input (Radix
-          // would otherwise focus the first tabbable control).
-          event.preventDefault();
-          fileRef.current?.focus();
-        }}
+        // The story's focus rule: focus starts on the file input rather
+        // than the first tabbable control.
+        initialFocus={fileRef}
       >
         <DialogHeader>
-          <DialogTitle asChild>
-            <h1 className="font-heading text-sm font-medium">
-              Upload telemetry
-            </h1>
-          </DialogTitle>
+          <DialogTitle render={<h1>Upload telemetry</h1>} />
         </DialogHeader>
         <form onSubmit={submit}>
           <FieldGroup className="gap-3">

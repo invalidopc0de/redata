@@ -23,7 +23,7 @@ import {
   updateRunDocument,
   updateRunPropertyDocument,
 } from '../api/operations';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -261,15 +261,16 @@ function RunInfo() {
                     section, only once jobs existed. Top-of-page, always
                     available: Explore scopes to this run either way (an
                     empty tree is a valid landing). */}
-                <Button variant="outline" asChild>
-                  <Link to={`/explore?run=${run.id}`}>
-                    <ChartLineUpIcon
-                      aria-hidden="true"
-                      data-icon="inline-start"
-                    />
-                    Explore channels
-                  </Link>
-                </Button>
+                <Link
+                  to={`/explore?run=${run.id}`}
+                  className={buttonVariants({ variant: 'outline' })}
+                >
+                  <ChartLineUpIcon
+                    aria-hidden="true"
+                    data-icon="inline-start"
+                  />
+                  Explore channels
+                </Link>
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -285,14 +286,16 @@ function RunInfo() {
                   Rename
                 </Button>
                 <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-                  <AlertDialogTrigger asChild>
-                    <Button
-                      variant="destructive"
-                      onClick={() => setDialogError(null)}
-                    >
-                      <TrashIcon aria-hidden="true" data-icon="inline-start" />
-                      Delete run
-                    </Button>
+                  <AlertDialogTrigger
+                    render={
+                      <Button
+                        variant="destructive"
+                        onClick={() => setDialogError(null)}
+                      />
+                    }
+                  >
+                    <TrashIcon aria-hidden="true" data-icon="inline-start" />
+                    Delete run
                   </AlertDialogTrigger>
                   {/* Destructive confirmation: alertdialog
                                         semantics; Radix autofocuses the first
@@ -303,11 +306,7 @@ function RunInfo() {
                                         render inside the dialog. */}
                   <AlertDialogContent>
                     <AlertDialogHeader>
-                      <AlertDialogTitle asChild>
-                        <h1 className="font-heading text-sm font-medium">
-                          Delete run
-                        </h1>
-                      </AlertDialogTitle>
+                      <AlertDialogTitle render={<h1>Delete run</h1>} />
                       <AlertDialogDescription>
                         Delete run <strong>{run?.name}</strong> and all of its
                         properties? This cannot be undone.
@@ -445,15 +444,14 @@ function RunInfo() {
         )}
       </main>
 
-      <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
-        <DialogContent
-          className="sm:max-w-md"
-          onInteractOutside={(e) => e.preventDefault()}
-        >
+      <Dialog
+        open={renameOpen}
+        onOpenChange={setRenameOpen}
+        disablePointerDismissal
+      >
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle asChild>
-              <h1 className="font-heading text-sm font-medium">Rename run</h1>
-            </DialogTitle>
+            <DialogTitle render={<h1>Rename run</h1>} />
           </DialogHeader>
           <form onSubmit={submitRename}>
             <FieldGroup className="gap-3">
@@ -493,17 +491,14 @@ function RunInfo() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={addPropOpen} onOpenChange={setAddPropOpen}>
-        <DialogContent
-          className="sm:max-w-md"
-          onInteractOutside={(e) => e.preventDefault()}
-        >
+      <Dialog
+        open={addPropOpen}
+        onOpenChange={setAddPropOpen}
+        disablePointerDismissal
+      >
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle asChild>
-              <h1 className="font-heading text-sm font-medium">
-                Add property
-              </h1>
-            </DialogTitle>
+            <DialogTitle render={<h1>Add property</h1>} />
           </DialogHeader>
           <form onSubmit={submitAddProperty}>
             <FieldGroup className="gap-3">
@@ -560,17 +555,11 @@ function RunInfo() {
         onOpenChange={(open) => {
           if (!open) setEditing(null);
         }}
+        disablePointerDismissal
       >
-        <DialogContent
-          className="sm:max-w-md"
-          onInteractOutside={(e) => e.preventDefault()}
-        >
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle asChild>
-              <h1 className="font-heading text-sm font-medium">
-                Edit property: {editing?.name}
-              </h1>
-            </DialogTitle>
+            <DialogTitle render={<h1>Edit property: {editing?.name}</h1>} />
           </DialogHeader>
           <form onSubmit={submitEditProperty}>
             <FieldGroup className="gap-3">
