@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -34,6 +35,29 @@ func TestListAuthUsers(t *testing.T) {
 	}
 	if isAdmin {
 		t.Error("IsInstanceAdmin = true for a user with no rows, want false")
+	}
+}
+
+func TestGetAuthUser(t *testing.T) {
+	p := openTestStore(t)
+	cleanAuthTables(t, p)
+	ctx := context.Background()
+
+	if err := p.UpsertAuthUser(ctx, "s", "s@example.com", "Ess"); err != nil {
+		t.Fatalf("UpsertAuthUser: %v", err)
+	}
+	u, err := p.GetAuthUser(ctx, "s")
+	if err != nil {
+		t.Fatalf("GetAuthUser: %v", err)
+	}
+	if u.Subject != "s" || u.Email != "s@example.com" || u.Name != "Ess" {
+		t.Errorf("GetAuthUser = %+v, want s / s@example.com / Ess", u)
+	}
+
+	// A subject with no row reads back not-found — the Me resolver
+	// degrades the chip's identity to the subject on this.
+	if _, err := p.GetAuthUser(ctx, "nobody"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetAuthUser(nobody) = %v, want ErrNotFound", err)
 	}
 }
 

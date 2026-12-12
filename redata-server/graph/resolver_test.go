@@ -2112,6 +2112,13 @@ func (f *fakeRoles) ListAuthUsers(context.Context) ([]store.AuthUser, error) {
 	return []store.AuthUser{{Subject: "alice", Email: "alice@example.com", Name: "Alice"}}, nil
 }
 
+func (f *fakeRoles) GetAuthUser(_ context.Context, subject string) (store.AuthUser, error) {
+	if subject != "alice" {
+		return store.AuthUser{}, store.ErrNotFound
+	}
+	return store.AuthUser{Subject: "alice", Email: "alice@example.com", Name: "Alice"}, nil
+}
+
 func subjectCtx(subject string) context.Context {
 	return auth.WithSubject(context.Background(), subject)
 }
@@ -2281,11 +2288,24 @@ func TestMeReportsThePosture(t *testing.T) {
 	if err != nil || me.IsAdmin {
 		t.Fatalf("Me = (%v, %v), want isAdmin false", me, err)
 	}
+	// The display identity comes from the auth user row: name and email,
+	// not the subject.
+	if err != nil || me.Name == nil || *me.Name != "Alice" ||
+		me.Email == nil || *me.Email != "alice@example.com" {
+		t.Fatalf("Me display identity = (%v, %v), want Alice / alice@example.com",
+			me.Name, me.Email)
+	}
 	// The bootstrap subject holds the instance admin's posture (exempt by
 	// construction).
 	me, err = r.Query().Me(subjectCtx(auth.BootstrapSubject))
 	if err != nil || !me.IsAdmin {
 		t.Fatalf("Me(bootstrap) = (%v, %v), want isAdmin true", me, err)
+	}
+	// Its synthetic identity carries no display identity: the frontend's
+	// chip falls back to the subject.
+	if me.Name != nil || me.Email != nil {
+		t.Fatalf("Me(bootstrap) display identity = (%v, %v), want none",
+			me.Name, me.Email)
 	}
 } // ---- Per-user state (auth design: "Per-user state") ----
 

@@ -293,7 +293,7 @@ export type RevokeApiTokenMutation = { revokeApiToken: boolean };
 export type MeQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type MeQuery = { me: { subject: string, isAdmin: boolean } };
+export type MeQuery = { me: { subject: string, isAdmin: boolean, name: string | null, email: string | null } };
 
 export type UsersQueryVariables = Exact<{ [key: string]: never; }>;
 

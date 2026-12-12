@@ -105,8 +105,10 @@ type KeyValueInput struct {
 }
 
 type Me struct {
-	Subject string `json:"subject"`
-	IsAdmin bool   `json:"isAdmin"`
+	Subject string  `json:"subject"`
+	IsAdmin bool    `json:"isAdmin"`
+	Name    *string `json:"name,omitempty"`
+	Email   *string `json:"email,omitempty"`
 }
 
 type Mutation struct {

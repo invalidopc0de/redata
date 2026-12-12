@@ -5,11 +5,19 @@ import { MemoryRouter } from 'react-router';
 import Nav from './Nav';
 
 // The New Run action (in the nav) queries the systems list and mutates the
-// createRun document; the me query drives the Admin tab's visibility; the
-// urql hooks are stubbed here — the flows themselves are pinned by their
-// own tests and the browser e2e. The account menu is navigation now
-// (settings + sign out), so it queries nothing.
-const { navState } = vi.hoisted(() => ({ navState: { isAdmin: false } }));
+// createRun document; the me query drives the Admin tab's visibility and
+// the account chip's identity; the urql hooks are stubbed here — the flows
+// themselves are pinned by their own tests and the browser e2e. The account
+// menu is navigation now (settings + sign out), so it queries nothing.
+const { navState } = vi.hoisted(() => ({
+  navState: {
+    isAdmin: false,
+    // A realistic OIDC subject: the chip must never show it.
+    subject: 'd2f43079-09ac-4f66-9403-9ed0ebdfe943',
+    name: 'Pilot' as string | null,
+    email: 'pilot@redata.example' as string | null,
+  },
+}));
 
 vi.mock('urql', async () => {
   const ops =
@@ -21,7 +29,14 @@ vi.mock('urql', async () => {
       if (query === ops.meQuery) {
         return [
           {
-            data: { me: { subject: 'pilot', isAdmin: navState.isAdmin } },
+            data: {
+              me: {
+                subject: navState.subject,
+                isAdmin: navState.isAdmin,
+                name: navState.name,
+                email: navState.email,
+              },
+            },
             fetching: false,
           },
           vi.fn(),
@@ -47,6 +62,8 @@ function harness() {
 describe('Nav', () => {
   beforeEach(() => {
     navState.isAdmin = false;
+    navState.name = 'Pilot';
+    navState.email = 'pilot@redata.example';
   });
 
   it('links the primary routes and the docs app', () => {
@@ -65,14 +82,59 @@ describe('Nav', () => {
       screen.getByRole('link', { name: 'User guide' }),
     ).toHaveAttribute('href', '/docs/');
 
-    // Sign out is no longer a direct nav link — it lives inside the account
-    // menu (the identity dropdown), so the right cluster ends at the user
-    // icon. The nav only renders inside the walled app, so the menu is an
-    // authenticated-only surface.
+    // Sign out is no longer a direct nav link — it lives inside the
+    // account menu (the kit's UserMenu identity chip), so the right
+    // cluster ends there. The nav only renders inside the walled app, so
+    // the menu is an authenticated-only surface. The trigger's accessible
+    // name is computed from its content (kit convention: visible text and
+    // name always agree), hence the /Account menu/ query.
     expect(screen.queryByRole('link', { name: 'Sign out' })).toBeNull();
     expect(
-      screen.getByRole('button', { name: 'Account' }),
+      screen.getByRole('button', { name: /Account menu/i }),
     ).toBeTruthy();
+  });
+
+  it('the account chip shows the display identity, not the subject', async () => {
+    const user = userEvent.setup();
+    harness();
+    // The chip carries the auth user row's display name; the subject
+    // UUID never reaches the bar. (The trigger's accessible name is the
+    // content — name plus the kit's sr-only menu context — so the
+    // identity is pinned by the chip's own text.)
+    const chip = screen.getByRole('button', { name: /Account menu/ });
+    expect(chip).toHaveTextContent('Pilot');
+    expect(chip).not.toHaveTextContent(navState.subject);
+
+    // The menu's identity label pairs the name with the subject as the
+    // sublabel — the one identity that never changes.
+    await user.click(chip);
+    const menu = await screen.findByRole('menu');
+    expect(menu).toHaveTextContent(navState.subject);
+  });
+
+  it('the chip falls back name → email → subject', () => {
+    // No name: the email stands in.
+    navState.name = null;
+    const { unmount } = render(
+      <MemoryRouter>
+        <Nav />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByRole('button', { name: /Account menu/ }),
+    ).toHaveTextContent('pilot@redata.example');
+    unmount();
+
+    // Neither name nor email: the subject is the last resort.
+    navState.email = null;
+    render(
+      <MemoryRouter>
+        <Nav />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByRole('button', { name: /Account menu/ }),
+    ).toHaveTextContent(navState.subject);
   });
 
   it('marks the current route with aria-current and titles the tab', () => {
@@ -177,6 +239,20 @@ describe('Nav shortcuts quick guide (CDR item 11)', () => {
     const docs = screen.getByRole('link', { name: 'User guide' });
     const siblings = [...docs.parentElement!.children];
     expect(siblings.indexOf(button)).toBe(siblings.indexOf(docs) + 1);
+  });
+
+  it('the account menu carries the settings route and the sign-out round trip', async () => {
+    const user = userEvent.setup();
+    harness();
+    await user.click(
+      screen.getByRole('button', { name: /Account menu/i }),
+    );
+    expect(
+      await screen.findByRole('menuitem', { name: 'Settings' }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole('menuitem', { name: 'Sign out' }),
+    ).toBeTruthy();
   });
 
   it('the button opens the guide; clicking again closes it', async () => {

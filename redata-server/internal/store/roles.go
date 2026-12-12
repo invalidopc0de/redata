@@ -33,6 +33,20 @@ func (p *Postgres) ListAuthUsers(ctx context.Context) ([]AuthUser, error) {
 	return out, nil
 }
 
+// GetAuthUser returns the user row for one IdP subject — the display
+// identity's source (the account chip's name and email); ErrNotFound if
+// the subject has no row.
+func (p *Postgres) GetAuthUser(ctx context.Context, subject string) (AuthUser, error) {
+	var u AuthUser
+	err := p.pool.QueryRow(ctx,
+		`SELECT subject, email, name FROM redata_auth_users WHERE subject = $1`,
+		subject).Scan(&u.Subject, &u.Email, &u.Name)
+	if err != nil {
+		return AuthUser{}, mapErr(err)
+	}
+	return u, nil
+}
+
 // IsInstanceAdmin reports whether the subject holds the instance-tier
 // admin role — the role-management gate (the matrix's admin) and the v5
 // model's FullAccess posture.

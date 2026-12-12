@@ -600,6 +600,9 @@ type AuthTokenStore interface {
 type RoleStore interface {
 	// ListAuthUsers returns the signed-in users ordered by display name.
 	ListAuthUsers(ctx context.Context) ([]AuthUser, error)
+	// GetAuthUser returns one signed-in user's row by IdP subject;
+	// ErrNotFound if the subject has no row.
+	GetAuthUser(ctx context.Context, subject string) (AuthUser, error)
 	// IsInstanceAdmin reports whether the subject holds the instance-tier
 	// admin role — the role-management gate (the matrix's admin).
 	IsInstanceAdmin(ctx context.Context, subject string) (bool, error)

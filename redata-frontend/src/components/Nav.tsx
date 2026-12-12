@@ -1,29 +1,31 @@
 import { useEffect } from 'react';
-import { Link, useLocation } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { useQuery } from 'urql';
+import { GearIcon } from '@phosphor-icons/react';
 import { meQuery } from '@/api/operations';
-import { AccountMenu } from './AccountMenu';
 import { NewRunAction } from './NewRunAction';
 import ShortcutGuide from './ShortcutGuide';
 
 import { RouterTopBar } from '@/components/shell/router-top-bar';
 import { brandClasses, DocsLink } from '@/components/shell/top-bar';
+import { UserMenu } from '@/components/shell/user-menu';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 
-// Dense canonical app bar: brand + primary navigation, left-justified across
-// the full screen width (no centered max-width column). Links keep the
-// browser's native focus-visible indication (Modern Web Guidance: prefer
-// native focus rings). The Docs link is a plain anchor: the docs site is a
-// separate app the server mounts at /docs (REDATA_DOCS_DIR), not a
-// client-side route — a full navigation is correct. The shortcuts quick
-// guide (CDR item 11) sits in the right cluster, right after the Docs link.
-// The New Run action closes the left group, immediately after the
-// Explore link: creating a run is reachable from every page.
+// Dense canonical app bar (kit shell). The brand slot carries the re:Data
+// wave-colon mark: the dots are the "re:" of the brand — an email subject
+// line about data — and the burst is the data behind it. Links keep the
+// browser's native focus-visible indication. The New Run action closes the
+// left group, right after the nav items: creating a run is reachable from
+// every page. The right cluster runs DocsLink → the shortcuts quick guide
+// → the account menu (the kit's UserMenu), which carries the settings
+// route and the sign-out round trip, so the bar ends at the identity chip.
+// The nav only renders inside the walled app, so the menu is an
+// authenticated-only surface.
 function Nav() {
-  // The tab title and the bar's active link say where you are: /explore
-  // (and the snapshot share that renders it) reads Explore, /reviews reads
-  // Reviews, /settings reads User Settings, /admin reads Admin, and every
-  // other route — the runs surface and the redirects that land on it —
-  // reads Runs.
+  // The tab title says where you are: /explore (and the snapshot share
+  // that renders it) reads Explore, /reviews reads Reviews, /settings
+  // reads User Settings, /admin reads Admin, and every other route — the
+  // runs surface and the redirects that land on it — reads Runs.
   const { pathname } = useLocation();
   useEffect(() => {
     document.title = pathname.startsWith('/explore')
@@ -36,11 +38,14 @@ function Nav() {
             ? 'Admin — re:Data'
             : 'Runs — re:Data';
   }, [pathname]);
-  // The admin tab renders for instance admins only (v5 design.md): the
+
+  // The Admin tab renders for instance admins only (v5 design.md): the
   // wall rejects /admin for everyone else, so the tab never leads
-  // anywhere for them.
+  // anywhere for them. The same query feeds the account chip's identity.
   const [meState] = useQuery({ query: meQuery });
-  const isAdmin = meState.data?.me?.isAdmin ?? false;
+  const me = meState.data?.me;
+  const isAdmin = me?.isAdmin ?? false;
+  const navigate = useNavigate();
 
   return (
     <RouterTopBar
@@ -78,11 +83,23 @@ function Nav() {
         <>
           <DocsLink href="/docs/" />
           <ShortcutGuide />
-          {/* The account menu (the identity dropdown): settings and sign-out
-              live inside it, so the right cluster ends at the user icon. The
-              nav only renders inside the walled app, so the menu is an
-              authenticated-only surface. */}
-          <AccountMenu />
+          {/* The chip carries the display identity — name, else email,
+              else the subject for sessions whose auth user row is thin —
+              and the menu's label pairs it with the subject, the one
+              identity that never changes. */}
+          <UserMenu
+            name={(me?.name || me?.email || me?.subject) ?? ''}
+            sublabel={me?.subject}
+            loading={!me}
+            onSignOut={() => {
+              window.location.href = '/auth/logout';
+            }}
+          >
+            <DropdownMenuItem onClick={() => navigate('/settings')}>
+              <GearIcon aria-hidden />
+              Settings
+            </DropdownMenuItem>
+          </UserMenu>
         </>
       }
     />
