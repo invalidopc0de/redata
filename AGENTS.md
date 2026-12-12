@@ -15,3 +15,6 @@ manual; the repo is private).
   token, or shell change is a kit change first.
 - Gates before merge (in `redata-frontend/`): `bun run build && bun run lint
   && bun run test:unit && bun run test:e2e` (e2e needs the live stack).
+
+Repo layout, ports, Makefile interface, README shape, and license are
+standardized by ~/Projects/marktonics-design/REPO.md.
