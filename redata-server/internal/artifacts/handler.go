@@ -47,11 +47,11 @@ type RunLookup interface {
 	GetRun(ctx context.Context, id uuid.UUID) (store.Run, error)
 }
 
-// RoleResolver is the RBAC seam the gates need (auth design: "Roles"):
-// the subject's effective role on a system. The store's RoleStore
-// satisfies it.
-type RoleResolver interface {
-	ResolveRole(ctx context.Context, subject string, systemID, groupID *uuid.UUID) (store.Role, error)
+// CapabilityResolver is the RBAC seam the gates need (v5 design.md:
+// "Enforcement"): the union resolution — the subject's roles meet the
+// object's tags' tier grants. The store's RbacStore satisfies it.
+type CapabilityResolver interface {
+	ResolveCapabilities(ctx context.Context, subject string, ref store.ObjectRef) (store.Resolution, error)
 }
 
 // ArtifactWrites is the metadata-store slice the handlers need.
@@ -68,25 +68,21 @@ type ArtifactSink interface {
 	RemoveArtifact(ctx context.Context, key string) error
 }
 
-// resolveArtifactRole is the single seam the gates enforce through: the
-// caller's effective role on the run's system, via the store's
-// ResolveRole — which is the resolveScope resolution order (auth design:
-// "Roles") behind one method. The RBAC redesign (roles to users and
-// Keycloak groups, tags as classification) swaps THIS function and only
-// this function; the upload and delete gates below name their action and
-// tier and never touch scope resolution themselves.
-func resolveArtifactRole(
+// resolveArtifactCapabilities is the single seam the gates enforce
+// through: the caller's union on the run, via the store's
+// ResolveCapabilities — the v5 resolution (design.md: "Enforcement")
+// behind one method. The run is the resolution object: its own tags,
+// then its system's, then its group ancestors'. The RBAC redesign
+// swapped THIS function and only this function; the upload and delete
+// gates below name their action and tier and never touch resolution
+// themselves.
+func resolveArtifactCapabilities(
 	ctx context.Context,
-	roles RoleResolver,
+	caps CapabilityResolver,
 	subject string,
 	run store.Run,
-) (store.Role, error) {
-	var systemID, groupID *uuid.UUID
-	if run.System != nil {
-		systemID = &run.System.ID
-		groupID = run.System.GroupID
-	}
-	return roles.ResolveRole(ctx, subject, systemID, groupID)
+) (store.Resolution, error) {
+	return caps.ResolveCapabilities(ctx, subject, store.ObjectRef{Type: store.ObjectRun, ID: run.ID})
 }
 
 // scopePhrase names the scope a rejection is about, the same shape the
@@ -110,7 +106,7 @@ func scopePhrase(run store.Run) string {
 // never exists without bytes (D1/D2).
 type Handler struct {
 	runs      RunLookup
-	roles     RoleResolver
+	caps      CapabilityResolver
 	artifacts ArtifactWrites
 	sink      ArtifactSink
 	maxBytes  int64
@@ -119,10 +115,10 @@ type Handler struct {
 
 // NewHandler builds the handler; maxBytes <= 0 disables the cap (not
 // recommended).
-func NewHandler(runs RunLookup, roles RoleResolver, artifacts ArtifactWrites, sink ArtifactSink, maxBytes int64) *Handler {
+func NewHandler(runs RunLookup, caps CapabilityResolver, artifacts ArtifactWrites, sink ArtifactSink, maxBytes int64) *Handler {
 	return &Handler{
 		runs:      runs,
-		roles:     roles,
+		caps:      caps,
 		artifacts: artifacts,
 		sink:      sink,
 		maxBytes:  maxBytes,
@@ -166,9 +162,9 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
-	// D3: an artifact is a write to the run — editor-or-admin on the
-	// run's system. The bootstrap subject is exempt by construction (the
-	// dev stack's headless credential).
+	// The artifact upload gate (the confirmed mapping: upload artifacts
+	// belongs to the uploader tier). The bootstrap subject is exempt by
+	// construction (the dev stack's headless credential).
 	if subject != auth.BootstrapSubject {
 		if status, reason := h.authorizeUpload(r.Context(), subject, run); status != 0 {
 			writeJSONError(w, status, reason)
@@ -239,25 +235,28 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 	writeArtifactResponse(w, http.StatusCreated, artifact)
 }
 
-// authorizeUpload enforces D3's upload gate: editor-or-admin on the run's
-// system. The reason names the tier and the scope the way the timeseries
-// upload's does — the UI surfaces reasons verbatim.
+// authorizeUpload enforces the upload gate: the uploader tier on the run
+// (the confirmed mapping: upload artifacts belongs to uploader). The
+// reason names the tier and the scope the way the timeseries upload's
+// does — the UI surfaces reasons verbatim.
 func (h *Handler) authorizeUpload(ctx context.Context, subject string, run store.Run) (int, string) {
-	role, err := resolveArtifactRole(ctx, h.roles, subject, run)
+	res, err := resolveArtifactCapabilities(ctx, h.caps, subject, run)
 	if err != nil {
-		log.Printf("redata-server: resolving role for %v: %v", subject, err)
+		log.Printf("redata-server: resolving capabilities for %v: %v", subject, err)
 		return http.StatusInternalServerError, "role lookup failed"
 	}
-	if role.Rank() < store.RoleEditor.Rank() {
+	if !res.Has(store.CapUploadArtifact) {
 		return http.StatusForbidden, fmt.Sprintf(
-			"uploading an artifact requires the editor role%s", scopePhrase(run))
+			"uploading an artifact requires the uploader tier%s", scopePhrase(run))
 	}
 	return 0, ""
 }
 
-// authorizeDelete enforces D3's delete gate: the uploader always; admins
-// on the artifact's run's system; nobody else. The reason names both
-// paths the way the tag-management gate does.
+// authorizeDelete enforces the delete gate on the authorship axis (the
+// idiom the annotations amendment set, kept consistent across both
+// objects): the uploader always; the admin tier (or an instance admin) on
+// the artifact's run; nobody else. The reason names both paths the way
+// the tag-management gate does.
 func (h *Handler) authorizeDelete(
 	ctx context.Context,
 	subject string,
@@ -267,14 +266,14 @@ func (h *Handler) authorizeDelete(
 	if artifact.UploadedBy == subject {
 		return 0, ""
 	}
-	role, err := resolveArtifactRole(ctx, h.roles, subject, run)
+	res, err := resolveArtifactCapabilities(ctx, h.caps, subject, run)
 	if err != nil {
-		log.Printf("redata-server: resolving role for %v: %v", subject, err)
+		log.Printf("redata-server: resolving capabilities for %v: %v", subject, err)
 		return http.StatusInternalServerError, "role lookup failed"
 	}
-	if role.Rank() < store.RoleAdmin.Rank() {
+	if !res.HoldsTier(store.TierAdmin) {
 		return http.StatusForbidden, fmt.Sprintf(
-			"deleting an artifact requires being its uploader or the admin role%s",
+			"deleting an artifact requires being its uploader or the admin tier%s",
 			scopePhrase(run))
 	}
 	return 0, ""

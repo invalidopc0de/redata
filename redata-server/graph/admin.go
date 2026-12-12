@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/invalidopc0de/redata-server/graph/model"
 	"github.com/invalidopc0de/redata-server/internal/auth"
 	"github.com/invalidopc0de/redata-server/internal/store"
@@ -142,4 +143,109 @@ func objectTypeName(t store.ObjectType) string {
 	default:
 		return "object"
 	}
+}
+
+func (r *mutationResolver) resolveTagApplication(
+ctx context.Context,
+tagID string,
+objectType model.TaggableObject,
+objectID string,
+action string,
+) (store.RbacTag, store.ObjectType, uuid.UUID, error) {
+id, err := parseID(tagID, "tagId")
+if err != nil {
+	return store.RbacTag{}, "", uuid.UUID{}, err
+}
+objType, err := fromModelTaggable(objectType)
+if err != nil {
+	return store.RbacTag{}, "", uuid.UUID{}, err
+}
+targetID, err := parseID(objectID, "objectId")
+if err != nil {
+	return store.RbacTag{}, "", uuid.UUID{}, err
+}
+tag, err := r.RbacStore.GetTag(ctx, id)
+if err != nil {
+	if errors.Is(err, store.ErrNotFound) {
+		return store.RbacTag{}, "", uuid.UUID{}, errors.New("tag not found")
+	}
+	return store.RbacTag{}, "", uuid.UUID{}, internalError("getTag", err)
+}
+if err := r.authorizeTagApplication(ctx, tag, action); err != nil {
+	return store.RbacTag{}, "", uuid.UUID{}, err
+}
+exists, err := r.RbacStore.ObjectExists(ctx, store.ObjectRef{Type: objType, ID: targetID})
+if err != nil {
+	return store.RbacTag{}, "", uuid.UUID{}, internalError("objectExists", err)
+}
+if !exists {
+	return store.RbacTag{}, "", uuid.UUID{}, fmt.Errorf("%s not found", objectTypeName(objType))
+}
+return tag, objType, targetID, nil
+}
+func (r *queryResolver) probeModel(ctx context.Context, subject string, res store.Resolution) (*model.CapabilityProbe, error) {
+out := &model.CapabilityProbe{
+	Subject:      subject,
+	FullAccess:   res.FullAccess,
+	Tags:         []*model.ProbeTag{},
+	Tiers:        []*model.ProbeTier{},
+	Capabilities: []string{},
+}
+for _, t := range res.Tags {
+	tag := &model.ProbeTag{Name: t.Name}
+	if t.InheritedFrom != nil {
+		label, err := r.ancestorLabel(ctx, *t.InheritedFrom)
+		if err != nil {
+			return nil, err
+		}
+		tag.InheritedFrom = &label
+	}
+	out.Tags = append(out.Tags, tag)
+}
+for _, tier := range store.Tiers {
+	pt := &model.ProbeTier{
+		Tier:    toModelTier(tier),
+		Granted: res.HoldsTier(tier),
+		Grants:  []*model.ProbeGrant{},
+	}
+	for _, g := range res.Grants {
+		if g.Tier != tier {
+			continue
+		}
+		pt.Grants = append(pt.Grants, &model.ProbeGrant{
+			TagName:  g.TagName,
+			RoleName: g.RoleName,
+			Direct:   g.Direct,
+			Groups:   g.Groups,
+		})
+	}
+	out.Tiers = append(out.Tiers, pt)
+}
+for _, c := range res.CapabilityList() {
+	out.Capabilities = append(out.Capabilities, string(c))
+}
+return out, nil
+}
+func (r *queryResolver) ancestorLabel(ctx context.Context, ref store.ObjectRef) (string, error) {
+switch ref.Type {
+case store.ObjectRun:
+	if run, err := r.RunStore.GetRun(ctx, ref.ID); err == nil {
+		return "run: " + run.Name, nil
+	}
+case store.ObjectSystem:
+	if sys, err := r.SystemStore.GetSystem(ctx, ref.ID); err == nil {
+		return "system: " + sys.Name, nil
+	}
+case store.ObjectGroup:
+	groups, err := r.GroupStore.ListGroups(ctx)
+	if err != nil {
+		return "", internalError("listGroups", err)
+	}
+	for _, g := range groups {
+		if g.ID == ref.ID {
+			return "group: " + g.Name, nil
+		}
+	}
+}
+return string(ref.Type) + ": " + ref.ID.String(), nil
 }

@@ -50,11 +50,12 @@ type RunLookup interface {
 	GetRun(ctx context.Context, id uuid.UUID) (store.Run, error)
 }
 
-// RoleResolver is the RBAC seam the upload handler needs (auth design:
-// "Roles"): the subject's effective role on a system. The PostgreSQL
-// store's RoleStore satisfies it.
-type RoleResolver interface {
-	ResolveRole(ctx context.Context, subject string, systemID, groupID *uuid.UUID) (store.Role, error)
+// CapabilityResolver is the RBAC seam the upload handler needs (v5
+// design.md: "Enforcement"): the union resolution — the subject's roles
+// meet the object's tags' tier grants. The PostgreSQL store's RbacStore
+// satisfies it.
+type CapabilityResolver interface {
+	ResolveCapabilities(ctx context.Context, subject string, ref store.ObjectRef) (store.Resolution, error)
 }
 
 // JobWrites is the job-store slice the upload handler needs.
@@ -89,7 +90,7 @@ type JobQueue interface {
 type UploadHandler struct {
 	runs           RunLookup
 	jobs           JobWrites
-	roles          RoleResolver
+	caps           CapabilityResolver
 	sink           UploadSink
 	queue          JobQueue
 	maxUploadBytes int64
@@ -98,11 +99,11 @@ type UploadHandler struct {
 
 // NewUploadHandler builds the handler; maxUploadBytes <= 0 disables the cap
 // (not recommended).
-func NewUploadHandler(runs RunLookup, jobs JobWrites, roles RoleResolver, sink UploadSink, queue JobQueue, maxUploadBytes int64) *UploadHandler {
+func NewUploadHandler(runs RunLookup, jobs JobWrites, caps CapabilityResolver, sink UploadSink, queue JobQueue, maxUploadBytes int64) *UploadHandler {
 	return &UploadHandler{
 		runs:           runs,
 		jobs:           jobs,
-		roles:          roles,
+		caps:           caps,
 		sink:           sink,
 		queue:          queue,
 		maxUploadBytes: maxUploadBytes,
@@ -115,11 +116,13 @@ type uploadResponse struct {
 	Status string    `json:"status"`
 }
 
-// authorizeUpload checks the caller's effective role on the run's system
-// (the wall guarantees a subject on the API paths). It reports the HTTP
-// status and reason for a denial, or 0 when the write is granted. The
-// bootstrap subject is exempt by construction — the dev stack's headless
-// credential (the GraphQL surface's requireRole carries the same rule).
+// authorizeUpload checks the caller's union on the run (the wall
+// guarantees a subject on the API paths): the ingest push belongs to the
+// uploader tier (the confirmed capability mapping — ingest lineage starts
+// at upload). It reports the HTTP status and reason for a denial, or 0
+// when the write is granted. The bootstrap subject is exempt by
+// construction — the dev stack's headless credential (the GraphQL
+// surface's requireCapability carries the same rule).
 func (h *UploadHandler) authorizeUpload(r *http.Request, run store.Run) (int, string) {
 	subject, ok := auth.SubjectFromContext(r.Context())
 	if !ok {
@@ -128,24 +131,18 @@ func (h *UploadHandler) authorizeUpload(r *http.Request, run store.Run) (int, st
 	if subject == auth.BootstrapSubject {
 		return 0, ""
 	}
-	var systemID, groupID *uuid.UUID
-	systemName := ""
-	if run.System != nil {
-		systemID = &run.System.ID
-		groupID = run.System.GroupID
-		systemName = run.System.Name
-	}
-	role, err := h.roles.ResolveRole(r.Context(), subject, systemID, groupID)
+	res, err := h.caps.ResolveCapabilities(r.Context(), subject,
+		store.ObjectRef{Type: store.ObjectRun, ID: run.ID})
 	if err != nil {
-		log.Printf("redata-server: resolving role for %v: %v", subject, err)
+		log.Printf("redata-server: resolving capabilities for %v: %v", subject, err)
 		return http.StatusInternalServerError, "role lookup failed"
 	}
-	if role.Rank() < store.RoleEditor.Rank() {
+	if !res.Has(store.CapIngestPush) {
 		scope := " instance-wide"
-		if systemID != nil {
-			scope = fmt.Sprintf(" on system %q", systemName)
+		if run.System != nil {
+			scope = fmt.Sprintf(" on system %q", run.System.Name)
 		}
-		return http.StatusForbidden, fmt.Sprintf("uploading to a run requires the editor role%s", scope)
+		return http.StatusForbidden, fmt.Sprintf("uploading to a run requires the uploader tier%s", scope)
 	}
 	return 0, ""
 }
@@ -173,10 +170,10 @@ func (h *UploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	// RBAC (auth design: "Roles"): an upload is a write — the editor tier
-	// on the run's system. The REST surface answers 403 where the GraphQL
-	// surface answers an error; the reason rides the body verbatim either
-	// way.
+	// RBAC (v5 design.md): an upload is a write — the uploader tier on
+	// the run (the confirmed mapping: ingest lineage starts at upload).
+	// The REST surface answers 403 where the GraphQL surface answers an
+	// error; the reason rides the body verbatim either way.
 	if status, reason := h.authorizeUpload(r, run); status != 0 {
 		writeJSONError(w, status, reason)
 		return

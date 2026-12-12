@@ -164,21 +164,21 @@ func (f *fakeQueue) drained() []uuid.UUID {
 type uploadHarness struct {
 	runs   *fakeRuns
 	jobs   *fakeJobWrites
-	roles  *fakeRoles
+	caps   *fakeCaps
 	sink   *fakeSink
 	queue  *fakeQueue
 	server *httptest.Server
 }
 
-// fakeRoles is the RoleResolver seam's test double: one canned role for
-// every resolution.
-type fakeRoles struct {
-	role store.Role
-	err  error
+// fakeCaps is the CapabilityResolver seam's test double: one canned
+// resolution for every call (design.md: "Enforcement").
+type fakeCaps struct {
+	res store.Resolution
+	err error
 }
 
-func (f *fakeRoles) ResolveRole(_ context.Context, _ string, _, _ *uuid.UUID) (store.Role, error) {
-	return f.role, f.err
+func (f *fakeCaps) ResolveCapabilities(_ context.Context, _ string, _ store.ObjectRef) (store.Resolution, error) {
+	return f.res, f.err
 }
 
 // withTestSubject injects the subject the wall would have put on the
@@ -196,11 +196,11 @@ func newUploadHarness(t *testing.T, maxBytes int64) *uploadHarness {
 	h := &uploadHarness{
 		runs:  &fakeRuns{known: map[uuid.UUID]bool{}},
 		jobs:  newFakeJobWrites(),
-		roles: &fakeRoles{role: store.RoleAdmin},
+		caps:  &fakeCaps{res: store.Resolution{FullAccess: true}},
 		sink:  newFakeSink(),
 		queue: &fakeQueue{},
 	}
-	handler := NewUploadHandler(h.runs, h.jobs, h.roles, h.sink, h.queue, maxBytes)
+	handler := NewUploadHandler(h.runs, h.jobs, h.caps, h.sink, h.queue, maxBytes)
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/v1/runs/{runId}/timeseries", withTestSubject(auth.BootstrapSubject, handler))
 	h.server = httptest.NewServer(mux)
@@ -606,10 +606,10 @@ func TestUploadFieldBytesCap(t *testing.T) {
 	}
 }
 
-// TestAuthorizeUpload pins the REST surface's RBAC (auth design: "Roles"):
-// an upload is an editor write on the run's system; the reason names the
-// system; the bootstrap subject is exempt; a run with no system resolves
-// against the instance tier alone.
+// TestAuthorizeUpload pins the REST surface's RBAC (v5 design.md): an
+// upload is an uploader-tier write on the run (the confirmed mapping);
+// the reason names the system; the bootstrap subject is exempt; a run
+// with no system has no tags and resolves to nothing.
 func TestAuthorizeUpload(t *testing.T) {
 	sysID := uuid.New()
 	run := store.Run{System: &store.System{ID: sysID, Name: "launch pad"}}
@@ -617,46 +617,50 @@ func TestAuthorizeUpload(t *testing.T) {
 
 	cases := []struct {
 		name       string
-		role       store.Role
+		res        store.Resolution
 		subject    string
 		target     store.Run
 		wantStatus int
 		wantReason string
 	}{
 		{
-			name:       "a viewer is refused with the reason",
-			role:       store.RoleViewer,
+			name:       "a subject with no tiers is refused with the reason",
+			res:        store.Resolution{Subject: "alice"},
 			subject:    "alice",
 			target:     run,
 			wantStatus: http.StatusForbidden,
-			wantReason: `uploading to a run requires the editor role on system "launch pad"`,
+			wantReason: `uploading to a run requires the uploader tier on system "launch pad"`,
 		},
 		{
-			name:       "an editor passes",
-			role:       store.RoleEditor,
+			name: "an uploader-tier subject passes",
+			res: store.Resolution{
+				Subject:      "alice",
+				Tiers:        map[store.Tier]bool{store.TierUploader: true},
+				Capabilities: map[store.Capability]bool{store.CapIngestPush: true},
+			},
 			subject:    "alice",
 			target:     run,
 			wantStatus: 0,
 		},
 		{
 			name:       "the bootstrap subject is exempt",
-			role:       store.RoleNone,
+			res:        store.Resolution{Subject: auth.BootstrapSubject},
 			subject:    auth.BootstrapSubject,
 			target:     run,
 			wantStatus: 0,
 		},
 		{
-			name:       "a system-less run resolves instance-wide",
-			role:       store.RoleNone,
+			name:       "a system-less run has no tags and is refused",
+			res:        store.Resolution{Subject: "alice"},
 			subject:    "alice",
 			target:     ungrouped,
 			wantStatus: http.StatusForbidden,
-			wantReason: "uploading to a run requires the editor role instance-wide",
+			wantReason: "uploading to a run requires the uploader tier instance-wide",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h := &UploadHandler{roles: &fakeRoles{role: tc.role}}
+			h := &UploadHandler{caps: &fakeCaps{res: tc.res}}
 			req := httptest.NewRequest("POST", "/api/v1/runs/x/timeseries", nil)
 			req = req.WithContext(auth.WithSubject(req.Context(), tc.subject))
 			status, reason := h.authorizeUpload(req, tc.target)

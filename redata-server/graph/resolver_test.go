@@ -2074,219 +2074,173 @@ func TestRunChannelStatsResolverError(t *testing.T) {
 
 // ---- RBAC enforcement (auth design: "Roles") ----
 
-// fakeRoles is the RoleStore seam's test double for the enforcement pins:
-// ResolveRole and IsInstanceAdmin return canned answers (and record the
-// resolution target); the rest are inert — the enforcement paths never
-// reach them.
+// fakeRoles is the RoleStore seam's test double: the instance-admin
+// answer and the signed-in users list — what survives of the shipped
+// scoped-role table (migration 00013's instance rows; the scoped rows
+// were dropped with a loud warning list, migration 00022).
 type fakeRoles struct {
-	role    store.Role
 	isAdmin bool
-	err     error
-
-	calls       int
-	gotSystemID *uuid.UUID
-	gotGroupID  *uuid.UUID
-}
-
-func (f *fakeRoles) ResolveRole(_ context.Context, _ string, systemID, groupID *uuid.UUID) (store.Role, error) {
-	f.calls++
-	f.gotSystemID, f.gotGroupID = systemID, groupID
-	return f.role, f.err
 }
 
 func (f *fakeRoles) IsInstanceAdmin(_ context.Context, _ string) (bool, error) {
 	return f.isAdmin, nil
 }
 
-func (f *fakeRoles) SetRole(context.Context, string, store.RoleScopeType, *uuid.UUID, store.Role) error {
-	return nil
-}
-
-func (f *fakeRoles) ClearRole(context.Context, string, store.RoleScopeType, *uuid.UUID) error {
-	return nil
-}
-
-func (f *fakeRoles) ListSubjectRoles(context.Context, string) ([]store.RoleRow, error) {
-	return nil, nil
-}
-
 func (f *fakeRoles) ListAuthUsers(context.Context) ([]store.AuthUser, error) {
 	return []store.AuthUser{{Subject: "alice", Email: "alice@example.com", Name: "Alice"}}, nil
-}
-
-func (f *fakeRoles) RoleStates(context.Context, string) ([]store.RoleState, error) {
-	return nil, nil
 }
 
 func subjectCtx(subject string) context.Context {
 	return auth.WithSubject(context.Background(), subject)
 }
 
-func rolePtr(r model.Role) *model.Role { return &r }
+func newEnforcementRbac() *fakeRbacStore {
+	return &fakeRbacStore{
+		objects: map[store.ObjectRef]bool{},
+		holds:   map[uuid.UUID]bool{},
+	}
+}
 
-func TestCreateRunEnforcesEditorRole(t *testing.T) {
+func TestCreateRunEnforcesUploaderTier(t *testing.T) {
 	sysID := uuid.New()
-	grpID := uuid.New()
-	systems := &fakeSystems{systems: []store.System{{ID: sysID, Name: "pad", GroupID: &grpID}}}
+	systems := &fakeSystems{systems: []store.System{{ID: sysID, Name: "pad"}}}
 	runs := &fakeRuns{}
-	roles := &fakeRoles{role: store.RoleViewer}
-	r := &Resolver{SystemStore: systems, RunStore: runs, RoleStore: roles}
+	rbac := newEnforcementRbac()
+	r := &Resolver{SystemStore: systems, RunStore: runs, RbacStore: rbac}
 
 	_, err := r.Mutation().CreateRun(subjectCtx("alice"), model.NewRun{
 		Name:     "static fire #1",
 		SystemID: strPtr(sysID.String()),
 	})
-	if err == nil || !strings.Contains(err.Error(), `creating a run requires the editor role on system "pad"`) {
-		t.Fatalf("err = %v, want the editor-role reason naming the system", err)
+	if err == nil || !strings.Contains(err.Error(), `creating a run requires the uploader tier on system "pad"`) {
+		t.Fatalf("err = %v, want the uploader-tier reason naming the system", err)
 	}
-	// The resolution targets the run's system and its group — the walk's
-	// starting point.
-	if roles.gotSystemID == nil || *roles.gotSystemID != sysID {
-		t.Errorf("resolution system = %v, want %v", roles.gotSystemID, sysID)
-	}
-	if roles.gotGroupID == nil || *roles.gotGroupID != grpID {
-		t.Errorf("resolution group = %v, want %v", roles.gotGroupID, grpID)
+	// The resolution targets the system the run would land on (the run
+	// does not exist yet — the system carries the tags).
+	if rbac.gotRef.Type != store.ObjectSystem || rbac.gotRef.ID != sysID {
+		t.Errorf("resolution target = %v, want the system", rbac.gotRef)
 	}
 
-	roles.role = store.RoleEditor
+	rbac.res = store.Resolution{
+		Subject:      "alice",
+		Capabilities: map[store.Capability]bool{store.CapCreateRun: true},
+	}
 	if _, err := r.Mutation().CreateRun(subjectCtx("alice"), model.NewRun{
 		Name:     "static fire #2",
 		SystemID: strPtr(sysID.String()),
 	}); err != nil {
-		t.Fatalf("CreateRun as editor: %v", err)
+		t.Fatalf("CreateRun with the uploader tier: %v", err)
 	}
 }
 
-func TestDeleteRunEnforcesAdminRole(t *testing.T) {
+func TestDeleteRunEnforcesAdminTier(t *testing.T) {
 	runs := &fakeRuns{}
 	run, err := runs.CreateRun(testContext(), "hot fire #7", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles := &fakeRoles{role: store.RoleEditor}
-	r := &Resolver{RunStore: runs, RoleStore: roles}
+	roles := &fakeRoles{}
+	rbac := newEnforcementRbac()
+	r := &Resolver{RunStore: runs, RoleStore: roles, RbacStore: rbac}
 
 	_, err = r.Mutation().DeleteRun(subjectCtx("alice"), run.ID.String())
-	if err == nil || !strings.Contains(err.Error(), "deleting a run requires the admin role instance-wide") {
-		t.Fatalf("err = %v, want the admin-role reason", err)
+	if err == nil || !strings.Contains(err.Error(), "deleting a run requires the admin tier instance-wide") {
+		t.Fatalf("err = %v, want the admin-tier reason", err)
 	}
-	roles.role = store.RoleAdmin
+	roles.isAdmin = true
 	if ok, err := r.Mutation().DeleteRun(subjectCtx("alice"), run.ID.String()); err != nil || !ok {
-		t.Fatalf("DeleteRun as admin = (%v, %v), want (true, nil)", ok, err)
+		t.Fatalf("DeleteRun as instance admin = (%v, %v), want (true, nil)", ok, err)
 	}
 }
 
 func TestTagManagementIsAuthorOrAdmin(t *testing.T) {
-	// The REQ-ann.manage amendment (auth design: "Roles"): the author may
-	// always manage their own tag; admins manage tags on the tag's run's
-	// system; nobody else.
+	// The authorship axis (design.md): the author may always manage
+	// their own tag; the admin tier (or an instance admin) manages tags
+	// on the tag's run's system; nobody else.
+	sysID := uuid.New()
 	runs := &fakeRuns{}
-	run, err := runs.CreateRun(testContext(), "tag run", nil)
+	run, err := runs.CreateRun(testContext(), "tag run", &sysID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ann := &fakeAnnotationStore{}
-	roles := &fakeRoles{role: store.RoleEditor}
+	rbac := newEnforcementRbac()
 	r := &Resolver{
 		RunStore:        runs,
 		ChannelStore:    &fakeChannelStore{byRun: map[uuid.UUID][]store.TsChannel{}},
 		AnnotationStore: ann,
-		RoleStore:       roles,
+		RbacStore:       rbac,
 	}
 	alice := subjectCtx("alice")
 
+	// The reviewer tier places the tag (the confirmed mapping).
+	rbac.res = store.Resolution{
+		Subject:      "alice",
+		Tiers:        map[store.Tier]bool{store.TierReviewer: true},
+		Capabilities: map[store.Capability]bool{store.CapCreateAnnotation: true},
+	}
 	created, err := r.Mutation().CreateAnnotation(alice, model.AnnotationInput{
 		RunID: run.ID.String(),
 		Start: "2026-01-01T00:00:00Z",
 		Name:  "boot",
 	})
 	if err != nil {
-		t.Fatalf("CreateAnnotation as editor: %v", err)
+		t.Fatalf("CreateAnnotation with the reviewer tier: %v", err)
 	}
 
-	// A viewer who is not the author is refused — the reason names both
-	// paths (author, or admin on the run's system).
-	roles.role = store.RoleViewer
+	// A non-author without the admin tier is refused — the reason names
+	// both paths (author, or admin on the run's system).
+	rbac.res = store.Resolution{Subject: "bob"}
 	_, err = r.Mutation().UpdateAnnotation(subjectCtx("bob"), created.ID, strPtr("nope"), nil)
-	if err == nil || !strings.Contains(err.Error(), "managing this tag requires being its author or the admin role instance-wide") {
-		t.Fatalf("UpdateAnnotation as non-author viewer = %v, want the author-or-admin reason", err)
+	if err == nil || !strings.Contains(err.Error(), "managing this tag requires being its author or the admin tier on system") {
+		t.Fatalf("UpdateAnnotation as non-author = %v, want the author-or-admin reason", err)
 	}
 	_, err = r.Mutation().DeleteAnnotation(subjectCtx("bob"), created.ID)
-	if err == nil || !strings.Contains(err.Error(), "author or the admin role") {
-		t.Fatalf("DeleteAnnotation as non-author viewer = %v, want the author-or-admin reason", err)
+	if err == nil || !strings.Contains(err.Error(), "author or the admin tier") {
+		t.Fatalf("DeleteAnnotation as non-author = %v, want the author-or-admin reason", err)
 	}
 
-	// The author manages their own tag — role-independent.
+	// The author manages their own tag — tier-independent.
 	if _, err := r.Mutation().UpdateAnnotation(alice, created.ID, strPtr("renamed"), nil); err != nil {
 		t.Fatalf("UpdateAnnotation as author: %v", err)
 	}
 
-	// An admin on the run's system manages anyone's tag.
-	roles.role = store.RoleAdmin
+	// The admin tier manages anyone's tag.
+	rbac.res = store.Resolution{
+		Subject: "carol",
+		Tiers:   map[store.Tier]bool{store.TierAdmin: true},
+	}
 	if _, err := r.Mutation().DeleteAnnotation(subjectCtx("carol"), created.ID); err != nil {
-		t.Fatalf("DeleteAnnotation as admin: %v", err)
+		t.Fatalf("DeleteAnnotation as admin tier: %v", err)
 	}
 }
 
 func TestWriteTargetsBootstrapExemption(t *testing.T) {
-	// The bootstrap subject skips resolution entirely — a RoleStore that
-	// would error is never consulted (granting it a role row instead
-	// would collide with the first-admin seeding).
-	roles := &fakeRoles{err: errors.New("must not be consulted")}
-	r := &Resolver{SystemStore: &fakeSystems{}, RunStore: &fakeRuns{}, RoleStore: roles}
+	// The bootstrap subject skips resolution entirely — a RbacStore that
+	// would error is never consulted (granting it a grant instead would
+	// collide with the first-admin seeding).
+	rbac := newEnforcementRbac()
+	rbac.resErr = errors.New("must not be consulted")
+	r := &Resolver{SystemStore: &fakeSystems{}, RunStore: &fakeRuns{}, RbacStore: rbac}
 	if _, err := r.Mutation().CreateRun(subjectCtx(auth.BootstrapSubject), model.NewRun{Name: "x"}); err != nil {
 		t.Fatalf("CreateRun as bootstrap: %v", err)
 	}
-	if roles.calls != 0 {
-		t.Errorf("ResolveRole consulted %d times for the exempt subject", roles.calls)
+	if rbac.gotCalls != 0 {
+		t.Errorf("ResolveCapabilities consulted %d times for the exempt subject", rbac.gotCalls)
 	}
 }
 
 func TestRoleManagementRequiresInstanceAdmin(t *testing.T) {
-	sysID := uuid.New()
-	systems := &fakeSystems{systems: []store.System{{ID: sysID, Name: "pad"}}}
 	roles := &fakeRoles{}
-	r := &Resolver{
-		SystemStore: systems,
-		GroupStore:  &fakeGroups{},
-		RunStore:    &fakeRuns{},
-		RoleStore:   roles,
-	}
+	r := &Resolver{RoleStore: roles}
 	alice := subjectCtx("alice")
 
-	_, err := r.Mutation().SetRole(alice, "alice", model.RoleScopeSystem, strPtr(sysID.String()), rolePtr(model.RoleEditor))
-	if err == nil || !strings.Contains(err.Error(), "managing roles requires the instance admin role") {
-		t.Fatalf("SetRole err = %v, want the instance-admin reason", err)
-	}
-	_, err = r.Query().Users(alice)
-	if err == nil || !strings.Contains(err.Error(), "listing users requires the instance admin role") {
+	if _, err := r.Query().Users(alice); err == nil ||
+		!strings.Contains(err.Error(), "listing users requires the instance admin role") {
 		t.Fatalf("Users err = %v, want the instance-admin reason", err)
-	}
-	_, err = r.Query().Roles(alice, "alice")
-	if err == nil || !strings.Contains(err.Error(), "reading roles requires the instance admin role") {
-		t.Fatalf("Roles err = %v, want the instance-admin reason", err)
 	}
 
 	roles.isAdmin = true
-	// The scope must exist (the loud-reference convention).
-	_, err = r.Mutation().SetRole(alice, "alice", model.RoleScopeSystem, strPtr(uuid.New().String()), rolePtr(model.RoleEditor))
-	if err == nil || !strings.Contains(err.Error(), "system not found") {
-		t.Fatalf("SetRole(unknown system) err = %v, want 'system not found'", err)
-	}
-	_, err = r.Mutation().SetRole(alice, "nobody", model.RoleScopeSystem, strPtr(sysID.String()), rolePtr(model.RoleEditor))
-	if err == nil || !strings.Contains(err.Error(), "user not found") {
-		t.Fatalf("SetRole(unknown user) err = %v, want 'user not found'", err)
-	}
-	if ok, err := r.Mutation().SetRole(alice, "alice", model.RoleScopeSystem, strPtr(sysID.String()), rolePtr(model.RoleEditor)); err != nil || !ok {
-		t.Fatalf("SetRole = (%v, %v), want (true, nil)", ok, err)
-	}
-	// Clearing is idempotent — a null role removes the row.
-	if ok, err := r.Mutation().SetRole(alice, "alice", model.RoleScopeSystem, strPtr(sysID.String()), nil); err != nil || !ok {
-		t.Fatalf("SetRole(clear) = (%v, %v), want (true, nil)", ok, err)
-	}
-	if _, err := r.Query().Roles(alice, "nobody"); err == nil || !strings.Contains(err.Error(), "user not found") {
-		t.Fatalf("Roles(unknown) err = %v, want 'user not found'", err)
-	}
 	users, err := r.Query().Users(alice)
 	if err != nil || len(users) != 1 || users[0].Subject != "alice" {
 		t.Fatalf("Users = %v, %v, want the one signed-in user", users, err)
@@ -2311,9 +2265,7 @@ func TestMeReportsThePosture(t *testing.T) {
 	if err != nil || !me.IsAdmin {
 		t.Fatalf("Me(bootstrap) = (%v, %v), want isAdmin true", me, err)
 	}
-}
-
-// ---- Per-user state (auth design: "Per-user state") ----
+}// ---- Per-user state (auth design: "Per-user state") ----
 
 // fakeAuthState is the state-bundle seam's test double: one canned
 // bundle, and PutAuthState records what was written.

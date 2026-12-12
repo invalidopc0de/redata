@@ -133,7 +133,7 @@ describe('ReviewDeleteDialog', () => {
     deleteMock.mockResolvedValue({
       error: {
         message:
-          'deleting this review requires being its creator or the admin role instance-wide',
+          'deleting this review requires being its creator or the admin tier instance-wide',
       },
     });
     const { onDeleted } = harness();
@@ -141,7 +141,7 @@ describe('ReviewDeleteDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Delete$/ }));
 
     expect(
-      await screen.findByText(/requires being its creator or the admin role/),
+      await screen.findByText(/requires being its creator or the admin tier/),
     ).toBeTruthy();
     expect(onDeleted).not.toHaveBeenCalled();
   });

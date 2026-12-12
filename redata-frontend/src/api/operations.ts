@@ -40,8 +40,6 @@ import type {
   PutStateMutationVariables,
   RevokeApiTokenMutation,
   RevokeApiTokenMutationVariables,
-  RolesQuery,
-  RolesQueryVariables,
   ReviewQuery,
   ReviewQueryVariables,
   ReviewsQuery,
@@ -60,8 +58,6 @@ import type {
   RunsQueryVariables,
   SeriesQuery,
   SeriesQueryVariables,
-  SetRoleMutation,
-  SetRoleMutationVariables,
   SetRunPropertyMutation,
   SetRunPropertyMutationVariables,
   SystemsQuery,
@@ -589,38 +585,6 @@ export const usersQuery: TypedDocumentNode<UsersQuery, UsersQueryVariables> = gq
       email
       name
     }
-  }
-`;
-
-export const rolesQuery: TypedDocumentNode<RolesQuery, RolesQueryVariables> = gql`
-  query Roles($subject: ID!) {
-    roles(subject: $subject) {
-      scopeType
-      scopeId
-      role
-      effectiveRole
-      inheritedFromType
-      inheritedFromId
-    }
-  }
-`;
-
-export const setRoleDocument: TypedDocumentNode<
-  SetRoleMutation,
-  SetRoleMutationVariables
-> = gql`
-  mutation SetRole(
-    $subject: ID!
-    $scopeType: RoleScope!
-    $scopeId: ID
-    $role: Role
-  ) {
-    setRole(
-      subject: $subject
-      scopeType: $scopeType
-      scopeId: $scopeId
-      role: $role
-    )
   }
 `;
 

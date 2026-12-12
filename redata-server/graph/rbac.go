@@ -5,82 +5,135 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/google/uuid"
 	"github.com/invalidopc0de/redata-server/internal/auth"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
 
-// The RBAC enforcement (auth design: "Roles"). The design places
-// enforcement in the resolvers, and that is where it lives: the wall's
-// middleware answers authentication (the 401), but authorization depends
-// on the write's target — the run's system, the tag's run, the tag's
-// author — which only the resolver knows after loading the entity. Reads
-// stay open to any signed-in user (the wall is the read gate); these
-// helpers gate the writes and management operations the matrix lists.
+// The RBAC enforcement (v5 design.md: "Enforcement"). The resolvers
+// resolve: the user's roles (direct attachments + mirrored group claims)
+// → the object's tags (inherited) → tier grants → the union of
+// capabilities. One named seam per check, the way resolveArtifactRole is
+// for artifacts: every gate below runs through resolveCapabilities, and
+// the /admin probe runs the same resolution — what an admin sees is
+// literally what enforcement does, not a second opinion about it.
+//
+// Enforcement lives in the resolvers: the wall's middleware answers
+// authentication (the 401), but authorization depends on the write's
+// target — the run's system, the tag's run, the tag's author — which only
+// the resolver knows after loading the entity. Reads stay open to any
+// signed-in user (the wall is the read gate).
 
-// writeTarget is the scope a write lands on: the system it belongs to, or
-// the zero target for a write with no system (an unassigned run), which
-// resolves against the instance tier alone. SystemName rides along for the
+// writeTarget is the scope a write lands on: the object the union
+// resolves against — a run carries its own tags plus its system's and its
+// group ancestors' — or the instance-wide flag for a write with no
+// system, which has no tags to resolve and falls to the instance admin
+// (the untagged admin-only rule). SystemName rides along for the
 // rejection reason: the UI surfaces reasons verbatim (the announcement
-// idiom), so the reason names the system the caller is missing the role on.
+// idiom), so the reason names the system the caller is missing the tier on.
 type writeTarget struct {
-	SystemID   *uuid.UUID
-	GroupID    *uuid.UUID
+	Object     store.ObjectRef
+	Instance   bool
 	SystemName string
 }
 
 // instanceWide is the target of a write with no system.
-var instanceWide = writeTarget{}
+var instanceWide = writeTarget{Instance: true}
 
 func (t writeTarget) phrase() string {
-	if t.SystemID == nil {
+	if t.Instance {
 		return " instance-wide"
 	}
 	return fmt.Sprintf(" on system %q", t.SystemName)
 }
 
-// targetForRun derives the write target from a loaded run.
+// targetForRun derives the write target from a loaded run: the run is the
+// resolution object (its tags, then its system's, then its groups').
 func targetForRun(run store.Run) writeTarget {
 	if run.System == nil {
 		return instanceWide
 	}
 	return writeTarget{
-		SystemID:   &run.System.ID,
-		GroupID:    run.System.GroupID,
+		Object:     store.ObjectRef{Type: store.ObjectRun, ID: run.ID},
 		SystemName: run.System.Name,
 	}
 }
 
-// requireRole resolves the caller's effective role on the target and
-// rejects writes the matrix does not grant. The reason rides the error for
-// the UI to surface verbatim.
-//
-// The bootstrap subject is the dev stack's headless credential
-// (REDATA_BOOTSTRAP_TOKEN): exempt by construction. Granting it a role row
-// instead would collide with the first-admin seeding, which counts instance
-// admins before granting one.
-func (r *Resolver) requireRole(ctx context.Context, target writeTarget, need store.Role, action string) error {
-	subject, ok := auth.SubjectFromContext(ctx)
-	if !ok {
-		return errors.New("unauthenticated")
+// targetForSystem derives the write target from a system (a run creation
+// aimed at it — the run does not exist yet, so the system is the object).
+func targetForSystem(sys store.System) writeTarget {
+	return writeTarget{
+		Object:     store.ObjectRef{Type: store.ObjectSystem, ID: sys.ID},
+		SystemName: sys.Name,
 	}
-	if subject == auth.BootstrapSubject {
-		return nil
-	}
-	role, err := r.RoleStore.ResolveRole(ctx, subject, target.SystemID, target.GroupID)
-	if err != nil {
-		return internalError("resolveRole", err)
-	}
-	if role.Rank() >= need.Rank() {
-		return nil
-	}
-	return fmt.Errorf("%s requires the %s role%s", action, need, target.phrase())
 }
 
-// requireInstanceAdmin gates the role-management surface: the roles query,
-// the users list, setRole, and system creation. The matrix's admin is the
-// instance tier (migration 00013) — the panel is a global surface, and
-// scoped role management is a deferred refinement.
+// resolveCapabilities is the union resolution every check runs through.
+// The bootstrap subject is the dev stack's headless credential
+// (REDATA_BOOTSTRAP_TOKEN): exempt by construction — granting it a grant
+// instead would collide with the first-admin seeding, which counts
+// instance admins before granting one. A write with no system has no
+// tags: only the instance admin passes (the untagged admin-only rule).
+// Otherwise the store resolves the subject's roles against the object's
+// effective tags — and the instance-admin posture resolves inside the
+// store (FullAccess).
+func (r *Resolver) resolveCapabilities(ctx context.Context, target writeTarget) (store.Resolution, error) {
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return store.Resolution{}, errors.New("unauthenticated")
+	}
+	if subject == auth.BootstrapSubject {
+		return store.Resolution{Subject: subject, FullAccess: true}, nil
+	}
+	if target.Instance {
+		isAdmin, err := r.RoleStore.IsInstanceAdmin(ctx, subject)
+		if err != nil {
+			return store.Resolution{}, internalError("isInstanceAdmin", err)
+		}
+		if isAdmin {
+			return store.Resolution{Subject: subject, FullAccess: true}, nil
+		}
+		return store.Resolution{Subject: subject}, nil
+	}
+	res, err := r.RbacStore.ResolveCapabilities(ctx, subject, target.Object)
+	if err != nil {
+		return store.Resolution{}, internalError("resolveCapabilities", err)
+	}
+	return res, nil
+}
+
+// requireCapability is the named seam the write gates enforce through:
+// the caller's union on the target must grant the capability, or the
+// write is rejected. The reason names the capability's home tier and the
+// scope — the UI surfaces it verbatim.
+func (r *Resolver) requireCapability(ctx context.Context, target writeTarget, need store.Capability, action string) error {
+	res, err := r.resolveCapabilities(ctx, target)
+	if err != nil {
+		return err
+	}
+	if res.Has(need) {
+		return nil
+	}
+	return fmt.Errorf("%s requires the %s tier%s", action, capabilityTier(need), target.phrase())
+}
+
+// requireAdminTier gates the writes the confirmed mapping lists under no
+// tier's additions but the shipped surface gates at admin: snapshot
+// capture. A capture can span runs — every captured run's system must
+// hold the admin tier (the shipped conservative reading).
+func (r *Resolver) requireAdminTier(ctx context.Context, target writeTarget, action string) error {
+	res, err := r.resolveCapabilities(ctx, target)
+	if err != nil {
+		return err
+	}
+	if res.HoldsTier(store.TierAdmin) {
+		return nil
+	}
+	return fmt.Errorf("%s requires the admin tier%s", action, target.phrase())
+}
+
+// requireInstanceAdmin gates the role-management surface: the roles
+// query, the users list, and system creation. The matrix's admin is the
+// instance tier (migration 00013) — the panel is a global surface.
 func (r *Resolver) requireInstanceAdmin(ctx context.Context, action string) error {
 	subject, ok := auth.SubjectFromContext(ctx)
 	if !ok {
@@ -99,10 +152,28 @@ func (r *Resolver) requireInstanceAdmin(ctx context.Context, action string) erro
 	return nil
 }
 
-// authorizeTagManagement enforces the REQ-ann.manage amendment (auth
-// design: "Roles"): the author may always manage their own tag; admins
-// manage tags on the tag's run's system; nobody else. Tags with no author
-// (created before RBAC) are admin-manageable only.
+// capabilityTier names the tier a capability's reason cites — the
+// mapping's home for it: annotations and reviews belong to reviewer, the
+// upload chain to uploader, the run writes to editor, the deletions and
+// management to admin.
+func capabilityTier(need store.Capability) store.Tier {
+	switch need {
+	case store.CapCreateAnnotation, store.CapReviewLifecycle:
+		return store.TierReviewer
+	case store.CapIngestPush, store.CapUploadArtifact, store.CapCreateRun:
+		return store.TierUploader
+	case store.CapRenameRun, store.CapRunProperties:
+		return store.TierEditor
+	default:
+		return store.TierAdmin
+	}
+}
+
+// authorizeTagManagement enforces the authorship axis (design.md: the
+// REQ-ann.manage amendment): the author may always manage their own tag;
+// the admin tier (or an instance admin) manages tags on the tag's run's
+// system; nobody else. Tags with no author (created before RBAC) are
+// admin-manageable only.
 func (r *Resolver) authorizeTagManagement(ctx context.Context, ann store.Annotation, action string) error {
 	subject, ok := auth.SubjectFromContext(ctx)
 	if !ok {
@@ -124,21 +195,21 @@ func (r *Resolver) authorizeTagManagement(ctx context.Context, ann store.Annotat
 		return internalError("getRun", err)
 	}
 	target := targetForRun(run)
-	role, err := r.RoleStore.ResolveRole(ctx, subject, target.SystemID, target.GroupID)
+	res, err := r.resolveCapabilities(ctx, target)
 	if err != nil {
-		return internalError("resolveRole", err)
+		return err
 	}
-	if role.Rank() < store.RoleAdmin.Rank() {
-		return fmt.Errorf("%s requires being its author or the admin role%s", action, target.phrase())
+	if !res.HoldsTier(store.TierAdmin) {
+		return fmt.Errorf("%s requires being its author or the admin tier%s", action, target.phrase())
 	}
 	return nil
 }
 
 // authorizeReviewDeletion enforces the reviews design A5 gate: the
-// creator may always delete their own review; admins delete reviews on
-// the review's run's system; nobody else. Reviews with no creator (created
-// before authorship existed) are admin-deletable only — the safe reading
-// of a missing author.
+// creator may always delete their own review; the admin tier (or an
+// instance admin) deletes reviews on the review's run's system; nobody
+// else. Reviews with no creator (created before authorship existed) are
+// admin-deletable only — the safe reading of a missing author.
 func (r *Resolver) authorizeReviewDeletion(ctx context.Context, review store.Review, action string) error {
 	subject, ok := auth.SubjectFromContext(ctx)
 	if !ok {
@@ -160,18 +231,19 @@ func (r *Resolver) authorizeReviewDeletion(ctx context.Context, review store.Rev
 		return internalError("getRun", err)
 	}
 	target := targetForRun(run)
-	role, err := r.RoleStore.ResolveRole(ctx, subject, target.SystemID, target.GroupID)
+	res, err := r.resolveCapabilities(ctx, target)
 	if err != nil {
-		return internalError("resolveRole", err)
+		return err
 	}
-	if role.Rank() < store.RoleAdmin.Rank() {
-		return fmt.Errorf("%s requires being its creator or the admin role%s", action, target.phrase())
+	if !res.HoldsTier(store.TierAdmin) {
+		return fmt.Errorf("%s requires being its creator or the admin tier%s", action, target.phrase())
 	}
 	return nil
 }
 
 // userExists reports whether the subject has signed in at least once (the
-// loud-reference convention for setRole and the roles query).
+// loud-reference convention for the role-member writes and the users
+// list).
 func (r *Resolver) userExists(ctx context.Context, subject string) (bool, error) {
 	users, err := r.RoleStore.ListAuthUsers(ctx)
 	if err != nil {

@@ -540,16 +540,16 @@ func TestReviewQueries(t *testing.T) {
 
 func TestDeleteReviewIsCreatorOrAdmin(t *testing.T) {
 	// reviews design A5: the creator may always delete their own review;
-	// admins delete reviews on the review's run's system; nobody else.
-	// Reviews with no author (created before authorship existed) are
-	// admin-deletable only.
+	// the admin tier (or an instance admin) deletes reviews on the
+	// review's run's system; nobody else. Reviews with no author (created
+	// before authorship existed) are admin-deletable only.
 	runs := &fakeRuns{}
 	run, err := runs.CreateRun(testContext(), "review run", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	reviews := &fakeReviewStore{}
-	roles := &fakeRoles{role: store.RoleViewer}
+	roles := &fakeRoles{}
 	r := &Resolver{
 		RunStore:    runs,
 		ReviewStore: reviews,
@@ -557,6 +557,9 @@ func TestDeleteReviewIsCreatorOrAdmin(t *testing.T) {
 	}
 
 	alice := subjectCtx("alice")
+	// The instance admin seeds the reviews (the lifecycle gate is the
+	// reviewer tier; the instance admin holds every capability).
+	roles.isAdmin = true
 	created, err := r.Mutation().CreateReview(alice, model.CreateReviewInput{
 		RunID: run.ID.String(), Name: "post-flight",
 	})
@@ -567,31 +570,33 @@ func TestDeleteReviewIsCreatorOrAdmin(t *testing.T) {
 	if created.CreatedBy == nil || *created.CreatedBy != "alice" {
 		t.Errorf("createdBy = %v, want the creator's subject", created.CreatedBy)
 	}
+	roles.isAdmin = false
 
-	// A viewer who is not the creator is refused — the reason names both
+	// A subject who is not the creator is refused — the reason names both
 	// paths (creator, or admin on the run's system).
 	_, err = r.Mutation().DeleteReview(subjectCtx("bob"), created.ID)
 	if err == nil || !strings.Contains(err.Error(),
-		"deleting this review requires being its creator or the admin role instance-wide") {
-		t.Fatalf("DeleteReview as non-creator viewer = %v, want the creator-or-admin reason", err)
+		"deleting this review requires being its creator or the admin tier instance-wide") {
+		t.Fatalf("DeleteReview as non-creator = %v, want the creator-or-admin reason", err)
 	}
 
-	// The creator deletes their own review — role-independent.
+	// The creator deletes their own review — tier-independent.
 	if ok, err := r.Mutation().DeleteReview(alice, created.ID); err != nil || !ok {
 		t.Fatalf("DeleteReview as creator = (%v, %v), want (true, nil)", ok, err)
 	}
 
 	// An admin deletes anyone's review.
+	roles.isAdmin = true
 	other, err := r.Mutation().CreateReview(alice, model.CreateReviewInput{
 		RunID: run.ID.String(), Name: "static fire",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	roles.role = store.RoleAdmin
 	if ok, err := r.Mutation().DeleteReview(subjectCtx("carol"), other.ID); err != nil || !ok {
 		t.Fatalf("DeleteReview as admin = (%v, %v), want (true, nil)", ok, err)
 	}
+	roles.isAdmin = false
 
 	// A no-author review (the NULL backfill) is admin-deletable only, and
 	// the bootstrap subject is exempt by construction (the dev stack's
@@ -602,13 +607,61 @@ func TestDeleteReviewIsCreatorOrAdmin(t *testing.T) {
 		Metadata: []byte("{}"), SchemaVersion: 1,
 	}
 	reviews.reviews = append(reviews.reviews, legacy)
-	roles.role = store.RoleViewer
 	if _, err := r.Mutation().DeleteReview(subjectCtx("bob"), legacy.ID.String()); err == nil ||
-		!strings.Contains(err.Error(), "creator or the admin role") {
-		t.Fatalf("DeleteReview of a no-author review as viewer = %v, want the creator-or-admin reason", err)
+		!strings.Contains(err.Error(), "creator or the admin tier") {
+		t.Fatalf("DeleteReview of a no-author review as non-admin = %v, want the creator-or-admin reason", err)
 	}
 	if ok, err := r.Mutation().DeleteReview(testContext(), legacy.ID.String()); err != nil || !ok {
 		t.Fatalf("DeleteReview as bootstrap = (%v, %v), want (true, nil)", ok, err)
+	}
+}
+
+func TestReviewLifecycleEnforcesReviewerTier(t *testing.T) {
+	// The confirmed mapping: reviewer creates, records, and finishes
+	// reviews — the lifecycle is a reviewer-tier write on the review's
+	// run.
+	sysID := uuid.New()
+	runs := &fakeRuns{}
+	run, err := runs.CreateRun(testContext(), "lifecycle run", &sysID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviews := &fakeReviewStore{}
+	rbac := newEnforcementRbac()
+	r := &Resolver{RunStore: runs, ReviewStore: reviews, RbacStore: rbac}
+
+	alice := subjectCtx("alice")
+	_, err = r.Mutation().CreateReview(alice, model.CreateReviewInput{
+		RunID: run.ID.String(), Name: "post-flight",
+	})
+	if err == nil || !strings.Contains(err.Error(), "creating a review requires the reviewer tier on system") {
+		t.Fatalf("CreateReview without the tier = %v, want the reviewer-tier reason", err)
+	}
+
+	rbac.res = store.Resolution{
+		Subject:      "alice",
+		Tiers:        map[store.Tier]bool{store.TierReviewer: true},
+		Capabilities: map[store.Capability]bool{store.CapReviewLifecycle: true},
+	}
+	created, err := r.Mutation().CreateReview(alice, model.CreateReviewInput{
+		RunID: run.ID.String(), Name: "post-flight",
+	})
+	if err != nil {
+		t.Fatalf("CreateReview with the reviewer tier: %v", err)
+	}
+
+	// Recording and finishing are the same tier's write.
+	rbac.res = store.Resolution{Subject: "bob"}
+	_, err = r.Mutation().RecordCheckResult(subjectCtx("bob"), model.RecordCheckResultInput{
+		ReviewID: created.ID, Verification: "structural", Check: "thrust",
+		Status: model.CheckStatusPass,
+	})
+	if err == nil || !strings.Contains(err.Error(), "recording a check requires the reviewer tier on system") {
+		t.Fatalf("RecordCheckResult without the tier = %v, want the reviewer-tier reason", err)
+	}
+	_, err = r.Mutation().FinishReview(subjectCtx("bob"), created.ID, model.ReviewVerdictPass, nil)
+	if err == nil || !strings.Contains(err.Error(), "finishing a review requires the reviewer tier on system") {
+		t.Fatalf("FinishReview without the tier = %v, want the reviewer-tier reason", err)
 	}
 }
 

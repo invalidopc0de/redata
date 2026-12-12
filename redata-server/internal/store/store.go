@@ -591,55 +591,18 @@ type AuthTokenStore interface {
 	RevokeApiToken(ctx context.Context, subject string, id uuid.UUID) (bool, error)
 }
 
-// Role is a RBAC role (auth design: "Roles"). The matrix: viewer reads
-// (the wall is already the read gate), editor writes scoped to their
-// systems, admin adds role management, run delete, and tag management.
-type Role string
-
-const (
-	// RoleNone is the absence of a role — viewer-equivalent read-only.
-	RoleNone Role = ""
-	// RoleViewer reads everything the wall lets them reach.
-	RoleViewer Role = "viewer"
-	// RoleEditor writes scoped to the systems they hold editor or admin on.
-	RoleEditor Role = "editor"
-	// RoleAdmin adds role management, run delete, and tag management.
-	RoleAdmin Role = "admin"
-)
-
-// Rank orders the roles for the matrix's "at least" checks:
-// none < viewer < editor < admin.
-func (r Role) Rank() int {
-	switch r {
-	case RoleViewer:
-		return 1
-	case RoleEditor:
-		return 2
-	case RoleAdmin:
-		return 3
-	default:
-		return 0
-	}
-}
-
-// RoleScopeType is the tier a role row is set at (migration 00013): the
-// instance tier is global (the matrix's admin), a group tier inherits down
-// the recursive subtree, a system tier overrides the inherited role for
-// that system.
-type RoleScopeType string
-
-const (
-	RoleScopeInstance RoleScopeType = "instance"
-	RoleScopeGroup    RoleScopeType = "group"
-	RoleScopeSystem   RoleScopeType = "system"
-)
-
-// RoleRow is one role assignment: the subject's role at one scope.
-type RoleRow struct {
-	Subject   string
-	Role      Role
-	ScopeType RoleScopeType
-	ScopeID   *uuid.UUID // nil for the instance scope
+// RoleStore persists what survives of the shipped scoped-role table
+// (migration 00013): the instance-tier admin rows — the first-admin
+// seeding's rows and the role-management gate — and the signed-in users
+// list. The scoped matrix itself is superseded by the v5 model's RbacStore
+// (design.md); the group- and system-scoped rows were dropped with a loud
+// warning list (migration 00022).
+type RoleStore interface {
+	// ListAuthUsers returns the signed-in users ordered by display name.
+	ListAuthUsers(ctx context.Context) ([]AuthUser, error)
+	// IsInstanceAdmin reports whether the subject holds the instance-tier
+	// admin role — the role-management gate (the matrix's admin).
+	IsInstanceAdmin(ctx context.Context, subject string) (bool, error)
 }
 
 // AuthUser is a user who has signed in at least once (the users list —
@@ -649,51 +612,6 @@ type AuthUser struct {
 	Subject string
 	Email   string
 	Name    string
-}
-
-// RoleState is one scope's resolution for one subject (the roles query's
-// row): the role set directly at the scope, the resolved effective role,
-// and where the effective role comes from. FromType is the zero value when
-// the role is set here or when there is no role at all.
-type RoleState struct {
-	ScopeType RoleScopeType
-	ScopeID   *uuid.UUID // nil for the instance scope
-	Role      Role
-	Effective Role
-	FromType  RoleScopeType
-	FromID    *uuid.UUID
-}
-
-// RoleStore persists the role rows (auth design: "Roles") and resolves a
-// subject's effective role. The resolution order: the system's own row
-// wins, else the nearest ancestor group with a row (walking up from the
-// system's group), else the instance row, else none.
-type RoleStore interface {
-	// SetRole upserts the subject's role at one scope. The instance scope
-	// carries no scope id; group and system scopes must name an existing
-	// group/system (the resolver checks — the scope is polymorphic and
-	// carries no foreign key, migration 00013).
-	SetRole(ctx context.Context, subject string, scopeType RoleScopeType, scopeID *uuid.UUID, role Role) error
-	// ClearRole removes the role row at one scope. Idempotent: clearing a
-	// scope that carries no row is not an error.
-	ClearRole(ctx context.Context, subject string, scopeType RoleScopeType, scopeID *uuid.UUID) error
-	// ListSubjectRoles returns every role row of one subject.
-	ListSubjectRoles(ctx context.Context, subject string) ([]RoleRow, error)
-	// ListAuthUsers returns the signed-in users ordered by display name.
-	ListAuthUsers(ctx context.Context) ([]AuthUser, error)
-	// IsInstanceAdmin reports whether the subject holds the instance-tier
-	// admin role — the role-management gate (the matrix's admin).
-	IsInstanceAdmin(ctx context.Context, subject string) (bool, error)
-	// ResolveRole returns the subject's effective role on a system: the
-	// system row, else the nearest ancestor group's, else the instance
-	// row, else none. systemID nil (a write target with no system)
-	// resolves against the instance tier alone; groupID is the system's
-	// group (nil when the system is ungrouped).
-	ResolveRole(ctx context.Context, subject string, systemID, groupID *uuid.UUID) (Role, error)
-	// RoleStates returns the subject's state for every scope — the
-	// instance row, then each group, then each system (the roles query's
-	// contract; the panel assembles names and tree order client-side).
-	RoleStates(ctx context.Context, subject string) ([]RoleState, error)
 }
 
 // AuthState is the per-user state bundle (auth design: "Per-user state"):
