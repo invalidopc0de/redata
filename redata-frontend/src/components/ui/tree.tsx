@@ -165,6 +165,9 @@ export function TreeRow({
   rowProps,
 }: TreeRowProps) {
   return (
+    // The keyboard model lives on the tree container — useTreeNav owns the
+    // focused row's keys — so the row shell carries the click guard only.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events
     <div
       {...rowProps}
       data-slot="tree-row"
