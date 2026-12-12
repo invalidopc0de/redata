@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -86,6 +87,10 @@ type AuthStore interface {
 	DeleteAuthSessionsBySubject(ctx context.Context, subject string) error
 	CountInstanceAdmins(ctx context.Context) (int, error)
 	GrantInstanceAdmin(ctx context.Context, subject string) error
+	// MirrorGroups replaces the subject's mirrored Keycloak group names
+	// with the names the login's claims carried (the RBAC model: group
+	// membership lives in Keycloak; re:Data mirrors names only).
+	MirrorGroups(ctx context.Context, subject string, names []string) error
 }
 
 // Service is the relying party: the provider and verifier from discovery,
@@ -262,12 +267,30 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the identity provider returned no subject", http.StatusBadGateway)
 		return
 	}
+	// The group-claim mirroring (RBAC design: "The model"): Keycloak's
+	// group-membership mapper carries the user's group names under
+	// "groups", and re:Data mirrors the names it sees — membership
+	// itself stays in Keycloak. The claim is parsed apart from the core
+	// claims so a shape it does not carry (or a mapper that misshapes
+	// it) cannot break the sign-in.
+	var rawClaims map[string]json.RawMessage
+	if err := idToken.Claims(&rawClaims); err != nil {
+		rawClaims = nil
+	}
+	groups := groupNamesFromClaims(rawClaims)
 
 	ctx := r.Context()
 	if err := s.store.UpsertAuthUser(ctx, claims.Subject, claims.Email, claims.Name); err != nil {
 		log.Printf("redata-server: upsert auth user: %v", err)
 		http.Error(w, "sign-in failed", http.StatusInternalServerError)
 		return
+	}
+	// The mirror replaces the subject's names on every login — the claim
+	// is the source of truth, so an absent or emptied claim clears them.
+	// A mirroring failure degrades the group-claim posture until the next
+	// login; like the admin seeding, it does not block the sign-in.
+	if err := s.store.MirrorGroups(ctx, claims.Subject, groups); err != nil {
+		log.Printf("redata-server: mirroring group claims: %v", err)
 	}
 	s.seedAdmin(ctx, claims.Subject, claims.Email)
 
@@ -377,6 +400,30 @@ func (s *Service) BackChannelLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
+}
+
+// groupNamesFromClaims pulls the "groups" claim out of a verified ID
+// token's raw claims. Keycloak's group-membership mapper emits a JSON
+// array of group names; a single string is accepted too (a hand-rolled
+// mapper's shape), and anything else — absent, malformed, a nested
+// object — reads as no groups. Pure, so the parsing pins need no token.
+func groupNamesFromClaims(raw map[string]json.RawMessage) []string {
+	if raw == nil {
+		return nil
+	}
+	value, ok := raw["groups"]
+	if !ok {
+		return nil
+	}
+	var names []string
+	if err := json.Unmarshal(value, &names); err == nil {
+		return names
+	}
+	var one string
+	if err := json.Unmarshal(value, &one); err == nil && one != "" {
+		return []string{one}
+	}
+	return nil
 }
 
 // seedAdmin applies the first-admin rule (auth design): REDATA_ADMIN_EMAIL

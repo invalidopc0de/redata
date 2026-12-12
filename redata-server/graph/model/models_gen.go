@@ -62,6 +62,14 @@ type Blob struct {
 	DataLocation string     `json:"data_location"`
 }
 
+type CapabilityProbe struct {
+	Subject      string       `json:"subject"`
+	FullAccess   bool         `json:"fullAccess"`
+	Tags         []*ProbeTag  `json:"tags"`
+	Tiers        []*ProbeTier `json:"tiers"`
+	Capabilities []string     `json:"capabilities"`
+}
+
 type CreateReviewInput struct {
 	RunID         string  `json:"runId"`
 	Name          string  `json:"name"`
@@ -164,7 +172,48 @@ type PlotSnapshotInput struct {
 	ZoomTo     *string  `json:"zoomTo,omitempty"`
 }
 
+type ProbeGrant struct {
+	TagName  string   `json:"tagName"`
+	RoleName string   `json:"roleName"`
+	Direct   bool     `json:"direct"`
+	Groups   []string `json:"groups"`
+}
+
+type ProbeTag struct {
+	Name          string  `json:"name"`
+	InheritedFrom *string `json:"inheritedFrom,omitempty"`
+}
+
+type ProbeTier struct {
+	Tier    Tier          `json:"tier"`
+	Granted bool          `json:"granted"`
+	Grants  []*ProbeGrant `json:"grants"`
+}
+
 type Query struct {
+}
+
+type RbacRole struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type RbacRoleMember struct {
+	RoleID string     `json:"roleId"`
+	Kind   MemberKind `json:"kind"`
+	Member string     `json:"member"`
+}
+
+type RbacTag struct {
+	ID    string    `json:"id"`
+	Name  string    `json:"name"`
+	Owner *RbacRole `json:"owner"`
+}
+
+type RbacTagGrant struct {
+	TagID string    `json:"tagId"`
+	Tier  Tier      `json:"tier"`
+	Role  *RbacRole `json:"role"`
 }
 
 type RecordCheckResultInput struct {
@@ -477,6 +526,47 @@ func (e IngestJobStatus) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 
+type MemberKind string
+
+const (
+	MemberKindUser  MemberKind = "USER"
+	MemberKindGroup MemberKind = "GROUP"
+)
+
+var AllMemberKind = []MemberKind{
+	MemberKindUser,
+	MemberKindGroup,
+}
+
+func (e MemberKind) IsValid() bool {
+	switch e {
+	case MemberKindUser, MemberKindGroup:
+		return true
+	}
+	return false
+}
+
+func (e MemberKind) String() string {
+	return string(e)
+}
+
+func (e *MemberKind) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = MemberKind(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid MemberKind", str)
+	}
+	return nil
+}
+
+func (e MemberKind) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
 type ReviewStatus string
 
 const (
@@ -644,6 +734,96 @@ func (e *RoleScope) UnmarshalGQL(v any) error {
 }
 
 func (e RoleScope) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type TaggableObject string
+
+const (
+	TaggableObjectRun    TaggableObject = "RUN"
+	TaggableObjectSystem TaggableObject = "SYSTEM"
+	TaggableObjectGroup  TaggableObject = "GROUP"
+)
+
+var AllTaggableObject = []TaggableObject{
+	TaggableObjectRun,
+	TaggableObjectSystem,
+	TaggableObjectGroup,
+}
+
+func (e TaggableObject) IsValid() bool {
+	switch e {
+	case TaggableObjectRun, TaggableObjectSystem, TaggableObjectGroup:
+		return true
+	}
+	return false
+}
+
+func (e TaggableObject) String() string {
+	return string(e)
+}
+
+func (e *TaggableObject) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = TaggableObject(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid TaggableObject", str)
+	}
+	return nil
+}
+
+func (e TaggableObject) MarshalGQL(w io.Writer) {
+	fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+type Tier string
+
+const (
+	TierViewer   Tier = "VIEWER"
+	TierReviewer Tier = "REVIEWER"
+	TierUploader Tier = "UPLOADER"
+	TierEditor   Tier = "EDITOR"
+	TierAdmin    Tier = "ADMIN"
+)
+
+var AllTier = []Tier{
+	TierViewer,
+	TierReviewer,
+	TierUploader,
+	TierEditor,
+	TierAdmin,
+}
+
+func (e Tier) IsValid() bool {
+	switch e {
+	case TierViewer, TierReviewer, TierUploader, TierEditor, TierAdmin:
+		return true
+	}
+	return false
+}
+
+func (e Tier) String() string {
+	return string(e)
+}
+
+func (e *Tier) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = Tier(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid Tier", str)
+	}
+	return nil
+}
+
+func (e Tier) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(e.String()))
 }
 

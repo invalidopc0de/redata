@@ -30,6 +30,7 @@ type Resolver struct {
 	ArtifactStore   store.ArtifactStore
 	TokenStore      store.AuthTokenStore
 	RoleStore       store.RoleStore
+	RbacStore       store.RbacStore
 	AuthStateStore  store.AuthStateStore
 
 	// Plot is nil when the server has no timeseries configuration; the

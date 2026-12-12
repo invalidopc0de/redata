@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,7 @@ type fakeStore struct {
 	revokedBy  map[string]bool   // subjects whose sessions a back-channel logout cleared
 	admins     int
 	grantCalls int
+	mirrored   map[string][]string // subject -> the group names the last login mirrored
 }
 
 func newFakeStore() *fakeStore {
@@ -32,6 +34,7 @@ func newFakeStore() *fakeStore {
 		idTokens:  map[string]string{},
 		tokens:    map[string]string{},
 		revokedBy: map[string]bool{},
+		mirrored:  map[string][]string{},
 	}
 }
 
@@ -85,6 +88,44 @@ func (f *fakeStore) CountInstanceAdmins(_ context.Context) (int, error) {
 func (f *fakeStore) GrantInstanceAdmin(_ context.Context, _ string) error {
 	f.grantCalls++
 	return nil
+}
+
+func (f *fakeStore) MirrorGroups(_ context.Context, subject string, names []string) error {
+	f.mirrored[subject] = names
+	return nil
+}
+
+func TestGroupNamesFromClaims(t *testing.T) {
+	// The group-claim parsing (RBAC design: "The model"): Keycloak's
+	// mapper emits an array; a single string is tolerated; anything else
+	// reads as no groups — a misshapen claim must never break a login.
+	cases := []struct {
+		name string
+		raw  map[string]json.RawMessage
+		want []string
+	}{
+		{"nil claims", nil, nil},
+		{"absent claim", map[string]json.RawMessage{"sub": json.RawMessage(`"abc"`)}, nil},
+		{"array", map[string]json.RawMessage{"groups": json.RawMessage(`["test-teams", "range-safety"]`)},
+			[]string{"test-teams", "range-safety"}},
+		{"empty array", map[string]json.RawMessage{"groups": json.RawMessage(`[]`)}, []string{}},
+		{"single string", map[string]json.RawMessage{"groups": json.RawMessage(`"test-teams"`)},
+			[]string{"test-teams"}},
+		{"malformed", map[string]json.RawMessage{"groups": json.RawMessage(`{"nested": true}`)}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := groupNamesFromClaims(c.raw)
+			if len(got) != len(c.want) {
+				t.Fatalf("groupNamesFromClaims = %v, want %v", got, c.want)
+			}
+			for i := range got {
+				if got[i] != c.want[i] {
+					t.Fatalf("groupNamesFromClaims = %v, want %v", got, c.want)
+				}
+			}
+		})
+	}
 }
 
 func TestValidTarget(t *testing.T) {

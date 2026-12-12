@@ -137,6 +137,7 @@ func main() {
 			ArtifactStore:   db,
 			TokenStore:      db,
 			RoleStore:       db,
+			RbacStore:       db,
 			AuthStateStore:  db,
 			Plot:            seriesService,
 			Stats:           statsService,
@@ -213,4 +214,5 @@ var (
 	_ ingest.JobQueue   = (*ingest.Service)(nil)
 	_ series.Reader     = (*trino.Client)(nil)
 	_ stats.Reader      = (*trino.Client)(nil)
+	_ store.RbacStore   = (*store.Postgres)(nil)
 )

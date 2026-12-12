@@ -583,6 +583,20 @@ type Query {
   # each group, then each system (auth design "Roles"). Instance admins
   # only; the panel assembles names and tree order client-side.
   roles(subject: ID!): [RoleState!]!
+  # The v5 RBAC model (design.md): the admin surface's reads. Instance
+  # admins only — the page is a global surface.
+  rbacRoles: [RbacRole!]!
+  rbacRoleMembers: [RbacRoleMember!]!
+  rbacTags: [RbacTag!]!
+  rbacTagGrants: [RbacTagGrant!]!
+  # The probe: what can this subject do on this object? Runs the same
+  # resolution the enforcement seams run (design.md: "Enforcement").
+  # Instance admins only.
+  capabilityProbe(
+    subject: ID!
+    objectType: TaggableObject!
+    objectId: ID!
+  ): CapabilityProbe!
   # The caller's own state bundle (auth design "Per-user state"):
   # per-user by the session subject — there is no cross-user read.
   state: UserState!
@@ -639,6 +653,36 @@ type Mutation {
     scopeType: RoleScope!,
     scopeId: ID,
     role: Role
+  ): Boolean!
+  # Role management (design.md: "The model"): create a domain role; add
+  # or remove a member — a user's subject, or a Keycloak group name
+  # (membership lives in Keycloak; the attachment lives here). Instance
+  # admins only.
+  createRbacRole(name: String!): RbacRole!
+  addRbacRoleMember(roleId: ID!, kind: MemberKind!, member: String!): Boolean!
+  removeRbacRoleMember(roleId: ID!, kind: MemberKind!, member: String!): Boolean!
+  # Tag management: each tag names one owner role and grants roles to
+  # tiers. Instance admins only.
+  createRbacTag(name: String!, ownerRoleId: ID!): RbacTag!
+  setRbacTagOwner(tagId: ID!, ownerRoleId: ID!): RbacTag!
+  setRbacTagGrant(
+    tagId: ID!
+    tier: Tier!
+    roleId: ID!
+    granted: Boolean!
+  ): Boolean!
+  # Tag application (design.md): tags apply to runs, systems, and groups
+  # from the object's own page — the tag's owner role may apply or lift
+  # it; an instance admin may do either with any tag.
+  applyRbacTag(
+    tagId: ID!
+    objectType: TaggableObject!
+    objectId: ID!
+  ): Boolean!
+  removeRbacTag(
+    tagId: ID!
+    objectType: TaggableObject!
+    objectId: ID!
   ): Boolean!
   # Replaces the caller's whole state bundle (auth design "Per-user
   # state") and returns what is now stored. The client owns the bundle;
@@ -705,6 +749,111 @@ type RoleState {
   effectiveRole: Role
   inheritedFromType: RoleScope
   inheritedFromId: ID
+}
+
+#
+# The v5 RBAC model (design.md): domain roles with user and Keycloak-group
+# members, tags that name one owner role and grant roles to tiers, tag
+# applications over runs/systems/groups, and the probe that runs the same
+# resolution the enforcement seams run. Group membership lives in
+# Keycloak — re:Data mirrors the group names seen in login claims and
+# stores only the role attachments.
+#
+
+# One of the five capability bundles (design.md: "Tier semantics"). Tiers
+# are independent bundles, not a ladder: a tag grants roles to each tier
+# separately, and an object's effective permission is the UNION of every
+# tier the user holds on that object's tags.
+enum Tier {
+  VIEWER
+  REVIEWER
+  UPLOADER
+  EDITOR
+  ADMIN
+}
+
+# Whether a role member is a user (the IdP subject) or a Keycloak group
+# (the mirrored name — membership lives in Keycloak).
+enum MemberKind {
+  USER
+  GROUP
+}
+
+# The kind of object a tag applies to.
+enum TaggableObject {
+  RUN
+  SYSTEM
+  GROUP
+}
+
+# A domain role (avionics-engineer, operator, …). Members are users or
+# Keycloak groups; only the attachment lives here.
+type RbacRole {
+  id: ID!
+  name: String!
+}
+
+# One role attachment: the role carries the member.
+type RbacRoleMember {
+  roleId: ID!
+  kind: MemberKind!
+  # A user's subject, or the Keycloak group name.
+  member: String!
+}
+
+# A classification tag: one owner role (whose members may apply it to
+# runs, systems, and groups) and per-tier role grants.
+type RbacTag {
+  id: ID!
+  name: String!
+  owner: RbacRole!
+}
+
+# One (tag, tier) → role grant.
+type RbacTagGrant {
+  tagId: ID!
+  tier: Tier!
+  role: RbacRole!
+}
+
+# The probe's per-tag answer: the object's effective tag — own or
+# inherited — and the ancestor it reaches through from.
+type ProbeTag {
+  name: String!
+  # null = the object's own tag; else the ancestor it is inherited from.
+  inheritedFrom: String
+}
+
+# One grant the subject holds behind a tier: the role carries it, and the
+# ways record how the subject holds that role.
+type ProbeGrant {
+  tagName: String!
+  roleName: String!
+  direct: Boolean!
+  groups: [String!]!
+}
+
+# One tier of the probe: granted or not, with the grants behind it. The
+# probe prints the tiers that are NOT granted too — the compiled answer
+# shows its holes.
+type ProbeTier {
+  tier: Tier!
+  granted: Boolean!
+  grants: [ProbeGrant!]!
+}
+
+# The probe's answer: the same resolution the enforcement seams run
+# (design.md: "Enforcement") — not a second opinion about it.
+type CapabilityProbe {
+  subject: String!
+  # True for the instance-admin posture (every capability).
+  fullAccess: Boolean!
+  # The object's effective tags, nearest first (own, then inherited).
+  tags: [ProbeTag!]!
+  # Every tier, granted or not.
+  tiers: [ProbeTier!]!
+  # The union's capabilities, canonical order.
+  capabilities: [String!]!
 }
 
 # A saved view (run-browser D6): the name and the filter param set it

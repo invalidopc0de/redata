@@ -89,6 +89,14 @@ type ComplexityRoot struct {
 		Parent       func(childComplexity int) int
 	}
 
+	CapabilityProbe struct {
+		Capabilities func(childComplexity int) int
+		FullAccess   func(childComplexity int) int
+		Subject      func(childComplexity int) int
+		Tags         func(childComplexity int) int
+		Tiers        func(childComplexity int) int
+	}
+
 	IngestJob struct {
 		ChannelCount     func(childComplexity int) int
 		ChunkID          func(childComplexity int) int
@@ -116,25 +124,33 @@ type ComplexityRoot struct {
 	}
 
 	Mutation struct {
-		CreateAnnotation   func(childComplexity int, input model.AnnotationInput) int
-		CreatePlotSnapshot func(childComplexity int, input model.PlotSnapshotInput) int
-		CreateReview       func(childComplexity int, input model.CreateReviewInput) int
-		CreateRun          func(childComplexity int, input model.NewRun) int
-		CreateSystem       func(childComplexity int, input model.NewSystem) int
-		DeleteAnnotation   func(childComplexity int, id string) int
-		DeleteReview       func(childComplexity int, id string) int
-		DeleteRun          func(childComplexity int, id string) int
-		DeleteRunProperty  func(childComplexity int, id string) int
-		FinishReview       func(childComplexity int, id string, verdict model.ReviewVerdict, finishedAt *string) int
-		IssueAPIToken      func(childComplexity int, name string) int
-		PutState           func(childComplexity int, input model.StateInput) int
-		RecordCheckResult  func(childComplexity int, input model.RecordCheckResultInput) int
-		RevokeAPIToken     func(childComplexity int, id string) int
-		SetRole            func(childComplexity int, subject string, scopeType model.RoleScope, scopeID *string, role *model.Role) int
-		SetRunProperty     func(childComplexity int, input model.NewRunProperty) int
-		UpdateAnnotation   func(childComplexity int, id string, name *string, metadata []*model.KeyValueInput) int
-		UpdateRun          func(childComplexity int, input model.UpdateRun) int
-		UpdateRunProperty  func(childComplexity int, input model.UpdateRunProperty) int
+		AddRbacRoleMember    func(childComplexity int, roleID string, kind model.MemberKind, member string) int
+		ApplyRbacTag         func(childComplexity int, tagID string, objectType model.TaggableObject, objectID string) int
+		CreateAnnotation     func(childComplexity int, input model.AnnotationInput) int
+		CreatePlotSnapshot   func(childComplexity int, input model.PlotSnapshotInput) int
+		CreateRbacRole       func(childComplexity int, name string) int
+		CreateRbacTag        func(childComplexity int, name string, ownerRoleID string) int
+		CreateReview         func(childComplexity int, input model.CreateReviewInput) int
+		CreateRun            func(childComplexity int, input model.NewRun) int
+		CreateSystem         func(childComplexity int, input model.NewSystem) int
+		DeleteAnnotation     func(childComplexity int, id string) int
+		DeleteReview         func(childComplexity int, id string) int
+		DeleteRun            func(childComplexity int, id string) int
+		DeleteRunProperty    func(childComplexity int, id string) int
+		FinishReview         func(childComplexity int, id string, verdict model.ReviewVerdict, finishedAt *string) int
+		IssueAPIToken        func(childComplexity int, name string) int
+		PutState             func(childComplexity int, input model.StateInput) int
+		RecordCheckResult    func(childComplexity int, input model.RecordCheckResultInput) int
+		RemoveRbacRoleMember func(childComplexity int, roleID string, kind model.MemberKind, member string) int
+		RemoveRbacTag        func(childComplexity int, tagID string, objectType model.TaggableObject, objectID string) int
+		RevokeAPIToken       func(childComplexity int, id string) int
+		SetRbacTagGrant      func(childComplexity int, tagID string, tier model.Tier, roleID string, granted bool) int
+		SetRbacTagOwner      func(childComplexity int, tagID string, ownerRoleID string) int
+		SetRole              func(childComplexity int, subject string, scopeType model.RoleScope, scopeID *string, role *model.Role) int
+		SetRunProperty       func(childComplexity int, input model.NewRunProperty) int
+		UpdateAnnotation     func(childComplexity int, id string, name *string, metadata []*model.KeyValueInput) int
+		UpdateRun            func(childComplexity int, input model.UpdateRun) int
+		UpdateRunProperty    func(childComplexity int, input model.UpdateRunProperty) int
 	}
 
 	OffenseAnchor struct {
@@ -167,15 +183,38 @@ type ComplexityRoot struct {
 		Unit         func(childComplexity int) int
 	}
 
+	ProbeGrant struct {
+		Direct   func(childComplexity int) int
+		Groups   func(childComplexity int) int
+		RoleName func(childComplexity int) int
+		TagName  func(childComplexity int) int
+	}
+
+	ProbeTag struct {
+		InheritedFrom func(childComplexity int) int
+		Name          func(childComplexity int) int
+	}
+
+	ProbeTier struct {
+		Granted func(childComplexity int) int
+		Grants  func(childComplexity int) int
+		Tier    func(childComplexity int) int
+	}
+
 	Query struct {
 		APITokens         func(childComplexity int) int
 		Annotations       func(childComplexity int, runID string) int
 		Artifacts         func(childComplexity int, runID string) int
+		CapabilityProbe   func(childComplexity int, subject string, objectType model.TaggableObject, objectID string) int
 		Groups            func(childComplexity int) int
 		IngestJob         func(childComplexity int, id string) int
 		IngestJobs        func(childComplexity int, runID string) int
 		Me                func(childComplexity int) int
 		PlotSnapshot      func(childComplexity int, code string) int
+		RbacRoleMembers   func(childComplexity int) int
+		RbacRoles         func(childComplexity int) int
+		RbacTagGrants     func(childComplexity int) int
+		RbacTags          func(childComplexity int) int
 		Review            func(childComplexity int, id string) int
 		Reviews           func(childComplexity int, runID *string) int
 		Roles             func(childComplexity int, subject string) int
@@ -189,6 +228,29 @@ type ComplexityRoot struct {
 		State             func(childComplexity int) int
 		Systems           func(childComplexity int) int
 		Users             func(childComplexity int) int
+	}
+
+	RbacRole struct {
+		ID   func(childComplexity int) int
+		Name func(childComplexity int) int
+	}
+
+	RbacRoleMember struct {
+		Kind   func(childComplexity int) int
+		Member func(childComplexity int) int
+		RoleID func(childComplexity int) int
+	}
+
+	RbacTag struct {
+		ID    func(childComplexity int) int
+		Name  func(childComplexity int) int
+		Owner func(childComplexity int) int
+	}
+
+	RbacTagGrant struct {
+		Role  func(childComplexity int) int
+		TagID func(childComplexity int) int
+		Tier  func(childComplexity int) int
 	}
 
 	Review struct {
@@ -345,6 +407,14 @@ type MutationResolver interface {
 	IssueAPIToken(ctx context.Context, name string) (*model.APITokenIssue, error)
 	RevokeAPIToken(ctx context.Context, id string) (bool, error)
 	SetRole(ctx context.Context, subject string, scopeType model.RoleScope, scopeID *string, role *model.Role) (bool, error)
+	CreateRbacRole(ctx context.Context, name string) (*model.RbacRole, error)
+	AddRbacRoleMember(ctx context.Context, roleID string, kind model.MemberKind, member string) (bool, error)
+	RemoveRbacRoleMember(ctx context.Context, roleID string, kind model.MemberKind, member string) (bool, error)
+	CreateRbacTag(ctx context.Context, name string, ownerRoleID string) (*model.RbacTag, error)
+	SetRbacTagOwner(ctx context.Context, tagID string, ownerRoleID string) (*model.RbacTag, error)
+	SetRbacTagGrant(ctx context.Context, tagID string, tier model.Tier, roleID string, granted bool) (bool, error)
+	ApplyRbacTag(ctx context.Context, tagID string, objectType model.TaggableObject, objectID string) (bool, error)
+	RemoveRbacTag(ctx context.Context, tagID string, objectType model.TaggableObject, objectID string) (bool, error)
 	PutState(ctx context.Context, input model.StateInput) (*model.UserState, error)
 }
 type QueryResolver interface {
@@ -368,6 +438,11 @@ type QueryResolver interface {
 	Me(ctx context.Context) (*model.Me, error)
 	Users(ctx context.Context) ([]*model.User, error)
 	Roles(ctx context.Context, subject string) ([]*model.RoleState, error)
+	RbacRoles(ctx context.Context) ([]*model.RbacRole, error)
+	RbacRoleMembers(ctx context.Context) ([]*model.RbacRoleMember, error)
+	RbacTags(ctx context.Context) ([]*model.RbacTag, error)
+	RbacTagGrants(ctx context.Context) ([]*model.RbacTagGrant, error)
+	CapabilityProbe(ctx context.Context, subject string, objectType model.TaggableObject, objectID string) (*model.CapabilityProbe, error)
 	State(ctx context.Context) (*model.UserState, error)
 }
 type RunChannelResolver interface {
@@ -578,6 +653,41 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.Blob.Parent(childComplexity), true
 
+	case "CapabilityProbe.capabilities":
+		if e.complexity.CapabilityProbe.Capabilities == nil {
+			break
+		}
+
+		return e.complexity.CapabilityProbe.Capabilities(childComplexity), true
+
+	case "CapabilityProbe.fullAccess":
+		if e.complexity.CapabilityProbe.FullAccess == nil {
+			break
+		}
+
+		return e.complexity.CapabilityProbe.FullAccess(childComplexity), true
+
+	case "CapabilityProbe.subject":
+		if e.complexity.CapabilityProbe.Subject == nil {
+			break
+		}
+
+		return e.complexity.CapabilityProbe.Subject(childComplexity), true
+
+	case "CapabilityProbe.tags":
+		if e.complexity.CapabilityProbe.Tags == nil {
+			break
+		}
+
+		return e.complexity.CapabilityProbe.Tags(childComplexity), true
+
+	case "CapabilityProbe.tiers":
+		if e.complexity.CapabilityProbe.Tiers == nil {
+			break
+		}
+
+		return e.complexity.CapabilityProbe.Tiers(childComplexity), true
+
 	case "IngestJob.channelCount":
 		if e.complexity.IngestJob.ChannelCount == nil {
 			break
@@ -697,6 +807,30 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.Me.Subject(childComplexity), true
 
+	case "Mutation.addRbacRoleMember":
+		if e.complexity.Mutation.AddRbacRoleMember == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_addRbacRoleMember_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.AddRbacRoleMember(childComplexity, args["roleId"].(string), args["kind"].(model.MemberKind), args["member"].(string)), true
+
+	case "Mutation.applyRbacTag":
+		if e.complexity.Mutation.ApplyRbacTag == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_applyRbacTag_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.ApplyRbacTag(childComplexity, args["tagId"].(string), args["objectType"].(model.TaggableObject), args["objectId"].(string)), true
+
 	case "Mutation.createAnnotation":
 		if e.complexity.Mutation.CreateAnnotation == nil {
 			break
@@ -720,6 +854,30 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Mutation.CreatePlotSnapshot(childComplexity, args["input"].(model.PlotSnapshotInput)), true
+
+	case "Mutation.createRbacRole":
+		if e.complexity.Mutation.CreateRbacRole == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_createRbacRole_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.CreateRbacRole(childComplexity, args["name"].(string)), true
+
+	case "Mutation.createRbacTag":
+		if e.complexity.Mutation.CreateRbacTag == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_createRbacTag_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.CreateRbacTag(childComplexity, args["name"].(string), args["ownerRoleId"].(string)), true
 
 	case "Mutation.createReview":
 		if e.complexity.Mutation.CreateReview == nil {
@@ -853,6 +1011,30 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.Mutation.RecordCheckResult(childComplexity, args["input"].(model.RecordCheckResultInput)), true
 
+	case "Mutation.removeRbacRoleMember":
+		if e.complexity.Mutation.RemoveRbacRoleMember == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_removeRbacRoleMember_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.RemoveRbacRoleMember(childComplexity, args["roleId"].(string), args["kind"].(model.MemberKind), args["member"].(string)), true
+
+	case "Mutation.removeRbacTag":
+		if e.complexity.Mutation.RemoveRbacTag == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_removeRbacTag_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.RemoveRbacTag(childComplexity, args["tagId"].(string), args["objectType"].(model.TaggableObject), args["objectId"].(string)), true
+
 	case "Mutation.revokeApiToken":
 		if e.complexity.Mutation.RevokeAPIToken == nil {
 			break
@@ -864,6 +1046,30 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Mutation.RevokeAPIToken(childComplexity, args["id"].(string)), true
+
+	case "Mutation.setRbacTagGrant":
+		if e.complexity.Mutation.SetRbacTagGrant == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_setRbacTagGrant_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.SetRbacTagGrant(childComplexity, args["tagId"].(string), args["tier"].(model.Tier), args["roleId"].(string), args["granted"].(bool)), true
+
+	case "Mutation.setRbacTagOwner":
+		if e.complexity.Mutation.SetRbacTagOwner == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_setRbacTagOwner_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Mutation.SetRbacTagOwner(childComplexity, args["tagId"].(string), args["ownerRoleId"].(string)), true
 
 	case "Mutation.setRole":
 		if e.complexity.Mutation.SetRole == nil {
@@ -1072,6 +1278,69 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 
 		return e.complexity.PlotSnapshotChannel.Unit(childComplexity), true
 
+	case "ProbeGrant.direct":
+		if e.complexity.ProbeGrant.Direct == nil {
+			break
+		}
+
+		return e.complexity.ProbeGrant.Direct(childComplexity), true
+
+	case "ProbeGrant.groups":
+		if e.complexity.ProbeGrant.Groups == nil {
+			break
+		}
+
+		return e.complexity.ProbeGrant.Groups(childComplexity), true
+
+	case "ProbeGrant.roleName":
+		if e.complexity.ProbeGrant.RoleName == nil {
+			break
+		}
+
+		return e.complexity.ProbeGrant.RoleName(childComplexity), true
+
+	case "ProbeGrant.tagName":
+		if e.complexity.ProbeGrant.TagName == nil {
+			break
+		}
+
+		return e.complexity.ProbeGrant.TagName(childComplexity), true
+
+	case "ProbeTag.inheritedFrom":
+		if e.complexity.ProbeTag.InheritedFrom == nil {
+			break
+		}
+
+		return e.complexity.ProbeTag.InheritedFrom(childComplexity), true
+
+	case "ProbeTag.name":
+		if e.complexity.ProbeTag.Name == nil {
+			break
+		}
+
+		return e.complexity.ProbeTag.Name(childComplexity), true
+
+	case "ProbeTier.granted":
+		if e.complexity.ProbeTier.Granted == nil {
+			break
+		}
+
+		return e.complexity.ProbeTier.Granted(childComplexity), true
+
+	case "ProbeTier.grants":
+		if e.complexity.ProbeTier.Grants == nil {
+			break
+		}
+
+		return e.complexity.ProbeTier.Grants(childComplexity), true
+
+	case "ProbeTier.tier":
+		if e.complexity.ProbeTier.Tier == nil {
+			break
+		}
+
+		return e.complexity.ProbeTier.Tier(childComplexity), true
+
 	case "Query.apiTokens":
 		if e.complexity.Query.APITokens == nil {
 			break
@@ -1102,6 +1371,18 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Query.Artifacts(childComplexity, args["runId"].(string)), true
+
+	case "Query.capabilityProbe":
+		if e.complexity.Query.CapabilityProbe == nil {
+			break
+		}
+
+		args, err := ec.field_Query_capabilityProbe_args(context.TODO(), rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.complexity.Query.CapabilityProbe(childComplexity, args["subject"].(string), args["objectType"].(model.TaggableObject), args["objectId"].(string)), true
 
 	case "Query.groups":
 		if e.complexity.Query.Groups == nil {
@@ -1152,6 +1433,34 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Query.PlotSnapshot(childComplexity, args["code"].(string)), true
+
+	case "Query.rbacRoleMembers":
+		if e.complexity.Query.RbacRoleMembers == nil {
+			break
+		}
+
+		return e.complexity.Query.RbacRoleMembers(childComplexity), true
+
+	case "Query.rbacRoles":
+		if e.complexity.Query.RbacRoles == nil {
+			break
+		}
+
+		return e.complexity.Query.RbacRoles(childComplexity), true
+
+	case "Query.rbacTagGrants":
+		if e.complexity.Query.RbacTagGrants == nil {
+			break
+		}
+
+		return e.complexity.Query.RbacTagGrants(childComplexity), true
+
+	case "Query.rbacTags":
+		if e.complexity.Query.RbacTags == nil {
+			break
+		}
+
+		return e.complexity.Query.RbacTags(childComplexity), true
 
 	case "Query.review":
 		if e.complexity.Query.Review == nil {
@@ -1293,6 +1602,83 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Query.Users(childComplexity), true
+
+	case "RbacRole.id":
+		if e.complexity.RbacRole.ID == nil {
+			break
+		}
+
+		return e.complexity.RbacRole.ID(childComplexity), true
+
+	case "RbacRole.name":
+		if e.complexity.RbacRole.Name == nil {
+			break
+		}
+
+		return e.complexity.RbacRole.Name(childComplexity), true
+
+	case "RbacRoleMember.kind":
+		if e.complexity.RbacRoleMember.Kind == nil {
+			break
+		}
+
+		return e.complexity.RbacRoleMember.Kind(childComplexity), true
+
+	case "RbacRoleMember.member":
+		if e.complexity.RbacRoleMember.Member == nil {
+			break
+		}
+
+		return e.complexity.RbacRoleMember.Member(childComplexity), true
+
+	case "RbacRoleMember.roleId":
+		if e.complexity.RbacRoleMember.RoleID == nil {
+			break
+		}
+
+		return e.complexity.RbacRoleMember.RoleID(childComplexity), true
+
+	case "RbacTag.id":
+		if e.complexity.RbacTag.ID == nil {
+			break
+		}
+
+		return e.complexity.RbacTag.ID(childComplexity), true
+
+	case "RbacTag.name":
+		if e.complexity.RbacTag.Name == nil {
+			break
+		}
+
+		return e.complexity.RbacTag.Name(childComplexity), true
+
+	case "RbacTag.owner":
+		if e.complexity.RbacTag.Owner == nil {
+			break
+		}
+
+		return e.complexity.RbacTag.Owner(childComplexity), true
+
+	case "RbacTagGrant.role":
+		if e.complexity.RbacTagGrant.Role == nil {
+			break
+		}
+
+		return e.complexity.RbacTagGrant.Role(childComplexity), true
+
+	case "RbacTagGrant.tagId":
+		if e.complexity.RbacTagGrant.TagID == nil {
+			break
+		}
+
+		return e.complexity.RbacTagGrant.TagID(childComplexity), true
+
+	case "RbacTagGrant.tier":
+		if e.complexity.RbacTagGrant.Tier == nil {
+			break
+		}
+
+		return e.complexity.RbacTagGrant.Tier(childComplexity), true
 
 	case "Review.createdBy":
 		if e.complexity.Review.CreatedBy == nil {
@@ -2055,6 +2441,124 @@ var parsedSchema = gqlparser.MustLoadSchema(sources...)
 
 // region    ***************************** args.gotpl *****************************
 
+func (ec *executionContext) field_Mutation_addRbacRoleMember_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Mutation_addRbacRoleMember_argsRoleID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["roleId"] = arg0
+	arg1, err := ec.field_Mutation_addRbacRoleMember_argsKind(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["kind"] = arg1
+	arg2, err := ec.field_Mutation_addRbacRoleMember_argsMember(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["member"] = arg2
+	return args, nil
+}
+func (ec *executionContext) field_Mutation_addRbacRoleMember_argsRoleID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("roleId"))
+	if tmp, ok := rawArgs["roleId"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_addRbacRoleMember_argsKind(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (model.MemberKind, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("kind"))
+	if tmp, ok := rawArgs["kind"]; ok {
+		return ec.unmarshalNMemberKind2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐMemberKind(ctx, tmp)
+	}
+
+	var zeroVal model.MemberKind
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_addRbacRoleMember_argsMember(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("member"))
+	if tmp, ok := rawArgs["member"]; ok {
+		return ec.unmarshalNString2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_applyRbacTag_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Mutation_applyRbacTag_argsTagID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["tagId"] = arg0
+	arg1, err := ec.field_Mutation_applyRbacTag_argsObjectType(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["objectType"] = arg1
+	arg2, err := ec.field_Mutation_applyRbacTag_argsObjectID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["objectId"] = arg2
+	return args, nil
+}
+func (ec *executionContext) field_Mutation_applyRbacTag_argsTagID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("tagId"))
+	if tmp, ok := rawArgs["tagId"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_applyRbacTag_argsObjectType(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (model.TaggableObject, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("objectType"))
+	if tmp, ok := rawArgs["objectType"]; ok {
+		return ec.unmarshalNTaggableObject2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐTaggableObject(ctx, tmp)
+	}
+
+	var zeroVal model.TaggableObject
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_applyRbacTag_argsObjectID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("objectId"))
+	if tmp, ok := rawArgs["objectId"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
 func (ec *executionContext) field_Mutation_createAnnotation_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -2098,6 +2602,70 @@ func (ec *executionContext) field_Mutation_createPlotSnapshot_argsInput(
 	}
 
 	var zeroVal model.PlotSnapshotInput
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_createRbacRole_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Mutation_createRbacRole_argsName(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["name"] = arg0
+	return args, nil
+}
+func (ec *executionContext) field_Mutation_createRbacRole_argsName(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("name"))
+	if tmp, ok := rawArgs["name"]; ok {
+		return ec.unmarshalNString2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_createRbacTag_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Mutation_createRbacTag_argsName(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["name"] = arg0
+	arg1, err := ec.field_Mutation_createRbacTag_argsOwnerRoleID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["ownerRoleId"] = arg1
+	return args, nil
+}
+func (ec *executionContext) field_Mutation_createRbacTag_argsName(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("name"))
+	if tmp, ok := rawArgs["name"]; ok {
+		return ec.unmarshalNString2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_createRbacTag_argsOwnerRoleID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("ownerRoleId"))
+	if tmp, ok := rawArgs["ownerRoleId"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
 	return zeroVal, nil
 }
 
@@ -2390,6 +2958,124 @@ func (ec *executionContext) field_Mutation_recordCheckResult_argsInput(
 	return zeroVal, nil
 }
 
+func (ec *executionContext) field_Mutation_removeRbacRoleMember_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Mutation_removeRbacRoleMember_argsRoleID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["roleId"] = arg0
+	arg1, err := ec.field_Mutation_removeRbacRoleMember_argsKind(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["kind"] = arg1
+	arg2, err := ec.field_Mutation_removeRbacRoleMember_argsMember(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["member"] = arg2
+	return args, nil
+}
+func (ec *executionContext) field_Mutation_removeRbacRoleMember_argsRoleID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("roleId"))
+	if tmp, ok := rawArgs["roleId"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_removeRbacRoleMember_argsKind(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (model.MemberKind, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("kind"))
+	if tmp, ok := rawArgs["kind"]; ok {
+		return ec.unmarshalNMemberKind2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐMemberKind(ctx, tmp)
+	}
+
+	var zeroVal model.MemberKind
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_removeRbacRoleMember_argsMember(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("member"))
+	if tmp, ok := rawArgs["member"]; ok {
+		return ec.unmarshalNString2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_removeRbacTag_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Mutation_removeRbacTag_argsTagID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["tagId"] = arg0
+	arg1, err := ec.field_Mutation_removeRbacTag_argsObjectType(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["objectType"] = arg1
+	arg2, err := ec.field_Mutation_removeRbacTag_argsObjectID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["objectId"] = arg2
+	return args, nil
+}
+func (ec *executionContext) field_Mutation_removeRbacTag_argsTagID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("tagId"))
+	if tmp, ok := rawArgs["tagId"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_removeRbacTag_argsObjectType(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (model.TaggableObject, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("objectType"))
+	if tmp, ok := rawArgs["objectType"]; ok {
+		return ec.unmarshalNTaggableObject2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐTaggableObject(ctx, tmp)
+	}
+
+	var zeroVal model.TaggableObject
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_removeRbacTag_argsObjectID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("objectId"))
+	if tmp, ok := rawArgs["objectId"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
 func (ec *executionContext) field_Mutation_revokeApiToken_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -2406,6 +3092,124 @@ func (ec *executionContext) field_Mutation_revokeApiToken_argsID(
 ) (string, error) {
 	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("id"))
 	if tmp, ok := rawArgs["id"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_setRbacTagGrant_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Mutation_setRbacTagGrant_argsTagID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["tagId"] = arg0
+	arg1, err := ec.field_Mutation_setRbacTagGrant_argsTier(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["tier"] = arg1
+	arg2, err := ec.field_Mutation_setRbacTagGrant_argsRoleID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["roleId"] = arg2
+	arg3, err := ec.field_Mutation_setRbacTagGrant_argsGranted(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["granted"] = arg3
+	return args, nil
+}
+func (ec *executionContext) field_Mutation_setRbacTagGrant_argsTagID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("tagId"))
+	if tmp, ok := rawArgs["tagId"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_setRbacTagGrant_argsTier(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (model.Tier, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("tier"))
+	if tmp, ok := rawArgs["tier"]; ok {
+		return ec.unmarshalNTier2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐTier(ctx, tmp)
+	}
+
+	var zeroVal model.Tier
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_setRbacTagGrant_argsRoleID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("roleId"))
+	if tmp, ok := rawArgs["roleId"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_setRbacTagGrant_argsGranted(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (bool, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("granted"))
+	if tmp, ok := rawArgs["granted"]; ok {
+		return ec.unmarshalNBoolean2bool(ctx, tmp)
+	}
+
+	var zeroVal bool
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_setRbacTagOwner_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Mutation_setRbacTagOwner_argsTagID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["tagId"] = arg0
+	arg1, err := ec.field_Mutation_setRbacTagOwner_argsOwnerRoleID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["ownerRoleId"] = arg1
+	return args, nil
+}
+func (ec *executionContext) field_Mutation_setRbacTagOwner_argsTagID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("tagId"))
+	if tmp, ok := rawArgs["tagId"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Mutation_setRbacTagOwner_argsOwnerRoleID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("ownerRoleId"))
+	if tmp, ok := rawArgs["ownerRoleId"]; ok {
 		return ec.unmarshalNID2string(ctx, tmp)
 	}
 
@@ -2680,6 +3484,65 @@ func (ec *executionContext) field_Query_artifacts_argsRunID(
 ) (string, error) {
 	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("runId"))
 	if tmp, ok := rawArgs["runId"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_capabilityProbe_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := ec.field_Query_capabilityProbe_argsSubject(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["subject"] = arg0
+	arg1, err := ec.field_Query_capabilityProbe_argsObjectType(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["objectType"] = arg1
+	arg2, err := ec.field_Query_capabilityProbe_argsObjectID(ctx, rawArgs)
+	if err != nil {
+		return nil, err
+	}
+	args["objectId"] = arg2
+	return args, nil
+}
+func (ec *executionContext) field_Query_capabilityProbe_argsSubject(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("subject"))
+	if tmp, ok := rawArgs["subject"]; ok {
+		return ec.unmarshalNID2string(ctx, tmp)
+	}
+
+	var zeroVal string
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_capabilityProbe_argsObjectType(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (model.TaggableObject, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("objectType"))
+	if tmp, ok := rawArgs["objectType"]; ok {
+		return ec.unmarshalNTaggableObject2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐTaggableObject(ctx, tmp)
+	}
+
+	var zeroVal model.TaggableObject
+	return zeroVal, nil
+}
+
+func (ec *executionContext) field_Query_capabilityProbe_argsObjectID(
+	ctx context.Context,
+	rawArgs map[string]any,
+) (string, error) {
+	ctx = graphql.WithPathContext(ctx, graphql.NewPathWithField("objectId"))
+	if tmp, ok := rawArgs["objectId"]; ok {
 		return ec.unmarshalNID2string(ctx, tmp)
 	}
 
@@ -4387,6 +5250,240 @@ func (ec *executionContext) _Blob_data_location(ctx context.Context, field graph
 func (ec *executionContext) fieldContext_Blob_data_location(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "Blob",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CapabilityProbe_subject(ctx context.Context, field graphql.CollectedField, obj *model.CapabilityProbe) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_CapabilityProbe_subject(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Subject, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_CapabilityProbe_subject(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CapabilityProbe",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CapabilityProbe_fullAccess(ctx context.Context, field graphql.CollectedField, obj *model.CapabilityProbe) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_CapabilityProbe_fullAccess(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.FullAccess, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(bool)
+	fc.Result = res
+	return ec.marshalNBoolean2bool(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_CapabilityProbe_fullAccess(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CapabilityProbe",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CapabilityProbe_tags(ctx context.Context, field graphql.CollectedField, obj *model.CapabilityProbe) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_CapabilityProbe_tags(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Tags, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]*model.ProbeTag)
+	fc.Result = res
+	return ec.marshalNProbeTag2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐProbeTagᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_CapabilityProbe_tags(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CapabilityProbe",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "name":
+				return ec.fieldContext_ProbeTag_name(ctx, field)
+			case "inheritedFrom":
+				return ec.fieldContext_ProbeTag_inheritedFrom(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProbeTag", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CapabilityProbe_tiers(ctx context.Context, field graphql.CollectedField, obj *model.CapabilityProbe) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_CapabilityProbe_tiers(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Tiers, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]*model.ProbeTier)
+	fc.Result = res
+	return ec.marshalNProbeTier2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐProbeTierᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_CapabilityProbe_tiers(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CapabilityProbe",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "tier":
+				return ec.fieldContext_ProbeTier_tier(ctx, field)
+			case "granted":
+				return ec.fieldContext_ProbeTier_granted(ctx, field)
+			case "grants":
+				return ec.fieldContext_ProbeTier_grants(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProbeTier", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _CapabilityProbe_capabilities(ctx context.Context, field graphql.CollectedField, obj *model.CapabilityProbe) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_CapabilityProbe_capabilities(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Capabilities, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]string)
+	fc.Result = res
+	return ec.marshalNString2ᚕstringᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_CapabilityProbe_capabilities(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "CapabilityProbe",
 		Field:      field,
 		IsMethod:   false,
 		IsResolver: false,
@@ -6327,6 +7424,468 @@ func (ec *executionContext) fieldContext_Mutation_setRole(ctx context.Context, f
 	return fc, nil
 }
 
+func (ec *executionContext) _Mutation_createRbacRole(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Mutation_createRbacRole(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Mutation().CreateRbacRole(rctx, fc.Args["name"].(string))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(*model.RbacRole)
+	fc.Result = res
+	return ec.marshalNRbacRole2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacRole(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Mutation_createRbacRole(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_RbacRole_id(ctx, field)
+			case "name":
+				return ec.fieldContext_RbacRole_name(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RbacRole", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_createRbacRole_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_addRbacRoleMember(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Mutation_addRbacRoleMember(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Mutation().AddRbacRoleMember(rctx, fc.Args["roleId"].(string), fc.Args["kind"].(model.MemberKind), fc.Args["member"].(string))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(bool)
+	fc.Result = res
+	return ec.marshalNBoolean2bool(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Mutation_addRbacRoleMember(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_addRbacRoleMember_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_removeRbacRoleMember(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Mutation_removeRbacRoleMember(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Mutation().RemoveRbacRoleMember(rctx, fc.Args["roleId"].(string), fc.Args["kind"].(model.MemberKind), fc.Args["member"].(string))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(bool)
+	fc.Result = res
+	return ec.marshalNBoolean2bool(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Mutation_removeRbacRoleMember(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_removeRbacRoleMember_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_createRbacTag(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Mutation_createRbacTag(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Mutation().CreateRbacTag(rctx, fc.Args["name"].(string), fc.Args["ownerRoleId"].(string))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(*model.RbacTag)
+	fc.Result = res
+	return ec.marshalNRbacTag2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacTag(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Mutation_createRbacTag(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_RbacTag_id(ctx, field)
+			case "name":
+				return ec.fieldContext_RbacTag_name(ctx, field)
+			case "owner":
+				return ec.fieldContext_RbacTag_owner(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RbacTag", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_createRbacTag_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_setRbacTagOwner(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Mutation_setRbacTagOwner(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Mutation().SetRbacTagOwner(rctx, fc.Args["tagId"].(string), fc.Args["ownerRoleId"].(string))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(*model.RbacTag)
+	fc.Result = res
+	return ec.marshalNRbacTag2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacTag(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Mutation_setRbacTagOwner(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_RbacTag_id(ctx, field)
+			case "name":
+				return ec.fieldContext_RbacTag_name(ctx, field)
+			case "owner":
+				return ec.fieldContext_RbacTag_owner(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RbacTag", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_setRbacTagOwner_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_setRbacTagGrant(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Mutation_setRbacTagGrant(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Mutation().SetRbacTagGrant(rctx, fc.Args["tagId"].(string), fc.Args["tier"].(model.Tier), fc.Args["roleId"].(string), fc.Args["granted"].(bool))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(bool)
+	fc.Result = res
+	return ec.marshalNBoolean2bool(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Mutation_setRbacTagGrant(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_setRbacTagGrant_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_applyRbacTag(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Mutation_applyRbacTag(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Mutation().ApplyRbacTag(rctx, fc.Args["tagId"].(string), fc.Args["objectType"].(model.TaggableObject), fc.Args["objectId"].(string))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(bool)
+	fc.Result = res
+	return ec.marshalNBoolean2bool(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Mutation_applyRbacTag(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_applyRbacTag_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_removeRbacTag(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Mutation_removeRbacTag(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Mutation().RemoveRbacTag(rctx, fc.Args["tagId"].(string), fc.Args["objectType"].(model.TaggableObject), fc.Args["objectId"].(string))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(bool)
+	fc.Result = res
+	return ec.marshalNBoolean2bool(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Mutation_removeRbacTag(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_removeRbacTag_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Mutation_putState(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_Mutation_putState(ctx, field)
 	if err != nil {
@@ -7328,6 +8887,409 @@ func (ec *executionContext) fieldContext_PlotSnapshotChannel_runName(_ context.C
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProbeGrant_tagName(ctx context.Context, field graphql.CollectedField, obj *model.ProbeGrant) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ProbeGrant_tagName(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.TagName, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ProbeGrant_tagName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProbeGrant",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProbeGrant_roleName(ctx context.Context, field graphql.CollectedField, obj *model.ProbeGrant) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ProbeGrant_roleName(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.RoleName, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ProbeGrant_roleName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProbeGrant",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProbeGrant_direct(ctx context.Context, field graphql.CollectedField, obj *model.ProbeGrant) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ProbeGrant_direct(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Direct, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(bool)
+	fc.Result = res
+	return ec.marshalNBoolean2bool(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ProbeGrant_direct(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProbeGrant",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProbeGrant_groups(ctx context.Context, field graphql.CollectedField, obj *model.ProbeGrant) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ProbeGrant_groups(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Groups, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]string)
+	fc.Result = res
+	return ec.marshalNString2ᚕstringᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ProbeGrant_groups(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProbeGrant",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProbeTag_name(ctx context.Context, field graphql.CollectedField, obj *model.ProbeTag) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ProbeTag_name(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Name, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ProbeTag_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProbeTag",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProbeTag_inheritedFrom(ctx context.Context, field graphql.CollectedField, obj *model.ProbeTag) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ProbeTag_inheritedFrom(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.InheritedFrom, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		return graphql.Null
+	}
+	res := resTmp.(*string)
+	fc.Result = res
+	return ec.marshalOString2ᚖstring(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ProbeTag_inheritedFrom(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProbeTag",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProbeTier_tier(ctx context.Context, field graphql.CollectedField, obj *model.ProbeTier) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ProbeTier_tier(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Tier, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(model.Tier)
+	fc.Result = res
+	return ec.marshalNTier2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐTier(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ProbeTier_tier(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProbeTier",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Tier does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProbeTier_granted(ctx context.Context, field graphql.CollectedField, obj *model.ProbeTier) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ProbeTier_granted(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Granted, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(bool)
+	fc.Result = res
+	return ec.marshalNBoolean2bool(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ProbeTier_granted(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProbeTier",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProbeTier_grants(ctx context.Context, field graphql.CollectedField, obj *model.ProbeTier) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_ProbeTier_grants(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Grants, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]*model.ProbeGrant)
+	fc.Result = res
+	return ec.marshalNProbeGrant2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐProbeGrantᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_ProbeTier_grants(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProbeTier",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "tagName":
+				return ec.fieldContext_ProbeGrant_tagName(ctx, field)
+			case "roleName":
+				return ec.fieldContext_ProbeGrant_roleName(ctx, field)
+			case "direct":
+				return ec.fieldContext_ProbeGrant_direct(ctx, field)
+			case "groups":
+				return ec.fieldContext_ProbeGrant_groups(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProbeGrant", field.Name)
 		},
 	}
 	return fc, nil
@@ -8688,6 +10650,279 @@ func (ec *executionContext) fieldContext_Query_roles(ctx context.Context, field 
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_rbacRoles(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Query_rbacRoles(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Query().RbacRoles(rctx)
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]*model.RbacRole)
+	fc.Result = res
+	return ec.marshalNRbacRole2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacRoleᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Query_rbacRoles(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_RbacRole_id(ctx, field)
+			case "name":
+				return ec.fieldContext_RbacRole_name(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RbacRole", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_rbacRoleMembers(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Query_rbacRoleMembers(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Query().RbacRoleMembers(rctx)
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]*model.RbacRoleMember)
+	fc.Result = res
+	return ec.marshalNRbacRoleMember2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacRoleMemberᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Query_rbacRoleMembers(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "roleId":
+				return ec.fieldContext_RbacRoleMember_roleId(ctx, field)
+			case "kind":
+				return ec.fieldContext_RbacRoleMember_kind(ctx, field)
+			case "member":
+				return ec.fieldContext_RbacRoleMember_member(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RbacRoleMember", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_rbacTags(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Query_rbacTags(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Query().RbacTags(rctx)
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]*model.RbacTag)
+	fc.Result = res
+	return ec.marshalNRbacTag2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacTagᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Query_rbacTags(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_RbacTag_id(ctx, field)
+			case "name":
+				return ec.fieldContext_RbacTag_name(ctx, field)
+			case "owner":
+				return ec.fieldContext_RbacTag_owner(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RbacTag", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_rbacTagGrants(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Query_rbacTagGrants(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Query().RbacTagGrants(rctx)
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]*model.RbacTagGrant)
+	fc.Result = res
+	return ec.marshalNRbacTagGrant2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacTagGrantᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Query_rbacTagGrants(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "tagId":
+				return ec.fieldContext_RbacTagGrant_tagId(ctx, field)
+			case "tier":
+				return ec.fieldContext_RbacTagGrant_tier(ctx, field)
+			case "role":
+				return ec.fieldContext_RbacTagGrant_role(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RbacTagGrant", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_capabilityProbe(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Query_capabilityProbe(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Query().CapabilityProbe(rctx, fc.Args["subject"].(string), fc.Args["objectType"].(model.TaggableObject), fc.Args["objectId"].(string))
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(*model.CapabilityProbe)
+	fc.Result = res
+	return ec.marshalNCapabilityProbe2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐCapabilityProbe(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Query_capabilityProbe(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "subject":
+				return ec.fieldContext_CapabilityProbe_subject(ctx, field)
+			case "fullAccess":
+				return ec.fieldContext_CapabilityProbe_fullAccess(ctx, field)
+			case "tags":
+				return ec.fieldContext_CapabilityProbe_tags(ctx, field)
+			case "tiers":
+				return ec.fieldContext_CapabilityProbe_tiers(ctx, field)
+			case "capabilities":
+				return ec.fieldContext_CapabilityProbe_capabilities(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type CapabilityProbe", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_capabilityProbe_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query_state(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_Query_state(ctx, field)
 	if err != nil {
@@ -8866,6 +11101,502 @@ func (ec *executionContext) fieldContext_Query___schema(_ context.Context, field
 				return ec.fieldContext___Schema_directives(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type __Schema", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RbacRole_id(ctx context.Context, field graphql.CollectedField, obj *model.RbacRole) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RbacRole_id(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ID, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNID2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RbacRole_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RbacRole",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RbacRole_name(ctx context.Context, field graphql.CollectedField, obj *model.RbacRole) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RbacRole_name(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Name, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RbacRole_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RbacRole",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RbacRoleMember_roleId(ctx context.Context, field graphql.CollectedField, obj *model.RbacRoleMember) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RbacRoleMember_roleId(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.RoleID, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNID2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RbacRoleMember_roleId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RbacRoleMember",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RbacRoleMember_kind(ctx context.Context, field graphql.CollectedField, obj *model.RbacRoleMember) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RbacRoleMember_kind(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Kind, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(model.MemberKind)
+	fc.Result = res
+	return ec.marshalNMemberKind2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐMemberKind(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RbacRoleMember_kind(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RbacRoleMember",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type MemberKind does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RbacRoleMember_member(ctx context.Context, field graphql.CollectedField, obj *model.RbacRoleMember) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RbacRoleMember_member(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Member, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RbacRoleMember_member(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RbacRoleMember",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RbacTag_id(ctx context.Context, field graphql.CollectedField, obj *model.RbacTag) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RbacTag_id(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.ID, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNID2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RbacTag_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RbacTag",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RbacTag_name(ctx context.Context, field graphql.CollectedField, obj *model.RbacTag) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RbacTag_name(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Name, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNString2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RbacTag_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RbacTag",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RbacTag_owner(ctx context.Context, field graphql.CollectedField, obj *model.RbacTag) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RbacTag_owner(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Owner, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(*model.RbacRole)
+	fc.Result = res
+	return ec.marshalNRbacRole2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacRole(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RbacTag_owner(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RbacTag",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_RbacRole_id(ctx, field)
+			case "name":
+				return ec.fieldContext_RbacRole_name(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RbacRole", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RbacTagGrant_tagId(ctx context.Context, field graphql.CollectedField, obj *model.RbacTagGrant) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RbacTagGrant_tagId(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.TagID, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(string)
+	fc.Result = res
+	return ec.marshalNID2string(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RbacTagGrant_tagId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RbacTagGrant",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RbacTagGrant_tier(ctx context.Context, field graphql.CollectedField, obj *model.RbacTagGrant) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RbacTagGrant_tier(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Tier, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(model.Tier)
+	fc.Result = res
+	return ec.marshalNTier2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐTier(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RbacTagGrant_tier(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RbacTagGrant",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Tier does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RbacTagGrant_role(ctx context.Context, field graphql.CollectedField, obj *model.RbacTagGrant) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_RbacTagGrant_role(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return obj.Role, nil
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.(*model.RbacRole)
+	fc.Result = res
+	return ec.marshalNRbacRole2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacRole(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_RbacTagGrant_role(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RbacTagGrant",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_RbacRole_id(ctx, field)
+			case "name":
+				return ec.fieldContext_RbacRole_name(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RbacRole", field.Name)
 		},
 	}
 	return fc, nil
@@ -15816,6 +18547,65 @@ func (ec *executionContext) _Blob(ctx context.Context, sel ast.SelectionSet, obj
 	return out
 }
 
+var capabilityProbeImplementors = []string{"CapabilityProbe"}
+
+func (ec *executionContext) _CapabilityProbe(ctx context.Context, sel ast.SelectionSet, obj *model.CapabilityProbe) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, capabilityProbeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("CapabilityProbe")
+		case "subject":
+			out.Values[i] = ec._CapabilityProbe_subject(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "fullAccess":
+			out.Values[i] = ec._CapabilityProbe_fullAccess(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "tags":
+			out.Values[i] = ec._CapabilityProbe_tags(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "tiers":
+			out.Values[i] = ec._CapabilityProbe_tiers(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "capabilities":
+			out.Values[i] = ec._CapabilityProbe_capabilities(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var ingestJobImplementors = []string{"IngestJob"}
 
 func (ec *executionContext) _IngestJob(ctx context.Context, sel ast.SelectionSet, obj *model.IngestJob) graphql.Marshaler {
@@ -16130,6 +18920,62 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "createRbacRole":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_createRbacRole(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "addRbacRoleMember":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_addRbacRoleMember(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "removeRbacRoleMember":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_removeRbacRoleMember(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createRbacTag":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_createRbacTag(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "setRbacTagOwner":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_setRbacTagOwner(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "setRbacTagGrant":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_setRbacTagGrant(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "applyRbacTag":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_applyRbacTag(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "removeRbacTag":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_removeRbacTag(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "putState":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_putState(ctx, field)
@@ -16320,6 +19166,150 @@ func (ec *executionContext) _PlotSnapshotChannel(ctx context.Context, sel ast.Se
 			}
 		case "runName":
 			out.Values[i] = ec._PlotSnapshotChannel_runName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var probeGrantImplementors = []string{"ProbeGrant"}
+
+func (ec *executionContext) _ProbeGrant(ctx context.Context, sel ast.SelectionSet, obj *model.ProbeGrant) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, probeGrantImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProbeGrant")
+		case "tagName":
+			out.Values[i] = ec._ProbeGrant_tagName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "roleName":
+			out.Values[i] = ec._ProbeGrant_roleName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "direct":
+			out.Values[i] = ec._ProbeGrant_direct(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "groups":
+			out.Values[i] = ec._ProbeGrant_groups(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var probeTagImplementors = []string{"ProbeTag"}
+
+func (ec *executionContext) _ProbeTag(ctx context.Context, sel ast.SelectionSet, obj *model.ProbeTag) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, probeTagImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProbeTag")
+		case "name":
+			out.Values[i] = ec._ProbeTag_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "inheritedFrom":
+			out.Values[i] = ec._ProbeTag_inheritedFrom(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var probeTierImplementors = []string{"ProbeTier"}
+
+func (ec *executionContext) _ProbeTier(ctx context.Context, sel ast.SelectionSet, obj *model.ProbeTier) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, probeTierImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProbeTier")
+		case "tier":
+			out.Values[i] = ec._ProbeTier_tier(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "granted":
+			out.Values[i] = ec._ProbeTier_granted(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "grants":
+			out.Values[i] = ec._ProbeTier_grants(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -16793,6 +19783,116 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "rbacRoles":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_rbacRoles(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "rbacRoleMembers":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_rbacRoleMembers(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "rbacTags":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_rbacTags(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "rbacTagGrants":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_rbacTagGrants(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "capabilityProbe":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_capabilityProbe(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "state":
 			field := field
 
@@ -16823,6 +19923,197 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Query___schema(ctx, field)
 			})
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rbacRoleImplementors = []string{"RbacRole"}
+
+func (ec *executionContext) _RbacRole(ctx context.Context, sel ast.SelectionSet, obj *model.RbacRole) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rbacRoleImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RbacRole")
+		case "id":
+			out.Values[i] = ec._RbacRole_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._RbacRole_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rbacRoleMemberImplementors = []string{"RbacRoleMember"}
+
+func (ec *executionContext) _RbacRoleMember(ctx context.Context, sel ast.SelectionSet, obj *model.RbacRoleMember) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rbacRoleMemberImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RbacRoleMember")
+		case "roleId":
+			out.Values[i] = ec._RbacRoleMember_roleId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "kind":
+			out.Values[i] = ec._RbacRoleMember_kind(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "member":
+			out.Values[i] = ec._RbacRoleMember_member(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rbacTagImplementors = []string{"RbacTag"}
+
+func (ec *executionContext) _RbacTag(ctx context.Context, sel ast.SelectionSet, obj *model.RbacTag) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rbacTagImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RbacTag")
+		case "id":
+			out.Values[i] = ec._RbacTag_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._RbacTag_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "owner":
+			out.Values[i] = ec._RbacTag_owner(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.processDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rbacTagGrantImplementors = []string{"RbacTagGrant"}
+
+func (ec *executionContext) _RbacTagGrant(ctx context.Context, sel ast.SelectionSet, obj *model.RbacTagGrant) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rbacTagGrantImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RbacTagGrant")
+		case "tagId":
+			out.Values[i] = ec._RbacTagGrant_tagId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "tier":
+			out.Values[i] = ec._RbacTagGrant_tier(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "role":
+			out.Values[i] = ec._RbacTagGrant_role(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -18407,6 +21698,20 @@ func (ec *executionContext) marshalNBoolean2bool(ctx context.Context, sel ast.Se
 	return res
 }
 
+func (ec *executionContext) marshalNCapabilityProbe2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐCapabilityProbe(ctx context.Context, sel ast.SelectionSet, v model.CapabilityProbe) graphql.Marshaler {
+	return ec._CapabilityProbe(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNCapabilityProbe2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐCapabilityProbe(ctx context.Context, sel ast.SelectionSet, v *model.CapabilityProbe) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._CapabilityProbe(ctx, sel, v)
+}
+
 func (ec *executionContext) unmarshalNCheckSeverity2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐCheckSeverity(ctx context.Context, v any) (model.CheckSeverity, error) {
 	var res model.CheckSeverity
 	err := res.UnmarshalGQL(v)
@@ -18719,6 +22024,16 @@ func (ec *executionContext) marshalNMe2ᚖgithubᚗcomᚋinvalidopc0deᚋredata�
 	return ec._Me(ctx, sel, v)
 }
 
+func (ec *executionContext) unmarshalNMemberKind2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐMemberKind(ctx context.Context, v any) (model.MemberKind, error) {
+	var res model.MemberKind
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNMemberKind2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐMemberKind(ctx context.Context, sel ast.SelectionSet, v model.MemberKind) graphql.Marshaler {
+	return v
+}
+
 func (ec *executionContext) unmarshalNNewRun2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐNewRun(ctx context.Context, v any) (model.NewRun, error) {
 	res, err := ec.unmarshalInputNewRun(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
@@ -18864,6 +22179,392 @@ func (ec *executionContext) marshalNPlotSnapshotChannel2ᚖgithubᚗcomᚋinvali
 func (ec *executionContext) unmarshalNPlotSnapshotInput2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐPlotSnapshotInput(ctx context.Context, v any) (model.PlotSnapshotInput, error) {
 	res, err := ec.unmarshalInputPlotSnapshotInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNProbeGrant2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐProbeGrantᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.ProbeGrant) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNProbeGrant2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐProbeGrant(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNProbeGrant2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐProbeGrant(ctx context.Context, sel ast.SelectionSet, v *model.ProbeGrant) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProbeGrant(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProbeTag2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐProbeTagᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.ProbeTag) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNProbeTag2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐProbeTag(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNProbeTag2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐProbeTag(ctx context.Context, sel ast.SelectionSet, v *model.ProbeTag) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProbeTag(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProbeTier2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐProbeTierᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.ProbeTier) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNProbeTier2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐProbeTier(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNProbeTier2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐProbeTier(ctx context.Context, sel ast.SelectionSet, v *model.ProbeTier) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProbeTier(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRbacRole2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacRole(ctx context.Context, sel ast.SelectionSet, v model.RbacRole) graphql.Marshaler {
+	return ec._RbacRole(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNRbacRole2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacRoleᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.RbacRole) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNRbacRole2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacRole(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNRbacRole2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacRole(ctx context.Context, sel ast.SelectionSet, v *model.RbacRole) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RbacRole(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRbacRoleMember2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacRoleMemberᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.RbacRoleMember) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNRbacRoleMember2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacRoleMember(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNRbacRoleMember2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacRoleMember(ctx context.Context, sel ast.SelectionSet, v *model.RbacRoleMember) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RbacRoleMember(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRbacTag2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacTag(ctx context.Context, sel ast.SelectionSet, v model.RbacTag) graphql.Marshaler {
+	return ec._RbacTag(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNRbacTag2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacTagᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.RbacTag) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNRbacTag2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacTag(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNRbacTag2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacTag(ctx context.Context, sel ast.SelectionSet, v *model.RbacTag) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RbacTag(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRbacTagGrant2ᚕᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacTagGrantᚄ(ctx context.Context, sel ast.SelectionSet, v []*model.RbacTagGrant) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	var wg sync.WaitGroup
+	isLen1 := len(v) == 1
+	if !isLen1 {
+		wg.Add(len(v))
+	}
+	for i := range v {
+		i := i
+		fc := &graphql.FieldContext{
+			Index:  &i,
+			Result: &v[i],
+		}
+		ctx := graphql.WithFieldContext(ctx, fc)
+		f := func(i int) {
+			defer func() {
+				if r := recover(); r != nil {
+					ec.Error(ctx, ec.Recover(ctx, r))
+					ret = nil
+				}
+			}()
+			if !isLen1 {
+				defer wg.Done()
+			}
+			ret[i] = ec.marshalNRbacTagGrant2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacTagGrant(ctx, sel, v[i])
+		}
+		if isLen1 {
+			f(i)
+		} else {
+			go f(i)
+		}
+
+	}
+	wg.Wait()
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNRbacTagGrant2ᚖgithubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRbacTagGrant(ctx context.Context, sel ast.SelectionSet, v *model.RbacTagGrant) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			ec.Errorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RbacTagGrant(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalNRecordCheckResultInput2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐRecordCheckResultInput(ctx context.Context, v any) (model.RecordCheckResultInput, error) {
@@ -19646,6 +23347,26 @@ func (ec *executionContext) marshalNSystemGroup2ᚖgithubᚗcomᚋinvalidopc0de�
 		return graphql.Null
 	}
 	return ec._SystemGroup(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNTaggableObject2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐTaggableObject(ctx context.Context, v any) (model.TaggableObject, error) {
+	var res model.TaggableObject
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNTaggableObject2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐTaggableObject(ctx context.Context, sel ast.SelectionSet, v model.TaggableObject) graphql.Marshaler {
+	return v
+}
+
+func (ec *executionContext) unmarshalNTier2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐTier(ctx context.Context, v any) (model.Tier, error) {
+	var res model.Tier
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNTier2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐTier(ctx context.Context, sel ast.SelectionSet, v model.Tier) graphql.Marshaler {
+	return v
 }
 
 func (ec *executionContext) unmarshalNUpdateRun2githubᚗcomᚋinvalidopc0deᚋredataᚑserverᚋgraphᚋmodelᚐUpdateRun(ctx context.Context, v any) (model.UpdateRun, error) {
