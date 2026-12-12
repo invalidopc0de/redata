@@ -194,7 +194,7 @@ describe('AdminPage', () => {
     expect(within(roles).getByText('test-writer')).toBeTruthy();
     // The user chip reads the display name; the group chip keeps the
     // group: prefix (membership lives in Keycloak). The chip is the
-    // badge around its remove button — the add-member select's option
+    // badge around its remove button — the add-member control's item
     // carries the same text, so the chip is pinned through the button.
     const userChip = within(roles).getByRole('button', {
       name: 'Remove Copilot reData from test-writer',
@@ -237,11 +237,16 @@ describe('AdminPage', () => {
       </MemoryRouter>,
     );
 
-    const select = screen.getByRole('combobox', {
+    const trigger = screen.getByRole('combobox', {
       name: 'Add member to test-writer',
     });
-    await userEvent.selectOptions(select, 'USER:sub-copilot');
-    const row = select.closest('tr')!;
+    await userEvent.click(trigger);
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Copilot reData' }),
+    );
+    // The trigger carries the human label, not the encoded pick.
+    expect(trigger).toHaveTextContent('Copilot reData');
+    const row = trigger.closest('tr')!;
     await userEvent.click(within(row).getByRole('button', { name: 'Add' }));
 
     await waitFor(() => expect(addMemberMock).toHaveBeenCalledTimes(1));
@@ -284,11 +289,14 @@ describe('AdminPage', () => {
       </MemoryRouter>,
     );
 
-    const select = screen.getByRole('combobox', {
+    const trigger = screen.getByRole('combobox', {
       name: 'Add member to test-writer',
     });
-    await userEvent.selectOptions(select, 'USER:sub-copilot');
-    const row = select.closest('tr')!;
+    await userEvent.click(trigger);
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Copilot reData' }),
+    );
+    const row = trigger.closest('tr')!;
     await userEvent.click(within(row).getByRole('button', { name: 'Add' }));
 
     expect(await screen.findByText('user not found')).toBeTruthy();
@@ -303,14 +311,19 @@ describe('AdminPage', () => {
     );
 
     const probe = screen.getByRole('region', { name: 'Probe' });
-    await userEvent.selectOptions(
-      screen.getByRole('combobox', { name: 'Probe subject' }),
-      'sub-copilot',
+    const subject = screen.getByRole('combobox', { name: 'Probe subject' });
+    await userEvent.click(subject);
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Copilot reData' }),
     );
-    await userEvent.selectOptions(
-      screen.getByRole('combobox', { name: 'Probe object' }),
-      'RUN:run-1',
+    const object = screen.getByRole('combobox', { name: 'Probe object' });
+    await userEvent.click(object);
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'run: pf07' }),
     );
+    // The triggers carry the human labels, not the encoded values.
+    expect(subject).toHaveTextContent('Copilot reData');
+    expect(object).toHaveTextContent('run: pf07');
     await userEvent.click(
       screen.getByRole('button', { name: 'Resolve' }),
     );
