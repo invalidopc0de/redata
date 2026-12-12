@@ -26,6 +26,15 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
   Table,
   TableBody,
   TableCell,
@@ -109,8 +118,10 @@ function RolesSection() {
   const [, removeMember] = useMutation(removeRbacRoleMemberDocument);
   const { error, announcement, report } = useAnnouncedError();
   // The add-member pick per role: the option value encodes the kind
-  // ("USER:<subject>" / "GROUP:<name>") so one native select carries
-  // both member kinds.
+  // ("USER:<subject>" / "GROUP:<name>") so one select carries both
+  // member kinds. The kit's Select resolves the trigger's label from the
+  // value — children mode keeps no label registry — so memberLabel, the
+  // same function the options render through, is also the label map.
   const [picks, setPicks] = useState<Record<string, string>>({});
 
   const roles = rolesState.data?.rbacRoles ?? [];
@@ -125,6 +136,12 @@ function RolesSection() {
 
   const memberLabel = (kind: MemberKind, member: string): string =>
     kind === 'GROUP' ? `group: ${member}` : userLabel(member);
+
+  const pickLabel = (pick: string): string => {
+    const sep = pick.indexOf(':');
+    const kind = pick.slice(0, sep) as MemberKind;
+    return memberLabel(kind, pick.slice(sep + 1));
+  };
 
   const onAdd = async (roleId: string) => {
     const pick = picks[roleId];
@@ -222,34 +239,51 @@ function RolesSection() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-1">
-                      <select
-                        aria-label={`Add member to ${role.name}`}
-                        className="h-7 w-40 rounded-md border bg-transparent px-1 text-xs"
+                      <Select
                         value={picks[role.id] ?? ''}
-                        onChange={(e) =>
-                          setPicks((prev) => ({ ...prev, [role.id]: e.target.value }))
+                        onValueChange={(v) =>
+                          setPicks((prev) => ({
+                            ...prev,
+                            [role.id]: v ?? '',
+                          }))
                         }
+                        itemToStringLabel={pickLabel}
                       >
-                        <option value="">member…</option>
-                        {users.length > 0 && (
-                          <optgroup label="users">
-                            {users.map((u) => (
-                              <option key={u.subject} value={`USER:${u.subject}`}>
-                                {u.name || u.email}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                        {groups.length > 0 && (
-                          <optgroup label="groups">
-                            {groups.map((name) => (
-                              <option key={name} value={`GROUP:${name}`}>
-                                group: {name}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                      </select>
+                        <SelectTrigger
+                          aria-label={`Add member to ${role.name}`}
+                          className="w-40"
+                        >
+                          <SelectValue placeholder="member…" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {users.length > 0 && (
+                            <SelectGroup>
+                              <SelectLabel>users</SelectLabel>
+                              {users.map((u) => (
+                                <SelectItem
+                                  key={u.subject}
+                                  value={`USER:${u.subject}`}
+                                >
+                                  {u.name || u.email}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          )}
+                          {groups.length > 0 && (
+                            <SelectGroup>
+                              <SelectLabel>groups</SelectLabel>
+                              {groups.map((name) => (
+                                <SelectItem
+                                  key={name}
+                                  value={`GROUP:${name}`}
+                                >
+                                  group: {name}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          )}
+                        </SelectContent>
+                      </Select>
                       <Button
                         size="sm"
                         variant="outline"
@@ -378,18 +412,33 @@ function TagsSection() {
                   </Badge>
                 </TableCell>
                 <TableCell>
-                  <select
-                    aria-label={`Owner of ${tag.name}`}
-                    className="h-7 w-40 rounded-md border bg-transparent px-1 text-xs"
+                  <Select
                     value={tag.owner.id}
-                    onChange={(e) => void onOwner(tag.id, e.target.value)}
+                    onValueChange={(v) => {
+                      // Re-picking the current owner is no change — the
+                      // mutation never fires for it.
+                      if (v && v !== tag.owner.id) {
+                        void onOwner(tag.id, v);
+                      }
+                    }}
+                    itemToStringLabel={(v) =>
+                      roles.find((role) => role.id === v)?.name ?? v
+                    }
                   >
-                    {roles.map((role) => (
-                      <option key={role.id} value={role.id}>
-                        {role.name}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger
+                      aria-label={`Owner of ${tag.name}`}
+                      className="w-40"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {roles.map((role) => (
+                        <SelectItem key={role.id} value={role.id}>
+                          {role.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </TableCell>
                 {TIERS.map((tier) => {
                   const tierGrants = grants.filter(
@@ -422,28 +471,36 @@ function TagsSection() {
                             </button>
                           </Badge>
                         ))}
-                        <select
-                          aria-label={`Grant a role ${tierLabel(tier)} on ${tag.name}`}
-                          className="h-6 w-24 rounded-md border bg-transparent px-1 text-[11px]"
+                        <Select
                           value=""
-                          onChange={(e) => {
-                            if (e.target.value) {
-                              void onGrant(tag.id, tier, e.target.value);
+                          onValueChange={(v) => {
+                            if (v) {
+                              void onGrant(tag.id, tier, v);
                             }
                           }}
                         >
-                          <option value="">+ role</option>
-                          {roles
-                            .filter(
-                              (role) =>
-                                !tierGrants.some((g) => g.role.id === role.id),
-                            )
-                            .map((role) => (
-                              <option key={role.id} value={role.id}>
-                                {role.name}
-                              </option>
-                            ))}
-                        </select>
+                          <SelectTrigger
+                            aria-label={`Grant a role ${tierLabel(tier)} on ${tag.name}`}
+                            size="sm"
+                            className="w-24"
+                          >
+                            <SelectValue placeholder="+ role" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {roles
+                              .filter(
+                                (role) =>
+                                  !tierGrants.some(
+                                    (g) => g.role.id === role.id,
+                                  ),
+                              )
+                              .map((role) => (
+                                <SelectItem key={role.id} value={role.id}>
+                                  {role.name}
+                                </SelectItem>
+                              ))}
+                          </SelectContent>
+                        </Select>
                       </div>
                     </TableCell>
                   );
@@ -577,45 +634,66 @@ function ProbeSection() {
         tier grants. The same code the resolvers run.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <select
-          aria-label="Probe subject"
-          className="h-7 rounded-md border bg-transparent px-1 text-xs"
+        <Select
           value={subject}
-          onChange={(e) => setSubject(e.target.value)}
+          onValueChange={(v) => setSubject(v ?? '')}
+          itemToStringLabel={(v) => {
+            const u = users.find((user) => user.subject === v);
+            return u ? u.name || u.email : v;
+          }}
         >
-          <option value="">user…</option>
-          {users.map((u) => (
-            <option key={u.subject} value={u.subject}>
-              {u.name || u.email}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Probe object"
-          className="h-7 rounded-md border bg-transparent px-1 text-xs"
+          <SelectTrigger aria-label="Probe subject">
+            <SelectValue placeholder="user…" />
+          </SelectTrigger>
+          <SelectContent>
+            {users.map((u) => (
+              <SelectItem key={u.subject} value={u.subject}>
+                {u.name || u.email}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
           value={objectKey}
-          onChange={(e) => setObjectKey(e.target.value)}
+          onValueChange={(v) => setObjectKey(v ?? '')}
+          itemToStringLabel={(v) => {
+            const sep = v.indexOf(':');
+            const kind = v.slice(0, sep);
+            const id = v.slice(sep + 1);
+            if (kind === 'RUN') {
+              const run = runs.find((r) => r.id === id);
+              return run ? `run: ${run.name}` : v;
+            }
+            const system = systems.find((s) => s.id === id);
+            return system ? `system: ${system.name}` : v;
+          }}
         >
-          <option value="">object…</option>
-          {runs.length > 0 && (
-            <optgroup label="runs">
-              {runs.map((run) => (
-                <option key={run.id} value={`RUN:${run.id}`}>
-                  run: {run.name}
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {systems.length > 0 && (
-            <optgroup label="systems">
-              {systems.map((system) => (
-                <option key={system.id} value={`SYSTEM:${system.id}`}>
-                  system: {system.name}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </select>
+          <SelectTrigger aria-label="Probe object">
+            <SelectValue placeholder="object…" />
+          </SelectTrigger>
+          <SelectContent>
+            {runs.length > 0 && (
+              <SelectGroup>
+                <SelectLabel>runs</SelectLabel>
+                {runs.map((run) => (
+                  <SelectItem key={run.id} value={`RUN:${run.id}`}>
+                    run: {run.name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            )}
+            {systems.length > 0 && (
+              <SelectGroup>
+                <SelectLabel>systems</SelectLabel>
+                {systems.map((system) => (
+                  <SelectItem key={system.id} value={`SYSTEM:${system.id}`}>
+                    system: {system.name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            )}
+          </SelectContent>
+        </Select>
         <Button
           size="sm"
           variant="outline"
