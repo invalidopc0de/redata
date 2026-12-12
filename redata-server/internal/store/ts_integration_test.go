@@ -111,6 +111,80 @@ func TestTsChannelUpsertUnknownRun(t *testing.T) {
 	}
 }
 
+// TestTsChannelValueTypeRecorded pins the channel-types slice's catalog
+// fact: the registration's Iceberg/Trino type round-trips through the
+// upsert and the reads, a re-upload rewrites it (last-writer-wins with
+// the other metadata), and an empty input stores NULL — the "not
+// recorded" state legacy channels carry.
+func TestTsChannelValueTypeRecorded(t *testing.T) {
+	p := openTestStore(t)
+	ctx := context.Background()
+	run, err := p.CreateRun(ctx, "type run", nil)
+	if err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	stream, err := p.ResolveStream(ctx, run.ID, "")
+	if err != nil {
+		t.Fatalf("ResolveStream: %v", err)
+	}
+
+	ch, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: run.ID, StreamID: stream.ID, Name: "valve", QualifiedName: "valve",
+		SourceColumn: "valve", IcebergColumn: "valve", ValueType: "boolean",
+	})
+	if err != nil {
+		t.Fatalf("UpsertTsChannel(valve): %v", err)
+	}
+	if ch.ValueType == nil || *ch.ValueType != "boolean" {
+		t.Errorf("value_type = %v, want boolean", ch.ValueType)
+	}
+
+	// The reads carry it: ListTsChannels and GetTsChannel.
+	listed, err := p.ListTsChannels(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("ListTsChannels: %v", err)
+	}
+	if len(listed) != 1 || listed[0].ValueType == nil || *listed[0].ValueType != "boolean" {
+		t.Errorf("listed channel value_type = %v, want boolean", listed[0].ValueType)
+	}
+	got, err := p.GetTsChannel(ctx, ch.ID)
+	if err != nil {
+		t.Fatalf("GetTsChannel: %v", err)
+	}
+	if got.ValueType == nil || *got.ValueType != "boolean" {
+		t.Errorf("got channel value_type = %v, want boolean", got.ValueType)
+	}
+
+	// A re-upload rewrites the type (last-writer-wins, like unit and
+	// source column) — and in practice carries the same type, since
+	// evolution never retypes.
+	again, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: run.ID, StreamID: stream.ID, Name: "valve", QualifiedName: "valve",
+		SourceColumn: "valve", IcebergColumn: "valve", ValueType: "bigint",
+	})
+	if err != nil {
+		t.Fatalf("UpsertTsChannel(valve again): %v", err)
+	}
+	if again.ID != ch.ID {
+		t.Errorf("re-upload created a new channel (%v != %v)", again.ID, ch.ID)
+	}
+	if again.ValueType == nil || *again.ValueType != "bigint" {
+		t.Errorf("re-uploaded value_type = %v, want bigint", again.ValueType)
+	}
+
+	// An untyped registration stores NULL — the "not recorded" state.
+	legacy, err := p.UpsertTsChannel(ctx, TsChannelUpsert{
+		RunID: run.ID, StreamID: stream.ID, Name: "legacy", QualifiedName: "legacy",
+		SourceColumn: "legacy", IcebergColumn: "legacy",
+	})
+	if err != nil {
+		t.Fatalf("UpsertTsChannel(legacy): %v", err)
+	}
+	if legacy.ValueType != nil {
+		t.Errorf("untyped value_type = %v, want NULL", *legacy.ValueType)
+	}
+}
+
 func TestStreamResolveAndList(t *testing.T) {
 	p := openTestStore(t)
 	ctx := context.Background()

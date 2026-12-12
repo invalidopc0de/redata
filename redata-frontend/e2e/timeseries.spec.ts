@@ -2,12 +2,15 @@ import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
+  AUTH_STATE,
   FIXTURE_DIR,
   createRun,
   deleteRunById,
   expectNoViolations,
+  firstRowPlotWidth,
   gql,
   jobState,
+  rowWithLegend,
   scopeRuns,
   uniqueName,
   uploadAndWaitComplete,
@@ -42,6 +45,42 @@ const NO_TIME_BYTES = fs.readFileSync(
 
 /** The fixture's UTC time range, as the UI renders it. */
 const TS_RANGE_TEXT = '00:00:00 → 00:09:59 UTC';
+
+/**
+ * Lit-pixel count of the row whose legend carries `label` — the trace's
+ * pixel footprint. Reads the row's uPlot canvas and counts pixels right of
+ * the y-axis band whose alpha-weighted luminance clears the gridline floor
+ * (gridlines sit at ~25; a drawn trace and its dots are far above). A dead
+ * lane — grid and y-axis but no trace — reads near zero, so this is the
+ * regression probe for "the row still draws its data".
+ */
+async function rowTraceLitPixels(page: Page, label: string): Promise<number> {
+  return page.evaluate((text) => {
+    const row = [...document.querySelectorAll('[data-row-id]')].find((el) =>
+      (el.textContent ?? '').includes(text),
+    );
+    const canvas = row?.querySelector('canvas');
+    if (!canvas) return 0;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return 0;
+    const { width: w, height: h } = canvas;
+    const img = ctx.getImageData(0, 0, w, h).data;
+    const dpr = window.devicePixelRatio || 1;
+    const x0 = Math.floor(70 * dpr);
+    let lit = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = x0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const a = img[i + 3] / 255;
+        if (a === 0) continue;
+        const lum =
+          (0.2126 * img[i] + 0.7152 * img[i + 1] + 0.0722 * img[i + 2]) * a;
+        if (lum > 50) lit++;
+      }
+    }
+    return lit;
+  }, label);
+}
 
 // --- RunInfo Telemetry -------------------------------------------------------
 
@@ -278,7 +317,7 @@ test.describe('explore', () => {
   const baseURL = process.env.REDATA_E2E_BASE_URL ?? 'http://localhost:8080';
 
   test.beforeAll(async ({ playwright }) => {
-    const api = await playwright.request.newContext({ baseURL });
+    const api = await playwright.request.newContext({ baseURL, storageState: AUTH_STATE });
     try {
       const nameA = uniqueName('e2e explore A');
       const nameB = uniqueName('e2e explore B');
@@ -294,7 +333,7 @@ test.describe('explore', () => {
   });
 
   test.afterAll(async ({ playwright }) => {
-    const api = await playwright.request.newContext({ baseURL });
+    const api = await playwright.request.newContext({ baseURL, storageState: AUTH_STATE });
     try {
       if (runA) await deleteRunById(api, runA.id);
       if (runB) await deleteRunById(api, runB.id);
@@ -383,9 +422,14 @@ test.describe('explore', () => {
     await expect(
       inspector.getByRole('button', { name: 'Add to plot' }),
     ).toBeVisible();
-    // The accident guard: selection alone never plots.
-    await expect(page.getByText('plotted:')).toHaveCount(0);
+    // The accident guard: selection alone never plots. The chips and the
+    // tree's "plotted:" marker are gone with the flat plot — a ROW is the
+    // plotted surface, so the guard reads as "the stack is still empty".
+    await expect(page.locator('[data-row-id]')).toHaveCount(0);
     await expect(page.locator('canvas')).toHaveCount(0);
+    await expect(
+      page.getByText('Drag a channel here, or focus one in the tree'),
+    ).toBeVisible();
 
     // Selecting a run shows its metadata + telemetry summary + link.
     await tree.getByRole('treeitem', { name: runA.name }).click();
@@ -406,7 +450,7 @@ test.describe('explore', () => {
     ).toEqual([]);
   });
 
-  test('plot: keyboard path, node +, inspector button, cross-run, announcements', async ({
+  test('plot: keyboard path, inspector add/remove, cross-run, announcements', async ({
     page,
   }) => {
     const consoleErrors = watchConsoleErrors(page);
@@ -423,33 +467,36 @@ test.describe('explore', () => {
       .getByRole('button', { name: `Expand ${runA.name}` })
       .click();
 
-    // Keyboard path (the contract): focus the channel node, press Enter.
+    // Keyboard path (the contract): focus the channel node, press Enter —
+    // the channel starts its own row. The tree's per-row "+" button is
+    // gone with the chips; Enter (and Space, native-button parity) are
+    // the tree's add paths, the drag and the inspector the others.
     const thrustItem = tree.getByRole('treeitem', {
       name: /thrust \(lbf\)/,
     });
     await thrustItem.focus();
     await expect(thrustItem).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(
-      plot.getByRole('button', {
-        name: 'Remove thrust (lbf) from plot',
-        exact: true,
-      }),
-    ).toBeVisible();
-    // dygraphs v2 uses two canvases natively (overlay + plot area).
+    const thrustRow = rowWithLegend(plot, 'thrust (lbf)');
+    await expect(thrustRow).toHaveCount(1);
+    await expect(thrustRow).toBeVisible();
+    // The row's chart mounts (uPlot renders one canvas per row).
     await expect(plot.locator('canvas').first()).toBeVisible();
     await expect(status).toContainText('Added thrust to plot');
 
-    // The node's + button adds another channel.
+    // Space activates too (keydown blocks the page scroll, keyup adds) —
+    // the second documented keyboard gesture.
     const egoItem = tree.getByRole('treeitem', { name: /^ego$/ });
-    await egoItem.getByRole('button', { name: 'Add ego to plot' }).click();
-    await expect(
-      plot.getByRole('button', { name: 'Remove ego from plot', exact: true }),
-    ).toBeVisible();
+    await egoItem.focus();
+    await page.keyboard.press('Space');
+    await expect(rowWithLegend(plot, 'ego')).toHaveCount(1);
 
-    // Cross-run add: run B's thrust joins the same plot (labels disambiguate
-    // with the run name once the base label collides). The runs list order is
-    // server-defined, so scope through each run's group instead of nth().
+    // Cross-run add: run B's thrust joins the stack through the inspector
+    // (select the row → "Add to plot"). A channel lives in exactly one
+    // row, so it starts its OWN row. The legend label is per-row now —
+    // two "thrust (lbf)" rows coexist without the old chip suffix (the
+    // run-name disambiguation rides the capture payloads, not the legend)
+    // — so the stack's growth IS the assertion.
     await tree
       .getByRole('treeitem', { name: runB.name })
       .getByRole('button', { name: `Expand ${runB.name}` })
@@ -462,11 +509,8 @@ test.describe('explore', () => {
       inspector.getByRole('button', { name: 'Add to plot' }),
     ).toBeVisible();
     await inspector.getByRole('button', { name: 'Add to plot' }).click();
-    await expect(
-      plot.getByRole('button', {
-        name: new RegExp(`Remove thrust \\(lbf\\) — ${runB.name} from plot`),
-      }),
-    ).toBeVisible();
+    await expect(plot.locator('[data-row-id]')).toHaveCount(3);
+    await expect(rowWithLegend(plot, 'thrust (lbf)')).toHaveCount(2);
 
     // The inspector flips to Plotted / Remove for the selected channel.
     await page
@@ -475,25 +519,18 @@ test.describe('explore', () => {
       .click();
     await expect(inspector.getByText('Plotted')).toBeVisible();
     await inspector.getByRole('button', { name: 'Remove from plot' }).click();
-    // Removal proves on the tree markers, not chip labels: with only one
-    // thrust plotted the cross-run collision suffix disappears, so B-thrust's
-    // chip would carry the plain "thrust (lbf)" label and chip names can't
-    // disambiguate. A-thrust's row regains its + button; B-thrust's row
-    // keeps the plotted marker.
-    await expect(
-      page
-        .locator(`#group-run-${runA.id}`)
-        .getByRole('button', { name: 'Add thrust to plot' }),
-    ).toBeVisible();
-    await expect(
-      page.locator(`#group-run-${runB.id}`).getByText('plotted'),
-    ).toBeAttached();
-    await expect(
-      plot.getByRole('button', { name: 'Remove ego from plot', exact: true }),
-    ).toBeVisible();
+    // Removal proves on the stack: the inspector's Remove drops the
+    // single channel out of its row, so run A's thrust row is gone while
+    // run B's thrust row and the ego row survive. The tree carries no
+    // plotted markers any more (the + button and the sr-only "plotted"
+    // went with the chips), so the inspector button flipping back to
+    // "Add to plot" is the selection-side proof.
     await expect(
       inspector.getByRole('button', { name: 'Add to plot' }),
     ).toBeVisible();
+    await expect(plot.locator('[data-row-id]')).toHaveCount(2);
+    await expect(rowWithLegend(plot, 'thrust (lbf)')).toHaveCount(1);
+    await expect(rowWithLegend(plot, 'ego')).toHaveCount(1);
     await expect(status).toContainText('Removed thrust from plot');
 
     expect(
@@ -502,7 +539,7 @@ test.describe('explore', () => {
     ).toEqual([]);
   });
 
-  test('series: density floor holds a saturated zoom-in; zoom-out escape auto re-queries; chip remove', async ({
+  test('series: density floor holds a saturated zoom-in; zoom-out escape auto re-queries; row remove', async ({
     page,
   }) => {
     const consoleErrors = watchConsoleErrors(page);
@@ -538,7 +575,7 @@ test.describe('explore', () => {
       .getByRole('treeitem', { name: /thrust \(lbf\)/ })
       .focus();
     await page.keyboard.press('Enter');
-    // dygraphs v2 uses two canvases natively (overlay + plot area).
+    // uPlot renders one canvas per row.
     const canvas = plot.locator('canvas').first();
     await expect(canvas).toBeVisible();
     await expect
@@ -550,7 +587,7 @@ test.describe('explore', () => {
     // The first query has landed — the plot is interactive (the reload
     // button enables only on a settled status).
     const reloadButton = plot.getByRole('button', {
-      name: 'Reload at this range',
+      name: 'Refresh',
     });
     await expect(reloadButton).toBeEnabled();
 
@@ -579,7 +616,7 @@ test.describe('explore', () => {
     await page.waitForTimeout(800);
     expect(seriesQueries.length).toBe(1);
 
-    // "Reload at this range" stays as the explicit override: it commits
+    // "Refresh" stays as the explicit override: it commits
     // the visible x-range — server-side re-downsample at the density cap
     // (REQ-ts.plot-query).
     //
@@ -612,9 +649,12 @@ test.describe('explore', () => {
       box2!.x + box2!.width * 0.5,
       box2!.y + box2!.height * 0.5,
     );
+    // Zoom-out rides Ctrl+wheel (CDR item 12: the plain wheel pans).
+    await page.keyboard.down('Control');
     await page.mouse.wheel(0, 200);
     await page.mouse.wheel(0, 200);
     await page.mouse.wheel(0, 200);
+    await page.keyboard.up('Control');
     await expect
       .poll(() => seriesQueries.length, { timeout: 15_000 })
       .toBeGreaterThanOrEqual(3);
@@ -623,11 +663,11 @@ test.describe('explore', () => {
     expect(Date.parse(widened.to)).toBeGreaterThan(Date.parse(zoomed.to));
     await expect(reloadButton).toBeEnabled(); // the escape re-query committed
 
-    // "Reset zoom" returns to the FULL-RUN overview (amendment A1): the
+    // "Zoom to Fit" returns to the FULL-RUN overview (amendment A1): the
     // query re-fetches at the union of the channels' bounds — for this
     // single-channel session, the first query's range.
     const BUCKET_TOLERANCE_MS = 2500;
-    await plot.getByRole('button', { name: 'Reset zoom' }).click();
+    await plot.getByRole('button', { name: 'Zoom to Fit' }).click();
     await expect
       .poll(() => seriesQueries.length, { timeout: 15_000 })
       .toBeGreaterThanOrEqual(4);
@@ -640,21 +680,15 @@ test.describe('explore', () => {
     ).toBeLessThanOrEqual(BUCKET_TOLERANCE_MS);
     await expect(reloadButton).toBeEnabled(); // the overview query committed
 
-    // Chip remove flips the plot back to its empty state.
-    await plot
-      .getByRole('button', {
-        name: 'Remove thrust (lbf) from plot',
-        exact: true,
-      })
+    // The row's × removes the row and flips the plot back to its empty
+    // state (the chip is gone; the row's remove button is the surface).
+    const row = rowWithLegend(plot, 'thrust (lbf)');
+    await row
+      .getByRole('button', { name: 'Remove this row from the plot' })
       .click();
+    await expect(row).toHaveCount(0);
     await expect(
-      plot.getByRole('button', {
-        name: 'Remove thrust (lbf) from plot',
-        exact: true,
-      }),
-    ).toHaveCount(0);
-    await expect(
-      plot.getByText('Drag a channel here, or select one and press +'),
+      plot.getByText('Drag a channel here, or focus one in the tree'),
     ).toBeVisible();
 
     expect(
@@ -775,11 +809,9 @@ test.describe('explore', () => {
       .click();
 
     // The whole channel row is the drag surface (Mark's nit: no grip
-    // button — press anywhere on the row and it grabs; the + button and
-    // the other interactive children opt out). Press at a quarter of the
-    // row's width — the label — NOT the center: the row's flex layout
-    // packs icon+label+button left, so for short names the 24px + button
-    // sits near the middle, and pressing it is an add, not a drag.
+    // button — press anywhere on the row and it grabs; the row's
+    // interactive children opt out). Press at a quarter of the row's
+    // width — the label, safely clear of the caret column.
     const row = tree.getByRole('treeitem', { name: /thrust \(lbf\)/ });
     const rowBox = await row.boundingBox();
     const plotBox = await plot.boundingBox();
@@ -808,12 +840,88 @@ test.describe('explore', () => {
     await expect(plot).toHaveAttribute('data-dropping', 'over');
     await page.mouse.up();
 
+    await expect(rowWithLegend(plot, 'thrust (lbf)')).toHaveCount(1);
+    expect(
+      consoleErrors,
+      `console errors: ${consoleErrors.join(' | ')}`,
+    ).toEqual([]);
+  });
+
+  // UR-1-1 (review round 1 regression): a row that has been through a
+  // fold/restore cycle and a per-channel hide/show, then focused, must draw
+  // its trace — grid and y-axis alone is the dead lane this pins. The
+  // reviewer's scenario named a MERGED row; the fixture's two runs carry
+  // identical channel labels, so a merge target can't be addressed
+  // unambiguously through the tree, and the fold/restore + hide/show + focus
+  // surface is the same one. Pinned here on a single-channel row.
+  test('plot: focus after fold/restore + hide/show still draws the trace', async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsoleErrors(page);
+    await gotoExplore(page, [runA.name]);
+    const tree = page.getByRole('tree', {
+      name: 'Runs and telemetry channels',
+    });
+    const plot = page.getByRole('region', { name: 'Plot' });
+    await tree
+      .getByRole('treeitem', { name: runA.name })
+      .getByRole('button', { name: `Expand ${runA.name}` })
+      .click();
+
+    // Two single-channel rows: thrust (the focus target) and ego (the
+    // fold/restore cycle). Each add settles before the next — the tree
+    // re-renders as a row lands, so a second Enter fired into that window
+    // would miss.
+    const thrustRow = rowWithLegend(plot, 'thrust (lbf)');
+    await tree.getByRole('treeitem', { name: /thrust \(lbf\)/ }).focus();
+    await page.keyboard.press('Enter');
+    await expect(thrustRow).toBeVisible();
+    const egoRow = rowWithLegend(plot, 'ego');
+    await tree.getByRole('treeitem', { name: /^ego$/ }).focus();
+    await page.keyboard.press('Enter');
+    await expect(egoRow).toBeVisible();
+
+    // Per-channel hide/show on the focus target — the recorded trigger.
+    // Hiding collapses the trace to its all-null column; showing commits the
+    // data back under the SAME channel layout, the in-place swap path.
+    await thrustRow
+      .getByRole('button', { name: /Hide .* from the plot$/ })
+      .click();
+    const showButton = thrustRow.getByRole('button', {
+      name: /Show .* in the plot$/,
+    });
+    await expect(showButton).toBeVisible();
+    await showButton.click();
     await expect(
-      plot.getByRole('button', {
-        name: 'Remove thrust (lbf) from plot',
-        exact: true,
-      }),
+      thrustRow.getByRole('button', { name: /Hide .* from the plot$/ }),
     ).toBeVisible();
+
+    // Fold/restore cycle on the OTHER row.
+    await egoRow
+      .getByRole('button', { name: 'Collapse this row to a header strip' })
+      .click();
+    const restoreButton = egoRow.getByRole('button', {
+      name: /Expand .* from the strip$/,
+    });
+    await expect(restoreButton).toBeVisible();
+    await restoreButton.click();
+    await expect(egoRow).toBeVisible();
+
+    // Focus the thrust row: the layout change remounts its panel and the
+    // trace must come back with it.
+    await thrustRow
+      .getByRole('button', { name: 'Expand this row to full height' })
+      .click();
+
+    // The focused row draws its trace — lit pixels well clear of the dead-
+    // lane floor (a blank lane reads near zero; gridlines stay under the
+    // luminance threshold). Polled: the remount re-queries before it lands.
+    await expect
+      .poll(() => rowTraceLitPixels(page, 'thrust (lbf)'), {
+        timeout: 10_000,
+      })
+      .toBeGreaterThan(400);
+
     expect(
       consoleErrors,
       `console errors: ${consoleErrors.join(' | ')}`,
@@ -821,14 +929,15 @@ test.describe('explore', () => {
   });
 
   // R-4 (review round 1 regression): a failed series query must not leave
-  // the plot in a dead-end state — a failed add stays retryable (no chip,
+  // the plot in a dead-end state — a failed add stays retryable (no row,
   // but the add path still works). The remove half of R-4 is gone by
-  // construction since the demo pass: removal is pure client-side (chips
-  // AND series filter in one commit, no re-query), so it cannot fail —
+  // construction since the demo pass: removal is pure client-side (the row
+  // stack AND the series filter in one commit, no re-query), so it cannot
+  // fail —
   /**
    * The confirm-removal flow end to end (round-5 G-1's browser coverage):
    * the × on a run WITH plotted channels opens a dialog listing exactly
-   * what the plot loses; cancel keeps everything; confirm drops run + chip
+   * what the plot loses; cancel keeps everything; confirm drops run + row
    * in one client-side commit. Includes an axe scan of the open dialog —
    * the scan waits out the 100ms entry animation first, because
    * mid-animation opacity blending reads as contrast violations (the
@@ -851,14 +960,10 @@ test.describe('explore', () => {
       .getByRole('treeitem', { name: runA.name })
       .getByRole('button', { name: `Expand ${runA.name}` })
       .click();
-    const thrustChip = plot.getByRole('button', {
-      name: 'Remove thrust (lbf) from plot',
-    });
-    await tree
-      .getByRole('treeitem', { name: /thrust \(lbf\)/ })
-      .getByRole('button', { name: 'Add thrust to plot' })
-      .click();
-    await expect(thrustChip).toBeVisible();
+    const thrustRow = rowWithLegend(plot, 'thrust (lbf)');
+    await tree.getByRole('treeitem', { name: /thrust \(lbf\)/ }).focus();
+    await page.keyboard.press('Enter');
+    await expect(thrustRow).toBeVisible();
 
     // × on the run row → the confirm dialog.
     const removeRunButton = tree
@@ -877,16 +982,17 @@ test.describe('explore', () => {
     await page.waitForTimeout(250);
     await expectNoViolations(page, 'explore removal confirm open');
 
-    // Cancel keeps run + chip.
+    // Cancel keeps run + row.
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toBeHidden();
     await expect(
       tree.getByRole('treeitem', { name: runA.name }),
     ).toBeVisible();
-    await expect(thrustChip).toBeVisible();
+    await expect(thrustRow).toBeVisible();
 
-    // × again → confirm → run row + chip drop together (one client-side
-    // commit, no re-query; the outage variant is pinned by the next test).
+    // × again → confirm → run row + plot row drop together (one
+    // client-side commit, no re-query; the outage variant is pinned by
+    // the next test).
     await removeRunButton.click();
     await expect(dialog).toBeVisible();
     await dialog
@@ -896,7 +1002,7 @@ test.describe('explore', () => {
     await expect(
       tree.getByRole('treeitem', { name: runA.name }),
     ).toHaveCount(0);
-    await expect(thrustChip).toHaveCount(0);
+    await expect(plot.locator('[data-row-id]')).toHaveCount(0);
 
     expect(
       consoleErrors,
@@ -921,6 +1027,9 @@ test.describe('explore', () => {
 
     // Fail every series query; other queries fall through to the network.
     // The counter pins (b): a removal must never reach the query path.
+    // The failure is a GraphQL error (the realistic shape — the
+    // deleted-source seed fails the same way), so the announced message
+    // is deterministic and (a) can pin it.
     let failedSeriesRequests = 0;
     const failSeries = async () => {
       failedSeriesRequests = 0;
@@ -928,7 +1037,13 @@ test.describe('explore', () => {
         const body = route.request().postData() ?? '';
         if (body.includes('series(input')) {
           failedSeriesRequests += 1;
-          await route.fulfill({ status: 500, body: 'injected failure' });
+          await route.fulfill({
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              errors: [{ message: 'injected series failure' }],
+            }),
+          });
           return;
         }
         await route.fallback();
@@ -939,69 +1054,67 @@ test.describe('explore', () => {
       await page.keyboard.press('Enter');
     };
     const removeThrust = () =>
-      plot
-        .getByRole('button', {
-          name: 'Remove thrust (lbf) from plot',
-          exact: true,
-        })
+      rowWithLegend(plot, 'thrust (lbf)')
+        .getByRole('button', { name: 'Remove this row from the plot' })
         .click();
 
-    // (a) A failed add shows the error callout, plots no chip, and leaves
-    // the add path operable: with the failure lifted, the same add works.
+    // (a) A failed add leaves the stack EMPTY — a failed add commits no
+    // row (R-4: nothing commits, adding again re-attempts) — and the
+    // failure is announced AND shown on the plot-notice surface: a failed
+    // add commits nothing, so no row-level strip can render, and the
+    // session-level notice is the visible reason (TW-G1 / E2E-OBS-2 — the
+    // announcement alone leaves a sighted user staring at an empty plot).
+    // The add path stays operable: with the failure lifted, the same add
+    // works.
+    const status = page.getByRole('status');
     await failSeries();
     await addChannel(/thrust \(lbf\)/);
-    await expect(plot.getByRole('alert')).toBeVisible();
+    await expect(status).toContainText('injected series failure');
+    // The VISIBLE surface carries the same reason (the announcement alone
+    // is no longer the only feedback).
+    await expect(plot.getByRole('alert')).toContainText(
+      'injected series failure',
+    );
+    await expect(plot.locator('[data-row-id]')).toHaveCount(0);
     await expect(
-      plot.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toHaveCount(0);
+      plot.getByText('Drag a channel here, or focus one in the tree'),
+    ).toBeVisible();
 
     await page.unroute('**/query');
     await addChannel(/thrust \(lbf\)/);
-    await expect(
-      plot.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toBeVisible();
+    await expect(rowWithLegend(plot, 'thrust (lbf)')).toHaveCount(1);
 
     // Plot a second channel so the removal in (b) has survivors — the old
     // re-query path re-queried them; the client-side path must not.
     await addChannel(/^ego$/);
-    await expect(
-      plot.getByRole('button', { name: 'Remove ego from plot' }),
-    ).toBeVisible();
+    await expect(rowWithLegend(plot, 'ego')).toHaveCount(1);
 
     // (b) Removal cannot fail: it is pure client-side (demo pass — Mark's
-    // latency ask: chips AND series filter in the same commit, no re-query,
-    // R-4's optimistic-remove/rollback dance is moot), so even with every
-    // series query dying the chip leaves in the same commit — and the
-    // removal made no series request at all.
+    // latency ask: the row AND the series filter in the same commit, no
+    // re-query, R-4's optimistic-remove/rollback dance is moot), so even
+    // with every series query dying the row leaves in the same commit —
+    // and the removal made no series request at all.
     await failSeries();
     await removeThrust();
-    await expect(
-      plot.getByRole('button', {
-        name: 'Remove thrust (lbf) from plot',
-        exact: true,
-      }),
-    ).toHaveCount(0);
-    await expect(page.getByRole('status')).toContainText(
-      'Removed thrust from plot',
-    );
+    await expect(rowWithLegend(plot, 'thrust (lbf)')).toHaveCount(0);
+    await expect(status).toContainText('Removed thrust from plot');
     expect(
       failedSeriesRequests,
       'removal must not re-query the survivors',
     ).toBe(0);
 
-    // (c) The outage still blocks adds, and the plot is never a dead end in
-    // either direction: the failed add shows the callout and plots nothing;
-    // removing the last channel mid-outage still resets to idle — the stale
-    // callout clears with it (no query needed).
+    // (c) The outage still blocks adds, and the plot is never a dead end
+    // in either direction: the failed add leaves the stack empty, and
+    // removing the last row mid-outage still resets to the empty state
+    // (no query needed).
     await addChannel(/thrust \(lbf\)/);
-    await expect(plot.getByRole('alert')).toBeVisible();
+    await expect(plot.locator('[data-row-id]')).toHaveCount(1);
+    await rowWithLegend(plot, 'ego')
+      .getByRole('button', { name: 'Remove this row from the plot' })
+      .click();
+    await expect(plot.locator('[data-row-id]')).toHaveCount(0);
     await expect(
-      plot.getByRole('button', { name: 'Remove thrust (lbf) from plot' }),
-    ).toHaveCount(0);
-    await plot.getByRole('button', { name: 'Remove ego from plot' }).click();
-    await expect(plot.getByRole('alert')).toHaveCount(0);
-    await expect(
-      plot.getByText('Drag a channel here, or select one and press +'),
+      plot.getByText('Drag a channel here, or focus one in the tree'),
     ).toBeVisible();
     await page.unroute('**/query');
   });
@@ -1070,26 +1183,20 @@ test.describe('explore', () => {
     // fallback (the schema default) is the only count available, trimmed
     // to the cap.
     await addChannel(/thrust/);
-    await expect(
-      plotRegion.getByRole('button', {
-        name: 'Remove thrust (lbf) from plot',
-      }),
-    ).toBeVisible();
+    await expect(rowWithLegend(plotRegion, 'thrust (lbf)')).toHaveCount(1);
     expect(seriesInputs[0]?.buckets).toBe(DENSITY_CAP);
 
     // The plot is mounted and measured; the second add derives the count
     // from its width (D1), capped the same way. The formula pins both
     // halves: the pixel derivation while the width is under the cap, the
-    // cap itself above it.
-    const plotWidth = await page.evaluate(() => {
-      const canvas = document.querySelector('canvas');
-      return canvas?.parentElement?.clientWidth ?? 0;
-    });
+    // cap itself above it. The measured element is the row's chart
+    // container — what getPlotWidth reads (the row's legend column takes
+    // w-48 of the pane, so the old canvas-parent idiom no longer spans
+    // the plot area).
+    const plotWidth = await firstRowPlotWidth(page);
     expect(plotWidth).toBeGreaterThan(0);
     await addChannel(/^ego$/);
-    await expect(
-      plotRegion.getByRole('button', { name: 'Remove ego from plot' }),
-    ).toBeVisible();
+    await expect(rowWithLegend(plotRegion, 'ego')).toHaveCount(1);
     expect(seriesInputs[1]?.buckets).toBe(Math.min(plotWidth, DENSITY_CAP));
 
     // Capture freezes the count in use (the queriedBuckets the last
@@ -1123,11 +1230,10 @@ test.describe('explore', () => {
       await route.fallback();
     });
     await recipient.goto(`/explore/snapshot/${snapshotCode}`);
+    // The seed lands as ONE row over both captured channels.
     await expect(
-      recipient.getByRole('button', {
-        name: 'Remove thrust (lbf) from plot',
-      }),
-    ).toBeVisible();
+      rowWithLegend(recipient, 'thrust (lbf)'),
+    ).toHaveCount(1);
     expect(seedInputs[0]?.buckets).toBe(Math.min(plotWidth, DENSITY_CAP));
 
     expect(
@@ -1159,11 +1265,8 @@ test.describe('explore', () => {
     await runAThrust.focus();
     await page.keyboard.press('Enter');
     await expect(
-      page.getByRole('region', { name: 'Plot' }).getByRole('button', {
-        name: 'Remove thrust (lbf) from plot',
-        exact: true,
-      }),
-    ).toBeVisible();
+      rowWithLegend(page.getByRole('region', { name: 'Plot' }), 'thrust (lbf)'),
+    ).toHaveCount(1);
     await expectNoViolations(page, 'explore plotted');
 
     await page

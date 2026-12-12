@@ -32,10 +32,23 @@ RUN yarn build
 FROM golang:1.27-bookworm AS server-build
 WORKDIR /src
 
+# Build stamps (REQ-ops.version): the image records exactly what was
+# built. The host's git state rides in as build args (compose maps them
+# from the environment; scripts/build-image.sh computes them). Empty
+# stamps fall through to the server's startup git lookup, which finds no
+# git metadata in the image — the buildinfo defaults answer there.
+ARG REDATA_VERSION
+ARG REDATA_GIT_COMMIT
+ARG REDATA_GIT_BRANCH
+ARG REDATA_BUILT_AT
+ARG REDATA_DIRTY
+
 COPY redata-server ./
 
 # vendor/ is committed, so the build is fully offline and reproducible
-RUN CGO_ENABLED=0 go build -mod=vendor -o /redata-server ./cmd
+RUN CGO_ENABLED=0 go build -mod=vendor \
+    -ldflags "-X github.com/invalidopc0de/redata-server/internal/buildinfo.Version=${REDATA_VERSION} -X github.com/invalidopc0de/redata-server/internal/buildinfo.Commit=${REDATA_GIT_COMMIT} -X github.com/invalidopc0de/redata-server/internal/buildinfo.Branch=${REDATA_GIT_BRANCH} -X github.com/invalidopc0de/redata-server/internal/buildinfo.BuiltAt=${REDATA_BUILT_AT} -X github.com/invalidopc0de/redata-server/internal/buildinfo.Dirty=${REDATA_DIRTY}" \
+    -o /redata-server ./cmd
 
 FROM debian:bookworm-slim
 LABEL authors="Mark Saunders"

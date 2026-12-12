@@ -1,11 +1,11 @@
 <div align="center">
 
-  <h1>reData</h1>
+  <h1>re:Data</h1>
 
   <p>
-    A self-hosted service for storing and reviewing hardware test data:
-    runs and their metadata, timeseries telemetry, and the plots review
-    teams build from them.
+    A self-hosted, centralized data store for hardware test data — runs,
+    timeseries telemetry, and the plots and citations review teams build
+    from them.
   </p>
 
   <h4>
@@ -42,50 +42,60 @@
 <!-- About the Project -->
 ## About the Project
 
-reData is a centralized data storage service for hardware test data. The
-goal is to provide a self-hosted service where users can store and retrieve
-binary data, timeseries data, logs, and the other artifacts of test
-campaigns — runs and their metadata, high-volume Parquet telemetry in a
-Trino/Iceberg/SeaweedFS lakehouse, and the plots and snapshots review teams
-build from them. A single Go server serves the web UI, the GraphQL API, and
+re:Data is a self-hosted, centralized data store for hardware test data —
+rocket-engine test campaigns, HITL rigs, flight data. It records runs and
+their metadata, ingests high-volume telemetry (Parquet into a
+Trino/Iceberg/SeaweedFS lakehouse), and lets engineers explore, plot, and
+cite that data; binary artifacts, logs, and the automation surfaces follow
+the roadmap. The name is a play on the email subject line: someone forwards
+you a note about *data*, and you have to go look at it. re:Data is where you
+go look at it. A single Go server serves the web UI, the GraphQL API, and
 the documentation site from one origin; the system map lives in
 [docs/architecture.md](docs/architecture.md).
 
 ### The three review phases
 
-Hardware test data moves through three review phases, and reData must support
-all three — they happen at the same time, across different vehicles and
-teams. This section is product direction, not a feature list: what exists and
-is verified today is described by `docs/` (requirements, user stories, test
-plan, design records) and the docs site, which are the contract.
+Hardware test data moves through three review phases, and re:Data must
+support all three — they happen at the same time, across different vehicles
+and teams. This section is product direction, not a feature list: what
+exists and is verified today is described by `docs/` (requirements, user
+stories, test plan, design records) and the docs site, which are the
+contract.
 
 1. *Exploratory review.*  Early in a campaign the shape of the data is
    unknown; engineers plot it and annotate manually to see "what the system
    did," then distill their findings into a review document with screenshots
-   and links to plots rendered in reData.  Implemented by the timeseries
-   slice: the `/explore` page (channel tree, plotting, series re-query at a
-   zoomed range) and the RunInfo telemetry section.
+   and links to plots rendered in re:Data.  Implemented by the timeseries
+   slice: the `/explore` page is a **row stack** — channel groups on their
+   own auto-scaled axes in the spirit of Surfer / QuestaSim Wave lanes, with
+   a shared cursor and zoom lens, per-channel visibility toggles, per-row
+   fold and focus, keyboard shortcuts, and a run navigator — plus
+   deep-linkable plot **snapshots** and the RunInfo telemetry section. The
+   **run browser** (scheduled next) turns the runs surface into a two-pane
+   master-detail so an engineer finds a recent flight or HITL run in one
+   glance across 50+ systems.
 
 2. *Automated review.*  Manual checks become routine: engineers develop their
    checks of channels against a source of truth (vehicle configuration,
-   mission parameters).  reData then behaves like a CI tool for data — a run
+   mission parameters).  re:Data then behaves like a CI tool for data — a run
    completes, analysis jobs kick off automatically, and their results
    (annotations, calculated channels, report files) plus pass/fail criteria
    are stored back with the run.  The Python client library is this phase's
-   foundation; client v1 (live-push recording + query API) has landed, and
-   the phase-2 objects build on it.
+   foundation — v1 has shipped (live-push recording + a GraphQL-hiding query
+   API); the phase-2 objects build on it.
 
 3. *Long-term trends.*  The data-analyst stage: query across many runs
    (typically selected by properties) for variance and trend analysis
-   ("what was the variance in performance of this controller?").  reData
+   ("what was the variance in performance of this controller?").  re:Data
    should need nothing special here beyond a solid API and client library —
    the cross-run `series` query and property-filtered run lists already
    provide the primitives.
 
-Known direction gaps (deliberately not built yet): annotations, calculated
-channels, report files, pass/fail criteria, and analysis-job triggers.  The
-schema and API are meant to carry these without rework — treat their absence
-as roadmap, not as bugs to fix ad hoc.
+Known direction gaps (deliberately not built yet): calculated channels,
+report files, pass/fail criteria, and analysis-job triggers. The schema and
+API are meant to carry these without rework — treat their absence as
+roadmap, not as bugs to fix ad hoc. (Annotations were a gap once; they are
+now a scheduled slice — see the roadmap.)
 
 ### Tech Stack
 
@@ -147,6 +157,9 @@ as roadmap, not as bugs to fix ad hoc.
 
 ### Features
 
+What exists and is verified today is the docs site's contract; the headline
+surfaces:
+
 - **Run management** — create, rename, and delete runs with key/value
   properties; systems keep an immutable association with their runs
   (browser UI + GraphQL API).
@@ -157,9 +170,10 @@ as roadmap, not as bugs to fix ad hoc.
 - **Streams and qualified channels** — runs → streams → channels with
   `<stream>.<channel>` identities, collision pre-checks that fail loud
   before load, and message-level dedup (first-writer-wins).
-- **Explore and plot** — session-scoped channel tree, series plotting with
-  wheel-zoom range re-query, and a microsecond-precision time axis end to
-  end.
+- **Explore and plot** — the row stack: channel-group rows on auto-scaled
+  axes with a shared cursor and zoom lens, per-channel visibility toggles,
+  per-row fold and focus, keyboard shortcuts, and a run navigator — on a
+  microsecond-precision time axis, with pixel-density plot resolution.
 - **Plot snapshots** — immutable short-code citations that reproduce a
   specific plot; replay them as an exploration baseline and branch from
   them.
@@ -178,7 +192,7 @@ as roadmap, not as bugs to fix ad hoc.
 
 ### Prerequisites
 
-- **Docker** — the Compose stack runs everything reData needs.
+- **Docker** — the Compose stack runs everything re:Data needs.
 - **Go 1.27+** — the server module (`redata-server/`).
 - **bun 1.4+** — the frontend (`redata-frontend/`).
 - **Node.js 22+ and yarn 1.x** — only for the docs site (`docs/site/`); the
@@ -230,7 +244,7 @@ overridable via a local `.env` (see `.env.example`):
 
 | Service                            | Address                     |
 | ---------------------------------- | --------------------------- |
-| reData app (UI + API + /docs)      | http://localhost:8080       |
+| re:Data app (UI + API + /docs)     | http://localhost:8080       |
 | PostgreSQL                         | localhost:5432              |
 | Trino HTTP                         | localhost:8889              |
 | SeaweedFS S3                       | localhost:8333              |
@@ -255,7 +269,7 @@ A Kubernetes dev loop exists alongside the Compose stack: set up
 [skaffold](https://skaffold.dev/docs/install/#standalone-binary), then
 `skaffold build` (build the images), `skaffold run` (run the stack), or
 `skaffold dev` (watch the source and rebuild automatically). `skaffold run`
-port-forwards the server to http://localhost:18090 — the conventional reData
+port-forwards the server to http://localhost:18090 — the conventional re:Data
 dev port, since :8080 is commonly taken on dev hosts; point the frontend dev
 proxy at it with `REDATA_DEV_PROXY=http://localhost:18090`.
 
@@ -283,7 +297,7 @@ The user guide walks from an empty stack to a plotted run:
 - [Ingesting timeseries](docs/site/docs/guide/ingesting-timeseries.md) —
   the three upload paths and the job pipeline.
 - [Exploring & plotting](docs/site/docs/guide/exploring-and-plotting.md) —
-  the Explore page, zoom, and snapshots.
+  the row stack, zoom, and snapshots.
 - [The Python client](docs/site/docs/guide/python-client.md) — live push,
   file/DataFrame upload, and the query API.
 
@@ -306,11 +320,28 @@ team afterward. The data is timeseries periodic telemetry, system logs, and
 video of the test. Engine tests are experiments, with the goal of learning
 how the engine performs, with the outcome frequently unknown — much of the
 review is done by humans manually looking at the data to understand how the
-system behaved. That is exactly the exploratory phase reData's Explore page
+system behaved. That is exactly the exploratory phase re:Data's row stack
 serves.
 
-Hardware-in-the-loop (HITL) testing and flight data recording are also
-intended use cases; their write-ups are still TODO.
+**Hardware-in-the-loop (HITL) testing.** HITL closes the loop: the rack
+under test runs against a simulated (or live) environment in real time, and
+the question is always how the system responded, moment by moment. Sessions
+are short and frequent — dozens a day — so discovery is date-and-system
+driven ("today's HITL loops at Rack A2") and review happens while the iron
+is hot. re:Data's fit: the Python client pushes each session as it records,
+the row stack plots the loop's channels side by side on shared time, and
+the run browser's recent-runs list and saved views keep yesterday's session
+one click away.
+
+**Flight data recording.** FDR is the opposite shape: long, continuous
+recordings of a flight or range mission, reviewed as campaigns and compared
+across many flights. Individual runs are large — hours of high-rate
+telemetry at microsecond precision — and the questions are longitudinal:
+variance in a unit's performance across missions, drift of a parameter
+across a campaign. re:Data's fit: the lakehouse holds the volume, the
+cross-run `series` query and property-filtered run lists provide the trend
+primitives, and plot snapshots let a review document cite an exact moment
+of a flight.
 
 
 <!-- Documentation -->
@@ -346,23 +377,39 @@ Ordered by the three review phases (see
 → PDR → design) before implementation. Requirement IDs cite
 `docs/requirements.md`; ordering per Mark Saunders, 2026-12-05: finish phase
 1, then the Python client (auth-aware, against the still-open server), then
-the auth slice, then the phase-2 objects.
+the auth slice, then the phase-2 objects. (2026-12-10: the run browser was
+pulled in ahead of annotations.)
 
 **Phase 1 — exploratory review** (the workflow in use today)
 
 - [x] Run management (create/update/delete)
 - [x] Run key/value properties
 - [x] Timeseries Parquet upload
-- [x] Timeseries data plotting (`/explore`, slice 2)
+- [x] Timeseries data plotting — the row stack (`/explore`): channel-group
+      rows on auto-scaled axes, shared cursor + zoom lens with live gesture
+      sync, per-channel visibility toggles, per-row fold/focus, keyboard
+      shortcuts + quick guide, run navigator (CDR re-presentation pending)
 - [x] Deep-linkable plot state — shipped as plot snapshots: immutable
-      short-code citations that reproduce a specific plot (REQ-ts.plot-link,
-      CDR 2026-12-06)
+      short-code citations that reproduce a specific plot (REQ-ts.plot-link)
+- [ ] **Run browser** — the runs surface becomes a two-pane master-detail:
+      a systems-group tree with runs under them plus filters (search, date,
+      properties) on the left, run details on the right (REQ-runb.*;
+      PDR passed — design frozen at `docs/design/run-browser/`)
+- [ ] **Annotations** — tags at data points with key/value metadata,
+      server-persisted and shared, embedded in snapshots (REQ-ann.*; scope
+      round answered; design prep follows the run browser)
 - [ ] Logs handled specially + video (after raw-file artifacts exist)
 
 **Phase 2 — automated review** ("CI for data")
 
 - [x] Python client v1 — live-push recording + query API; the phase-2/3
       foundation, recorder *and* analysis-driver (REQ-ts.python-client)
+- [x] Streams — runs → streams → channels with fully qualified channel
+      names and message-level dedup (REQ-stream.model; the stream-hierarchy
+      slice)
+- [ ] Time domains — generic multi-timestamp sample alignment
+      (REQ-stream.time-domains; unscheduled direction — the model must not
+      design it out)
 - [ ] Raw file artifacts per run — upload/store/list/download
       (REQ-artifact.manage; grows the "Blob data" item below)
 - [ ] Run review statuses — pass/fail + details recorded with the run
@@ -373,16 +420,11 @@ the auth slice, then the phase-2 objects.
       (REQ-automation.turnkey-jobs)
 - [ ] Derived channels — computed from existing data, same channel surface
       (REQ-ts.derived-channel)
-- [ ] Streams + time domains — data-model direction (REQ-stream.*):
-      runs → streams → channels, one packet = one aligned sample, generic
-      time domains, user-picked plot axis. Unscheduled, but current and
-      planned schemas must not design it out; calculated channels depend on
-      it for sample alignment
 
 **Phase 3 — long-term trends**
 
 - [x] Cross-run `series` queries + property-filtered run lists (the
-      primitives; reData needs nothing special beyond these)
+      primitives; re:Data needs nothing special beyond these)
 - [ ] Client-side trend-analysis tooling (rides on the Python client)
 
 **Cross-phase ingest/storage**
@@ -397,7 +439,9 @@ the phase-2 objects)**
 - [ ] OpenID-based RBAC — a global admin (server-wide settings) above
       per-system roles (system admin, data writer, reviewer, viewer); device
       approvals: device admins org-wide + system admins for their own system
-      (REQ-auth.rbac)
+      (REQ-auth.rbac). The run browser's SystemGroup tree (one system, one
+      group) keeps ownership unambiguous — group-tier role inheritance stays
+      possible for this slice
 - [ ] Human SSO login — OIDC only; SAML bridged at the IdP layer (Keycloak in
       front); Keycloak runs in skaffold as the test provider (REQ-auth.sso)
 - [ ] Service-user enrollment — Tailscale-style: registration token → device
@@ -415,7 +459,7 @@ the phase-2 objects)**
 <!-- Contributing -->
 ## Contributing
 
-reData is a single-maintainer project — there is no contributor pipeline
+re:Data is a single-maintainer project — there is no contributor pipeline
 yet. The [AGENTS.md](AGENTS.md) documents how development actually runs:
 the agent-assisted workflow, the design kit
 (`~/Projects/marktonics-design`, private), and the merge gates. Kit-managed
@@ -426,7 +470,10 @@ verifies before a merge.
 House rules:
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/#summary)
-  for commit messages; the git hook enforces it.
+  for commit messages; the git hook enforces the type prefixes (`fix`,
+  `feat`, `chore`, `build`, `docs`).
+- The primary branch is `master`, and merges are fast-forward-only: when a
+  branch has diverged, rebase it instead of creating a merge commit.
 - Install the git hooks once per clone:
 
   ```bash

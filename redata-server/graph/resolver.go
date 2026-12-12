@@ -17,13 +17,21 @@ import (
 // method names (e.g. a field named Systems would be shadowed by the
 // queryResolver.Systems method inside that method).
 type Resolver struct {
-	SystemStore   store.SystemStore
-	RunStore      store.RunStore
-	PropertyStore store.PropertyStore
-	ChannelStore  store.TsChannelStore
-	StreamStore   store.StreamStore
-	IngestStore   store.IngestStore
-	SnapshotStore store.PlotSnapshotStore
+	SystemStore     store.SystemStore
+	GroupStore      store.GroupStore
+	RunStore        store.RunStore
+	PropertyStore   store.PropertyStore
+	ChannelStore    store.TsChannelStore
+	StreamStore     store.StreamStore
+	IngestStore     store.IngestStore
+	SnapshotStore   store.PlotSnapshotStore
+	AnnotationStore store.AnnotationStore
+	ReviewStore     store.ReviewStore
+	ArtifactStore   store.ArtifactStore
+	TokenStore      store.AuthTokenStore
+	RoleStore       store.RoleStore
+	RbacStore       store.RbacStore
+	AuthStateStore  store.AuthStateStore
 
 	// Plot is nil when the server has no timeseries configuration; the
 	// series query then reports that plainly instead of failing obscurely.

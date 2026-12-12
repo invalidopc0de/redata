@@ -7,13 +7,15 @@ import TimeseriesPlot, {
 } from './TimeseriesPlot';
 import { installDrivableResizeObserver } from '@/test-utils/resizeObserver';
 
-// The wheel-zoom handler (design D12) is a plain DOM listener over the
-// plot's PUBLIC methods — so a fake uPlot pins its contract without a
-// browser: cursor-centred exponential zoom, deltaMode normalization, the
-// degenerate-span clamp, the extent clamp, and zoom-out-past-the-extent
-// falling back to the data extent. The same fake drives the CR-4-4
-// recreation reset (destroy() never fires a null-idx setCursor, so the
-// crosshair/readout must be reset by the effect, not by uPlot).
+// The wheel handler (design D12; CDR item 12 splits it: Ctrl/Cmd+wheel
+// ZOOMS, the plain wheel PANS, middle-button drag pans) is a plain DOM
+// listener over the plot's PUBLIC methods — so a fake uPlot pins its
+// contract without a browser: cursor-centred exponential zoom, deltaMode
+// normalization, the degenerate-span clamp, the extent clamp, zoom-out-past-
+// the-extent falling back to the data extent, and the pan's constant-span
+// shift + edge clamps. The same fake drives the CR-4-4 recreation reset
+// (destroy() never fires a null-idx setCursor, so the crosshair/readout
+// must be reset by the effect, not by uPlot).
 const WIDTH = 1000; // the stub's px↔data-x mapping width
 
 const mocks = vi.hoisted(() => ({
@@ -53,6 +55,13 @@ interface GraphStub {
     };
     /** The x axis's tick hooks (timeAxis): the wiring test drives them. */
     axes?: {
+      show?: boolean;
+      /** The collapsed variant pins the band to a zero-size function. */
+      size?: number | (() => number);
+      /** The unit label — its band is what made rows' plot areas diverge. */
+      label?: string;
+      ticks?: { show?: boolean };
+      grid?: { stroke?: string };
       splits?: (
         self: { bbox: { width: number } },
         axisIdx: number,
@@ -63,14 +72,24 @@ interface GraphStub {
       ) => number[];
       values?: (self: GraphStub, splits: number[]) => string[];
     }[];
+    /** The collapsed x axis zeroes the auto-pad strips (row mode, D5). */
+    padding?: number[];
     hooks?: { setCursor?: ((u: GraphStub) => void)[] };
   };
   /** The columns handed to the constructor: [x, min…, max…, avg…]. */
   data: (number | null)[][];
   /** The live x-scale window — the handle's zoom derivation reads it. */
   scales: { x: { min: number; max: number } };
-  /** Driven by the tests: the cursor plugin's snapped bucket (null = away). */
-  cursor: { idx: number | null };
+  /** The last y pin (setScale('y')) — the in-place swap's y refit is the
+   *  observable for the channel-hiding tests (item 17). */
+  yScale: { min: number; max: number } | null;
+  /** Driven by the tests: the cursor plugin's snapped bucket (null = away).
+   * `left` is the raw pointer offset in the plot area (CSS px) — the
+   * primary hairline's raw-pointer source; the tests set it alongside idx. */
+  cursor: { idx: number | null; left?: number };
+  /** data x (epoch ms) → px within the plot area, through the live window —
+   * the hover helper uses it to place the raw pointer at a given time. */
+  valToPos(val: number): number;
   /** jsdom's getBoundingClientRect is all zeros, so left: 0 IS the gutter. */
   rect: { left: number; top: number; width: number; height: number };
   /** The plot area in device px — the axis hooks divide by pxRatio. */
@@ -98,7 +117,8 @@ vi.mock('uplot', () => ({
     opts: GraphStub['opts'];
     data: (number | null)[][];
     scales: { x: { min: number; max: number } };
-    cursor = { idx: null as number | null };
+    yScale: { min: number; max: number } | null = null;
+    cursor = { idx: null as number | null, left: undefined as number | undefined };
     rect = { left: 0, top: 0, width: WIDTH, height: 100 };
     bbox = { left: 0, top: 0, width: WIDTH * 2, height: 200 };
     setSizeCalls = 0;
@@ -131,8 +151,9 @@ vi.mock('uplot', () => ({
 
     setScale(key: 'x' | 'y', limits: { min: number; max: number }): void {
       // The component re-pins the y frame after an in-place swap; the stub
-      // tracks the x window only.
+      // tracks the x window (and its call count) and the last y pin.
       if (key === 'x') this.scales.x = { min: limits.min, max: limits.max };
+      else this.yScale = { min: limits.min, max: limits.max };
     }
 
     // The in-place swap: replace the data and re-range x over the new
@@ -212,8 +233,8 @@ const series = (id = 'ch-1'): SeriesResult[] => [
 
 // A 1s-bucket grid over [20s, 30s] — the in-place swap's test data: the
 // bucket width (1000 ms) sits at or under the CHANNEL's ~1010 ms average
-// interval, so the dots gate is ON, and the narrower extent proves the x
-// re-range a swap performs (uPlot's setData default scale reset).
+// interval, so the dots gate is ON, and the narrower extent differs from
+// the opening one — the swap keeps the live window across it.
 const DEEP_SERIES = (id = 'ch-1'): SeriesResult[] => [
   {
     channel: { id, name: CHANNEL.name, unit: CHANNEL.unit },
@@ -272,16 +293,20 @@ type DotFilter = (
 
 const range = (idxs: number[]) => ({ series: [{ idxs }] });
 
-const wheel = (
-  deltaY: number,
-  deltaMode = 0,
-  clientX = WIDTH / 2,
-): WheelEvent => {
+const wheel = (init: {
+  deltaY?: number;
+  deltaX?: number;
+  deltaMode?: number;
+  clientX?: number;
+  ctrlKey?: boolean;
+}): WheelEvent => {
   const event = new WheelEvent('wheel', {
-    deltaY,
-    deltaMode,
-    clientX,
+    deltaY: init.deltaY ?? 0,
+    deltaX: init.deltaX ?? 0,
+    deltaMode: init.deltaMode ?? 0,
+    clientX: init.clientX ?? WIDTH / 2,
     clientY: 10,
+    ctrlKey: init.ctrlKey ?? false,
     cancelable: true,
     bubbles: true,
   });
@@ -292,17 +317,32 @@ const wheel = (
   return event;
 };
 
-const hairline = () =>
-  [...document.querySelectorAll('div')].find((d) =>
-    d.className.includes('w-px'),
-  ) as HTMLElement | undefined;
+// The zoom gesture is Ctrl/Cmd+wheel (CDR item 12); the plain wheel pans.
+// The helper exists so the zoom suite reads as the gestures it pins.
+const zoomWheel = (deltaY: number, deltaMode = 0, clientX = WIDTH / 2) =>
+  wheel({ deltaY, deltaMode, clientX, ctrlKey: true });
+
+// The two cursor hairlines, by role. The PRIMARY (cursorRef, foreground/40)
+// is the source row's raw-pointer crosshair; the SECONDARY (secondaryRef,
+// chart-3) is a non-source row's floor-snapped second cursor. Each is a
+// distinct DOM element (data-cursor), so the tests pin them separately.
+const hairline = (cursor: 'primary' | 'secondary' = 'primary') =>
+  document.querySelector<HTMLElement>(`div[data-cursor="${cursor}"]`);
 
 /** Drive the hover state through the real hook surface: the cursor plugin
- * sets idx (the snapped bucket) and fires setCursor exactly as a pointer
- * move would. */
-const hover = (idx: number | null) => {
+ * sets idx (the snapped bucket) AND left (the raw pointer offset — the
+ * primary hairline's raw-pointer source) and fires setCursor exactly as a
+ * pointer move would. `rawTimeMs` overrides the raw pointer time (default:
+ * the hovered bucket's own x), so a test can park the pointer BETWEEN
+ * buckets and pin that the report and the primary hairline carry the raw
+ * time, not a snapped one. */
+const hover = (idx: number | null, rawTimeMs?: number) => {
   const g = mocks.graphs[mocks.graphs.length - 1];
   g.cursor.idx = idx;
+  g.cursor.left =
+    idx === null
+      ? undefined
+      : g.valToPos(rawTimeMs ?? (g.data[0] as number[])[idx]);
   act(() => {
     g.opts.hooks!.setCursor![0](g);
   });
@@ -318,10 +358,10 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('TimeseriesPlot wheel zoom (D12)', () => {
+describe('TimeseriesPlot Ctrl/Cmd+wheel zoom (D12)', () => {
   it('scroll up zooms in around the cursor and never scrolls the page', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    const event = wheel(-100); // one wheel notch up
+    const event = zoomWheel(-100); // one wheel notch up
     expect(event.defaultPrevented).toBe(true);
 
     const { min, max } = mocks.graphs[0].scales.x;
@@ -335,7 +375,7 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
   it('keeps the value under the cursor stable across repeated notches', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
     // Cursor at 30% of the plot width: the value under it is 30000ms.
-    for (let i = 0; i < 12; i++) wheel(-120, 0, 300);
+    for (let i = 0; i < 12; i++) zoomWheel(-120, 0, 300);
     const { min, max } = mocks.graphs[0].scales.x;
     // The anchor stays at the cursor's FRACTIONAL position. A handler that
     // re-centered the window on the cursor's value would walk the window
@@ -347,11 +387,11 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
 
   it('normalizes deltaMode: one line (Firefox) == 16 pixels', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    wheel(-1, 1); // deltaMode 1 (lines) × 1 == 16 px
+    zoomWheel(-1, 1); // deltaMode 1 (lines) × 1 == 16 px
     const lines = { ...mocks.graphs[0].scales.x };
 
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    wheel(-16, 0);
+    zoomWheel(-16, 0);
     const pixels = { ...mocks.graphs[1].scales.x };
     // Identical input after normalization ⇒ identical zoom step, measured
     // from the same (unzoomed) start: each fresh plot opens at the extent.
@@ -360,11 +400,11 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
 
   it('normalizes deltaMode: one page == 480 pixels', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    wheel(-1, 2); // deltaMode 2 (pages) × 1 == 480 px
+    zoomWheel(-1, 2); // deltaMode 2 (pages) × 1 == 480 px
     const pages = { ...mocks.graphs[0].scales.x };
 
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    wheel(-480, 0);
+    zoomWheel(-480, 0);
     const pixels = { ...mocks.graphs[1].scales.x };
     // Same contract as the line mode above: the pages branch (×480) is the
     // one real Firefox/Chrome "page" scrolls send — pinning it keeps the
@@ -374,7 +414,7 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
 
   it('clamps the span at the degenerate minimum, however hard it is zoomed', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    for (let i = 0; i < 80; i++) wheel(-100);
+    for (let i = 0; i < 80; i++) zoomWheel(-100);
     const { min, max } = mocks.graphs[0].scales.x;
     // 2 * MIN_HALF_MS (5ms) — the window can never degenerate to a point.
     expect(max - min).toBeGreaterThanOrEqual(10 - 1e-9);
@@ -385,12 +425,12 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
     // Cursor at the LEFT edge: the span-preserving clamp shifts, never
     // extends, past the extent's start.
-    wheel(-400, 0, 0);
+    zoomWheel(-400, 0, 0);
     let { min, max } = mocks.graphs[0].scales.x;
     expect(min).toBeGreaterThanOrEqual(0);
     expect(max).toBeLessThanOrEqual(100000);
     // Then cursor at the RIGHT edge.
-    wheel(-400, 0, WIDTH);
+    zoomWheel(-400, 0, WIDTH);
     ({ min, max } = mocks.graphs[0].scales.x);
     expect(min).toBeGreaterThanOrEqual(0);
     expect(max).toBeLessThanOrEqual(100000);
@@ -398,9 +438,9 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
 
   it('zooming out past the full extent resets instead of pinning a window', () => {
     render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-    wheel(-200);
+    zoomWheel(-200);
     expect(mocks.graphs[0].scales.x.min).toBeGreaterThan(0); // zoomed in first
-    for (let i = 0; i < 40; i++) wheel(200);
+    for (let i = 0; i < 40; i++) zoomWheel(200);
     // The reset branch sets the scale back to the data extent EXACTLY —
     // which is what the handle's "zoomed" derivation compares against.
     expect(mocks.graphs[0].scales.x.min).toBe(0);
@@ -427,16 +467,177 @@ describe('TimeseriesPlot wheel zoom (D12)', () => {
 
     // One zoom-out notch: span 60000 → 60000·exp(0.3) ≈ 80993 ms, still
     // inside the full run — the window grows past BOTH committed edges.
-    wheel(200);
+    zoomWheel(200);
     const { min, max } = mocks.graphs[0].scales.x;
     expect(min).toBeLessThan(20000);
     expect(max).toBeGreaterThan(80000);
 
     // Keep zooming out: the snap branch lands on the FULL-RUN bounds
-    // exactly — the same overview "Reset zoom" targets.
-    for (let i = 0; i < 10; i++) wheel(200);
+    // exactly — the same overview "Zoom to Fit" targets.
+    for (let i = 0; i < 10; i++) zoomWheel(200);
     expect(mocks.graphs[0].scales.x.min).toBe(0);
     expect(mocks.graphs[0].scales.x.max).toBe(100000);
+  });
+});
+
+describe('TimeseriesPlot wheel pan (CDR item 12)', () => {
+  it('a plain wheel notch pans along time at a constant span', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    // Zoom in first so the window has room to move (the overview is pinned
+    // at both edges — nothing to pan there).
+    zoomWheel(-400);
+    const before = { ...mocks.graphs[0].scales.x };
+    const span = before.max - before.min;
+
+    // One notch down (dy 200): shift = 200 × 0.0015 × span = 0.3·span,
+    // LATER in time (the document-scroll metaphor). The span never changes.
+    wheel({ deltaY: 200 });
+    const after = mocks.graphs[0].scales.x;
+    expect(after.max - after.min).toBeCloseTo(span, 6);
+    expect(after.min).toBeCloseTo(before.min + 0.3 * span, 6);
+  });
+
+  it('the horizontal component (deltaX) pans on the same axis', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    zoomWheel(-400);
+    wheel({ deltaX: 200 });
+    const dxPan = { ...mocks.graphs[0].scales.x };
+
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    zoomWheel(-400);
+    wheel({ deltaY: 200 });
+    const dyPan = { ...mocks.graphs[0].scales.x };
+    // Same coefficient, same axis — a tilt wheel / trackpad horizontal
+    // swipe pans exactly like the vertical notch.
+    expect(dxPan).toEqual(dyPan);
+  });
+
+  it('panning pins at the data extent, keeping the span', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    zoomWheel(-400);
+    const { max } = mocks.graphs[0].scales.x;
+    const span = max - mocks.graphs[0].scales.x.min;
+    // Pan far past the end: the span-preserving clamp pins the window's
+    // RIGHT edge at the extent, never extending past it.
+    wheel({ deltaY: 1000000 });
+    const after = mocks.graphs[0].scales.x;
+    expect(after.max).toBe(100000);
+    expect(after.min).toBeCloseTo(100000 - span, 6);
+    expect(after.max - after.min).toBeCloseTo(span, 6);
+  });
+
+  it('pinned at an edge, the plain wheel is a no-op', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    // The fresh plot opens at the full extent — panning either direction
+    // has nowhere to go, and the handler leaves the scale untouched
+    // (no settle, no interim, no wasted redraw).
+    wheel({ deltaY: 100 });
+    wheel({ deltaY: -100 });
+    expect(mocks.graphs[0].scales.x.min).toBe(0);
+    expect(mocks.graphs[0].scales.x.max).toBe(100000);
+  });
+
+  it('middle-button drag pans by the pointer delta, right = earlier', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    zoomWheel(-400);
+    const container = mocks.containers[mocks.containers.length - 1];
+    const before = { ...mocks.graphs[0].scales.x };
+    const span = before.max - before.min;
+
+    // Drag right by 100px (10% of the plot width): the window moves EARLIER
+    // by 0.1·span — the "grab the paper" metaphor — span kept.
+    container.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        button: 1,
+        buttons: 4,
+        clientX: 500,
+        clientY: 50,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    container.dispatchEvent(
+      new MouseEvent('pointermove', {
+        button: -1,
+        buttons: 4,
+        clientX: 600,
+        clientY: 50,
+        bubbles: true,
+      }),
+    );
+    container.dispatchEvent(
+      new MouseEvent('pointerup', {
+        button: 1,
+        buttons: 0,
+        clientX: 600,
+        bubbles: true,
+      }),
+    );
+    const after = mocks.graphs[0].scales.x;
+    expect(after.max - after.min).toBeCloseTo(span, 6);
+    expect(after.min).toBeCloseTo(before.min - 0.1 * span, 6);
+  });
+
+  it('a middle-button release outside the container ends the pan', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    zoomWheel(-400);
+    const container = mocks.containers[mocks.containers.length - 1];
+    container.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        button: 1,
+        buttons: 4,
+        clientX: 500,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    // One real move, then the release lands OUTSIDE (no pointer capture):
+    // the buttons mask goes to 0 mid-stream — the pan ends there and a
+    // further move (no button held) must NOT keep panning.
+    container.dispatchEvent(
+      new MouseEvent('pointermove', {
+        button: -1,
+        buttons: 4,
+        clientX: 550,
+        bubbles: true,
+      }),
+    );
+    const moved = { ...mocks.graphs[0].scales.x };
+    container.dispatchEvent(
+      new MouseEvent('pointermove', {
+        button: -1,
+        buttons: 0,
+        clientX: 800,
+        bubbles: true,
+      }),
+    );
+    expect(mocks.graphs[0].scales.x).toEqual(moved);
+  });
+
+  it('button 0 never starts a pan — the left drag stays uPlot\'s zoom-to-range', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    const container = mocks.containers[mocks.containers.length - 1];
+    const before = { ...mocks.graphs[0].scales.x };
+    container.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        button: 0,
+        buttons: 1,
+        clientX: 300,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    container.dispatchEvent(
+      new MouseEvent('pointermove', {
+        button: -1,
+        buttons: 1,
+        clientX: 700,
+        bubbles: true,
+      }),
+    );
+    // The pan handler ignores button 0 entirely: uPlot's own drag-zoom
+    // (filtBtn0) owns the left button, and Cmd+drag keeps zooming a range.
+    expect(mocks.graphs[0].scales.x).toEqual(before);
   });
 });
 
@@ -488,12 +689,40 @@ describe('TimeseriesPlot in-place series swap (setData)', () => {
     expect(mocks.graphs.length).toBe(1);
     expect(first.destroyed).toBe(false);
     expect(first.setDataCalls).toBe(1);
-    // The new grid is the live data, and x re-ranged over its extent —
-    // the view a recreation would have opened at.
+    // The new grid is the live data — and the swap changes DATA, never
+    // VIEWPORT: x keeps the live window (here the full extent the plot
+    // opened at) instead of re-ranging over the new grid's extent.
     expect(first.data[0]).toEqual(
       Array.from({ length: 11 }, (_, i) => 20000 + i * 1000),
     );
-    expect(first.scales.x).toEqual({ min: 20000, max: 30000 });
+    expect(first.scales.x).toEqual({ min: 0, max: 100000 });
+  });
+
+  it('an in-place swap preserves the live window — a landing after the user moved on never snaps it back', () => {
+    const ref = createRef<TimeseriesPlotHandle>();
+    const view = render(
+      <TimeseriesPlot ref={ref} channels={[CHANNEL]} series={series()} />,
+    );
+    const first = mocks.graphs[0];
+    // The user has moved on: a window of their own, while the grid landing
+    // underneath spans a DIFFERENT range (the re-query was for the window
+    // before their next gesture). setData's scale reset re-ranges x over
+    // the new grid — the component restores the captured window after it,
+    // so the landing never snaps the zoom back.
+    act(() => {
+      ref.current?.setXWindow(30_000, 60_000);
+    });
+    expect(first.scales.x).toEqual({ min: 30_000, max: 60_000 });
+
+    view.rerender(
+      <TimeseriesPlot channels={[CHANNEL]} series={DEEP_SERIES()} />,
+    );
+
+    expect(mocks.graphs.length).toBe(1);
+    expect(first.setDataCalls).toBe(1);
+    // DEEP_SERIES spans [20s, 30s] — the re-range would have landed the
+    // window there; the live window [30s, 60s] survives instead.
+    expect(first.scales.x).toEqual({ min: 30_000, max: 60_000 });
   });
 
   it('a layout change (chip add) still recreates', () => {
@@ -550,6 +779,79 @@ describe('TimeseriesPlot in-place series swap (setData)', () => {
     );
     expect(mocks.graphs.length).toBe(1);
     expect(show()).toBe(true);
+  });
+});
+
+describe('TimeseriesPlot channel hiding (item 17)', () => {
+  // A second channel with a far-higher envelope: with both visible the
+  // y frame spans the union ([-10, 2010] + 10% pad); hiding ch-2 refits
+  // the frame to ch-1 alone ([-10, 110] + 10% pad). The hidden channel's
+  // series still rides the query (the x grid keeps its stamps) — the
+  // columns go all-null, which is the gap contract: no band, no line,
+  // no dots.
+  const TALL: SeriesResult[] = [
+    {
+      channel: { id: 'ch-2', name: 'ego', unit: null },
+      timestamps: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+      values: [1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000],
+      valuesMin: [990, 1090, 1190, 1290, 1390, 1490, 1590, 1690, 1790, 1890, 1990],
+      valuesMax: [1010, 1110, 1210, 1310, 1410, 1510, 1610, 1710, 1810, 1910, 2010],
+    },
+  ];
+  const BOTH = [CHANNEL, CHANNEL2];
+  const BOTH_SERIES = [...series(), ...TALL];
+  const nulls = new Array(11).fill(null);
+
+  it('hides a collapsed channel’s columns and refits the y frame to the visible channels', () => {
+    render(
+      <TimeseriesPlot
+        channels={BOTH}
+        series={BOTH_SERIES}
+        hiddenChannelIds={['ch-2']}
+      />,
+    );
+    const g = mocks.graphs[0];
+    // The hidden channel's three columns (min/max/avg) go all-null — the
+    // trace, band, and dots hide with them (the gap contract).
+    expect(g.data[4]).toEqual(nulls);
+    expect(g.data[5]).toEqual(nulls);
+    expect(g.data[6]).toEqual(nulls);
+    // The visible channel's columns still carry data.
+    expect(g.data[3]).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+    // The y frame fits the VISIBLE channel's extent (+ 10% pad) — not the
+    // union: a dimmed trace would keep the hidden channel's range hostage.
+    expect(g.opts.scales?.y?.min).toBeCloseTo(-22, 6);
+    expect(g.opts.scales?.y?.max).toBeCloseTo(122, 6);
+  });
+
+  it('a toggle swaps in place: the x window rides, the columns null, and the y frame refits', () => {
+    const { rerender } = render(
+      <TimeseriesPlot channels={BOTH} series={BOTH_SERIES} />,
+    );
+    // Both visible: the frame spans the union's extent (+ pad).
+    expect(mocks.graphs[0].opts.scales?.y?.min).toBeCloseTo(-212, 6);
+    expect(mocks.graphs[0].opts.scales?.y?.max).toBeCloseTo(2212, 6);
+
+    // Zoom in: the window has something to preserve across the toggle.
+    zoomWheel(-400);
+    const zoomed = { ...mocks.graphs[0].scales.x };
+
+    // Collapse ch-2: the same layout → the IN-PLACE swap (no recreation,
+    // the viewport survives) with the null columns and the refit frame.
+    rerender(
+      <TimeseriesPlot
+        channels={BOTH}
+        series={BOTH_SERIES}
+        hiddenChannelIds={['ch-2']}
+      />,
+    );
+    const g = mocks.graphs[0];
+    expect(mocks.graphs).toHaveLength(1);
+    expect(g.setDataCalls).toBe(1);
+    expect(g.scales.x).toEqual(zoomed);
+    expect(g.data[4]).toEqual(nulls);
+    expect(g.yScale?.min).toBeCloseTo(-22, 6);
+    expect(g.yScale?.max).toBeCloseTo(122, 6);
   });
 });
 
@@ -672,7 +974,36 @@ describe('TimeseriesPlot cursor snap (nearest drawn point)', () => {
 });
 
 describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
-  it('reports the settled window once per quiet gesture — wheel and pointerup', () => {
+  it('the wheel debounce coalesces a burst of notches into ONE report', () => {
+    vi.useFakeTimers();
+    try {
+      const reports: [number, number][] = [];
+      render(
+        <TimeseriesPlot
+          channels={[CHANNEL]}
+          series={series()}
+          onZoomSettle={(r) => reports.push(r)}
+        />,
+      );
+
+      // A flick of notches inside the debounce settles into ONE report —
+      // the wheel is the accumulating gesture the debounce guards (item
+      // 20): a mid-gesture pause must not fire a query.
+      zoomWheel(-200);
+      zoomWheel(-100);
+      expect(reports).toHaveLength(0);
+      vi.advanceTimersByTime(499);
+      expect(reports).toHaveLength(0);
+      vi.advanceTimersByTime(1);
+      expect(reports).toHaveLength(1);
+      const { min, max } = mocks.graphs[0].scales.x;
+      expect(reports[0]).toEqual([min, max]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a drag-select release settles on the next frame — past the mouseup commit — and clears a pending wheel timer (item 20)', () => {
     vi.useFakeTimers();
     try {
       const reports: [number, number][] = [];
@@ -685,22 +1016,73 @@ describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
       );
       const container = mocks.containers[mocks.containers.length - 1];
 
-      // A flick of notches inside the debounce settles into ONE report.
-      wheel(-200);
-      wheel(-100);
+      // A wheel notch arms the debounce…
+      zoomWheel(-200);
+      const { min, max } = mocks.graphs[0].scales.x;
+      // …but the drag-select release is a deliberate act: the 500ms quiet
+      // period is gone. The report does NOT fire inside the pointerup
+      // handler — uPlot commits the selection's scale in a document-level
+      // mouseup the browser fires AFTER the pointerup, so a synchronous
+      // read would report the pre-drag window (the deadband would reject
+      // the unchanged lens). The read rides the next frame (the
+      // reportInterim idiom, the timeout fallback under fake timers):
+      // the committed window goes up.
+      container.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
       expect(reports).toHaveLength(0);
-      vi.advanceTimersByTime(499);
-      expect(reports).toHaveLength(0);
-      vi.advanceTimersByTime(1);
+      vi.advanceTimersByTime(16);
+      expect(reports).toHaveLength(1);
+      expect(reports[0]).toEqual([min, max]);
+      // The pending wheel timer was cleared at once — no second report
+      // when it would have fired.
+      vi.advanceTimersByTime(600);
+      expect(reports).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a middle-drag release settles IMMEDIATELY — one report, the drag-select path stays out (item 20)', () => {
+    vi.useFakeTimers();
+    try {
+      const reports: [number, number][] = [];
+      render(
+        <TimeseriesPlot
+          channels={[CHANNEL]}
+          series={series()}
+          onZoomSettle={(r) => reports.push(r)}
+        />,
+      );
+      const container = mocks.containers[mocks.containers.length - 1];
+      // Zoom in first so the pan has room to move; let the zoom's settle
+      // fire and clear the report list.
+      zoomWheel(-400);
+      vi.advanceTimersByTime(600);
+      reports.length = 0;
+
+      // The middle-drag: press, move, release. The release settles at
+      // once — and ONE report only: the container's pointerup does not
+      // also settle through the drag-select path (the pan owns it).
+      container.dispatchEvent(
+        new MouseEvent('pointerdown', { button: 1, bubbles: true }),
+      );
+      container.dispatchEvent(
+        new MouseEvent('pointermove', {
+          button: 1,
+          buttons: 4,
+          clientX: 100,
+          bubbles: true,
+        }),
+      );
+      container.dispatchEvent(
+        new MouseEvent('pointerup', { button: 1, bubbles: true }),
+      );
       expect(reports).toHaveLength(1);
       const { min, max } = mocks.graphs[0].scales.x;
       expect(reports[0]).toEqual([min, max]);
-
-      // The drag-zoom is uPlot's own: its end is a pointerup on the
-      // container, which settles the same way.
-      container.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
-      vi.advanceTimersByTime(500);
-      expect(reports).toHaveLength(2);
+      // The per-move safety net's timer (armed by the move) was cleared
+      // by the immediate settle — nothing fires later.
+      vi.advanceTimersByTime(600);
+      expect(reports).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }
@@ -710,7 +1092,7 @@ describe('TimeseriesPlot zoom settle report (map-zoom amendment A1)', () => {
     vi.useFakeTimers();
     try {
       render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
-      wheel(-200);
+      zoomWheel(-200);
       vi.advanceTimersByTime(600);
       // Nothing to assert but the absence of a crash: the settle timer
       // never arms without onZoomSettle.
@@ -1054,5 +1436,201 @@ describe('TimeseriesPlot x-axis tick hooks (sub-ms timeAxis)', () => {
     const labels = axis.values!(g, splits);
     expect(labels[0]).toMatch(/^\d{2}:\d{2}:\d{2}$/);
     expect(labels[1]).toMatch(/^:\d{2}$/);
+  });
+});
+
+describe('TimeseriesPlot row mode (row-plot D4; dual cursor)', () => {
+  it('reports the RAW pointer time upward — deduped per bucket — and null on leave', () => {
+    const seen: (number | null)[] = [];
+    render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        onCursor={(t) => seen.push(t)}
+      />,
+    );
+    // The pointer parked BETWEEN buckets (35 s): the report carries the RAW
+    // pointer time, not the snapped bucket's (30 s) — every row floors it to
+    // its own data. A second move inside the same bucket is deduped.
+    hover(3, 35_000);
+    hover(3, 36_000);
+    hover(null);
+    expect(seen).toEqual([35_000, null]);
+  });
+
+  it('places the source row’s PRIMARY hairline at the raw pointer time', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} isCursorSource />);
+    // The pointer between buckets (35 s): the primary hairline tracks the
+    // raw time, not a data point — its position is the raw time's fraction
+    // of the window, not the floored bucket's.
+    hover(3, 35_000);
+    const primary = hairline('primary');
+    expect(primary?.className.includes('hidden')).toBe(false);
+    expect(primary?.style.left).toBe(`${(35_000 / 100_000) * WIDTH}px`);
+    // The source row shows ONLY its primary: the secondary stays hidden
+    // even though a broadcast time is present.
+    expect(hairline('secondary')?.className.includes('hidden')).toBe(true);
+  });
+
+  it('places a non-source row’s SECONDARY hairline floored to its own data', () => {
+    const { rerender } = render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        externalCursorTime={35_000}
+        isCursorSource={false}
+      />,
+    );
+    // The x column spans 0..100000 ms with 10000 ms buckets: 35000 floors
+    // DOWN to bucket idx 3 (30000) — the earlier neighbour, never the
+    // nearer one — whose position is the plot-area fraction of the window.
+    const secondary = hairline('secondary');
+    expect(secondary?.className.includes('hidden')).toBe(false);
+    expect(secondary?.style.left).toBe(`${(30_000 / 100_000) * WIDTH}px`);
+    // A non-source row shows ONLY its secondary: the primary stays hidden.
+    expect(hairline('primary')?.className.includes('hidden')).toBe(true);
+    // A cleared broadcast hides the secondary again.
+    rerender(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        externalCursorTime={null}
+        isCursorSource={false}
+      />,
+    );
+    expect(hairline('secondary')?.className.includes('hidden')).toBe(true);
+  });
+
+  it('hides the secondary when the broadcast precedes the row’s first data point', () => {
+    render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        externalCursorTime={-5_000}
+        isCursorSource={false}
+      />,
+    );
+    // Nothing to floor onto before the first data row: the second cursor
+    // hides (the legend reads em dash via the row model's null x).
+    expect(hairline('secondary')?.className.includes('hidden')).toBe(true);
+  });
+
+  it('floors the secondary to the last data point past the row’s end', () => {
+    render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        externalCursorTime={150_000}
+        isCursorSource={false}
+      />,
+    );
+    // Past the last bucket (100000) the floor clamps to it.
+    const secondary = hairline('secondary');
+    expect(secondary?.className.includes('hidden')).toBe(false);
+    expect(secondary?.style.left).toBe(`${WIDTH}px`);
+  });
+
+  it('hides the floating readout table when the row legend carries values', () => {
+    const { container } = render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        showReadoutTable={false}
+      />,
+    );
+    expect(container.textContent).not.toContain('Hover the chart for values');
+  });
+});
+
+describe('TimeseriesPlot row-mode lens + axis (row-plot D3/D5)', () => {
+  it('setXWindow pins the x scale — the lens broadcast rides it', () => {
+    const ref = createRef<TimeseriesPlotHandle>();
+    render(
+      <TimeseriesPlot ref={ref} channels={[CHANNEL]} series={series()} />,
+    );
+    act(() => {
+      ref.current?.setXWindow(20_000, 60_000);
+    });
+    // uPlot's setScale redraws by default — the window moved on the live
+    // scale, which is what the handle's getters and the wheel handler read.
+    expect(ref.current?.getVisibleXRange()).toEqual([20_000, 60_000]);
+    // The pinned window sits inside the data extent: capture's "zoomed"
+    // derivation reports it.
+    expect(ref.current?.getZoomedXRange()).toEqual([20_000, 60_000]);
+  });
+
+  it('setXWindow is a no-op before a plot exists', () => {
+    const ref = createRef<TimeseriesPlotHandle>();
+    render(<TimeseriesPlot ref={ref} channels={[]} series={[]} />);
+    expect(() => ref.current?.setXWindow(0, 100)).not.toThrow();
+    expect(ref.current?.getVisibleXRange()).toBeNull();
+  });
+
+  it('showXAxis={false} collapses the x-axis band but keeps the gridlines', () => {
+    render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        showXAxis={false}
+      />,
+    );
+    const g = mocks.graphs[0];
+    const axis = g.opts.axes![0];
+    // The band goes to size 0 — NOT show: false, which uPlot's grid pass
+    // skips along with the axis — so the vertical gridlines survive and
+    // the stack's shared bottom axis is the only time chrome.
+    expect(axis.show).not.toBe(false);
+    expect(typeof axis.size).toBe('function');
+    expect((axis.size as () => number)()).toBe(0);
+    // Tick labels and marks go with the band (the labels would draw in the
+    // plot's bottom edge); the grid stroke stays.
+    expect(axis.ticks?.show).toBe(false);
+    expect(axis.values!(g, [])).toEqual([]);
+    expect(axis.grid?.stroke).toBe('rgba(255, 255, 255, 0.10)');
+    // The auto-pad strips go too — the row's plot area runs edge to edge.
+    expect(g.opts.padding).toEqual([0, 0, 0, 0]);
+  });
+
+  it('pins the y-axis band to one fixed width — the plot areas of every row start at the same x', () => {
+    // A row whose channel carries a unit and one without: a conditional
+    // unit label would reserve a 30px band on the former (uPlot reserves
+    // labelSize for any axis label) and push its plot area right of the
+    // stack's gridlines. The band is a pinned constant on every plot —
+    // the same number for every row — and carries no label.
+    render(
+      <TimeseriesPlot
+        channels={[CHANNEL]}
+        series={series()}
+        showXAxis={false}
+      />,
+    );
+    render(
+      <TimeseriesPlot
+        channels={[CHANNEL2]}
+        series={series('ch-2')}
+        showXAxis={false}
+      />,
+    );
+    expect(mocks.graphs.length).toBe(2);
+    const bands = mocks.graphs.map((g) => g.opts.axes![1]);
+    for (const axis of bands) {
+      expect(typeof axis?.size).toBe('number');
+      expect(axis?.size).toBe(bands[0]?.size);
+      // The variable band is gone: no row carries a unit label.
+      expect(axis?.label).toBeUndefined();
+    }
+  });
+
+  it('the default keeps the x axis — the standalone chart is unchanged', () => {
+    render(<TimeseriesPlot channels={[CHANNEL]} series={series()} />);
+    const g = mocks.graphs[0];
+    const axis = g.opts.axes![0];
+    expect(axis.show).toBeUndefined();
+    expect(axis.size).toBeUndefined();
+    expect(axis.ticks).toBeUndefined();
+    expect(g.opts.padding).toBeUndefined();
+    // The tick ladder is still wired.
+    expect(typeof axis.splits).toBe('function');
+    expect(typeof axis.values).toBe('function');
   });
 });

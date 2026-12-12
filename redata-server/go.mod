@@ -4,6 +4,7 @@ go 1.27
 
 require (
 	github.com/99designs/gqlgen v0.17.64
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/minio/minio-go/v7 v7.4.1
@@ -11,6 +12,7 @@ require (
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/trinodb/trino-go-client v1.6.0
 	github.com/vektah/gqlparser/v2 v2.5.22
+	golang.org/x/oauth2 v0.36.0
 	golang.org/x/sync v0.25.0
 	gopkg.in/yaml.v3 v3.0.1
 )
@@ -21,6 +23,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cpuguy83/go-md2man/v2 v2.0.5 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
+	github.com/go-jose/go-jose/v4 v4.1.8 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/gorilla/websocket v1.5.0 // indirect
 	github.com/hashicorp/go-uuid v1.0.4 // indirect

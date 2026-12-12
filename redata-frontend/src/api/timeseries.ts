@@ -26,6 +26,23 @@ export interface PlotChannel {
   name: string;
   unit: string | null;
   sourceColumn: string;
+  /**
+   * The channel's Iceberg/Trino column type (channel-types Option 2) —
+   * "tinyint"/"smallint"/"integer"/"bigint"/"real"/"double"/"boolean"/
+   * "decimal(p, s)" (decimals carry the space, as the ingest path
+   * renders them). Optional: catalog rows carry it (null = "not
+   * recorded", legacy channels), while a snapshot's frozen rows
+   * predate the field and simply never carried it.
+   */
+  valueType?: string | null;
+  /**
+   * The channel's declared metadata object as a JSON string — the enum
+   * label map and whatever else the source declares per channel (the
+   * round-2 follow-up moved it off the run's properties). Optional: the
+   * catalog carries it ("{}" when undeclared), while a snapshot's frozen
+   * rows predate the field and simply never carried it.
+   */
+  metadata?: string | null;
   rowCount: number | null;
   tsMin: string | null;
   tsMax: string | null;
@@ -56,8 +73,8 @@ export function parseEpochUs(iso: string): number | null {
 /**
  * The full-run time window of the plotted channels, in epoch milliseconds:
  * the union of their catalog bounds. The map-zoom contract (plot-resolution
- * amendment A1) anchors the x-scale's extent, the wheel's zoom-out reset and
- * "Reset zoom" here — the overview is the whole run, not the window the
+ * amendment A1) anchors the x-scale's extent, the Ctrl+wheel zoom-out reset
+ * and "Zoom to Fit" here — the overview is the whole run, not the window the
  * series happen to be queried at. Channels without usable bounds contribute
  * nothing; null when no channel carries bounds (nothing to anchor on).
  */

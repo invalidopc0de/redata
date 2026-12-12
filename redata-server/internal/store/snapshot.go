@@ -76,15 +76,17 @@ func insertPlotSnapshotWithRetry(insert func(code string) error) error {
 // order matches scanPlotSnapshot. The retired `name` column (round 6:
 // naming removed — snapshots are fully immutable) is deliberately NOT
 // selected; it stays in the table because 00003 is already applied.
-const plotSnapshotColumns = `code, created_at, range_from, range_to, buckets, zoom_from, zoom_to, channels`
+const plotSnapshotColumns = `code, created_at, range_from, range_to, buckets, zoom_from, zoom_to, channels, tags`
 
 func scanPlotSnapshot(scan func(dest ...any) error) (PlotSnapshot, error) {
 	var (
 		snap    PlotSnapshot
 		payload []byte
+		tags    []byte
 	)
 	if err := scan(&snap.Code, &snap.CreatedAt, &snap.RangeFrom,
-		&snap.RangeTo, &snap.Buckets, &snap.ZoomFrom, &snap.ZoomTo, &payload); err != nil {
+		&snap.RangeTo, &snap.Buckets, &snap.ZoomFrom, &snap.ZoomTo, &payload,
+		&tags); err != nil {
 		return PlotSnapshot{}, mapErr(err)
 	}
 	channels, err := unmarshalSnapshotChannels(payload)
@@ -92,15 +94,25 @@ func scanPlotSnapshot(scan func(dest ...any) error) (PlotSnapshot, error) {
 		return PlotSnapshot{}, err
 	}
 	snap.Channels = channels
+	frozen, err := unmarshalSnapshotTags(tags)
+	if err != nil {
+		return PlotSnapshot{}, err
+	}
+	snap.Tags = frozen
 	return snap, nil
 }
 
 // CreatePlotSnapshot inserts the frozen definition under a fresh
 // server-generated code, regenerating and retrying on a primary-key
 // collision (bounded, design D8). The lakehouse is never touched: capture
-// stores catalog metadata only.
+// stores catalog metadata only. The tags ride alongside the channels —
+// the run's tag set as of capture (annotations design D3).
 func (p *Postgres) CreatePlotSnapshot(ctx context.Context, in PlotSnapshotCreate) (PlotSnapshot, error) {
 	payload, err := marshalSnapshotChannels(in.Channels)
+	if err != nil {
+		return PlotSnapshot{}, err
+	}
+	tagsPayload, err := marshalSnapshotTags(in.Tags)
 	if err != nil {
 		return PlotSnapshot{}, err
 	}
@@ -108,10 +120,10 @@ func (p *Postgres) CreatePlotSnapshot(ctx context.Context, in PlotSnapshotCreate
 	err = insertPlotSnapshotWithRetry(func(code string) error {
 		row := p.pool.QueryRow(ctx,
 			`INSERT INTO redata_plot_snapshots
-			 (code, range_from, range_to, buckets, zoom_from, zoom_to, channels)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7)
+			 (code, range_from, range_to, buckets, zoom_from, zoom_to, channels, tags)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			 RETURNING `+plotSnapshotColumns,
-			code, in.RangeFrom, in.RangeTo, in.Buckets, in.ZoomFrom, in.ZoomTo, payload)
+			code, in.RangeFrom, in.RangeTo, in.Buckets, in.ZoomFrom, in.ZoomTo, payload, tagsPayload)
 		s, serr := scanPlotSnapshot(row.Scan)
 		if serr != nil {
 			return serr
@@ -131,6 +143,24 @@ func (p *Postgres) GetPlotSnapshot(ctx context.Context, code string) (PlotSnapsh
 	row := p.pool.QueryRow(ctx,
 		`SELECT `+plotSnapshotColumns+` FROM redata_plot_snapshots WHERE code = $1`, code)
 	return scanPlotSnapshot(row.Scan)
+}
+
+// CountCitingRun counts the snapshots whose frozen channels carry the run's
+// id (the channels JSONB's runId key — the citation link review documents
+// rely on). Snapshots deliberately have no FK to runs, so this is a JSONB
+// scan; the table is small (citations, not telemetry).
+func (p *Postgres) CountCitingRun(ctx context.Context, runID uuid.UUID) (int, error) {
+	var count int
+	err := p.pool.QueryRow(ctx,
+		`SELECT count(*) FROM redata_plot_snapshots s
+		 WHERE EXISTS (
+		     SELECT 1 FROM jsonb_array_elements(s.channels) ch
+		     WHERE ch->>'runId' = $1::text)`,
+		runID).Scan(&count)
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	return count, nil
 }
 
 // snapshotChannelWire is the JSONB payload shape: the frozen catalog rows
@@ -222,4 +252,127 @@ func unmarshalSnapshotChannels(payload []byte) ([]PlotSnapshotChannel, error) {
 		channels = append(channels, ch)
 	}
 	return channels, nil
+}
+
+// snapshotTagWire is the frozen-tag payload shape: the tag's full shape
+// with camelCase keys mirroring the GraphQL Annotation fields, so replay
+// seeds the frozen set without a second wire dialect. The anchor times
+// render at the shared six-digit microsecond layout (TsBoundLayout) in
+// UTC — the same rendering the live Annotation fields carry; the lifecycle
+// stamps stay at the second-precision display convention. Metadata is an
+// array of {key, value} objects — the GraphQL KeyValue shape, NOT the
+// column's {k, v} form (the payload is a wire contract; the column is
+// storage).
+type snapshotTagWire struct {
+	ID        string              `json:"id"`
+	RunID     string              `json:"runId"`
+	ChannelID *string             `json:"channelId"`
+	Start     string              `json:"start"`
+	End       *string             `json:"end"`
+	Name      string              `json:"name"`
+	Metadata  []snapshotTagKVWire `json:"metadata"`
+	CreatedAt string              `json:"createdAt"`
+	UpdatedAt string              `json:"updatedAt"`
+}
+
+type snapshotTagKVWire struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+func marshalSnapshotTags(tags []PlotSnapshotTag) ([]byte, error) {
+	wire := make([]snapshotTagWire, 0, len(tags))
+	for _, t := range tags {
+		w := snapshotTagWire{
+			ID:        t.ID.String(),
+			RunID:     t.RunID.String(),
+			Start:     t.Start.UTC().Format(TsBoundLayout),
+			Name:      t.Name,
+			Metadata:  make([]snapshotTagKVWire, 0, len(t.Metadata)),
+			CreatedAt: t.CreatedAt.Format(time.RFC3339),
+			UpdatedAt: t.UpdatedAt.Format(time.RFC3339),
+		}
+		if t.ChannelID != nil {
+			channelID := t.ChannelID.String()
+			w.ChannelID = &channelID
+		}
+		if t.End != nil {
+			end := t.End.UTC().Format(TsBoundLayout)
+			w.End = &end
+		}
+		for _, kv := range t.Metadata {
+			w.Metadata = append(w.Metadata, snapshotTagKVWire{Key: kv.Key, Value: kv.Value})
+		}
+		wire = append(wire, w)
+	}
+	payload, err := json.Marshal(wire)
+	if err != nil {
+		return nil, fmt.Errorf("encoding snapshot tags: %w", err)
+	}
+	return payload, nil
+}
+
+// unmarshalSnapshotTags decodes the frozen tag payload. A malformed
+// payload is a server-side invariant break (the row was written by this
+// code), not a client error. The result is always non-nil: an old
+// snapshot's default '[]' seeds the empty set (tags did not exist when it
+// was captured — the historically accurate freeze).
+func unmarshalSnapshotTags(payload []byte) ([]PlotSnapshotTag, error) {
+	var wire []snapshotTagWire
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		return nil, fmt.Errorf("decoding snapshot tags: %w", err)
+	}
+	tags := make([]PlotSnapshotTag, 0, len(wire))
+	for _, w := range wire {
+		id, err := uuid.Parse(w.ID)
+		if err != nil {
+			return nil, fmt.Errorf("decoding snapshot tags: tag id %q: %w", w.ID, err)
+		}
+		runID, err := uuid.Parse(w.RunID)
+		if err != nil {
+			return nil, fmt.Errorf("decoding snapshot tags: run id %q: %w", w.RunID, err)
+		}
+		var channelID *uuid.UUID
+		if w.ChannelID != nil {
+			parsed, err := uuid.Parse(*w.ChannelID)
+			if err != nil {
+				return nil, fmt.Errorf("decoding snapshot tags: channel id %q: %w", *w.ChannelID, err)
+			}
+			channelID = &parsed
+		}
+		start, err := time.Parse(time.RFC3339, w.Start)
+		if err != nil {
+			return nil, fmt.Errorf("decoding snapshot tags: start %q: %w", w.Start, err)
+		}
+		tag := PlotSnapshotTag{
+			ID:        id,
+			RunID:     runID,
+			ChannelID: channelID,
+			Start:     start,
+			Name:      w.Name,
+			Metadata:  make([]AnnotationKeyValue, 0, len(w.Metadata)),
+		}
+		if w.End != nil {
+			end, err := time.Parse(time.RFC3339, *w.End)
+			if err != nil {
+				return nil, fmt.Errorf("decoding snapshot tags: end %q: %w", *w.End, err)
+			}
+			tag.End = &end
+		}
+		createdAt, err := time.Parse(time.RFC3339, w.CreatedAt)
+		if err != nil {
+			return nil, fmt.Errorf("decoding snapshot tags: createdAt %q: %w", w.CreatedAt, err)
+		}
+		updatedAt, err := time.Parse(time.RFC3339, w.UpdatedAt)
+		if err != nil {
+			return nil, fmt.Errorf("decoding snapshot tags: updatedAt %q: %w", w.UpdatedAt, err)
+		}
+		tag.CreatedAt = createdAt
+		tag.UpdatedAt = updatedAt
+		for _, kv := range w.Metadata {
+			tag.Metadata = append(tag.Metadata, AnnotationKeyValue{Key: kv.Key, Value: kv.Value})
+		}
+		tags = append(tags, tag)
+	}
+	return tags, nil
 }

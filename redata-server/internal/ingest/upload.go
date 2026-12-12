@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/invalidopc0de/redata-server/internal/auth"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
 
@@ -49,6 +50,14 @@ type RunLookup interface {
 	GetRun(ctx context.Context, id uuid.UUID) (store.Run, error)
 }
 
+// CapabilityResolver is the RBAC seam the upload handler needs (v5
+// design.md: "Enforcement"): the union resolution — the subject's roles
+// meet the object's tags' tier grants. The PostgreSQL store's RbacStore
+// satisfies it.
+type CapabilityResolver interface {
+	ResolveCapabilities(ctx context.Context, subject string, ref store.ObjectRef) (store.Resolution, error)
+}
+
 // JobWrites is the job-store slice the upload handler needs.
 type JobWrites interface {
 	CreateIngestJob(ctx context.Context, in store.IngestJobCreate) (store.IngestJob, bool, error)
@@ -81,6 +90,7 @@ type JobQueue interface {
 type UploadHandler struct {
 	runs           RunLookup
 	jobs           JobWrites
+	caps           CapabilityResolver
 	sink           UploadSink
 	queue          JobQueue
 	maxUploadBytes int64
@@ -89,10 +99,11 @@ type UploadHandler struct {
 
 // NewUploadHandler builds the handler; maxUploadBytes <= 0 disables the cap
 // (not recommended).
-func NewUploadHandler(runs RunLookup, jobs JobWrites, sink UploadSink, queue JobQueue, maxUploadBytes int64) *UploadHandler {
+func NewUploadHandler(runs RunLookup, jobs JobWrites, caps CapabilityResolver, sink UploadSink, queue JobQueue, maxUploadBytes int64) *UploadHandler {
 	return &UploadHandler{
 		runs:           runs,
 		jobs:           jobs,
+		caps:           caps,
 		sink:           sink,
 		queue:          queue,
 		maxUploadBytes: maxUploadBytes,
@@ -105,6 +116,37 @@ type uploadResponse struct {
 	Status string    `json:"status"`
 }
 
+// authorizeUpload checks the caller's union on the run (the wall
+// guarantees a subject on the API paths): the ingest push belongs to the
+// uploader tier (the confirmed capability mapping — ingest lineage starts
+// at upload). It reports the HTTP status and reason for a denial, or 0
+// when the write is granted. The bootstrap subject is exempt by
+// construction — the dev stack's headless credential (the GraphQL
+// surface's requireCapability carries the same rule).
+func (h *UploadHandler) authorizeUpload(r *http.Request, run store.Run) (int, string) {
+	subject, ok := auth.SubjectFromContext(r.Context())
+	if !ok {
+		return http.StatusUnauthorized, "unauthenticated"
+	}
+	if subject == auth.BootstrapSubject {
+		return 0, ""
+	}
+	res, err := h.caps.ResolveCapabilities(r.Context(), subject,
+		store.ObjectRef{Type: store.ObjectRun, ID: run.ID})
+	if err != nil {
+		log.Printf("redata-server: resolving capabilities for %v: %v", subject, err)
+		return http.StatusInternalServerError, "role lookup failed"
+	}
+	if !res.Has(store.CapIngestPush) {
+		scope := " instance-wide"
+		if run.System != nil {
+			scope = fmt.Sprintf(" on system %q", run.System.Name)
+		}
+		return http.StatusForbidden, fmt.Sprintf("uploading to a run requires the uploader tier%s", scope)
+	}
+	return 0, ""
+}
+
 func (h *UploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed; use POST")
@@ -115,7 +157,8 @@ func (h *UploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid run id")
 		return
 	}
-	if _, err := h.runs.GetRun(r.Context(), runID); err != nil {
+	run, err := h.runs.GetRun(r.Context(), runID)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeJSONError(w, http.StatusNotFound, "run not found")
 		} else {
@@ -125,6 +168,14 @@ func (h *UploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			log.Printf("redata-server: checking run %v: %v", runID, err)
 			writeJSONError(w, http.StatusInternalServerError, "run lookup failed")
 		}
+		return
+	}
+	// RBAC (v5 design.md): an upload is a write — the uploader tier on
+	// the run (the confirmed mapping: ingest lineage starts at upload).
+	// The REST surface answers 403 where the GraphQL surface answers an
+	// error; the reason rides the body verbatim either way.
+	if status, reason := h.authorizeUpload(r, run); status != 0 {
+		writeJSONError(w, status, reason)
 		return
 	}
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {

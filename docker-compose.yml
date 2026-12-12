@@ -1,6 +1,6 @@
-# reData full local stack: reData server + Postgres (metadata & Iceberg
-# catalog) + SeaweedFS (S3: staging uploads + Iceberg warehouse) + Trino
-# (query engine / Iceberg writer).
+# reData full local stack: reData server + Keycloak (identity) + Postgres
+# (metadata & Iceberg catalog) + SeaweedFS (S3: staging uploads + Iceberg
+# warehouse) + Trino (query engine / Iceberg writer).
 #
 #   docker compose up -d --build     # then http://localhost:8080 (or your override)
 #
@@ -49,9 +49,56 @@ services:
       postgres:
         condition: service_healthy
 
+  keycloak:
+    # Pinned 26.8.2 (the current stable line at the time of the auth slice;
+    # bump deliberately, realm imports are version-tolerant). start-dev:
+    # development mode — no TLS, an in-memory database, so the realm
+    # re-imports on every `up`. The realm file is versioned under
+    # deploy/keycloak/.
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # The canonical hostname and port every derived URL carries (token
+      # iss, discovery document, authorization redirect) — browsers reach
+      # Keycloak here; the server's container-side access is rewritten (see
+      # the redata service's auth env).
+      KC_HOSTNAME: localhost
+      KC_HTTP_PORT: "8082"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./deploy/keycloak/realm.json:/opt/keycloak/data/import/redata-realm.json:ro
+    ports:
+      - "${KEYCLOAK_HTTP_PORT:-8082}:8082"
+    healthcheck:
+      # The health port (9000) is separate from the app port; ready only
+      # once the realm imports and the DB is up.
+      test:
+        [
+          "CMD-SHELL",
+          "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q 'HTTP/1.[01] 200' <&3",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+
   redata:
     build:
       context: .
+      args:
+        # Build stamps (REQ-ops.version): scripts/build-image.sh computes
+        # them from the host's git and exports these; a bare
+        # `docker compose build` leaves them empty and the server
+        # reports its buildinfo defaults (the image carries no git
+        # metadata to look up).
+        REDATA_VERSION: ${REDATA_VERSION:-}
+        REDATA_GIT_COMMIT: ${REDATA_GIT_COMMIT:-}
+        REDATA_GIT_BRANCH: ${REDATA_GIT_BRANCH:-}
+        REDATA_BUILT_AT: ${REDATA_BUILT_AT:-}
+        REDATA_DIRTY: ${REDATA_DIRTY:-}
     environment:
       PORT: "8080"
       REDATA_POSTGRES_HOST: postgres
@@ -70,6 +117,23 @@ services:
       REDATA_S3_PATH_STYLE: "true"
       REDATA_S3_STAGING_BUCKET: redata-timeseries-staging
       REDATA_INGEST_WORKERS: "2"
+      # The identity edge (auth design): one canonical issuer — the origin
+      # the browser reaches (Keycloak derives every token's iss from it) —
+      # with the server's own calls rewritten to the internal origin, since
+      # the compose network addresses Keycloak differently than browsers
+      # do. The redirect base must match the client's registered redirect
+      # URI (deploy/keycloak/realm.json).
+      REDATA_AUTH_ISSUER: http://localhost:${KEYCLOAK_HTTP_PORT:-8082}/realms/redata
+      REDATA_AUTH_INTERNAL_ORIGIN: http://keycloak:8082
+      REDATA_AUTH_CLIENT_ID: redata-browser
+      REDATA_AUTH_REDIRECT_BASE: http://localhost:${REDATA_HTTP_PORT:-8080}
+      REDATA_ADMIN_EMAIL: pilot@redata.example
+      # The dev stack's headless credential: a bearer token equal to it
+      # authenticates as the bootstrap subject, for callers that cannot
+      # complete a browser sign-in (the demo scripts). Empty (the
+      # default) disables the path — dev convenience only, like the
+      # realm's seeded passwords.
+      REDATA_BOOTSTRAP_TOKEN: ${REDATA_BOOTSTRAP_TOKEN:-}
     ports:
       - "${REDATA_HTTP_PORT:-8080}:8080"
     depends_on:
@@ -79,6 +143,8 @@ services:
         condition: service_started
       trino:
         condition: service_started
+      keycloak:
+        condition: service_healthy
 
 volumes:
   pg-data:

@@ -6,6 +6,7 @@ package graph
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,12 +14,16 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/invalidopc0de/redata-server/graph/model"
+	"github.com/invalidopc0de/redata-server/internal/auth"
 	"github.com/invalidopc0de/redata-server/internal/series"
 	"github.com/invalidopc0de/redata-server/internal/store"
 )
 
 // CreateSystem is the resolver for the createSystem field.
 func (r *mutationResolver) CreateSystem(ctx context.Context, input model.NewSystem) (*model.System, error) {
+	if err := r.requireInstanceAdmin(ctx, "creating a system"); err != nil {
+		return nil, err
+	}
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		return nil, errors.New("system name must not be empty")
@@ -47,6 +52,23 @@ func (r *mutationResolver) CreateRun(ctx context.Context, input model.NewRun) (*
 		}
 		systemID = &id
 	}
+	// RBAC (v5 design.md): run creation is an uploader-tier write on the
+	// target system; a run with no system resolves against no tags and
+	// falls to the instance admin (the untagged admin-only rule).
+	target := instanceWide
+	if systemID != nil {
+		sys, err := r.SystemStore.GetSystem(ctx, *systemID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, errors.New("system not found")
+			}
+			return nil, internalError("createRun", err)
+		}
+		target = targetForSystem(sys)
+	}
+	if err := r.requireCapability(ctx, target, store.CapCreateRun, "creating a run"); err != nil {
+		return nil, err
+	}
 	run, err := r.RunStore.CreateRun(ctx, name, systemID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -67,20 +89,42 @@ func (r *mutationResolver) UpdateRun(ctx context.Context, input model.UpdateRun)
 	if name == "" {
 		return nil, errors.New("run name must not be empty")
 	}
-	run, err := r.RunStore.UpdateRun(ctx, id, name)
+	// RBAC: renaming is an editor write on the run's system.
+	run, err := r.RunStore.GetRun(ctx, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, errors.New("run not found")
 		}
 		return nil, internalError("updateRun", err)
 	}
-	return toModelRun(run), nil
+	if err := r.requireCapability(ctx, targetForRun(run), store.CapRenameRun, "renaming a run"); err != nil {
+		return nil, err
+	}
+	renamed, err := r.RunStore.UpdateRun(ctx, id, name)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("updateRun", err)
+	}
+	return toModelRun(renamed), nil
 }
 
 // DeleteRun is the resolver for the deleteRun field.
 func (r *mutationResolver) DeleteRun(ctx context.Context, id string) (bool, error) {
 	runID, err := parseID(id, "id")
 	if err != nil {
+		return false, err
+	}
+	// RBAC: run deletion is an admin write on the run's system.
+	run, err := r.RunStore.GetRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("run not found")
+		}
+		return false, internalError("deleteRun", err)
+	}
+	if err := r.requireCapability(ctx, targetForRun(run), store.CapDeleteRun, "deleting a run"); err != nil {
 		return false, err
 	}
 	if err := r.RunStore.DeleteRun(ctx, runID); err != nil {
@@ -101,6 +145,17 @@ func (r *mutationResolver) SetRunProperty(ctx context.Context, input model.NewRu
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		return nil, errors.New("property name must not be empty")
+	}
+	// RBAC: run properties are editor writes on the run's system.
+	run, err := r.RunStore.GetRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("setRunProperty", err)
+	}
+	if err := r.requireCapability(ctx, targetForRun(run), store.CapRunProperties, "setting run properties"); err != nil {
+		return nil, err
 	}
 	property, err := r.PropertyStore.SetProperty(ctx, runID, name, input.Value)
 	if err != nil {
@@ -128,7 +183,25 @@ func (r *mutationResolver) UpdateRunProperty(ctx context.Context, input model.Up
 	if err != nil {
 		return nil, err
 	}
-	property, err := r.PropertyStore.UpdateProperty(ctx, id, input.Value)
+	// RBAC: the property's run carries the system the write is scoped to.
+	property, err := r.PropertyStore.GetProperty(ctx, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("property not found")
+		}
+		return nil, internalError("updateRunProperty", err)
+	}
+	run, err := r.RunStore.GetRun(ctx, property.RunID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("updateRunProperty", err)
+	}
+	if err := r.requireCapability(ctx, targetForRun(run), store.CapRunProperties, "updating run properties"); err != nil {
+		return nil, err
+	}
+	property, err = r.PropertyStore.UpdateProperty(ctx, id, input.Value)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, errors.New("property not found")
@@ -150,6 +223,24 @@ func (r *mutationResolver) UpdateRunProperty(ctx context.Context, input model.Up
 func (r *mutationResolver) DeleteRunProperty(ctx context.Context, id string) (bool, error) {
 	propertyID, err := parseID(id, "id")
 	if err != nil {
+		return false, err
+	}
+	// RBAC: the property's run carries the system the write is scoped to.
+	property, err := r.PropertyStore.GetProperty(ctx, propertyID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("property not found")
+		}
+		return false, internalError("deleteRunProperty", err)
+	}
+	run, err := r.RunStore.GetRun(ctx, property.RunID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("run not found")
+		}
+		return false, internalError("deleteRunProperty", err)
+	}
+	if err := r.requireCapability(ctx, targetForRun(run), store.CapRunProperties, "deleting run properties"); err != nil {
 		return false, err
 	}
 	if err := r.PropertyStore.DeleteProperty(ctx, propertyID); err != nil {
@@ -238,6 +329,10 @@ func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.P
 		return nil, fmt.Errorf("channel not found: %s", strings.Join(unknown, ", "))
 	}
 
+	// RBAC (design.md, tier semantics): snapshots stay any-authenticated
+	// — a snapshot is a view-share, not a data write. The wall is the
+	// gate: no tier check, no capability resolution. Channel validity is
+	// the store's (the missing-id check above is the whole of it).
 	channels := make([]store.PlotSnapshotChannel, 0, len(resolved))
 	for _, ch := range resolved {
 		channels = append(channels, store.PlotSnapshotChannel{
@@ -252,6 +347,14 @@ func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.P
 			RunName:      ch.RunName,
 		})
 	}
+	// The run's tags, frozen at capture (annotations design D3): the
+	// embedded set is ALL of the captured runs' tags — the freeze
+	// precedent is catalog labels, which freeze the whole catalog rather
+	// than the plotted subset.
+	tags, err := r.frozenRunTags(ctx, channels)
+	if err != nil {
+		return nil, internalError("createPlotSnapshot", err)
+	}
 	snap, err := r.SnapshotStore.CreatePlotSnapshot(ctx, store.PlotSnapshotCreate{
 		RangeFrom: from,
 		RangeTo:   to,
@@ -259,11 +362,702 @@ func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.P
 		ZoomFrom:  zoomFrom,
 		ZoomTo:    zoomTo,
 		Channels:  channels,
+		Tags:      tags,
 	})
 	if err != nil {
 		return nil, internalError("createPlotSnapshot", err)
 	}
 	return toModelPlotSnapshot(snap), nil
+}
+
+// CreateAnnotation is the resolver for the createAnnotation field: tag
+// creation (annotations design D2). REQ-ann.create's rejection set is
+// enforced here with the verbatim reason — empty name, unparseable time,
+// end before start, unknown run or channel — and nothing is stored on any
+// rejection. A channel association must belong to the tag's run: a
+// cross-run link would anchor the tag to a channel its run does not
+// carry, which reads as "channel not found" from the run's side.
+func (r *mutationResolver) CreateAnnotation(ctx context.Context, input model.AnnotationInput) (*model.Annotation, error) {
+	runID, err := parseID(input.RunID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return nil, errors.New("tag name must not be empty")
+	}
+	start, err := parseTime(input.Start, "start")
+	if err != nil {
+		return nil, err
+	}
+	var end *time.Time
+	if input.End != nil {
+		parsed, err := parseTime(*input.End, "end")
+		if err != nil {
+			return nil, err
+		}
+		if parsed.Before(start) {
+			return nil, errors.New("end must not be before start")
+		}
+		end = &parsed
+	}
+	run, err := r.RunStore.GetRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("createAnnotation", err)
+	}
+	// RBAC: tag creation is a reviewer-tier write on the tag's run
+	// (the confirmed mapping: reviewer places annotations).
+	if err := r.requireCapability(ctx, targetForRun(run), store.CapCreateAnnotation, "creating a tag"); err != nil {
+		return nil, err
+	}
+	var channelID *uuid.UUID
+	if input.ChannelID != nil {
+		id, err := parseID(*input.ChannelID, "channelId")
+		if err != nil {
+			return nil, err
+		}
+		channel, err := r.ChannelStore.GetTsChannel(ctx, id)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, errors.New("channel not found")
+			}
+			return nil, internalError("createAnnotation", err)
+		}
+		if channel.RunID != runID {
+			return nil, errors.New("channel not found")
+		}
+		channelID = &id
+	}
+	// The author rides the row (auth design: "Roles" — the author-or-admin
+	// management rule); the wall guarantees the subject.
+	subject, _ := auth.SubjectFromContext(ctx)
+	annotation, err := r.AnnotationStore.CreateAnnotation(ctx, store.AnnotationCreate{
+		RunID:     runID,
+		ChannelID: channelID,
+		TStart:    start,
+		TEnd:      end,
+		Name:      name,
+		Metadata:  toStoreKeyValues(input.Metadata),
+		CreatedBy: &subject,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// The pre-checks passed; a concurrent delete won the race.
+			return nil, errors.New("run or channel not found")
+		}
+		return nil, internalError("createAnnotation", err)
+	}
+	return toModelAnnotation(annotation), nil
+}
+
+// UpdateAnnotation is the resolver for the updateAnnotation field: name
+// and/or metadata change (annotations design D6). The given fields apply;
+// the absent ones keep their values. Last-write-wins with no conflict UI
+// (the orchestrator decision on the PDR's concurrency question).
+func (r *mutationResolver) UpdateAnnotation(ctx context.Context, id string, name *string, metadata []*model.KeyValueInput) (*model.Annotation, error) {
+	tagID, err := parseID(id, "id")
+	if err != nil {
+		return nil, err
+	}
+	// RBAC (the REQ-ann.manage amendment, auth design: "Roles"): the
+	// author may always manage their own tag; admins manage tags on the
+	// tag's run's system; nobody else.
+	annotation, err := r.AnnotationStore.GetAnnotation(ctx, tagID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("tag not found")
+		}
+		return nil, internalError("updateAnnotation", err)
+	}
+	if err := r.authorizeTagManagement(ctx, annotation, "managing this tag"); err != nil {
+		return nil, err
+	}
+	var nameParam *string
+	if name != nil {
+		trimmed := strings.TrimSpace(*name)
+		if trimmed == "" {
+			return nil, errors.New("tag name must not be empty")
+		}
+		nameParam = &trimmed
+	}
+	var metadataParam *[]store.AnnotationKeyValue
+	if metadata != nil {
+		kvs := toStoreKeyValues(metadata)
+		metadataParam = &kvs
+	}
+	annotation, err = r.AnnotationStore.UpdateAnnotation(ctx, tagID, store.AnnotationUpdate{
+		Name:     nameParam,
+		Metadata: metadataParam,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("tag not found")
+		}
+		return nil, internalError("updateAnnotation", err)
+	}
+	return toModelAnnotation(annotation), nil
+}
+
+// DeleteAnnotation is the resolver for the deleteAnnotation field: the
+// deletion is permanent (the UI confirms it with the destructive idiom —
+// REQ-ann.manage).
+func (r *mutationResolver) DeleteAnnotation(ctx context.Context, id string) (bool, error) {
+	tagID, err := parseID(id, "id")
+	if err != nil {
+		return false, err
+	}
+	// RBAC: the author-or-admin rule (see UpdateAnnotation).
+	annotation, err := r.AnnotationStore.GetAnnotation(ctx, tagID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("tag not found")
+		}
+		return false, internalError("deleteAnnotation", err)
+	}
+	if err := r.authorizeTagManagement(ctx, annotation, "managing this tag"); err != nil {
+		return false, err
+	}
+	if err := r.AnnotationStore.DeleteAnnotation(ctx, tagID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("tag not found")
+		}
+		return false, internalError("deleteAnnotation", err)
+	}
+	return true, nil
+}
+
+// CreateReview is the resolver for the createReview field.
+func (r *mutationResolver) CreateReview(ctx context.Context, input model.CreateReviewInput) (*model.Review, error) {
+	runID, err := parseID(input.RunID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return nil, errors.New("review name must not be empty")
+	}
+	startedAt := time.Now().UTC()
+	if input.StartedAt != nil {
+		startedAt, err = parseTime(*input.StartedAt, "startedAt")
+		if err != nil {
+			return nil, err
+		}
+	}
+	// D9: schema_version rides per review — stored and reported, never
+	// rejected. Absent defaults to pyreviewer's SCHEMA_VERSION (1).
+	schemaVersion := 0
+	if input.SchemaVersion != nil {
+		schemaVersion = int(*input.SchemaVersion)
+	}
+	var metadata []byte
+	if input.Metadata != nil {
+		metadata, err = parseJSONPayload(*input.Metadata, "metadata")
+		if err != nil {
+			return nil, err
+		}
+	}
+	// RBAC (the confirmed mapping): the review lifecycle — create,
+	// record, finish — is a reviewer-tier write on the review's run.
+	run, err := r.RunStore.GetRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("createReview", err)
+	}
+	if err := r.requireCapability(ctx, targetForRun(run), store.CapReviewLifecycle, "creating a review"); err != nil {
+		return nil, err
+	}
+	// The creator rides the row (reviews design A5: the delete gate is
+	// creator-or-admin); the wall guarantees the subject.
+	subject, _ := auth.SubjectFromContext(ctx)
+	review, err := r.ReviewStore.CreateReview(ctx, store.ReviewCreate{
+		RunID:         runID,
+		Name:          name,
+		StartedAt:     startedAt,
+		Metadata:      metadata,
+		SchemaVersion: schemaVersion,
+		CreatedBy:     &subject,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("createReview", err)
+	}
+	return toModelReview(review)
+}
+
+// RecordCheckResult is the resolver for the recordCheckResult field.
+func (r *mutationResolver) RecordCheckResult(ctx context.Context, input model.RecordCheckResultInput) (*model.ReviewCheck, error) {
+	reviewID, err := parseID(input.ReviewID, "reviewId")
+	if err != nil {
+		return nil, err
+	}
+	// RBAC: the review lifecycle is a reviewer-tier write on the
+	// review's run.
+	review, err := r.ReviewStore.GetReview(ctx, reviewID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("review not found")
+		}
+		return nil, internalError("recordCheckResult", err)
+	}
+	run, err := r.RunStore.GetRun(ctx, review.RunID)
+	if err != nil {
+		return nil, internalError("getRun", err)
+	}
+	if err := r.requireCapability(ctx, targetForRun(run), store.CapReviewLifecycle, "recording a check"); err != nil {
+		return nil, err
+	}
+	verification := strings.TrimSpace(input.Verification)
+	if verification == "" {
+		return nil, errors.New("verification must not be empty")
+	}
+	checkName := strings.TrimSpace(input.Check)
+	if checkName == "" {
+		return nil, errors.New("check name must not be empty")
+	}
+	checkStatus, err := toStoreCheckStatus(input.Status)
+	if err != nil {
+		return nil, err
+	}
+	// pyreviewer's default severity: error (Check.__init__).
+	severity := store.CheckSeverityError
+	if input.Severity != nil {
+		severity, err = toStoreCheckSeverity(*input.Severity)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var params []byte
+	if input.Params != nil {
+		params, err = parseJSONPayload(*input.Params, "params")
+		if err != nil {
+			return nil, err
+		}
+	}
+	var details []byte
+	if input.Details != nil {
+		details, err = parseJSONPayload(*input.Details, "details")
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Offense anchors (reviews amendment A2): validated and normalized
+	// here, capped before the store, so the stored list and the overflow
+	// count always agree.
+	var offenses []byte
+	var offensesTruncated int
+	if len(input.Offenses) > 0 {
+		anchors, aerr := parseOffenseAnchors(input.Offenses)
+		if aerr != nil {
+			return nil, aerr
+		}
+		kept, truncated := applyOffenseCap(anchors)
+		offensesTruncated = truncated
+		encoded, merr := json.Marshal(kept)
+		if merr != nil {
+			return nil, internalError("recordCheckResult", merr)
+		}
+		offenses = encoded
+	}
+	// D8: recordedAt is part of the natural key — the sink adapter always
+	// supplies the event's timestamp, so a retried mutation resends the
+	// same value and cannot duplicate the row. Absent, the store stamps
+	// its clock (a retry of that shape is not idempotent).
+	var recordedAt time.Time
+	if input.RecordedAt != nil {
+		recordedAt, err = parseTime(*input.RecordedAt, "recordedAt")
+		if err != nil {
+			return nil, err
+		}
+	}
+	check, err := r.ReviewStore.RecordCheckResult(ctx, store.ReviewCheckCreate{
+		ReviewID:          reviewID,
+		Verification:      verification,
+		Check:             checkName,
+		Params:            params,
+		Status:            checkStatus,
+		Severity:          severity,
+		Message:           input.Message,
+		Details:           details,
+		RecordedAt:        recordedAt,
+		Offenses:          offenses,
+		OffensesTruncated: offensesTruncated,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("review not found")
+		}
+		return nil, internalError("recordCheckResult", err)
+	}
+	return toModelReviewCheck(check)
+}
+
+// FinishReview is the resolver for the finishReview field.
+func (r *mutationResolver) FinishReview(ctx context.Context, id string, verdict model.ReviewVerdict, finishedAt *string) (*model.Review, error) {
+	reviewID, err := parseID(id, "id")
+	if err != nil {
+		return nil, err
+	}
+	// RBAC: the review lifecycle is a reviewer-tier write on the
+	// review's run.
+	review, err := r.ReviewStore.GetReview(ctx, reviewID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("review not found")
+		}
+		return nil, internalError("finishReview", err)
+	}
+	run, err := r.RunStore.GetRun(ctx, review.RunID)
+	if err != nil {
+		return nil, internalError("getRun", err)
+	}
+	if err := r.requireCapability(ctx, targetForRun(run), store.CapReviewLifecycle, "finishing a review"); err != nil {
+		return nil, err
+	}
+	storeVerdict, err := toStoreReviewVerdict(verdict)
+	if err != nil {
+		return nil, err
+	}
+	finished := time.Now().UTC()
+	if finishedAt != nil {
+		finished, err = parseTime(*finishedAt, "finishedAt")
+		if err != nil {
+			return nil, err
+		}
+	}
+	review, err = r.ReviewStore.FinishReview(ctx, reviewID, storeVerdict, finished)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("review not found")
+		}
+		return nil, internalError("finishReview", err)
+	}
+	return toModelReview(review)
+}
+
+// DeleteReview is the resolver for the deleteReview field: the deletion is
+// permanent (the UI confirms it with the destructive idiom — reviews
+// design A5). The gate is creator-or-admin (NULL author: admin only); the
+// review's check rows — and with them their offenses — cascade with it.
+func (r *mutationResolver) DeleteReview(ctx context.Context, id string) (bool, error) {
+	reviewID, err := parseID(id, "id")
+	if err != nil {
+		return false, err
+	}
+	review, err := r.ReviewStore.GetReview(ctx, reviewID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("review not found")
+		}
+		return false, internalError("deleteReview", err)
+	}
+	if err := r.authorizeReviewDeletion(ctx, review, "deleting this review"); err != nil {
+		return false, err
+	}
+	if err := r.ReviewStore.DeleteReview(ctx, reviewID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// The gate passed; the review went away in the race.
+			return false, errors.New("review not found")
+		}
+		return false, internalError("deleteReview", err)
+	}
+	return true, nil
+}
+
+// IssueAPIToken is the resolver for the issueApiToken field.
+func (r *mutationResolver) IssueAPIToken(ctx context.Context, name string) (*model.APITokenIssue, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("token name must not be empty")
+	}
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return nil, errors.New("unauthenticated")
+	}
+	// The plaintext exists only in this answer: generated, hashed for the
+	// store, returned once — the database never sees it (auth design:
+	// "API tokens").
+	plaintext := auth.NewToken()
+	tok, err := r.TokenStore.IssueApiToken(ctx, subject, name, auth.HashToken(plaintext))
+	if err != nil {
+		return nil, internalError("issueApiToken", err)
+	}
+	return &model.APITokenIssue{
+		Token:     toModelAPIToken(tok),
+		Plaintext: plaintext,
+	}, nil
+}
+
+// RevokeAPIToken is the resolver for the revokeApiToken field.
+func (r *mutationResolver) RevokeAPIToken(ctx context.Context, id string) (bool, error) {
+	tokID, err := parseID(id, "token id")
+	if err != nil {
+		return false, err
+	}
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return false, errors.New("unauthenticated")
+	}
+	revoked, err := r.TokenStore.RevokeApiToken(ctx, subject, tokID)
+	if err != nil {
+		return false, internalError("revokeApiToken", err)
+	}
+	if !revoked {
+		return false, errors.New("token not found")
+	}
+	return true, nil
+}
+
+// CreateRbacRole is the resolver for the createRbacRole field (design.md
+// "The model"): a domain role for the admin surface. Instance admins only.
+func (r *mutationResolver) CreateRbacRole(ctx context.Context, name string) (*model.RbacRole, error) {
+	if err := r.requireInstanceAdmin(ctx, "creating a role"); err != nil {
+		return nil, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("role name must not be empty")
+	}
+	role, err := r.RbacStore.CreateRole(ctx, name)
+	if err != nil {
+		if errors.Is(err, store.ErrAlreadyExists) {
+			return nil, fmt.Errorf("role %q already exists", name)
+		}
+		return nil, internalError("createRole", err)
+	}
+	return toModelRbacRole(role), nil
+}
+
+// AddRbacRoleMember is the resolver for the addRbacRoleMember field: a
+// user's subject or a Keycloak group name joins a role. Instance admins
+// only; the user member must have signed in (the loud-reference
+// convention), a group member is the mirrored name and takes effect the
+// moment a login carries it.
+func (r *mutationResolver) AddRbacRoleMember(ctx context.Context, roleID string, kind model.MemberKind, member string) (bool, error) {
+	if err := r.requireInstanceAdmin(ctx, "managing role members"); err != nil {
+		return false, err
+	}
+	id, err := parseID(roleID, "roleId")
+	if err != nil {
+		return false, err
+	}
+	if _, err := r.RbacStore.GetRole(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("role not found")
+		}
+		return false, internalError("getRole", err)
+	}
+	member = strings.TrimSpace(member)
+	if member == "" {
+		return false, errors.New("member must not be empty")
+	}
+	memberKind, err := fromModelMemberKind(kind)
+	if err != nil {
+		return false, err
+	}
+	if memberKind == store.MemberUser {
+		exists, err := r.userExists(ctx, member)
+		if err != nil {
+			return false, err
+		}
+		if !exists {
+			return false, errors.New("user not found")
+		}
+	}
+	if err := r.RbacStore.AddRoleMember(ctx, id, memberKind, member); err != nil {
+		return false, internalError("addRoleMember", err)
+	}
+	return true, nil
+}
+
+// RemoveRbacRoleMember is the resolver for the removeRbacRoleMember
+// field: detaching a member. Idempotent — removing an attachment that is
+// not there changes nothing. Instance admins only.
+func (r *mutationResolver) RemoveRbacRoleMember(ctx context.Context, roleID string, kind model.MemberKind, member string) (bool, error) {
+	if err := r.requireInstanceAdmin(ctx, "managing role members"); err != nil {
+		return false, err
+	}
+	id, err := parseID(roleID, "roleId")
+	if err != nil {
+		return false, err
+	}
+	if _, err := r.RbacStore.GetRole(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("role not found")
+		}
+		return false, internalError("getRole", err)
+	}
+	memberKind, err := fromModelMemberKind(kind)
+	if err != nil {
+		return false, err
+	}
+	member = strings.TrimSpace(member)
+	if err := r.RbacStore.RemoveRoleMember(ctx, id, memberKind, member); err != nil {
+		return false, internalError("removeRoleMember", err)
+	}
+	return true, nil
+}
+
+// CreateRbacTag is the resolver for the createRbacTag field: a
+// classification tag with its owner role. Instance admins only.
+func (r *mutationResolver) CreateRbacTag(ctx context.Context, name string, ownerRoleID string) (*model.RbacTag, error) {
+	if err := r.requireInstanceAdmin(ctx, "creating a tag"); err != nil {
+		return nil, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("tag name must not be empty")
+	}
+	ownerID, err := parseID(ownerRoleID, "ownerRoleId")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := r.RbacStore.GetRole(ctx, ownerID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("role not found")
+		}
+		return nil, internalError("getRole", err)
+	}
+	tag, err := r.RbacStore.CreateTag(ctx, name, ownerID)
+	if err != nil {
+		if errors.Is(err, store.ErrAlreadyExists) {
+			return nil, fmt.Errorf("tag %q already exists", name)
+		}
+		return nil, internalError("createTag", err)
+	}
+	return toModelRbacTag(tag), nil
+}
+
+// SetRbacTagOwner is the resolver for the setRbacTagOwner field: the tag's
+// owner role re-points. Instance admins only.
+func (r *mutationResolver) SetRbacTagOwner(ctx context.Context, tagID string, ownerRoleID string) (*model.RbacTag, error) {
+	if err := r.requireInstanceAdmin(ctx, "setting the tag owner"); err != nil {
+		return nil, err
+	}
+	id, err := parseID(tagID, "tagId")
+	if err != nil {
+		return nil, err
+	}
+	ownerID, err := parseID(ownerRoleID, "ownerRoleId")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := r.RbacStore.GetTag(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("tag not found")
+		}
+		return nil, internalError("getTag", err)
+	}
+	if _, err := r.RbacStore.GetRole(ctx, ownerID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("role not found")
+		}
+		return nil, internalError("getRole", err)
+	}
+	if err := r.RbacStore.SetTagOwner(ctx, id, ownerID); err != nil {
+		return nil, internalError("setTagOwner", err)
+	}
+	tag, err := r.RbacStore.GetTag(ctx, id)
+	if err != nil {
+		return nil, internalError("getTag", err)
+	}
+	return toModelRbacTag(tag), nil
+}
+
+// SetRbacTagGrant is the resolver for the setRbacTagGrant field: one role
+// granted or revoked at one tier of one tag. Instance admins only.
+func (r *mutationResolver) SetRbacTagGrant(ctx context.Context, tagID string, tier model.Tier, roleID string, granted bool) (bool, error) {
+	if err := r.requireInstanceAdmin(ctx, "setting tag grants"); err != nil {
+		return false, err
+	}
+	id, err := parseID(tagID, "tagId")
+	if err != nil {
+		return false, err
+	}
+	roleUUID, err := parseID(roleID, "roleId")
+	if err != nil {
+		return false, err
+	}
+	storeTier, err := fromModelTier(tier)
+	if err != nil {
+		return false, err
+	}
+	if _, err := r.RbacStore.GetTag(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("tag not found")
+		}
+		return false, internalError("getTag", err)
+	}
+	if _, err := r.RbacStore.GetRole(ctx, roleUUID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, errors.New("role not found")
+		}
+		return false, internalError("getRole", err)
+	}
+	if err := r.RbacStore.SetTagGrant(ctx, id, storeTier, roleUUID, granted); err != nil {
+		return false, internalError("setTagGrant", err)
+	}
+	return true, nil
+}
+
+// ApplyRbacTag is the resolver for the applyRbacTag field (design.md:
+// "The model"): the tag's owner role applies it to the object, or an
+// instance admin does. Application happens on the object's page — the
+// admin surface never applies tags.
+func (r *mutationResolver) ApplyRbacTag(ctx context.Context, tagID string, objectType model.TaggableObject, objectID string) (bool, error) {
+	tag, objType, targetID, err := r.resolveTagApplication(ctx, tagID, objectType, objectID, "applying this tag")
+	if err != nil {
+		return false, err
+	}
+	if err := r.RbacStore.ApplyTagToObject(ctx, tag.ID, objType, targetID); err != nil {
+		return false, internalError("applyTag", err)
+	}
+	return true, nil
+}
+
+// RemoveRbacTag is the resolver for the removeRbacTag field: lifting a
+// tag off an object. The owner role or an instance admin; idempotent.
+func (r *mutationResolver) RemoveRbacTag(ctx context.Context, tagID string, objectType model.TaggableObject, objectID string) (bool, error) {
+	tag, objType, targetID, err := r.resolveTagApplication(ctx, tagID, objectType, objectID, "removing this tag")
+	if err != nil {
+		return false, err
+	}
+	if err := r.RbacStore.RemoveTagFromObject(ctx, tag.ID, objType, targetID); err != nil {
+		return false, internalError("removeTag", err)
+	}
+	return true, nil
+}
+
+// state bundle replaced (auth design: "Per-user state"). The client owns
+// the bundle; the write replaces, it does not merge.
+func (r *mutationResolver) PutState(ctx context.Context, input model.StateInput) (*model.UserState, error) {
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return nil, errors.New("unauthenticated")
+	}
+	st := store.AuthState{
+		Favorites:     input.Favorites,
+		HiddenPresets: input.HiddenPresets,
+	}
+	for _, v := range input.Views {
+		if v == nil {
+			continue
+		}
+		st.Views = append(st.Views, store.AuthStateView{
+			Name:   v.Name,
+			Params: v.Params,
+		})
+	}
+	if err := r.AuthStateStore.PutAuthState(ctx, subject, st); err != nil {
+		return nil, internalError("putState", err)
+	}
+	return toModelUserState(st), nil
 }
 
 // Systems is the resolver for the systems field.
@@ -275,6 +1069,19 @@ func (r *queryResolver) Systems(ctx context.Context) ([]*model.System, error) {
 	models := make([]*model.System, 0, len(systems))
 	for _, system := range systems {
 		models = append(models, toModelSystem(system))
+	}
+	return models, nil
+}
+
+// Groups is the resolver for the groups field.
+func (r *queryResolver) Groups(ctx context.Context) ([]*model.SystemGroup, error) {
+	groups, err := r.GroupStore.ListGroups(ctx)
+	if err != nil {
+		return nil, internalError("groups", err)
+	}
+	models := make([]*model.SystemGroup, 0, len(groups))
+	for _, group := range groups {
+		models = append(models, toModelSystemGroup(group))
 	}
 	return models, nil
 }
@@ -296,8 +1103,11 @@ func (r *queryResolver) Run(ctx context.Context, id string) (*model.Run, error) 
 	return toModelRun(run), nil
 }
 
-// Runs is the resolver for the runs field.
-func (r *queryResolver) Runs(ctx context.Context, limit *int32, offset *int32) ([]*model.Run, error) {
+// Runs is the resolver for the runs field: the faceted listing (run-browser
+// D2). Every filter is optional; malformed ids and timestamps are client
+// errors with a field-named message, and the limit/offset clamp stays (an
+// unbounded list is a footgun).
+func (r *queryResolver) Runs(ctx context.Context, limit *int32, offset *int32, systemID *string, groupID *string, name *string, from *string, to *string, propertyKey *string, propertyValue *string) ([]*model.Run, error) {
 	l := int32(defaultRunLimit)
 	if limit != nil {
 		l = *limit
@@ -313,7 +1123,46 @@ func (r *queryResolver) Runs(ctx context.Context, limit *int32, offset *int32) (
 		o = *offset
 	}
 
-	runs, err := r.RunStore.ListRuns(ctx, int(l), int(o))
+	filter := store.RunFilter{Limit: int(l), Offset: int(o)}
+	if systemID != nil {
+		id, err := parseID(*systemID, "systemId")
+		if err != nil {
+			return nil, err
+		}
+		filter.SystemID = &id
+	}
+	if groupID != nil {
+		id, err := parseID(*groupID, "groupId")
+		if err != nil {
+			return nil, err
+		}
+		filter.GroupID = &id
+	}
+	if name != nil {
+		filter.Name = strings.TrimSpace(*name)
+	}
+	if from != nil {
+		t, err := parseTime(*from, "from")
+		if err != nil {
+			return nil, err
+		}
+		filter.From = &t
+	}
+	if to != nil {
+		t, err := parseTime(*to, "to")
+		if err != nil {
+			return nil, err
+		}
+		filter.To = &t
+	}
+	if propertyKey != nil {
+		filter.PropertyKey = strings.TrimSpace(*propertyKey)
+		if propertyValue != nil {
+			filter.PropertyValue = *propertyValue
+		}
+	}
+
+	runs, err := r.RunStore.ListRuns(ctx, filter)
 	if err != nil {
 		return nil, internalError("runs", err)
 	}
@@ -607,6 +1456,387 @@ func (r *queryResolver) PlotSnapshot(ctx context.Context, code string) (*model.P
 		return nil, internalError("plotSnapshot", err)
 	}
 	return toModelPlotSnapshot(snap), nil
+}
+
+// SnapshotCitations is the resolver for the snapshotCitations field: the
+// run's citation count (how many snapshots' frozen channels carry its id).
+// An unknown run counts zero — the count is a query, not a loud reference.
+func (r *queryResolver) SnapshotCitations(ctx context.Context, runID string) (int32, error) {
+	id, err := parseID(runID, "runId")
+	if err != nil {
+		return 0, err
+	}
+	count, err := r.SnapshotStore.CountCitingRun(ctx, id)
+	if err != nil {
+		return 0, internalError("snapshotCitations", err)
+	}
+	return int32(count), nil
+}
+
+// Annotations is the resolver for the annotations field: the run's tags,
+// ordered by start then name (annotations design D2). An unknown run is a
+// "run not found" error — the loud-reference convention runChannels and
+// runStreams set — so the UI can tell "no tags" from "wrong id".
+func (r *queryResolver) Annotations(ctx context.Context, runID string) ([]*model.Annotation, error) {
+	id, err := parseID(runID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := r.RunStore.GetRun(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("annotations", err)
+	}
+	annotations, err := r.AnnotationStore.ListAnnotations(ctx, id)
+	if err != nil {
+		return nil, internalError("annotations", err)
+	}
+	models := make([]*model.Annotation, 0, len(annotations))
+	for _, annotation := range annotations {
+		models = append(models, toModelAnnotation(annotation))
+	}
+	return models, nil
+}
+
+// Review is the resolver for the review field.
+func (r *queryResolver) Review(ctx context.Context, id string) (*model.Review, error) {
+	reviewID, err := parseID(id, "id")
+	if err != nil {
+		return nil, err
+	}
+	review, err := r.ReviewStore.GetReview(ctx, reviewID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// The plotSnapshot not-found convention: null result — the
+			// board's deep link lands on a not-found state.
+			return nil, nil
+		}
+		return nil, internalError("review", err)
+	}
+	m, err := toModelReview(review)
+	if err != nil {
+		return nil, internalError("review", err)
+	}
+	run, err := r.RunStore.GetRun(ctx, review.RunID)
+	if err != nil {
+		return nil, internalError("review", err)
+	}
+	m.Run = toModelRun(run)
+	// The detail payload: verifications derived from the check rows
+	// (D2/D3), each with its checks — the board's columns 2 and 3.
+	checks, err := r.ReviewStore.ListReviewChecks(ctx, reviewID)
+	if err != nil {
+		return nil, internalError("review", err)
+	}
+	verifications, err := deriveVerifications(checks)
+	if err != nil {
+		return nil, internalError("review", err)
+	}
+	m.Verifications = verifications
+	return m, nil
+}
+
+// Reviews is the resolver for the reviews field. With runId: that run's
+// reviews (the loud-reference convention). Without: every review newest
+// first — the board's column 1 lists them all (amendment A4). The
+// all-reviews path stays lightweight: no per-review check rows, the
+// board selects the list shape only (the old runningReviews query's
+// contract — the poll refetches it every few seconds while any review
+// runs).
+func (r *queryResolver) Reviews(ctx context.Context, runID *string) ([]*model.Review, error) {
+	if runID == nil {
+		reviews, err := r.ReviewStore.ListAllReviews(ctx)
+		if err != nil {
+			return nil, internalError("reviews", err)
+		}
+		models := make([]*model.Review, 0, len(reviews))
+		for _, review := range reviews {
+			m, err := toModelReview(review)
+			if err != nil {
+				return nil, internalError("reviews", err)
+			}
+			// Column 1 groups by run (D5): the board reads each review's
+			// run off the row. A review's run always exists — run delete
+			// cascades.
+			run, err := r.RunStore.GetRun(ctx, review.RunID)
+			if err != nil {
+				return nil, internalError("reviews", err)
+			}
+			m.Run = toModelRun(run)
+			models = append(models, m)
+		}
+		return models, nil
+	}
+	id, err := parseID(*runID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	// Loud reference (the annotations convention): an unknown run is an
+	// error, not a silent empty list.
+	run, err := r.RunStore.GetRun(ctx, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("reviews", err)
+	}
+	reviews, err := r.ReviewStore.ListReviewsForRun(ctx, id)
+	if err != nil {
+		return nil, internalError("reviews", err)
+	}
+	models := make([]*model.Review, 0, len(reviews))
+	for _, review := range reviews {
+		m, err := toModelReview(review)
+		if err != nil {
+			return nil, internalError("reviews", err)
+		}
+		// One run fetch serves the whole list (the Run info section
+		// already knows its run; the field is here for uniformity).
+		m.Run = toModelRun(run)
+		// Verifications derived from each review's check rows — the same
+		// detail payload the singular resolver builds. The offense anchors
+		// ride the check rows (amendment A3), so a run's offenses come
+		// through this query; consumers select what they need (the Run info
+		// section the header fields only).
+		checks, err := r.ReviewStore.ListReviewChecks(ctx, review.ID)
+		if err != nil {
+			return nil, internalError("reviews", err)
+		}
+		verifications, err := deriveVerifications(checks)
+		if err != nil {
+			return nil, internalError("reviews", err)
+		}
+		m.Verifications = verifications
+		models = append(models, m)
+	}
+	return models, nil
+}
+
+// Artifacts is the resolver for the artifacts field.
+func (r *queryResolver) Artifacts(ctx context.Context, runID string) ([]*model.Artifact, error) {
+	id, err := parseID(runID, "runId")
+	if err != nil {
+		return nil, err
+	}
+	// Loud reference (the annotations convention): an unknown run is an
+	// error, not a silent empty list.
+	if _, err := r.RunStore.GetRun(ctx, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errors.New("run not found")
+		}
+		return nil, internalError("artifacts", err)
+	}
+	artifacts, err := r.ArtifactStore.ListArtifactsForRun(ctx, id)
+	if err != nil {
+		return nil, internalError("artifacts", err)
+	}
+	models := make([]*model.Artifact, 0, len(artifacts))
+	for _, artifact := range artifacts {
+		models = append(models, toModelArtifact(artifact))
+	}
+	return models, nil
+}
+
+// APITokens is the resolver for the apiTokens field.
+func (r *queryResolver) APITokens(ctx context.Context) ([]*model.APIToken, error) {
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return nil, errors.New("unauthenticated")
+	}
+	tokens, err := r.TokenStore.ListApiTokens(ctx, subject)
+	if err != nil {
+		return nil, internalError("apiTokens", err)
+	}
+	models := make([]*model.APIToken, 0, len(tokens))
+	for _, tok := range tokens {
+		models = append(models, toModelAPIToken(tok))
+	}
+	return models, nil
+}
+
+// Me is the resolver for the me field: the caller's own authorization
+// posture (auth design: "Roles"). The bootstrap subject is exempt from
+// RBAC by construction, so it holds the instance admin's posture.
+func (r *queryResolver) Me(ctx context.Context) (*model.Me, error) {
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return nil, errors.New("unauthenticated")
+	}
+	if subject == auth.BootstrapSubject {
+		return &model.Me{Subject: subject, IsAdmin: true}, nil
+	}
+	isAdmin, err := r.RoleStore.IsInstanceAdmin(ctx, subject)
+	if err != nil {
+		return nil, internalError("isInstanceAdmin", err)
+	}
+	return &model.Me{Subject: subject, IsAdmin: isAdmin}, nil
+}
+
+// Users is the resolver for the users field (auth design: "Roles"): the
+// signed-in users for the roles panel's picker. Instance admins only —
+// there is no standalone user administration in v1.
+func (r *queryResolver) Users(ctx context.Context) ([]*model.User, error) {
+	if err := r.requireInstanceAdmin(ctx, "listing users"); err != nil {
+		return nil, err
+	}
+	users, err := r.RoleStore.ListAuthUsers(ctx)
+	if err != nil {
+		return nil, internalError("users", err)
+	}
+	models := make([]*model.User, 0, len(users))
+	for _, u := range users {
+		models = append(models, &model.User{Subject: u.Subject, Email: u.Email, Name: u.Name})
+	}
+	return models, nil
+}
+
+// RbacRoles is the resolver for the rbacRoles field: the v5 model's roles.
+// Instance admins only — the admin surface is a global surface.
+func (r *queryResolver) RbacRoles(ctx context.Context) ([]*model.RbacRole, error) {
+	if err := r.requireInstanceAdmin(ctx, "reading the access model"); err != nil {
+		return nil, err
+	}
+	roles, err := r.RbacStore.ListRoles(ctx)
+	if err != nil {
+		return nil, internalError("rbacRoles", err)
+	}
+	models := make([]*model.RbacRole, 0, len(roles))
+	for _, role := range roles {
+		models = append(models, toModelRbacRole(role))
+	}
+	return models, nil
+}
+
+// RbacRoleMembers is the resolver for the rbacRoleMembers field: every
+// role attachment (the admin page's member chips). Instance admins only.
+func (r *queryResolver) RbacRoleMembers(ctx context.Context) ([]*model.RbacRoleMember, error) {
+	if err := r.requireInstanceAdmin(ctx, "reading the access model"); err != nil {
+		return nil, err
+	}
+	members, err := r.RbacStore.ListRoleMembers(ctx)
+	if err != nil {
+		return nil, internalError("rbacRoleMembers", err)
+	}
+	models := make([]*model.RbacRoleMember, 0, len(members))
+	for _, m := range members {
+		models = append(models, &model.RbacRoleMember{
+			RoleID: m.RoleID.String(),
+			Kind:   toModelMemberKind(m.Kind),
+			Member: m.Member,
+		})
+	}
+	return models, nil
+}
+
+// RbacTags is the resolver for the rbacTags field: the v5 model's tags
+// with their owner roles. Instance admins only.
+func (r *queryResolver) RbacTags(ctx context.Context) ([]*model.RbacTag, error) {
+	if err := r.requireInstanceAdmin(ctx, "reading the access model"); err != nil {
+		return nil, err
+	}
+	tags, err := r.RbacStore.ListTags(ctx)
+	if err != nil {
+		return nil, internalError("rbacTags", err)
+	}
+	models := make([]*model.RbacTag, 0, len(tags))
+	for _, tag := range tags {
+		models = append(models, toModelRbacTag(tag))
+	}
+	return models, nil
+}
+
+// RbacTagGrants is the resolver for the rbacTagGrants field: every
+// (tag, tier) → role grant — the admin page's grant cells. Instance
+// admins only.
+func (r *queryResolver) RbacTagGrants(ctx context.Context) ([]*model.RbacTagGrant, error) {
+	if err := r.requireInstanceAdmin(ctx, "reading the access model"); err != nil {
+		return nil, err
+	}
+	grants, err := r.RbacStore.ListTagGrants(ctx)
+	if err != nil {
+		return nil, internalError("rbacTagGrants", err)
+	}
+	models := make([]*model.RbacTagGrant, 0, len(grants))
+	for _, g := range grants {
+		models = append(models, &model.RbacTagGrant{
+			TagID: g.TagID.String(),
+			Tier:  toModelTier(g.Tier),
+			Role:  toModelRbacRole(store.RbacRole{ID: g.RoleID, Name: g.RoleName}),
+		})
+	}
+	return models, nil
+}
+
+// KeycloakGroups is the resolver for the keycloakGroups field: the
+// mirrored Keycloak group names — the add-member control's group source.
+// Instance admins only.
+func (r *queryResolver) KeycloakGroups(ctx context.Context) ([]string, error) {
+	if err := r.requireInstanceAdmin(ctx, "reading the access model"); err != nil {
+		return nil, err
+	}
+	names, err := r.RbacStore.ListMirroredGroups(ctx)
+	if err != nil {
+		return nil, internalError("keycloakGroups", err)
+	}
+	if names == nil {
+		names = []string{}
+	}
+	return names, nil
+}
+
+// CapabilityProbe is the resolver for the capabilityProbe field: the
+// compiled answer to "what can this person do on this object?". The
+// probe runs the SAME resolution the enforcement seams run (design.md:
+// "Enforcement") — not a second opinion about it. Instance admins only.
+func (r *queryResolver) CapabilityProbe(ctx context.Context, subject string, objectType model.TaggableObject, objectID string) (*model.CapabilityProbe, error) {
+	if err := r.requireInstanceAdmin(ctx, "probing capabilities"); err != nil {
+		return nil, err
+	}
+	exists, err := r.userExists(ctx, subject)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, errors.New("user not found")
+	}
+	objType, err := fromModelTaggable(objectType)
+	if err != nil {
+		return nil, err
+	}
+	targetID, err := parseID(objectID, "objectId")
+	if err != nil {
+		return nil, err
+	}
+	objExists, err := r.RbacStore.ObjectExists(ctx, store.ObjectRef{Type: objType, ID: targetID})
+	if err != nil {
+		return nil, internalError("objectExists", err)
+	}
+	if !objExists {
+		return nil, fmt.Errorf("%s not found", objectTypeName(objType))
+	}
+	res, err := r.RbacStore.ResolveCapabilities(ctx, subject, store.ObjectRef{Type: objType, ID: targetID})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("%s not found", objectTypeName(objType))
+		}
+		return nil, internalError("resolveCapabilities", err)
+	}
+	return r.probeModel(ctx, subject, res)
+}
+
+// bundle (auth design: "Per-user state") — per-user by the session
+// subject, with no cross-user read.
+func (r *queryResolver) State(ctx context.Context) (*model.UserState, error) {
+	subject, ok := auth.SubjectFromContext(ctx)
+	if !ok {
+		return nil, errors.New("unauthenticated")
+	}
+	st, err := r.AuthStateStore.GetAuthState(ctx, subject)
+	if err != nil {
+		return nil, internalError("state", err)
+	}
+	return toModelUserState(st), nil
 }
 
 // The RunChannel stats fields (timestamp-precision D9) share one path —

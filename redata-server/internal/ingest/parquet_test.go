@@ -97,6 +97,90 @@ func TestDiscoverFileSchemaWide(t *testing.T) {
 	}
 }
 
+func TestDiscoverChannelMetadata(t *testing.T) {
+	// The ingest contract declares per-channel metadata at the file
+	// level — the Parquet format gives a column no schema metadata of
+	// its own — as a JSON object mapping source columns to metadata.
+	// Discovery distributes it by column; a file that declares nothing
+	// (or something malformed) simply declares no metadata.
+	type metaRow struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		Mode      int64     `parquet:"mode"`
+		Thrust    float64   `parquet:"thrust"`
+	}
+	write := func(t *testing.T, declaration *string) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		w := parquet.NewWriter(&buf)
+		base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		for i := range 2 {
+			row := metaRow{
+				Timestamp: base.Add(time.Duration(i) * time.Second),
+				Mode:      int64(i),
+				Thrust:    float64(i) * 10,
+			}
+			if err := w.Write(row); err != nil {
+				t.Fatalf("writing metadata fixture row: %v", err)
+			}
+		}
+		// The KV rides the footer: set after the first write (the
+		// writer's metadata store exists once the row writer is up).
+		if declaration != nil {
+			w.SetKeyValueMetadata(channelMetadataKV, *declaration)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatalf("closing metadata fixture writer: %v", err)
+		}
+		return buf.Bytes()
+	}
+
+	t.Run("declared metadata lands on the named column", func(t *testing.T) {
+		declaration := `{"mode": {"enum_map": {"0": "PAD_HOLD", "1": "IGNITION"}}}`
+		schema, err := discoverFixture(t, write(t, &declaration), "")
+		if err != nil {
+			t.Fatalf("DiscoverFileSchema: %v", err)
+		}
+		if len(schema.Channels) != 2 {
+			t.Fatalf("got %d channels, want 2: %+v", len(schema.Channels), schema.Channels)
+		}
+		mode, thrust := schema.Channels[0], schema.Channels[1]
+		if mode.Name != "mode" || thrust.Name != "thrust" {
+			t.Fatalf("channels = %+v, want mode then thrust (schema order)", schema.Channels)
+		}
+		if string(mode.Metadata) != `{"enum_map": {"0": "PAD_HOLD", "1": "IGNITION"}}` {
+			t.Errorf("mode.Metadata = %s, want the declaration's value for the column", mode.Metadata)
+		}
+		if thrust.Metadata != nil {
+			t.Errorf("thrust.Metadata = %s, want nil (the declaration does not name it)", thrust.Metadata)
+		}
+	})
+
+	t.Run("a file without the declaration declares nothing", func(t *testing.T) {
+		schema, err := discoverFixture(t, write(t, nil), "")
+		if err != nil {
+			t.Fatalf("DiscoverFileSchema: %v", err)
+		}
+		for _, ch := range schema.Channels {
+			if ch.Metadata != nil {
+				t.Errorf("%s.Metadata = %s, want nil", ch.Name, ch.Metadata)
+			}
+		}
+	})
+
+	t.Run("a malformed declaration is ignored, not fatal", func(t *testing.T) {
+		broken := "not json"
+		schema, err := discoverFixture(t, write(t, &broken), "")
+		if err != nil {
+			t.Fatalf("DiscoverFileSchema: %v", err)
+		}
+		for _, ch := range schema.Channels {
+			if ch.Metadata != nil {
+				t.Errorf("%s.Metadata = %s, want nil (malformed declaration)", ch.Name, ch.Metadata)
+			}
+		}
+	})
+}
+
 func TestDiscoverTimestampNotFirst(t *testing.T) {
 	type row struct {
 		Thrust    float64   `parquet:"thrust"`
@@ -161,6 +245,34 @@ func TestDiscoverRejectsNonNumeric(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `"label"`) ||
 		!strings.Contains(err.Error(), "numeric") {
 		t.Errorf("err = %v, want rejection naming column \"label\"", err)
+	}
+}
+
+// TestDiscoverAcceptsBoolean pins the channel-types slice's ingest
+// acceptance: boolean columns are value channels now (a digital state is
+// telemetry), mapped to Iceberg's boolean. Strings stay rejected (the
+// test above) — enum codes ride as int64, never varchar.
+func TestDiscoverAcceptsBoolean(t *testing.T) {
+	type row struct {
+		Timestamp time.Time `parquet:"timestamp"`
+		Valve     bool      `parquet:"valve"`
+		Limit     bool      `parquet:"limit_switch"`
+	}
+	data := writeParquetFixture(t, []row{
+		{Timestamp: time.Unix(0, 0).UTC(), Valve: true, Limit: false},
+	})
+	schema, err := discoverFixture(t, data, "")
+	if err != nil {
+		t.Fatalf("DiscoverFileSchema: %v", err)
+	}
+	if len(schema.Channels) != 2 {
+		t.Fatalf("got %d channels, want 2: %+v", len(schema.Channels), schema.Channels)
+	}
+	if schema.Channels[0].Name != "valve" || schema.Channels[0].SQLType != "boolean" {
+		t.Errorf("valve channel = %+v, want SQLType boolean", schema.Channels[0])
+	}
+	if schema.Channels[1].Name != "limit_switch" || schema.Channels[1].SQLType != "boolean" {
+		t.Errorf("limit channel = %+v, want SQLType boolean", schema.Channels[1])
 	}
 }
 

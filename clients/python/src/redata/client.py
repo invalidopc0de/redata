@@ -6,6 +6,7 @@ a context manager (or holds `close()`): one client per process is the
 expected shape, and the underlying httpx client pools connections."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import uuid
@@ -18,12 +19,26 @@ import httpx
 from . import query
 from .errors import (
     ApiError,
+    AuthenticationError,
     NotFoundError,
     RedataConnectionError,
     RedataError,
     RedataHTTPError,
 )
-from .models import IngestJob, Run, RunChannel, RunProperty, Series, Stream, parse_time
+from .models import (
+    CheckSeverity,
+    CheckStatus,
+    IngestJob,
+    Review,
+    ReviewCheck,
+    ReviewVerdict,
+    Run,
+    RunChannel,
+    RunProperty,
+    Series,
+    Stream,
+    parse_time,
+)
 from .session import Session
 from .upload import JobHandle, upload_parquet
 
@@ -32,8 +47,8 @@ from .upload import JobHandle, upload_parquet
 _RUNS_PAGE = 500
 
 # auth_provider(request) — mutate request.headers to attach credentials
-# (design D9: the seam exists so the auth slice can land server-side without
-# a client change; the server is open in v1).
+# (design D9). The server's bearer token (Client(token=...) or
+# $REDATA_TOKEN) rides the same seam: one hook list, token first.
 AuthProvider = Callable[[httpx.Request], None]
 
 
@@ -44,10 +59,14 @@ class Client:
         base_url: the server's base URL (e.g. "http://redata.example:18090").
             When None, `$REDATA_URL` is used; when neither exists,
             construction fails loud.
+        token: API token for the server's bearer auth (auth design: "API
+            tokens"). When None, `$REDATA_TOKEN` is used. A configured
+            token rides every request as `Authorization: Bearer <token>`;
+            a 401 raises `AuthenticationError` naming the cause.
         auth_provider: optional callable invoked with every outgoing request
             before it is sent — mutate `request.headers` to attach
-            credentials (design D9). The server is open in v1; the hook
-            exists so clients ship auth-aware.
+            credentials (design D9). Runs after the token hook, so it can
+            override it.
         timeout: per-request timeout in seconds (default 30).
         transport: httpx transport override — a test seam (unit tests inject
             `httpx.MockTransport`); production code leaves it None.
@@ -57,6 +76,7 @@ class Client:
         self,
         base_url: str | None = None,
         *,
+        token: str | None = None,
         auth_provider: AuthProvider | None = None,
         timeout: float = 30.0,
         transport: httpx.BaseTransport | None = None,
@@ -65,14 +85,36 @@ class Client:
         if not url:
             raise RedataError("no server URL: pass base_url or set $REDATA_URL")
         self._base_url = url.rstrip("/")
+        self._token = token or os.environ.get("REDATA_TOKEN")
         hooks: dict[str, list] = {}
+        providers: list[AuthProvider] = []
+        if self._token:
+            providers.append(self._attach_bearer)
         if auth_provider is not None:
-            hooks["request"] = [auth_provider]
+            providers.append(auth_provider)
+        if providers:
+            hooks["request"] = providers
         self._http = httpx.Client(
             base_url=self._base_url,
             timeout=timeout,
             transport=transport,
             event_hooks=hooks,
+        )
+
+    def _attach_bearer(self, request: httpx.Request) -> None:
+        """Attach the configured API token as the bearer credential."""
+        request.headers["Authorization"] = f"Bearer {self._token}"
+
+    def _auth_error(self) -> AuthenticationError:
+        """The 401's cause, named: no credential was configured, or the
+        one presented was rejected."""
+        if not self._token:
+            return AuthenticationError(
+                "server requires authentication: pass token=... or set "
+                "$REDATA_TOKEN"
+            )
+        return AuthenticationError(
+            "server rejected the API token (invalid, revoked, or expired)"
         )
 
     # -- lifecycle ---------------------------------------------------------
@@ -109,6 +151,10 @@ class Client:
             # RuntimeError covers the spent-client case (httpx raises it for
             # requests after close()); every failure exits typed.
             raise RedataConnectionError(f"cannot reach {self._base_url}: {exc}") from exc
+        if resp.status_code == 401:
+            # The wall's answer: no session and no usable token. Typed and
+            # cause-named — callers fix credentials, not retry logic.
+            raise self._auth_error()
         if resp.status_code != 200:
             # A status-bearing answer is an HTTP error, not a connection
             # error: callers branch on `status`/`body`, not on message text.
@@ -198,6 +244,106 @@ class Client:
         if data["ingestJob"] is None:
             raise NotFoundError(f"ingest job {job_id} not found")
         return query.parse_ingest_job(data["ingestJob"])
+
+    # -- reviews ---------------------------------------------------------------
+
+    def create_review(
+        self,
+        run: Run,
+        name: str,
+        *,
+        schema_version: int | None = None,
+        metadata: dict | None = None,
+        started_at: datetime | None = None,
+    ) -> Review:
+        """Start a review against `run` (reviews design D1: this is
+        review_started on the wire). The server mints the review id;
+        `schema_version` rides per review (design D9 — the server stores
+        and reports it, rejecting nothing) and defaults to the server's
+        (pyreviewer's SCHEMA_VERSION, 1). `metadata` is the review's
+        metadata object; the pyreviewer sink adapter records its own
+        review_id under `"producer_id"` (design D10). `started_at`
+        defaults to the server's clock."""
+        input_: dict[str, Any] = {"runId": run.id, "name": name}
+        if schema_version is not None:
+            input_["schemaVersion"] = schema_version
+        if metadata is not None:
+            input_["metadata"] = json.dumps(metadata)
+        if started_at is not None:
+            input_["startedAt"] = _rfc3339(started_at)
+        data = self._gql(query.CREATE_REVIEW_MUTATION, {"input": input_})
+        return query.parse_review(data["createReview"])
+
+    def record_check(
+        self,
+        review: Review,
+        verification: str,
+        check: str,
+        *,
+        status: CheckStatus,
+        message: str,
+        params: dict | None = None,
+        severity: CheckSeverity | None = None,
+        details: dict | None = None,
+        offenses: list[dict[str, Any]] | None = None,
+        recorded_at: datetime | None = None,
+    ) -> ReviewCheck:
+        """Record one check result (reviews design D1: this is
+        result_recorded on the wire).
+
+        The recording is idempotent on the natural key — review,
+        verification, check, params, recorded_at (design D8): pass the
+        event's own `recorded_at` and a retried call cannot duplicate the
+        row. Absent, the server stamps its clock, and a retry of that
+        shape is not idempotent. `severity` defaults to the server's
+        (pyreviewer's default: error).
+
+        `offenses` carries the check's offending anchors (reviews
+        amendment A2): an ordered list of ``{channel, from, to}`` dicts,
+        ``to`` None for a point anchor — the board chips them and jumps
+        to Explore. Author guidance (A2 addendum): cluster violations
+        into meaningful ranges before reporting; a per-sample offense
+        list is the wrong shape even before the UI sees it. The server
+        caps the list at 1000 anchors per check result and records the
+        overflow count beside them (surfaced, never silently dropped),
+        so an over-long list lands truncated with its count visible."""
+        input_: dict[str, Any] = {
+            "reviewId": review.id,
+            "verification": verification,
+            "check": check,
+            "status": status.value,
+            "message": message,
+        }
+        if params is not None:
+            input_["params"] = json.dumps(params)
+        if severity is not None:
+            input_["severity"] = severity.value
+        if details is not None:
+            input_["details"] = json.dumps(details)
+        if offenses is not None:
+            input_["offenses"] = offenses
+        if recorded_at is not None:
+            input_["recordedAt"] = _rfc3339(recorded_at)
+        data = self._gql(query.RECORD_CHECK_MUTATION, {"input": input_})
+        return query.parse_review_check(data["recordCheckResult"])
+
+    def finish(
+        self,
+        review: Review,
+        verdict: ReviewVerdict,
+        *,
+        finished_at: datetime | None = None,
+    ) -> Review:
+        """Finish the review with its verdict (reviews design D1: this is
+        review_finished on the wire). `finished_at` defaults to the
+        server's clock. Finishing an already-complete review overwrites
+        the verdict and time — a retried finish resends the same values
+        (design D8's rationale applies to the whole lifecycle)."""
+        variables: dict[str, Any] = {"id": review.id, "verdict": verdict.value}
+        if finished_at is not None:
+            variables["finishedAt"] = _rfc3339(finished_at)
+        data = self._gql(query.FINISH_REVIEW_MUTATION, variables)
+        return query.parse_review(data["finishReview"])
 
     def series(
         self,

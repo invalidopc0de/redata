@@ -167,6 +167,62 @@ export function timeAxisSplits(minMs: number, maxMs: number, spacePx: number): n
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 /**
+ * The navigator's ruler ladder: the walk's splits with the range's ends
+ * pinned. A walk stops at the last whole increment below max, and a ruler
+ * that stops short reads as a truncated range — the ends always carry a
+ * tick. An interior tick crowding a pinned edge label drops out (the edge
+ * wins); the walk's own spacing keeps the next tick clear. The thinning
+ * estimates labels at the increment's worst-case width, so it is
+ * conservative and the rendered labels (recomputed after thinning, with
+ * the clock-face context the kept set implies) never collide.
+ */
+export function timeAxisLadder(
+  minMs: number,
+  maxMs: number,
+  spacePx: number,
+): number[] {
+  if (!(maxMs > minMs) || !(spacePx > 0)) return [];
+  const splits = timeAxisSplits(minMs, maxMs, spacePx);
+  const incr =
+    splits.length > 1 ? quantizeIncr(splits[1] - splits[0]) : AXIS_FLOOR_MS;
+  const minGap = labelChars(incr) * CHAR_PX + LABEL_GAP_PX;
+  const pxOf = (ts: number) => ((ts - minMs) / (maxMs - minMs)) * spacePx;
+  const out = [...splits];
+  const hasLo = out.length > 0 && out[0] === minMs;
+  const hasHi = out.length > 0 && out[out.length - 1] === maxMs;
+  if (!hasLo) out.unshift(minMs);
+  if (!hasHi) out.push(maxMs);
+  if (!hasLo && out.length > 2 && pxOf(out[1]) < minGap) out.splice(1, 1);
+  if (
+    !hasHi &&
+    out.length > 2 &&
+    spacePx - pxOf(out[out.length - 2]) < minGap
+  ) {
+    out.splice(out.length - 2, 1);
+  }
+  return out;
+}
+
+/**
+ * The UTC-shift idiom the tick labels render through: a Date whose LOCAL
+ * getters read as UTC — the same shift uPlot's tzDate applies. The label
+ * formatter reads local getters, so the splits and the labels agree on
+ * the shift (tick POSITIONS are UTC-aligned too).
+ */
+export function utcShiftedDate(ts: number): Date {
+  const d = new Date(ts);
+  return new Date(
+    d.getUTCFullYear(),
+    d.getUTCMonth(),
+    d.getUTCDate(),
+    d.getUTCHours(),
+    d.getUTCMinutes(),
+    d.getUTCSeconds(),
+    d.getUTCMilliseconds(),
+  );
+}
+
+/**
  * Snap a position difference back to its ladder value: consecutive
  * epoch-ms positions carry float ulp noise (~2.4e-4 ms at 2026
  * magnitudes), and the fraction digits must come from the clean
@@ -216,11 +272,13 @@ export function timeAxisValues(splits: number[], dateOf: (ts: number) => Date): 
       const min = d.getMinutes();
       const sec = d.getSeconds();
 
-      const showHour = out.length === 0 || hour !== prevHour;
-      const showMin = showHour || min !== prevMin;
+      // UR-1-3: the hour is never omitted while the minute shows. A bare
+      // "MM:SS" reads as a different clock face — "14:00" standing for
+      // 22:14 is 2 PM — so the abbreviated form is the unambiguous ":SS"
+      // (seconds only) and anything carrying a minute carries the face.
+      const showFull = out.length === 0 || hour !== prevHour || min !== prevMin;
       const parts: string[] = [];
-      if (showHour) parts.push(pad2(hour));
-      if (showMin) parts.push(pad2(min));
+      if (showFull) parts.push(pad2(hour), pad2(min));
 
       let secStr = pad2(sec);
       if (digits > 0) {
@@ -230,11 +288,71 @@ export function timeAxisValues(splits: number[], dateOf: (ts: number) => Date): 
       parts.push(secStr);
 
       // Clock-face form when only the seconds move: ":15.3501".
-      out.push(showHour || showMin ? parts.join(':') : ':' + parts.join(':'));
+      out.push(showFull ? parts.join(':') : ':' + parts.join(':'));
       prevHour = hour;
       prevMin = min;
     }
     prevYear = year;
   }
   return out;
+}
+
+// UR-1-3: the real glyph width of an axis label, measured — the tick spacing
+// runs on an estimate (CHAR_PX), and this is the truth the gap is validated
+// against. A module-level context keeps the canvas off the render path; a
+// null context (no DOM) falls back to a monospace per-character estimate.
+let labelMeasureCtx: CanvasRenderingContext2D | null | undefined;
+function measureLabelPx(text: string): number {
+  if (labelMeasureCtx === undefined) {
+    labelMeasureCtx =
+      typeof document === 'undefined'
+        ? null
+        : document.createElement('canvas').getContext('2d');
+  }
+  if (!labelMeasureCtx) return text.length * 7;
+  labelMeasureCtx.font = '12px ui-monospace, SFMono-Regular, Menlo, monospace';
+  return labelMeasureCtx.measureText(text).width;
+}
+
+/**
+ * The label indices to render: greedy left-to-right, dropping any label
+ * that would touch the previous kept one (measured widths + a gap). The
+ * first and last ticks stay — the range's ends are pinned; if the last
+ * would touch the previous kept label, that one gives way instead.
+ *
+ * Shared by the stack's axis strip and the navigator's ruler: both anchor
+ * labels the same way (the first hangs right of its tick, the last hangs
+ * left, middles center), so both validate the ladder's spacing estimate
+ * against the rendered glyphs — where the estimate undershoots, fused
+ * ticks read as one word.
+ */
+export function thinTickLabels(
+  count: number,
+  labels: string[],
+  posOf: (i: number) => number,
+): number[] {
+  if (count <= 2) return Array.from({ length: count }, (_, i) => i);
+  const GAP = 6;
+  const box = (i: number): [number, number] => {
+    const pos = posOf(i);
+    const w = measureLabelPx(labels[i]);
+    if (i === 0) return [pos, pos + w];
+    if (i === count - 1) return [pos - w, pos];
+    return [pos - w / 2, pos + w / 2];
+  };
+  const keep: number[] = [0];
+  let lastRight = box(0)[1];
+  for (let i = 1; i < count - 1; i++) {
+    const [left, right] = box(i);
+    if (left >= lastRight + GAP) {
+      keep.push(i);
+      lastRight = right;
+    }
+  }
+  const [lastLeft] = box(count - 1);
+  if (keep.length > 1 && lastLeft < box(keep[keep.length - 1])[1] + GAP) {
+    keep.pop();
+  }
+  keep.push(count - 1);
+  return keep;
 }

@@ -11,6 +11,21 @@ scalar Int64
 type System {
   id: ID!
   name: String!
+  # The system's owning SystemGroup (run-browser D1); null = implicit root.
+  groupId: ID
+}
+
+# Recursive grouping node over systems (run-browser D1): a location, a type
+# ("Launch Sites"), etc. Names are unique per parent (roots too — a partial
+# unique index covers them). The wire shape is FLAT: the client assembles
+# the tree from parentId (direction-round card 3). Counts are subtree
+# rollups over the group's descendants' systems and their runs.
+type SystemGroup {
+  groupId: ID!
+  name: String!
+  parentId: ID # null = root
+  systemCount: Int! # subtree rollup
+  runCount: Int! # subtree rollup
 }
 
 type Run {
@@ -56,6 +71,13 @@ type RunChannel {
   stream: Stream! # the channel's stream (populated; NOT NULL after backfill)
   unit: String
   sourceColumn: String!
+  # The Iceberg/Trino column type the channel was registered with
+  # (channel-types Option 2): "integer"/"bigint"/"double"/"real"/
+  # "decimal(p,s)"/"boolean". Null means "not recorded" — channels
+  # registered before the column existed — and readers fall back to float
+  # formatting (the same "null means not computed or unsupported" honesty
+  # the stats fields use). The coarse display kind is derived read-side.
+  valueType: String
   rowCount: Int64
   tsMin: String
   tsMax: String
@@ -178,6 +200,60 @@ type PlotSnapshot {
   zoomFrom: String
   zoomTo: String
   channels: [PlotSnapshotChannel!]!
+  # The run's tags frozen at capture (annotations design D3): ALL of the
+  # captured runs' tags as of capture time, ordered by start then name.
+  # Replay seeds THIS set and never queries the live table, so changes
+  # after capture cannot leak. Old snapshots carry the empty list (tags
+  # did not exist when they were captured).
+  tags: [Annotation!]!
+}
+
+# One metadata key/value pair of a tag (annotations design D2): the open
+# key set. The tag's metadata list is ordered — insertion order, preserved
+# end to end (a JSONB array in storage, list order on the wire).
+type KeyValue {
+  key: String!
+  value: String!
+}
+
+# The input twin of KeyValue: GraphQL input positions accept scalars,
+# enums, and INPUT objects only — an object type cannot ride inside a list
+# in an input, so the input shape gets its own type (the design's
+# `[KeyValue!]` in input positions is not spec-valid as written).
+input KeyValueInput {
+  key: String!
+  value: String!
+}
+
+# A run-scoped tag (annotations design D1): an anchor — start at the
+# storage time precision plus an optional end (a span when the end is set,
+# a point when it is not) — an optional channel association (null = a
+# run-level tag), a required non-empty name, and ordered key/value
+# metadata. Times render as the same RFC3339-with-fraction strings the
+# catalog bounds use (store.TsBoundLayout), so the UI's epoch parser is one
+# function.
+type Annotation {
+  id: ID!
+  runId: ID!
+  channelId: ID
+  start: String!
+  end: String # null = a point; set = a span from start to end
+  name: String!
+  metadata: [KeyValue!]!
+  createdAt: String!
+  updatedAt: String!
+}
+
+# Tag creation input (annotations design D2). Rejections per REQ-ann.create
+# surface as GraphQL errors with the verbatim reason: empty name,
+# unparseable time, end before start, unknown run or channel.
+input AnnotationInput {
+  runId: ID!
+  start: String! # RFC3339, fractional seconds accepted
+  end: String # optional; a span when set, rejected when before start
+  channelId: ID # optional channel association; must belong to runId
+  name: String!
+  metadata: [KeyValueInput!]
 }
 
 # Placeholders for future roadmap items (run tags, blobs). Nothing queries
@@ -224,8 +300,28 @@ input UpdateRunProperty {
 
 type Query {
   systems: [System!]!
+  # The group tree, flat; the client assembles the hierarchy from parentId
+  # (direction-round card 3). Read-only in v1 — the tree is migration-seeded
+  # deploy data (card 2).
+  groups: [SystemGroup!]!
   run(id: ID!): Run
-  runs(limit: Int, offset: Int): [Run!]!
+  # Faceted run listing (run-browser D2). Every filter is optional and they
+  # combine with AND: systemId, groupId (subtree rollup — the runs of the
+  # group's subtree's systems), name (case-insensitive substring), from/to
+  # (inclusive created_at bounds, RFC3339), propertyKey+propertyValue
+  # (exact match; the value alone is ignored). limit/offset page the result,
+  # newest first.
+  runs(
+    limit: Int,
+    offset: Int,
+    systemId: ID,
+    groupId: ID,
+    name: String,
+    from: String,
+    to: String,
+    propertyKey: String,
+    propertyValue: String
+  ): [Run!]!
   runProperties(runId: ID!): [RunProperty!]!
   # The run's streams, implicit '' first (label order), each with its
   # channel count; streams with no channels are not listed. An unknown
@@ -242,6 +338,13 @@ type Query {
   # The frozen definition by short code; null when unknown (run-not-found
   # convention -> the view's not-found state).
   plotSnapshot(code: String!): PlotSnapshot
+  # The run's citation count: how many plot snapshots' frozen channels
+  # carry the run's id (review documents cite runs through snapshots —
+  # run-browser's "Found via" provenance). Unknown runs count zero.
+  snapshotCitations(runId: ID!): Int!
+  # The run's tags, ordered by start then name (annotations design D2).
+  # An unknown run is a "run not found" error (the runChannels convention).
+  annotations(runId: ID!): [Annotation!]!
 }
 
 type Mutation {
@@ -257,5 +360,12 @@ type Mutation {
   # the ONLY snapshot mutation — snapshots are fully immutable (D7, round
   # 6; renamePlotSnapshot was removed).
   createPlotSnapshot(input: PlotSnapshotInput!): PlotSnapshot!
+  # Tag management (annotations design D2/D6). Rejections per REQ-ann.create
+  # surface as GraphQL errors with the verbatim reason. Update applies the
+  # given fields only (name and/or metadata); delete is permanent, the UI
+  # confirming it with the destructive idiom.
+  createAnnotation(input: AnnotationInput!): Annotation!
+  updateAnnotation(id: ID!, name: String, metadata: [KeyValueInput!]): Annotation!
+  deleteAnnotation(id: ID!): Boolean!
 }
 ```

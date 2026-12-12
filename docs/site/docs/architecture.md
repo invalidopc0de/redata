@@ -128,8 +128,8 @@ tree is a single-tab-stop roving-focus tree).
   details, property CRUD, rename, delete-with-confirmation, and the Telemetry
   section — collapsible job columns, the upload dialog, the channel list, and
   the "Explore channels" jump), and Explore (session-scoped channel tree with
-  stream boundaries and qualified paths, plotting with wheel zoom + range
-  re-query + crosshair, snapshot capture/replay, run-selector dialog).
+  stream boundaries and qualified paths, plotting with gesture zoom/pan +
+  range re-query + crosshair, snapshot capture/replay, run-selector dialog).
 
 ## Deployment
 
@@ -145,7 +145,7 @@ tree is a single-tab-stop roving-focus tree).
 - **Kubernetes dev environment** (`k8s/` + `skaffold.yaml`): namespace
   `redata` runs the same stack — Postgres (metadata + Trino's Iceberg
   JDBC-catalog tables), SeaweedFS, Trino 484 (Iceberg + hive-staging
-  catalogs), and the reData deployment (config ConfigMap mounted at
+  catalogs), and the re:Data deployment (config ConfigMap mounted at
   `/etc/redata`). `skaffold run` port-forwards the server to
   http://localhost:18090; the timeseries pipeline runs end to end in-cluster.
 
