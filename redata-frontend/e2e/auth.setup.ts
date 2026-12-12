@@ -7,7 +7,7 @@ import { AUTH_STATE, PILOT } from './helpers';
 // IdP's SSO cookie) to storageState. Every browser and request context the
 // chromium project creates starts authenticated with it.
 //
-// The credentials are the realm's seeded dev user (deploy/keycloak/realm.json).
+// The credentials are the family realm's seeded dev user (marktonics).
 setup('sign in as pilot', async ({ page }) => {
   await page.goto('/login');
   await page.getByRole('link', { name: 'Sign in' }).click();

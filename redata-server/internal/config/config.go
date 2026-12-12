@@ -88,9 +88,9 @@ type Auth struct {
 	// iss all carry it).
 	Issuer string `yaml:"issuer"`
 	// InternalOrigin is the origin the server's own HTTP calls connect to
-	// in place of the issuer's — the compose stack publishes Keycloak at
-	// localhost:8082 while the server container reaches it at
-	// keycloak:8082, and one issuer must serve both horizons. Empty: the
+	// in place of the issuer's — the family IAM publishes Keycloak at
+	// localhost:8180 while the server container reaches it at
+	// keycloak:8080, and one issuer must serve both horizons. Empty: the
 	// issuer is directly reachable from the server (no rewriting).
 	InternalOrigin string `yaml:"internal_origin"`
 	ClientID       string `yaml:"client_id"`

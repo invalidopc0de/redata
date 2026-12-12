@@ -227,10 +227,16 @@ make test    # Go unit tests + frontend vitest; no external services
 
 ### Run Locally
 
-The full local stack — server, Keycloak (OIDC identity; the realm imports
-on first up), PostgreSQL (metadata + the Iceberg JDBC catalog), SeaweedFS
-(S3: staged uploads + the Iceberg warehouse), and Trino (pinned to the
-live-verified 484) — comes up with:
+Identity is the family IAM: one Keycloak serving every family app — the
+design kit's `iam/` stack, its own compose project, published at
+http://localhost:8180 with the `marktonics` realm. Start it before the
+app stack (the server discovers the IdP at boot); the stack joins its
+`family-iam` network. Sign in once at any family app as `demo` and the
+others pick up the same IdP session.
+
+The full local stack — server, PostgreSQL (metadata + the Iceberg JDBC
+catalog), SeaweedFS (S3: staged uploads + the Iceberg warehouse), and
+Trino (pinned to the live-verified 484) — comes up with:
 
 ```bash
 make docker-up
@@ -240,8 +246,8 @@ The app answers at [http://localhost:8080](http://localhost:8080): the web
 UI, the GraphQL endpoint (`/query`, playground at `/playground`), and the
 docs at `/docs`, from one origin. The UI sits behind the OIDC wall —
 anonymous navigation parks on `/login`; sign in with the family demo
-credentials, `demo` / `demo` (the realm's role users `pilot` and `copilot`
-carry the same password). The instance admin seeds from
+credentials, `demo` / `demo` (the family realm's role users `pilot` and
+`copilot` carry the same password). The instance admin seeds from
 `REDATA_ADMIN_EMAIL` — the compose names `pilot@redata.example` — and on a
 fresh stack, until an admin grants tiers on tags, writes beyond snapshot
 capture and personal state are admin-only. The dev environment is
@@ -252,7 +258,6 @@ as-is. Host ports are overridable via a local `.env` (see `.env.example`):
 | Service                            | Address                     |
 | ---------------------------------- | --------------------------- |
 | re:Data app (UI + API + /docs)     | http://localhost:8080       |
-| Keycloak (OIDC)                    | localhost:8082              |
 | PostgreSQL                         | localhost:5432              |
 | Trino HTTP                         | localhost:8889              |
 | SeaweedFS S3                       | localhost:8333              |

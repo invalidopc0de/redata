@@ -1,5 +1,9 @@
 # RBAC redesign — register
 
+> The entries record the rounds as reviewed. The realm export they cite
+> (`deploy/keycloak/realm.json`) predates the family IAM migration: the
+> merged `marktonics` realm now lives in the design kit's `iam/` stack.
+
 ## The v5 round: model + atomic swap + admin surface + snapshot correction: `28dcf14`, `9589827`, `6e41d01`, `9e2ae6c`
 
 The PDR-passed build (Mark, 2026-12-12: the pause's first dispatch after
