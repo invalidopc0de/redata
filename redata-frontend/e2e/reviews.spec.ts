@@ -673,7 +673,7 @@ test.describe('review deletion (amendment A5)', () => {
       errors?: { message: string }[];
     };
     expect(body.errors?.[0]?.message).toContain(
-      'requires being its creator or the admin role',
+      'requires being its creator or the admin tier',
     );
 
     await copilotContext.close();

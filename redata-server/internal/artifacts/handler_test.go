@@ -37,18 +37,35 @@ func (f *fakeRuns) GetRun(_ context.Context, id uuid.UUID) (store.Run, error) {
 	return store.Run{ID: id, Name: "run", System: f.system}, nil
 }
 
-// fakeRoles is the RBAC seam's test double: one role per subject, the
-// resolution order's output (the gates consume the effective role).
-type fakeRoles struct {
-	roles map[string]store.Role
-	err   error
+// fakeCaps is the RBAC seam's test double: a canned resolution per
+// subject — the gates consume the union (design.md: "Enforcement").
+type fakeCaps struct {
+	res map[string]store.Resolution
+	err error
 }
 
-func (f *fakeRoles) ResolveRole(_ context.Context, subject string, _, _ *uuid.UUID) (store.Role, error) {
+func (f *fakeCaps) ResolveCapabilities(_ context.Context, subject string, _ store.ObjectRef) (store.Resolution, error) {
 	if f.err != nil {
-		return store.RoleNone, f.err
+		return store.Resolution{}, f.err
 	}
-	return f.roles[subject], nil
+	return f.res[subject], nil
+}
+
+// capsFor builds the canned resolution: the subject holds the given
+// capabilities and tiers.
+func capsFor(subject string, caps []store.Capability, tiers []store.Tier) store.Resolution {
+	res := store.Resolution{
+		Subject:      subject,
+		Tiers:        map[store.Tier]bool{},
+		Capabilities: map[store.Capability]bool{},
+	}
+	for _, c := range caps {
+		res.Capabilities[c] = true
+	}
+	for _, t := range tiers {
+		res.Tiers[t] = true
+	}
+	return res
 }
 
 type fakeArtifactWrites struct {
@@ -149,7 +166,7 @@ func (f *fakeSink) RemoveArtifact(_ context.Context, key string) error {
 
 type harness struct {
 	runs     *fakeRuns
-	roles    *fakeRoles
+	caps     *fakeCaps
 	writes   *fakeArtifactWrites
 	sink     *fakeSink
 	server   *httptest.Server
@@ -171,13 +188,13 @@ func newHarness(t *testing.T, subject string, maxBytes int64) *harness {
 			id:     runID,
 			system: &store.System{ID: uuid.New(), Name: systemName},
 		},
-		roles:    &fakeRoles{roles: map[string]store.Role{}},
+		caps:     &fakeCaps{res: map[string]store.Resolution{}},
 		writes:   newFakeArtifactWrites(),
 		sink:     newFakeSink(),
 		runID:    runID,
 		maxBytes: maxBytes,
 	}
-	h.handler = NewHandler(h.runs, h.roles, h.writes, h.sink, maxBytes)
+	h.handler = NewHandler(h.runs, h.caps, h.writes, h.sink, maxBytes)
 	handler := h.handler
 	mux := http.NewServeMux()
 	h.mux = mux
@@ -315,9 +332,10 @@ func TestUploadRefusesOverCapWhileStreaming(t *testing.T) {
 	}
 }
 
-func TestUploadRequiresEditorOnTheRunsSystem(t *testing.T) {
+func TestUploadRequiresUploaderTier(t *testing.T) {
 	h := newHarness(t, "viewer-subject", 1<<20)
-	h.roles.roles["viewer-subject"] = store.RoleViewer
+	// A viewer-tier subject: reads past the wall, no upload capability.
+	h.caps.res["viewer-subject"] = capsFor("viewer-subject", nil, []store.Tier{store.TierViewer})
 	buf, contentType := multipartBody(t, "report.txt", "text/plain", []byte("hi"))
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/artifacts/"+h.runID.String(), buf)
 	req.Header.Set("Content-Type", contentType)
@@ -331,8 +349,8 @@ func TestUploadRequiresEditorOnTheRunsSystem(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decoding error: %v", err)
 	}
-	if !strings.Contains(body.Error, "editor role") || !strings.Contains(body.Error, systemName) {
-		t.Errorf("reason = %q, want the editor tier and the system name", body.Error)
+	if !strings.Contains(body.Error, "uploader tier") || !strings.Contains(body.Error, systemName) {
+		t.Errorf("reason = %q, want the uploader tier and the system name", body.Error)
 	}
 }
 
@@ -401,7 +419,7 @@ func TestUploadStagingFailureLeavesNoRow(t *testing.T) {
 
 func TestDownloadStreamsBytesWithTheOriginalName(t *testing.T) {
 	h := newHarness(t, "author-subject", 1<<20)
-	h.roles.roles["author-subject"] = store.RoleEditor
+	h.caps.res["author-subject"] = capsFor("author-subject", []store.Capability{store.CapUploadArtifact}, nil)
 	content := []byte("a,b,c\n1,2,3\n")
 
 	// Upload as the bootstrap subject, then download as a plain viewer:
@@ -453,9 +471,9 @@ func TestDownloadUnknownIsNotFound(t *testing.T) {
 func TestDeleteIsUploaderOrAdmin(t *testing.T) {
 	// The harness's subject uploads, so it is the uploader.
 	h := newHarness(t, "author-subject", 1<<20)
-	h.roles.roles["author-subject"] = store.RoleEditor
-	h.roles.roles["admin-subject"] = store.RoleAdmin
-	h.roles.roles["stranger-subject"] = store.RoleViewer
+	h.caps.res["author-subject"] = capsFor("author-subject", []store.Capability{store.CapUploadArtifact}, nil)
+	h.caps.res["admin-subject"] = capsFor("admin-subject", nil, []store.Tier{store.TierAdmin})
+	h.caps.res["stranger-subject"] = capsFor("stranger-subject", nil, nil)
 	buf, contentType := multipartBody(t, "report.txt", "text/plain", []byte("hi"))
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/artifacts/"+h.runID.String(), buf)
 	req.Header.Set("Content-Type", contentType)

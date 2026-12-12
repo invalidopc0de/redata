@@ -339,9 +339,11 @@ func TestRbacResolveCapabilitiesWalksTheChain(t *testing.T) {
 		t.Errorf("untagged resolution = %+v, want nothing", loneRes)
 	}
 
-	// The instance admin resolves to FullAccess.
-	if err := p.SetRole(ctx, "alice", RoleScopeInstance, nil, RoleAdmin); err != nil {
-		t.Fatalf("SetRole: %v", err)
+	// The instance admin resolves to FullAccess (the seeded row's shape).
+	if _, err := p.pool.Exec(ctx,
+		`INSERT INTO redata_auth_roles (subject, role, scope_type)
+		 VALUES ('alice', 'admin', 'instance')`); err != nil {
+		t.Fatalf("seeding the instance admin: %v", err)
 	}
 	adminRes, err := p.ResolveCapabilities(ctx, "alice", ObjectRef{Type: ObjectRun, ID: runID})
 	if err != nil {

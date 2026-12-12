@@ -407,8 +407,8 @@ type Artifact {
   uploadedAt: String!
 }
 
-# Review creation (reviews design D1): createReview ← review_started. Any
-# authenticated user may drive the lifecycle (D7 — no role gate in v1);
+# Review creation (reviews design D1): createReview ← review_started. The
+# lifecycle is a reviewer-tier write (the confirmed capability mapping);
 # the creator rides the row for the delete gate (A5).
 input CreateReviewInput {
   runId: ID!
@@ -579,10 +579,6 @@ type Query {
   # is no standalone user administration in v1 — users appear by logging
   # in). Instance admins only.
   users: [User!]!
-  # One subject's role state across every scope: the instance row, then
-  # each group, then each system (auth design "Roles"). Instance admins
-  # only; the panel assembles names and tree order client-side.
-  roles(subject: ID!): [RoleState!]!
   # The v5 RBAC model (design.md): the admin surface's reads. Instance
   # admins only — the page is a global surface.
   rbacRoles: [RbacRole!]!
@@ -643,17 +639,6 @@ type Mutation {
   # already-revoked id is a "token not found" error (the loud-reference
   # convention).
   revokeApiToken(id: ID!): Boolean!
-  # Sets or clears one subject's role at one scope (auth design "Roles").
-  # A null role clears — removing the row; clearing is idempotent. The
-  # scope must exist (the loud-reference convention). Instance admins
-  # only: the panel is a global surface, and scoped role management is a
-  # deferred refinement.
-  setRole(
-    subject: ID!,
-    scopeType: RoleScope!,
-    scopeId: ID,
-    role: Role
-  ): Boolean!
   # Role management (design.md: "The model"): create a domain role; add
   # or remove a member — a user's subject, or a Keycloak group name
   # (membership lives in Keycloak; the attachment lives here). Instance
@@ -705,23 +690,6 @@ type ApiTokenIssue {
   plaintext: String!
 }
 
-# A RBAC role (auth design "Roles"): the matrix's three tiers. The wall is
-# the read gate — roles gate writes and management.
-enum Role {
-  VIEWER
-  EDITOR
-  ADMIN
-}
-
-# The tier a role is set at: the instance tier is global (the matrix's
-# admin), a group tier inherits down the recursive subtree, a system tier
-# overrides the inherited role for that system.
-enum RoleScope {
-  INSTANCE
-  GROUP
-  SYSTEM
-}
-
 # The caller's own authorization posture (auth design "Roles"). The
 # subject is the caller's identity — the e2e fixture reads it to seed the
 # second actor's roles without guessing among same-email rows.
@@ -735,20 +703,6 @@ type User {
   subject: ID!
   email: String!
   name: String!
-}
-
-# One scope's role state for one subject: the role set directly at the
-# scope (null = none set here), the resolved effective role (null = none —
-# viewer-equivalent read-only), and the provenance of the effective role:
-# inheritedFromType/Id name the scope it is inherited from, null when the
-# role is set here or when there is none.
-type RoleState {
-  scopeType: RoleScope!
-  scopeId: ID # null for INSTANCE
-  role: Role
-  effectiveRole: Role
-  inheritedFromType: RoleScope
-  inheritedFromId: ID
 }
 
 #

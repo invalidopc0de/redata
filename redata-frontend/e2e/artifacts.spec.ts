@@ -216,7 +216,7 @@ test.describe('artifacts', () => {
       });
       expect(res.status()).toBe(403);
       const body = (await res.json()) as { error: string };
-      expect(body.error).toContain('editor role');
+      expect(body.error).toContain('uploader tier');
     } finally {
       await context.close();
     }

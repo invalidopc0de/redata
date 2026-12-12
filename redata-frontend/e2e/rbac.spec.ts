@@ -2,19 +2,22 @@ import { test as base, expect } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { COPILOT, createRun, deleteRunById, gql, uniqueName } from './helpers';
 
-// RBAC (auth design: "Roles"): the matrix enforced at the resolvers. The
-// fixture sets up the second actor e2e-side — the realm is never touched:
-// copilot signs in through the real IdP form, and the pilot (the suite's
-// admin) grants copilot the editor role on one system via the setRole
-// mutation. The pins prove the enforcement with real role rows: an editor
-// on system A cannot write system B's runs (and the surface says why), a
-// viewer cannot write, tag management is author-or-admin (the
-// REQ-ann.manage amendment), and the Roles panel is admin-only.
+// RBAC (v5 design.md): the union resolution enforced at the resolvers.
+// The fixture sets up the second actor e2e-side — the realm is never
+// touched: copilot signs in through the real IdP form, and the pilot (the
+// suite's admin) grants copilot tiers through the v5 admin surface: a
+// domain role carrying copilot, a tag the role owns, uploader + reviewer
+// granted to the role on the tag, and the tag applied to system A. The
+// pins prove the enforcement with real grants: a tagged writer creates
+// and annotates on system A but cannot write system B's runs (the reasons
+// name the tier and the system), tag management is author-or-admin (the
+// REQ-ann.manage amendment), and the union of the two tiers is exactly
+// what copilot holds — no ladder.
 //
 // The systems are shared across suite runs (find-or-create — the
-// e2e-systems idiom): role rows upsert idempotently, and no pin asserts a
-// state a previous run could not have left. Runs are created per test and
-// deleted afterwards.
+// e2e-systems idiom): roles, tags, grants, and applications upsert
+// idempotently, and no pin asserts a state a previous run could not have
+// left. Runs are created per test and deleted afterwards.
 
 const ANONYMOUS = { cookies: [], origins: [] };
 const baseURL = process.env.REDATA_E2E_BASE_URL ?? 'http://localhost:8080';
@@ -22,8 +25,20 @@ const baseURL = process.env.REDATA_E2E_BASE_URL ?? 'http://localhost:8080';
 const SYSTEM_A = 'rbac-alpha';
 const SYSTEM_B = 'rbac-beta';
 
-const SET_ROLE = `mutation($subject: ID!, $scopeType: RoleScope!, $scopeId: ID, $role: Role) {
-  setRole(subject: $subject, scopeType: $scopeType, scopeId: $scopeId, role: $role)
+const LIST_ROLES = `{ rbacRoles { id name } }`;
+const LIST_TAGS = `{ rbacTags { id name owner { id } } }`;
+const CREATE_ROLE = `mutation($name: String!) { createRbacRole(name: $name) { id name } }`;
+const ADD_MEMBER = `mutation($roleId: ID!, $kind: MemberKind!, $member: String!) {
+  addRbacRoleMember(roleId: $roleId, kind: $kind, member: $member)
+}`;
+const CREATE_TAG_DEF = `mutation($name: String!, $ownerRoleId: ID!) {
+  createRbacTag(name: $name, ownerRoleId: $ownerRoleId) { id name }
+}`;
+const SET_GRANT = `mutation($tagId: ID!, $tier: Tier!, $roleId: ID!, $granted: Boolean!) {
+  setRbacTagGrant(tagId: $tagId, tier: $tier, roleId: $roleId, granted: $granted)
+}`;
+const APPLY_TAG = `mutation($tagId: ID!, $objectType: TaggableObject!, $objectId: ID!) {
+  applyRbacTag(tagId: $tagId, objectType: $objectType, objectId: $objectId)
 }`;
 const CREATE_SYSTEM = `mutation($input: NewSystem!) { createSystem(input: $input) { id } }`;
 const DELETE_RUN = `mutation($id: ID!) { deleteRun(id: $id) }`;
@@ -47,6 +62,42 @@ async function findOrCreateSystem(
     { input: { name } },
   );
   return created.createSystem.id;
+}
+
+async function findOrCreateRole(
+  request: APIRequestContext,
+  name: string,
+): Promise<string> {
+  const existing = await gql<{ rbacRoles: { id: string; name: string }[] }>(
+    request,
+    LIST_ROLES,
+  );
+  const found = existing.rbacRoles.find((r) => r.name === name);
+  if (found) return found.id;
+  const created = await gql<{ createRbacRole: { id: string } }>(
+    request,
+    CREATE_ROLE,
+    { name },
+  );
+  return created.createRbacRole.id;
+}
+
+async function findOrCreateTag(
+  request: APIRequestContext,
+  name: string,
+  ownerRoleId: string,
+): Promise<string> {
+  const existing = await gql<{
+    rbacTags: { id: string; name: string; owner: { id: string } }[];
+  }>(request, LIST_TAGS);
+  const found = existing.rbacTags.find((t) => t.name === name);
+  if (found) return found.id;
+  const created = await gql<{ createRbacTag: { id: string } }>(
+    request,
+    CREATE_TAG_DEF,
+    { name, ownerRoleId },
+  );
+  return created.createRbacTag.id;
 }
 
 type RbacEnv = {
@@ -81,9 +132,10 @@ const test = base.extend<RbacEnv>({
       copilotPage.getByRole('button', { name: 'Account' }),
     ).toBeVisible();
 
-    // The second actor's roles are set e2e-side, via the admin's setRole:
-    // copilot's own subject (me — no guessing among same-email rows),
-    // editor on system A only.
+    // The second actor's tiers are set e2e-side through the v5 surface:
+    // copilot's own subject (me — no guessing among same-email rows)
+    // joins a domain role, the role owns a tag, uploader + reviewer are
+    // granted to the role on the tag, and the tag sits on system A.
     const copilotApi = await playwright.request.newContext({
       baseURL,
       storageState: await copilotContext.storageState(),
@@ -93,11 +145,33 @@ const test = base.extend<RbacEnv>({
       '{ me { subject } }',
     );
     const copilotSubject = me.me.subject;
-    await gql(request, SET_ROLE, {
-      subject: copilotSubject,
-      scopeType: 'SYSTEM',
-      scopeId: systemA,
-      role: 'EDITOR',
+    const writerRole = await findOrCreateRole(request, 'rbac-e2e-writer');
+    await gql(request, ADD_MEMBER, {
+      roleId: writerRole,
+      kind: 'USER',
+      member: copilotSubject,
+    });
+    const flightTag = await findOrCreateTag(
+      request,
+      'rbac-e2e-flight',
+      writerRole,
+    );
+    await gql(request, SET_GRANT, {
+      tagId: flightTag,
+      tier: 'UPLOADER',
+      roleId: writerRole,
+      granted: true,
+    });
+    await gql(request, SET_GRANT, {
+      tagId: flightTag,
+      tier: 'REVIEWER',
+      roleId: writerRole,
+      granted: true,
+    });
+    await gql(request, APPLY_TAG, {
+      tagId: flightTag,
+      objectType: 'SYSTEM',
+      objectId: systemA,
     });
 
     await apply({
@@ -117,24 +191,24 @@ const test = base.extend<RbacEnv>({
 });
 
 test.describe('RBAC enforcement', () => {
-  test("an editor writes on their system and not on another's", async ({
+  test('a tagged writer writes on their system and not on another\'s', async ({
     env,
     request,
   }) => {
     const { systemA, systemB, runB, copilotApi, copilotPage } = env;
 
-    // The editor grant works: a run on system A.
+    // The uploader grant works: a run on system A.
     const runA = await createRun(
       copilotApi,
-      uniqueName('rbac editor run'),
+      uniqueName('rbac writer run'),
       systemA,
     );
 
     // System B: creation, tagging, and deletion are all refused — the
-    // reasons name the role and the system.
+    // reasons name the tier and the system.
     await expect(
       createRun(copilotApi, uniqueName('rbac trespass'), systemB),
-    ).rejects.toThrow(/creating a run requires the editor role on system/);
+    ).rejects.toThrow(/creating a run requires the uploader tier on system/);
     await expect(
       gql(copilotApi, CREATE_TAG, {
         input: {
@@ -143,9 +217,9 @@ test.describe('RBAC enforcement', () => {
           name: 'trespass',
         },
       }),
-    ).rejects.toThrow(/creating a tag requires the editor role on system/);
+    ).rejects.toThrow(/creating a tag requires the reviewer tier on system/);
     await expect(gql(copilotApi, DELETE_RUN, { id: runB })).rejects.toThrow(
-      /deleting a run requires the admin role on system/,
+      /deleting a run requires the admin tier on system/,
     );
 
     // The UI says why too: the rename dialog keeps the run and shows the
@@ -160,27 +234,40 @@ test.describe('RBAC enforcement', () => {
     await renameDialog.getByLabel('Name').fill('trespass rename');
     await renameDialog.getByRole('button', { name: 'Save' }).click();
     await expect(
-      renameDialog.getByText(/renaming a run requires the editor role/),
+      renameDialog.getByText(/renaming a run requires the editor tier/),
     ).toBeVisible();
 
     await deleteRunById(request, runA).catch(() => undefined);
   });
 
-  test('a viewer cannot write anywhere', async ({ env, request }) => {
+  test('a viewer-only tag grants no write anywhere', async ({ env, request }) => {
     const { systemB, runB, copilotSubject, copilotApi } = env;
 
-    // An explicit viewer role on system B (the fixture left copilot with
-    // none there; this makes the tier explicit).
-    await gql(request, SET_ROLE, {
-      subject: copilotSubject,
-      scopeType: 'SYSTEM',
-      scopeId: systemB,
-      role: 'VIEWER',
+    // A second role carrying copilot, a viewer grant on a tag that sits
+    // on system B — the tier explicit (system B carries no other tag the
+    // fixture could have left).
+    const viewerRole = await findOrCreateRole(request, 'rbac-e2e-viewer');
+    await gql(request, ADD_MEMBER, {
+      roleId: viewerRole,
+      kind: 'USER',
+      member: copilotSubject,
+    });
+    const viewTag = await findOrCreateTag(request, 'rbac-e2e-view', viewerRole);
+    await gql(request, SET_GRANT, {
+      tagId: viewTag,
+      tier: 'VIEWER',
+      roleId: viewerRole,
+      granted: true,
+    });
+    await gql(request, APPLY_TAG, {
+      tagId: viewTag,
+      objectType: 'SYSTEM',
+      objectId: systemB,
     });
 
     await expect(
       createRun(copilotApi, uniqueName('rbac viewer run'), systemB),
-    ).rejects.toThrow(/creating a run requires the editor role on system/);
+    ).rejects.toThrow(/creating a run requires the uploader tier on system/);
     await expect(
       gql(copilotApi, CREATE_TAG, {
         input: {
@@ -189,9 +276,9 @@ test.describe('RBAC enforcement', () => {
           name: 'viewer',
         },
       }),
-    ).rejects.toThrow(/creating a tag requires the editor role on system/);
+    ).rejects.toThrow(/creating a tag requires the reviewer tier on system/);
     await expect(gql(copilotApi, DELETE_RUN, { id: runB })).rejects.toThrow(
-      /deleting a run requires the admin role on system/,
+      /deleting a run requires the admin tier on system/,
     );
     // Management surfaces stay instance-admin-only.
     await expect(
@@ -218,12 +305,12 @@ test.describe('RBAC enforcement', () => {
         id: pilotTag.createAnnotation.id,
         name: 'hijack',
       }),
-    ).rejects.toThrow(/author or the admin role/);
+    ).rejects.toThrow(/author or the admin tier/);
     await expect(
       gql(copilotApi, DELETE_TAG, { id: pilotTag.createAnnotation.id }),
-    ).rejects.toThrow(/author or the admin role/);
+    ).rejects.toThrow(/author or the admin tier/);
 
-    // The author manages their own tag — role-independent.
+    // The author manages their own tag — tier-independent.
     const runA = await createRun(
       copilotApi,
       uniqueName('rbac author run'),
@@ -249,47 +336,5 @@ test.describe('RBAC enforcement', () => {
     await gql(request, DELETE_TAG, { id: ownTag.createAnnotation.id });
 
     await deleteRunById(request, runA).catch(() => undefined);
-  });
-
-  test('the Roles panel is absent for non-admins and round-trips for admins', async ({
-    env,
-    page,
-  }) => {
-    const { copilotPage } = env;
-
-    // Non-admin: no panel at all.
-    await copilotPage.goto('/');
-    await expect(
-      copilotPage.getByRole('region', { name: 'Roles' }),
-    ).toHaveCount(0);
-
-    // Admin: the panel opens, the dropdowns carry the selected user's
-    // roles, and a change round-trips through a reload.
-    await page.goto('/');
-    const panel = page.getByRole('region', { name: 'Roles' });
-    await expect(panel).toHaveCount(1);
-    await panel.getByRole('button', { name: 'Roles' }).click();
-    await page.getByRole('combobox', { name: 'User to manage' }).click();
-    await page.getByRole('option', { name: 'Copilot reData' }).click();
-
-    const systemBSelect = page.getByRole('combobox', {
-      name: `Role for ${SYSTEM_B}`,
-    });
-    await systemBSelect.click();
-    await page.getByRole('option', { name: 'Viewer' }).click();
-    // The refetch settles the dropdown on the new value.
-    await expect(systemBSelect).toContainText('Viewer');
-
-    // Reload: the row is still there — the role persisted server-side.
-    await page.reload();
-    await page
-      .getByRole('region', { name: 'Roles' })
-      .getByRole('button', { name: 'Roles' })
-      .click();
-    await page.getByRole('combobox', { name: 'User to manage' }).click();
-    await page.getByRole('option', { name: 'Copilot reData' }).click();
-    await expect(
-      page.getByRole('combobox', { name: `Role for ${SYSTEM_B}` }),
-    ).toContainText('Viewer');
   });
 });

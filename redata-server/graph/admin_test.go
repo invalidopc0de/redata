@@ -29,6 +29,9 @@ type fakeRbacStore struct {
 	holds  map[uuid.UUID]bool
 	res    store.Resolution
 	resErr error
+
+	gotRef   store.ObjectRef
+	gotCalls int
 }
 
 func (f *fakeRbacStore) CreateRole(_ context.Context, name string) (store.RbacRole, error) {
@@ -185,7 +188,9 @@ func (f *fakeRbacStore) HoldsRole(_ context.Context, _ string, roleID uuid.UUID)
 	return f.holds[roleID], nil
 }
 
-func (f *fakeRbacStore) ResolveCapabilities(_ context.Context, _ string, _ store.ObjectRef) (store.Resolution, error) {
+func (f *fakeRbacStore) ResolveCapabilities(_ context.Context, _ string, ref store.ObjectRef) (store.Resolution, error) {
+	f.gotCalls++
+	f.gotRef = ref
 	return f.res, f.resErr
 }
 

@@ -4,7 +4,6 @@ import { useQuery } from 'urql';
 import { useSearchParams } from 'react-router';
 import Nav from '../components/Nav';
 import { DiscoveryPane } from '../components/browser/DiscoveryPane';
-import { RolesPanel } from '../components/browser/RolesPanel';
 import { RunDetailPane } from '../components/browser/RunDetailPane';
 import {
   groupsQuery,
@@ -260,10 +259,6 @@ function RunBrowser() {
             onClearView={clearView}
             onSaveView={saveViewWithName}
           />
-          {/* The roles panel (auth design: "Roles"): the admin-only
-              role-management surface; it renders nothing for anyone
-              else. */}
-          <RolesPanel groups={groups} systems={systems} />
         </aside>
         <section
           className={cn(
