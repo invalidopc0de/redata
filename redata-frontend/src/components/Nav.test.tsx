@@ -58,8 +58,12 @@ describe('Nav', () => {
 
     // The docs site is a separate app the server mounts at /docs
     // (REDATA_DOCS_DIR) — a full navigation, not a client route, so a
-    // plain anchor with the mount's trailing slash.
-    expect(screen.getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs/');
+    // plain anchor with the mount's trailing slash. The kit's DocsLink
+    // is an icon button: the label rides title/aria-label, not visible
+    // text.
+    expect(
+      screen.getByRole('link', { name: 'User guide' }),
+    ).toHaveAttribute('href', '/docs/');
 
     // Sign out is no longer a direct nav link — it lives inside the
     // account menu (the kit's UserMenu identity chip), so the right
@@ -172,7 +176,7 @@ describe('Nav shortcuts quick guide (CDR item 11)', () => {
     const button = screen.getByRole('button', {
       name: 'Keyboard shortcuts',
     });
-    const docs = screen.getByRole('link', { name: 'Docs' });
+    const docs = screen.getByRole('link', { name: 'User guide' });
     const siblings = [...docs.parentElement!.children];
     expect(siblings.indexOf(button)).toBe(siblings.indexOf(docs) + 1);
   });

@@ -18,7 +18,7 @@ test('docs: linked from the app header and served at /docs', async ({ page, requ
 
   // The header links to the docs app...
   await page.goto('/');
-  await page.getByRole('banner').getByRole('link', { name: 'Docs' }).click();
+  await page.getByRole('banner').getByRole('link', { name: 'User guide' }).click();
   await expect(page).toHaveURL(/\/docs\/$/);
   await expect(page.getByRole('heading', { level: 1, name: LANDING_H1 })).toBeVisible();
 
