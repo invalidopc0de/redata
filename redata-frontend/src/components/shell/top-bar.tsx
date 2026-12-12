@@ -1,5 +1,7 @@
 import type { ComponentType, MouseEvent, ReactNode } from "react"
 
+import { BookIcon } from "@phosphor-icons/react"
+
 import { cn } from "cn"
 
 /** The canonical app bar: a dense, full-width strip on the background tone
@@ -12,11 +14,13 @@ export const topBarClasses =
   "flex h-11 shrink-0 items-center gap-4 border-b bg-background px-4"
 
 /** Canonical nav-item styling, shared by both bar variants so they render
- * identically. Nav links keep the browser's native focus-visible ring. */
+ * identically: the original bouncer bar's sizing — text-xs font-medium on
+ * px-2.5 py-1.5 — is the family default. Nav links keep the browser's
+ * native focus-visible ring. */
 export const navLinkClasses =
-  "rounded-md px-2 py-1 text-muted-foreground no-underline transition-colors hover:bg-muted hover:text-foreground"
+  "rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground no-underline transition-colors hover:bg-muted hover:text-foreground"
 
-export const navLinkActiveClasses = "bg-muted font-medium text-foreground"
+export const navLinkActiveClasses = "bg-muted text-foreground"
 
 /** Canonical brand-slot styling: the app passes its logo + product name
  * inside a link carrying these classes. */
@@ -142,11 +146,14 @@ export function TopBar({
   )
 }
 
-/** The canonical docs link for the bar's right cluster. Same-site docs use
- * a plain href; separately hosted docs add target/rel. */
+/** The canonical docs link for the bar's right cluster: an icon button —
+ * the BookIcon glyph in a size-7 target — whose accessible name is the
+ * `label` (carried by title and aria-label; the docs affordance is an icon
+ * in every app, never visible text). Same-site docs use a plain href;
+ * separately hosted docs add target/rel. */
 export function DocsLink({
   href,
-  label = "Docs",
+  label = "User guide",
   target,
   rel,
 }: {
@@ -156,8 +163,15 @@ export function DocsLink({
   rel?: string
 }) {
   return (
-    <a href={href} target={target} rel={rel} className={navLinkClasses}>
-      {label}
+    <a
+      href={href}
+      target={target}
+      rel={rel}
+      title={label}
+      aria-label={label}
+      className="flex size-7 items-center justify-center rounded-md text-muted-foreground no-underline transition-colors hover:bg-muted hover:text-foreground"
+    >
+      <BookIcon aria-hidden className="size-4" />
     </a>
   )
 }
