@@ -12,9 +12,13 @@ import {
   type SystemNode,
 } from '@/lib/treeModel';
 import { cn } from '@/lib/utils';
-import { TreeGroup, TreeRow } from '@/components/tree/scaffold';
-import { TREE_TOKENS } from '@/components/tree/tokens';
-import { useTreeNav, type TreeFocusEntry } from '@/components/tree/useTreeNav';
+import {
+  TreeGroup,
+  TreeRow,
+  TREE_TOKENS,
+  useTreeNav,
+  type TreeFocusEntry,
+} from '@/components/ui/tree';
 
 /**
  * The discovery tree (run-browser D4): recent-runs smart list, then groups

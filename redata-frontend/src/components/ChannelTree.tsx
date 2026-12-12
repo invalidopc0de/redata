@@ -14,9 +14,13 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
-import { TreeGroup, TreeRow } from '@/components/tree/scaffold';
-import { TREE_TOKENS } from '@/components/tree/tokens';
-import { useTreeNav, type TreeFocusEntry } from '@/components/tree/useTreeNav';
+import {
+  TreeGroup,
+  TreeRow,
+  TREE_TOKENS,
+  useTreeNav,
+  type TreeFocusEntry,
+} from '@/components/ui/tree';
 import { nodeKey, type TreeNodeRef } from '@/lib/treeKeys';
 import { cn } from '@/lib/utils';
 
@@ -318,9 +322,9 @@ interface FocusEntry extends TreeFocusEntry {
 
 /**
  * Runs → qualified-path trie → channels (stream-hierarchy D7), built
- * against the WAI-ARIA tree view pattern on the shared tree scaffold
- * (src/components/tree): the keyboard model, the row shell, and the
- * caret idiom come from there (shadcn/Radix ship no tree component).
+ * against the WAI-ARIA tree view pattern on the kit's shared tree
+ * scaffold (src/components/ui/tree): the keyboard model, the row shell,
+ * and the caret idiom come from there.
  * What stays here is the explore surface's own machinery: the trie and
  * its filter projection, the drag multi-selection, the inspector
  * selection, and the plot integration. Expanding a run loads its streams

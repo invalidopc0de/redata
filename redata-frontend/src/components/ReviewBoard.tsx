@@ -42,7 +42,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
-import { TREE_TOKENS } from '@/components/tree/tokens';
+import { TREE_TOKENS } from '@/components/ui/tree';
 import { cn } from '@/lib/utils';
 
 // The two-pane review board (reviews design amendment A1 — the approved
