@@ -8,7 +8,7 @@ version = "0.2.0"
 description = "reData reference client — sync Python API for the reData telemetry server"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "GPL-3.0-only" }
+license = { text = "MIT" }
 authors = [{ name = "Mark Saunders" }]
 keywords = ["telemetry", "timeseries", "iceberg", "trino"]
 dependencies = [

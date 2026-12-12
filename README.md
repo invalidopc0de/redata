@@ -438,8 +438,8 @@ House rules:
 <!-- License -->
 ## License
 
-Distributed under the GNU General Public License v3.0 or later. See
-[LICENSE](LICENSE) for more information.
+Licensed under the MIT License. See [LICENSE](LICENSE) for more
+information.
 
 
 <!-- Contact -->
