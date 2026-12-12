@@ -457,10 +457,10 @@ func TestLogoutRedirects(t *testing.T) {
 		return rec
 	}
 
-	rec := do("http://localhost:8082/realms/redata/protocol/openid-connect/logout")
+	rec := do("http://localhost:8180/realms/marktonics/protocol/openid-connect/logout")
 	loc := rec.Header().Get("Location")
 	if rec.Code != http.StatusFound ||
-		!strings.HasPrefix(loc, "http://localhost:8082/realms/redata/protocol/openid-connect/logout?") ||
+		!strings.HasPrefix(loc, "http://localhost:8180/realms/marktonics/protocol/openid-connect/logout?") ||
 		!strings.Contains(loc, "client_id=redata-browser") ||
 		!strings.Contains(loc, "post_logout_redirect_uri=http") ||
 		!strings.Contains(loc, "id_token_hint=the-id-token") {
@@ -478,7 +478,7 @@ func TestLogoutRedirects(t *testing.T) {
 	svc := &Service{
 		cfg:           Config{ClientID: "redata-browser", RedirectBase: "http://localhost:8080"},
 		store:         store,
-		endSessionURL: "http://localhost:8082/realms/redata/protocol/openid-connect/logout",
+		endSessionURL: "http://localhost:8180/realms/marktonics/protocol/openid-connect/logout",
 	}
 	req := httptest.NewRequest(http.MethodGet, "/auth/logout", nil)
 	req.AddCookie(&http.Cookie{Name: CookieName, Value: bareToken})

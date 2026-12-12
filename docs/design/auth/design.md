@@ -21,11 +21,13 @@ after Mark's direction-round cards; verdict held in `pdr.md`.
 
 ## Identity
 
-Keycloak is the demo OAuth provider (Mark). A docker compose service
-pinned to a release verified at implementation, with the realm imported
-from a versioned realm file under `deploy/keycloak/` so a fresh clone
-boots with a known realm, a test user, and one public OIDC client.
-The Go server is the relying party: authorization-code flow with PKCE,
+Keycloak is the demo OAuth provider (Mark) — and the family's one IdP:
+the design kit's `iam/` stack runs a single Keycloak importing the
+merged `marktonics` realm, every family app a client, so one login
+carries across apps. redata's compose runs no Keycloak of its own; it
+joins the stack's network as an external one and reaches it at the
+internal origin, while browsers and tokens see the published one. The
+Go server is the relying party: authorization-code flow with PKCE,
 the library call verified at implementation (coreos/go-oidc v3 or its
 current successor; a hand-rolled verifier is a no — token verification
 is the one place this slice does not get to improvise).

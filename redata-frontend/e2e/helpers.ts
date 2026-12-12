@@ -27,8 +27,9 @@ export const AUTH_STATE = path.join(
   'state.json',
 );
 
-/** The realm's seeded dev users (deploy/keycloak/realm.json) — the
- * suite's only credentials; dev-only, never used outside development. */
+/** The family realm's seeded dev users (marktonics — the one IdP every
+ * family app runs) — the suite's only credentials; dev-only, never used
+ * outside development. */
 export const PILOT = { username: 'pilot', password: 'demo' };
 export const COPILOT = { username: 'copilot', password: 'demo' };
 

@@ -1,5 +1,10 @@
 # Auth — review register
 
+> The entries record the slices as reviewed. The IdP facts they cite —
+> redata's own Keycloak service on port 8082, the realm file under
+> `deploy/keycloak/` — predate the family IAM migration: one Keycloak
+> serving the `marktonics` realm, run from the design kit's `iam/` stack.
+
 ## Commit 1 (2026-12-11): the wall, `c04b443`
 
 One commit carrying the wall AND the e2e fixture, per the PDR's
