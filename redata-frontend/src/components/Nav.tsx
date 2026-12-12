@@ -83,8 +83,13 @@ function Nav() {
         <>
           <DocsLink href="/docs/" />
           <ShortcutGuide />
+          {/* The chip carries the display identity — name, else email,
+              else the subject for sessions whose auth user row is thin —
+              and the menu's label pairs it with the subject, the one
+              identity that never changes. */}
           <UserMenu
-            name={me?.subject ?? ''}
+            name={(me?.name || me?.email || me?.subject) ?? ''}
+            sublabel={me?.subject}
             loading={!me}
             onSignOut={() => {
               window.location.href = '/auth/logout';

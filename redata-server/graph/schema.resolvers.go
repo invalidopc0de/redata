@@ -1656,8 +1656,10 @@ func (r *queryResolver) APITokens(ctx context.Context) ([]*model.APIToken, error
 }
 
 // Me is the resolver for the me field: the caller's own authorization
-// posture (auth design: "Roles"). The bootstrap subject is exempt from
-// RBAC by construction, so it holds the instance admin's posture.
+// posture (auth design: "Roles") and display identity. The bootstrap
+// subject is exempt from RBAC by construction, so it holds the instance
+// admin's posture; its synthetic identity carries no name or email, and
+// the frontend's chip falls back to the subject.
 func (r *queryResolver) Me(ctx context.Context) (*model.Me, error) {
 	subject, ok := auth.SubjectFromContext(ctx)
 	if !ok {
@@ -1670,7 +1672,20 @@ func (r *queryResolver) Me(ctx context.Context) (*model.Me, error) {
 	if err != nil {
 		return nil, internalError("isInstanceAdmin", err)
 	}
-	return &model.Me{Subject: subject, IsAdmin: isAdmin}, nil
+	out := &model.Me{Subject: subject, IsAdmin: isAdmin}
+	// The display identity comes from the auth user row the login
+	// upserts from the id-token claims. A missing row degrades to the
+	// subject — the frontend falls back name → email → subject — while
+	// a store failure surfaces.
+	u, err := r.RoleStore.GetAuthUser(ctx, subject)
+	switch {
+	case err == nil:
+		out.Name = &u.Name
+		out.Email = &u.Email
+	case !errors.Is(err, store.ErrNotFound):
+		return nil, internalError("getAuthUser", err)
+	}
+	return out, nil
 }
 
 // Users is the resolver for the users field (auth design: "Roles"): the

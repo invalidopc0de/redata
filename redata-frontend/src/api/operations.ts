@@ -598,6 +598,8 @@ export const meQuery: TypedDocumentNode<MeQuery, MeQueryVariables> = gql`
     me {
       subject
       isAdmin
+      name
+      email
     }
   }
 `;

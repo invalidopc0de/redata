@@ -696,10 +696,15 @@ type ApiTokenIssue {
 
 # The caller's own authorization posture (auth design "Roles"). The
 # subject is the caller's identity — the e2e fixture reads it to seed the
-# second actor's roles without guessing among same-email rows.
+# second actor's roles without guessing among same-email rows. name and
+# email are the display identity for the account chip — the auth user row
+# the login upserts from the id-token claims; both are nullable, and the
+# frontend falls back name → email → subject.
 type Me {
   subject: ID!
   isAdmin: Boolean!
+  name: String
+  email: String
 }
 
 # A user who has signed in at least once (auth design "Roles").
