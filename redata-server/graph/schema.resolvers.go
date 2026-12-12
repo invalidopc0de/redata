@@ -329,29 +329,10 @@ func (r *mutationResolver) CreatePlotSnapshot(ctx context.Context, input model.P
 		return nil, fmt.Errorf("channel not found: %s", strings.Join(unknown, ", "))
 	}
 
-	// RBAC: the confirmed mapping lists snapshot capture under no tier's
-	// additions; the shipped surface gates it at admin, and the v5 model
-	// keeps that reading (a snapshot is a view-share, but a capture is a
-	// write the matrix never granted below admin). A capture can span
-	// runs — every captured run's system must grant the admin tier.
-	seenRuns := make(map[uuid.UUID]struct{})
-	for _, ch := range resolved {
-		if _, done := seenRuns[ch.RunID]; done {
-			continue
-		}
-		seenRuns[ch.RunID] = struct{}{}
-		run, err := r.RunStore.GetRun(ctx, ch.RunID)
-		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return nil, errors.New("run not found")
-			}
-			return nil, internalError("createPlotSnapshot", err)
-		}
-		if err := r.requireAdminTier(ctx, targetForRun(run), "capturing a plot snapshot"); err != nil {
-			return nil, err
-		}
-	}
-
+	// RBAC (design.md, tier semantics): snapshots stay any-authenticated
+	// — a snapshot is a view-share, not a data write. The wall is the
+	// gate: no tier check, no capability resolution. Channel validity is
+	// the store's (the missing-id check above is the whole of it).
 	channels := make([]store.PlotSnapshotChannel, 0, len(resolved))
 	for _, ch := range resolved {
 		channels = append(channels, store.PlotSnapshotChannel{
