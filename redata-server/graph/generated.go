@@ -208,6 +208,7 @@ type ComplexityRoot struct {
 		Groups            func(childComplexity int) int
 		IngestJob         func(childComplexity int, id string) int
 		IngestJobs        func(childComplexity int, runID string) int
+		KeycloakGroups    func(childComplexity int) int
 		Me                func(childComplexity int) int
 		PlotSnapshot      func(childComplexity int, code string) int
 		RbacRoleMembers   func(childComplexity int) int
@@ -429,6 +430,7 @@ type QueryResolver interface {
 	RbacRoleMembers(ctx context.Context) ([]*model.RbacRoleMember, error)
 	RbacTags(ctx context.Context) ([]*model.RbacTag, error)
 	RbacTagGrants(ctx context.Context) ([]*model.RbacTagGrant, error)
+	KeycloakGroups(ctx context.Context) ([]string, error)
 	CapabilityProbe(ctx context.Context, subject string, objectType model.TaggableObject, objectID string) (*model.CapabilityProbe, error)
 	State(ctx context.Context) (*model.UserState, error)
 }
@@ -1389,6 +1391,13 @@ func (e *executableSchema) Complexity(typeName, field string, childComplexity in
 		}
 
 		return e.complexity.Query.IngestJobs(childComplexity, args["runId"].(string)), true
+
+	case "Query.keycloakGroups":
+		if e.complexity.Query.KeycloakGroups == nil {
+			break
+		}
+
+		return e.complexity.Query.KeycloakGroups(childComplexity), true
 
 	case "Query.me":
 		if e.complexity.Query.Me == nil {
@@ -10553,6 +10562,50 @@ func (ec *executionContext) fieldContext_Query_rbacTagGrants(_ context.Context, 
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_keycloakGroups(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	fc, err := ec.fieldContext_Query_keycloakGroups(ctx, field)
+	if err != nil {
+		return graphql.Null
+	}
+	ctx = graphql.WithFieldContext(ctx, fc)
+	defer func() {
+		if r := recover(); r != nil {
+			ec.Error(ctx, ec.Recover(ctx, r))
+			ret = graphql.Null
+		}
+	}()
+	resTmp, err := ec.ResolverMiddleware(ctx, func(rctx context.Context) (any, error) {
+		ctx = rctx // use context from middleware stack in children
+		return ec.resolvers.Query().KeycloakGroups(rctx)
+	})
+	if err != nil {
+		ec.Error(ctx, err)
+		return graphql.Null
+	}
+	if resTmp == nil {
+		if !graphql.HasFieldError(ctx, fc) {
+			ec.Errorf(ctx, "must not be null")
+		}
+		return graphql.Null
+	}
+	res := resTmp.([]string)
+	fc.Result = res
+	return ec.marshalNString2ᚕstringᚄ(ctx, field.Selections, res)
+}
+
+func (ec *executionContext) fieldContext_Query_keycloakGroups(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query_capabilityProbe(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	fc, err := ec.fieldContext_Query_capabilityProbe(ctx, field)
 	if err != nil {
@@ -19278,6 +19331,28 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_rbacTagGrants(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "keycloakGroups":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_keycloakGroups(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}

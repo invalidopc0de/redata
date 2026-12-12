@@ -1214,7 +1214,8 @@ test.describe('row stack (row-plot)', () => {
     // it is the feeds alone) and the inspector's Offenses section (one
     // RunReviewOffenses query for the inspected run — amendment A3:
     // focusing a channel to plot it also selects it, so its run is
-    // inspected and its offenses read).
+    // inspected and its offenses read). The nav's Me read rides along
+    // (the Admin tab's visibility — the admin surface's only addition).
     const allowed = new Set([
       'Runs',
       'Run',
@@ -1223,6 +1224,7 @@ test.describe('row stack (row-plot)', () => {
       'Series',
       'Annotations',
       'RunReviewOffenses',
+      'Me',
     ]);
     for (const name of opNames) {
       expect(allowed.has(name), `unexpected GraphQL operation: ${name}`).toBe(

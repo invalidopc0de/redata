@@ -2265,7 +2265,7 @@ func TestMeReportsThePosture(t *testing.T) {
 	if err != nil || !me.IsAdmin {
 		t.Fatalf("Me(bootstrap) = (%v, %v), want isAdmin true", me, err)
 	}
-}// ---- Per-user state (auth design: "Per-user state") ----
+} // ---- Per-user state (auth design: "Per-user state") ----
 
 // fakeAuthState is the state-bundle seam's test double: one canned
 // bundle, and PutAuthState records what was written.

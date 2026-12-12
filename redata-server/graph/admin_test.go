@@ -30,8 +30,9 @@ type fakeRbacStore struct {
 	res    store.Resolution
 	resErr error
 
-	gotRef   store.ObjectRef
-	gotCalls int
+	mirroredGroups []string
+	gotRef         store.ObjectRef
+	gotCalls       int
 }
 
 func (f *fakeRbacStore) CreateRole(_ context.Context, name string) (store.RbacRole, error) {
@@ -182,6 +183,10 @@ func (f *fakeRbacStore) MirrorGroups(context.Context, string, []string) error { 
 
 func (f *fakeRbacStore) ListGroupClaims(context.Context, string) ([]string, error) {
 	return nil, nil
+}
+
+func (f *fakeRbacStore) ListMirroredGroups(context.Context) ([]string, error) {
+	return f.mirroredGroups, nil
 }
 
 func (f *fakeRbacStore) HoldsRole(_ context.Context, _ string, roleID uuid.UUID) (bool, error) {

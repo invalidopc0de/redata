@@ -10,6 +10,7 @@ import {
   useSearchParams,
 } from 'react-router';
 import Explore from './pages/Explore.tsx';
+import AdminPage from './pages/AdminPage.tsx';
 import LoginPage from './pages/LoginPage.tsx';
 import ReviewsPage from './pages/ReviewsPage.tsx';
 import SettingsPage from './pages/SettingsPage.tsx';
@@ -52,6 +53,10 @@ function App() {
           {/* The wall's landing: anonymous UI navigations park here with
               their target; the sign-in handoff starts the OIDC round trip. */}
           <Route path={'login'} element={<LoginPage />} />
+          {/* The admin surface (v5 design.md): the access model's home.
+              The server's wall rejects the path for everyone but instance
+              admins; the nav tab renders for them only. */}
+          <Route path={'admin'} element={<AdminPage />} />
           {/* User settings (the settings round): a real route behind the
               wall like every app route — API tokens today, the home for
               future user settings. */}

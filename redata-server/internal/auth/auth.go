@@ -91,6 +91,10 @@ type AuthStore interface {
 	// with the names the login's claims carried (the RBAC model: group
 	// membership lives in Keycloak; re:Data mirrors names only).
 	MirrorGroups(ctx context.Context, subject string, names []string) error
+	// IsInstanceAdmin reports whether the subject holds the instance-tier
+	// admin role — the /admin surface's gate (the wall rejects the path
+	// for everyone else).
+	IsInstanceAdmin(ctx context.Context, subject string) (bool, error)
 }
 
 // Service is the relying party: the provider and verifier from discovery,

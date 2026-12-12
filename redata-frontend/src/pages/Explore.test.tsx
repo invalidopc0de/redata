@@ -111,7 +111,9 @@ vi.mock('@/api/operations', () => ({
   // The nav's New Run action reads the systems list and creates runs.
   systemsQuery: { kind: 'systems' },
   createRunDocument: { kind: 'createRun' },
-  // The nav's account menu reads and mutates the API tokens.
+  // The nav's account menu reads and mutates the API tokens; the nav's
+  // me query drives the Admin tab's visibility (never for this posture).
+  meQuery: { kind: 'me' },
   apiTokensQuery: { kind: 'apiTokens' },
   issueApiTokenDocument: { kind: 'issueApiToken' },
   revokeApiTokenDocument: { kind: 'revokeApiToken' },

@@ -32,6 +32,10 @@ export type KeyValueInput = {
   value: string;
 };
 
+export type MemberKind =
+  | 'GROUP'
+  | 'USER';
+
 export type NewRun = {
   name: string;
   systemId?: string | number | null | undefined;
@@ -78,6 +82,18 @@ export type StateInput = {
   hiddenPresets: Array<string>;
   views: Array<SavedViewInput>;
 };
+
+export type TaggableObject =
+  | 'GROUP'
+  | 'RUN'
+  | 'SYSTEM';
+
+export type Tier =
+  | 'ADMIN'
+  | 'EDITOR'
+  | 'REVIEWER'
+  | 'UPLOADER'
+  | 'VIEWER';
 
 export type UpdateRun = {
   id: string | number;
@@ -328,3 +344,88 @@ export type RunReviewOffensesQueryVariables = Exact<{
 
 
 export type RunReviewOffensesQuery = { reviews: Array<{ id: string, name: string, verifications: Array<{ checks: Array<{ verification: string, check: string, params: string, offenses: Array<{ channel: string, from: string, to: string | null }> }> }> }> };
+
+export type AdminRolesQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type AdminRolesQuery = { rbacRoles: Array<{ id: string, name: string }> };
+
+export type AdminRoleMembersQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type AdminRoleMembersQuery = { rbacRoleMembers: Array<{ roleId: string, kind: MemberKind, member: string }> };
+
+export type AdminTagsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type AdminTagsQuery = { rbacTags: Array<{ id: string, name: string, owner: { id: string, name: string } }> };
+
+export type AdminTagGrantsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type AdminTagGrantsQuery = { rbacTagGrants: Array<{ tagId: string, tier: Tier, role: { id: string, name: string } }> };
+
+export type KeycloakGroupsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type KeycloakGroupsQuery = { keycloakGroups: Array<string> };
+
+export type CapabilityProbeQueryVariables = Exact<{
+  subject: string | number;
+  objectType: TaggableObject;
+  objectId: string | number;
+}>;
+
+
+export type CapabilityProbeQuery = { capabilityProbe: { subject: string, fullAccess: boolean, capabilities: Array<string>, tags: Array<{ name: string, inheritedFrom: string | null }>, tiers: Array<{ tier: Tier, granted: boolean, grants: Array<{ tagName: string, roleName: string, direct: boolean, groups: Array<string> }> }> } };
+
+export type CreateRbacRoleMutationVariables = Exact<{
+  name: string;
+}>;
+
+
+export type CreateRbacRoleMutation = { createRbacRole: { id: string, name: string } };
+
+export type AddRbacRoleMemberMutationVariables = Exact<{
+  roleId: string | number;
+  kind: MemberKind;
+  member: string;
+}>;
+
+
+export type AddRbacRoleMemberMutation = { addRbacRoleMember: boolean };
+
+export type RemoveRbacRoleMemberMutationVariables = Exact<{
+  roleId: string | number;
+  kind: MemberKind;
+  member: string;
+}>;
+
+
+export type RemoveRbacRoleMemberMutation = { removeRbacRoleMember: boolean };
+
+export type CreateRbacTagMutationVariables = Exact<{
+  name: string;
+  ownerRoleId: string | number;
+}>;
+
+
+export type CreateRbacTagMutation = { createRbacTag: { id: string, name: string, owner: { id: string, name: string } } };
+
+export type SetRbacTagOwnerMutationVariables = Exact<{
+  tagId: string | number;
+  ownerRoleId: string | number;
+}>;
+
+
+export type SetRbacTagOwnerMutation = { setRbacTagOwner: { id: string, name: string, owner: { id: string, name: string } } };
+
+export type SetRbacTagGrantMutationVariables = Exact<{
+  tagId: string | number;
+  tier: Tier;
+  roleId: string | number;
+  granted: boolean;
+}>;
+
+
+export type SetRbacTagGrantMutation = { setRbacTagGrant: boolean };

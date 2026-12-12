@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -41,7 +42,9 @@ func Mount(s *Service, app http.Handler) http.Handler {
 // Wall is the enforcement: a valid session or bearer token passes through
 // (with the subject on the context, for the commits that read it); an
 // anonymous API call gets 401; an anonymous page navigation gets the
-// login redirect.
+// login redirect. The admin surface (/admin) sits behind the wall AND
+// its instance-admin gate: the nav tab renders for instance admins only,
+// and the wall rejects the path for everyone else.
 func (s *Service) Wall(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
@@ -50,6 +53,13 @@ func (s *Service) Wall(next http.Handler) http.Handler {
 			return
 		}
 		if subject, ok := s.requestSubject(r); ok {
+			if isAdminPath(path) && !s.isAdminSubject(r, subject) {
+				// Authenticated but not an instance admin: the admin
+				// surface is not theirs — sent home (the wall's idiom
+				// for an unwanted page navigation).
+				http.Redirect(w, r, "/", http.StatusFound)
+				return
+			}
 			next.ServeHTTP(w, withSubject(r, subject))
 			return
 		}
@@ -63,6 +73,27 @@ func (s *Service) Wall(next http.Handler) http.Handler {
 			"/login?target="+url.QueryEscape(r.URL.RequestURI()),
 			http.StatusFound)
 	})
+}
+
+// isAdminSubject reports whether the subject may reach the admin surface:
+// the bootstrap subject holds the instance admin's posture (exempt by
+// construction); everyone else must hold the instance-tier admin role. A
+// store fault fails closed — the door does not open on an error.
+func (s *Service) isAdminSubject(r *http.Request, subject string) bool {
+	if subject == BootstrapSubject {
+		return true
+	}
+	isAdmin, err := s.store.IsInstanceAdmin(r.Context(), subject)
+	if err != nil {
+		log.Printf("redata-server: checking the admin surface for %v: %v", subject, err)
+		return false
+	}
+	return isAdmin
+}
+
+// isAdminPath is the admin surface's path — the wall's rejection target.
+func isAdminPath(path string) bool {
+	return path == "/admin" || strings.HasPrefix(path, "/admin/")
 }
 
 // requestSubject resolves the request's credentials to its subject: the
