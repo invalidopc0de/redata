@@ -294,6 +294,9 @@ type RbacStore interface {
 	MirrorGroups(ctx context.Context, subject string, names []string) error
 	// ListGroupClaims returns the subject's mirrored group names.
 	ListGroupClaims(ctx context.Context, subject string) ([]string, error)
+	// ListMirroredGroups returns every mirrored Keycloak group name
+	// (distinct) — the add-member control's group source.
+	ListMirroredGroups(ctx context.Context) ([]string, error)
 	// HoldsRole reports whether the subject holds the role — directly
 	// (a user member) or through a mirrored Keycloak group carrying it.
 	// The tag application's owner check resolves through it.
@@ -696,6 +699,27 @@ func (p *Postgres) ListGroupClaims(ctx context.Context, subject string) ([]strin
 	rows, err := p.pool.Query(ctx,
 		`SELECT group_name FROM redata_rbac_group_claims
 		 WHERE subject = $1 ORDER BY group_name`, subject)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, mapErr(err)
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
+// ListMirroredGroups returns every mirrored Keycloak group name
+// (distinct, ordered) — the add-member control's group source.
+func (p *Postgres) ListMirroredGroups(ctx context.Context) ([]string, error) {
+	rows, err := p.pool.Query(ctx,
+		`SELECT DISTINCT group_name FROM redata_rbac_group_claims ORDER BY group_name`)
 	if err != nil {
 		return nil, mapErr(err)
 	}

@@ -1,20 +1,40 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import Nav from './Nav';
 
 // The New Run action (in the nav) queries the systems list and mutates the
-// createRun document; the urql hooks are stubbed here — the flow itself is
-// pinned by its own tests and the browser e2e. The account menu is
-// navigation now (settings + sign out), so it queries nothing.
-vi.mock('urql', () => ({
-  useQuery: () => [
-    { data: { systems: [], apiTokens: [] }, fetching: false },
-    vi.fn(),
-  ],
-  useMutation: () => [{ fetching: false }, vi.fn()],
-}));
+// createRun document; the me query drives the Admin tab's visibility; the
+// urql hooks are stubbed here — the flows themselves are pinned by their
+// own tests and the browser e2e. The account menu is navigation now
+// (settings + sign out), so it queries nothing.
+const { navState } = vi.hoisted(() => ({ navState: { isAdmin: false } }));
+
+vi.mock('urql', async () => {
+  const ops =
+    await vi.importActual<typeof import('@/api/operations')>(
+      '@/api/operations',
+    );
+  return {
+    useQuery: ({ query }: { query: unknown }) => {
+      if (query === ops.meQuery) {
+        return [
+          {
+            data: { me: { subject: 'pilot', isAdmin: navState.isAdmin } },
+            fetching: false,
+          },
+          vi.fn(),
+        ];
+      }
+      return [
+        { data: { systems: [], apiTokens: [] }, fetching: false },
+        vi.fn(),
+      ];
+    },
+    useMutation: () => [{ fetching: false }, vi.fn()],
+  };
+});
 
 function harness() {
   render(
@@ -25,6 +45,10 @@ function harness() {
 }
 
 describe('Nav', () => {
+  beforeEach(() => {
+    navState.isAdmin = false;
+  });
+
   it('links the primary routes and the docs app', () => {
     harness();
 
@@ -99,10 +123,34 @@ describe('Nav', () => {
   it('closes the left group, immediately after the Reviews link', () => {
     harness();
     // Creating a run is reachable from every page: the action sits at the
-    // left group's end, right after the Reviews link.
+    // left group's end, right after the Reviews link. (For instance
+    // admins the Admin tab sits between them — the wall rejects /admin
+    // for everyone else, so the tab never leads anywhere for them.)
     const reviews = screen.getByRole('link', { name: 'Reviews' });
     const button = screen.getByRole('button', { name: 'New Run' });
     expect(reviews.nextElementSibling).toBe(button);
+  });
+
+  it('renders the Admin tab for instance admins only', () => {
+    navState.isAdmin = false;
+    const { unmount } = render(
+      <MemoryRouter>
+        <Nav />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
+    unmount();
+
+    navState.isAdmin = true;
+    render(
+      <MemoryRouter initialEntries={['/admin']}>
+        <Nav />
+      </MemoryRouter>,
+    );
+    const admin = screen.getByRole('link', { name: 'Admin' });
+    expect(admin).toHaveAttribute('href', '/admin');
+    expect(admin).toHaveAttribute('aria-current', 'page');
+    expect(document.title).toBe('Admin — re:Data');
   });
 });
 

@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router';
+import { useQuery } from 'urql';
+import { meQuery } from '@/api/operations';
 import { AccountMenu } from './AccountMenu';
 import { NewRunAction } from './NewRunAction';
 import ShortcutGuide from './ShortcutGuide';
@@ -19,8 +21,9 @@ import { brandClasses, DocsLink } from '@/components/shell/top-bar';
 function Nav() {
   // The tab title and the bar's active link say where you are: /explore
   // (and the snapshot share that renders it) reads Explore, /reviews reads
-  // Reviews, /settings reads User Settings, and every other route — the
-  // runs surface and the redirects that land on it — reads Runs.
+  // Reviews, /settings reads User Settings, /admin reads Admin, and every
+  // other route — the runs surface and the redirects that land on it —
+  // reads Runs.
   const { pathname } = useLocation();
   useEffect(() => {
     document.title = pathname.startsWith('/explore')
@@ -29,8 +32,15 @@ function Nav() {
         ? 'Reviews — re:Data'
         : pathname.startsWith('/settings')
           ? 'User Settings — re:Data'
-          : 'Runs — re:Data';
+          : pathname.startsWith('/admin')
+            ? 'Admin — re:Data'
+            : 'Runs — re:Data';
   }, [pathname]);
+  // The admin tab renders for instance admins only (v5 design.md): the
+  // wall rejects /admin for everyone else, so the tab never leads
+  // anywhere for them.
+  const [meState] = useQuery({ query: meQuery });
+  const isAdmin = meState.data?.me?.isAdmin ?? false;
 
   return (
     <RouterTopBar
@@ -61,6 +71,7 @@ function Nav() {
         { label: 'Runs', to: '/', end: true },
         { label: 'Explore', to: '/explore' },
         { label: 'Reviews', to: '/reviews' },
+        ...(isAdmin ? [{ label: 'Admin', to: '/admin' }] : []),
       ]}
       actions={<NewRunAction />}
       right={

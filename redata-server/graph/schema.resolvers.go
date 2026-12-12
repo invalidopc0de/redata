@@ -1787,6 +1787,23 @@ func (r *queryResolver) RbacTagGrants(ctx context.Context) ([]*model.RbacTagGran
 	return models, nil
 }
 
+// KeycloakGroups is the resolver for the keycloakGroups field: the
+// mirrored Keycloak group names — the add-member control's group source.
+// Instance admins only.
+func (r *queryResolver) KeycloakGroups(ctx context.Context) ([]string, error) {
+	if err := r.requireInstanceAdmin(ctx, "reading the access model"); err != nil {
+		return nil, err
+	}
+	names, err := r.RbacStore.ListMirroredGroups(ctx)
+	if err != nil {
+		return nil, internalError("keycloakGroups", err)
+	}
+	if names == nil {
+		names = []string{}
+	}
+	return names, nil
+}
+
 // CapabilityProbe is the resolver for the capabilityProbe field: the
 // compiled answer to "what can this person do on this object?". The
 // probe runs the SAME resolution the enforcement seams run (design.md:

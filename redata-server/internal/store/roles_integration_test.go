@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 	"time"
-
 )
 
 // The instance-tier rows' persistence tests: the signed-in users list

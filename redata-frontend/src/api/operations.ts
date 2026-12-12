@@ -4,6 +4,16 @@
 // documents, run `bun run codegen`.
 import { gql, type TypedDocumentNode } from '@urql/core';
 import type {
+  AddRbacRoleMemberMutation,
+  AddRbacRoleMemberMutationVariables,
+  AdminRoleMembersQuery,
+  AdminRoleMembersQueryVariables,
+  AdminRolesQuery,
+  AdminRolesQueryVariables,
+  AdminTagGrantsQuery,
+  AdminTagGrantsQueryVariables,
+  AdminTagsQuery,
+  AdminTagsQueryVariables,
   AnnotationsQuery,
   AnnotationsQueryVariables,
   ApiTokensQuery,
@@ -14,6 +24,10 @@ import type {
   CreateAnnotationMutationVariables,
   CreatePlotSnapshotMutation,
   CreatePlotSnapshotMutationVariables,
+  CreateRbacRoleMutation,
+  CreateRbacRoleMutationVariables,
+  CreateRbacTagMutation,
+  CreateRbacTagMutationVariables,
   CreateRunMutation,
   CreateRunMutationVariables,
   DeleteAnnotationMutation,
@@ -24,12 +38,16 @@ import type {
   DeleteRunMutationVariables,
   DeleteRunPropertyMutation,
   DeleteRunPropertyMutationVariables,
+  CapabilityProbeQuery,
+  CapabilityProbeQueryVariables,
   GroupsQuery,
   GroupsQueryVariables,
   IngestJobsQuery,
   IngestJobsQueryVariables,
   IssueApiTokenMutation,
   IssueApiTokenMutationVariables,
+  KeycloakGroupsQuery,
+  KeycloakGroupsQueryVariables,
   MeQuery,
   MeQueryVariables,
   MetadataRunsQuery,
@@ -38,8 +56,14 @@ import type {
   PlotSnapshotQueryVariables,
   PutStateMutation,
   PutStateMutationVariables,
+  RemoveRbacRoleMemberMutation,
+  RemoveRbacRoleMemberMutationVariables,
   RevokeApiTokenMutation,
   RevokeApiTokenMutationVariables,
+  SetRbacTagGrantMutation,
+  SetRbacTagGrantMutationVariables,
+  SetRbacTagOwnerMutation,
+  SetRbacTagOwnerMutationVariables,
   ReviewQuery,
   ReviewQueryVariables,
   ReviewsQuery,
@@ -752,5 +776,178 @@ export const runReviewOffensesQuery: TypedDocumentNode<
         }
       }
     }
+  }
+`;
+
+//
+// The v5 RBAC admin surface (design.md): the /admin page's reads and
+// writes. Every document rides the instance-admin gate server-side, and
+// the wall rejects the page itself for everyone else — the nav tab
+// renders for instance admins only.
+//
+
+export const adminRolesQuery: TypedDocumentNode<
+  AdminRolesQuery,
+  AdminRolesQueryVariables
+> = gql`
+  query AdminRoles {
+    rbacRoles {
+      id
+      name
+    }
+  }
+`;
+
+export const adminRoleMembersQuery: TypedDocumentNode<
+  AdminRoleMembersQuery,
+  AdminRoleMembersQueryVariables
+> = gql`
+  query AdminRoleMembers {
+    rbacRoleMembers {
+      roleId
+      kind
+      member
+    }
+  }
+`;
+
+export const adminTagsQuery: TypedDocumentNode<AdminTagsQuery, AdminTagsQueryVariables> = gql`
+  query AdminTags {
+    rbacTags {
+      id
+      name
+      owner {
+        id
+        name
+      }
+    }
+  }
+`;
+
+export const adminTagGrantsQuery: TypedDocumentNode<
+  AdminTagGrantsQuery,
+  AdminTagGrantsQueryVariables
+> = gql`
+  query AdminTagGrants {
+    rbacTagGrants {
+      tagId
+      tier
+      role {
+        id
+        name
+      }
+    }
+  }
+`;
+
+export const keycloakGroupsQuery: TypedDocumentNode<
+  KeycloakGroupsQuery,
+  KeycloakGroupsQueryVariables
+> = gql`
+  query KeycloakGroups {
+    keycloakGroups
+  }
+`;
+
+export const capabilityProbeQuery: TypedDocumentNode<
+  CapabilityProbeQuery,
+  CapabilityProbeQueryVariables
+> = gql`
+  query CapabilityProbe($subject: ID!, $objectType: TaggableObject!, $objectId: ID!) {
+    capabilityProbe(subject: $subject, objectType: $objectType, objectId: $objectId) {
+      subject
+      fullAccess
+      tags {
+        name
+        inheritedFrom
+      }
+      tiers {
+        tier
+        granted
+        grants {
+          tagName
+          roleName
+          direct
+          groups
+        }
+      }
+      capabilities
+    }
+  }
+`;
+
+export const createRbacRoleDocument: TypedDocumentNode<
+  CreateRbacRoleMutation,
+  CreateRbacRoleMutationVariables
+> = gql`
+  mutation CreateRbacRole($name: String!) {
+    createRbacRole(name: $name) {
+      id
+      name
+    }
+  }
+`;
+
+export const addRbacRoleMemberDocument: TypedDocumentNode<
+  AddRbacRoleMemberMutation,
+  AddRbacRoleMemberMutationVariables
+> = gql`
+  mutation AddRbacRoleMember($roleId: ID!, $kind: MemberKind!, $member: String!) {
+    addRbacRoleMember(roleId: $roleId, kind: $kind, member: $member)
+  }
+`;
+
+export const removeRbacRoleMemberDocument: TypedDocumentNode<
+  RemoveRbacRoleMemberMutation,
+  RemoveRbacRoleMemberMutationVariables
+> = gql`
+  mutation RemoveRbacRoleMember($roleId: ID!, $kind: MemberKind!, $member: String!) {
+    removeRbacRoleMember(roleId: $roleId, kind: $kind, member: $member)
+  }
+`;
+
+export const createRbacTagDocument: TypedDocumentNode<
+  CreateRbacTagMutation,
+  CreateRbacTagMutationVariables
+> = gql`
+  mutation CreateRbacTag($name: String!, $ownerRoleId: ID!) {
+    createRbacTag(name: $name, ownerRoleId: $ownerRoleId) {
+      id
+      name
+      owner {
+        id
+        name
+      }
+    }
+  }
+`;
+
+export const setRbacTagOwnerDocument: TypedDocumentNode<
+  SetRbacTagOwnerMutation,
+  SetRbacTagOwnerMutationVariables
+> = gql`
+  mutation SetRbacTagOwner($tagId: ID!, $ownerRoleId: ID!) {
+    setRbacTagOwner(tagId: $tagId, ownerRoleId: $ownerRoleId) {
+      id
+      name
+      owner {
+        id
+        name
+      }
+    }
+  }
+`;
+
+export const setRbacTagGrantDocument: TypedDocumentNode<
+  SetRbacTagGrantMutation,
+  SetRbacTagGrantMutationVariables
+> = gql`
+  mutation SetRbacTagGrant(
+    $tagId: ID!
+    $tier: Tier!
+    $roleId: ID!
+    $granted: Boolean!
+  ) {
+    setRbacTagGrant(tagId: $tagId, tier: $tier, roleId: $roleId, granted: $granted)
   }
 `;

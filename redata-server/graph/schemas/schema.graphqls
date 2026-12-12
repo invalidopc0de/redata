@@ -585,6 +585,10 @@ type Query {
   rbacRoleMembers: [RbacRoleMember!]!
   rbacTags: [RbacTag!]!
   rbacTagGrants: [RbacTagGrant!]!
+  # The mirrored Keycloak group names — the add-member control's group
+  # source (membership lives in Keycloak; re:Data mirrors the names
+  # login claims carry). Instance admins only.
+  keycloakGroups: [String!]!
   # The probe: what can this subject do on this object? Runs the same
   # resolution the enforcement seams run (design.md: "Enforcement").
   # Instance admins only.

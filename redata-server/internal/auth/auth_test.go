@@ -19,22 +19,24 @@ import (
 // end-to-end by the browser e2e's login journey.
 
 type fakeStore struct {
-	sessions   map[string]string // token hash -> subject
-	idTokens   map[string]string // token hash -> the session's stored ID token
-	tokens     map[string]string // API token hash -> subject
-	revokedBy  map[string]bool   // subjects whose sessions a back-channel logout cleared
-	admins     int
-	grantCalls int
-	mirrored   map[string][]string // subject -> the group names the last login mirrored
+	sessions       map[string]string // token hash -> subject
+	idTokens       map[string]string // token hash -> the session's stored ID token
+	tokens         map[string]string // API token hash -> subject
+	revokedBy      map[string]bool   // subjects whose sessions a back-channel logout cleared
+	admins         int
+	grantCalls     int
+	mirrored       map[string][]string // subject -> the group names the last login mirrored
+	instanceAdmins map[string]bool     // subjects holding the instance-tier admin role
 }
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{
-		sessions:  map[string]string{},
-		idTokens:  map[string]string{},
-		tokens:    map[string]string{},
-		revokedBy: map[string]bool{},
-		mirrored:  map[string][]string{},
+		sessions:       map[string]string{},
+		idTokens:       map[string]string{},
+		tokens:         map[string]string{},
+		revokedBy:      map[string]bool{},
+		mirrored:       map[string][]string{},
+		instanceAdmins: map[string]bool{},
 	}
 }
 
@@ -93,6 +95,10 @@ func (f *fakeStore) GrantInstanceAdmin(_ context.Context, _ string) error {
 func (f *fakeStore) MirrorGroups(_ context.Context, subject string, names []string) error {
 	f.mirrored[subject] = names
 	return nil
+}
+
+func (f *fakeStore) IsInstanceAdmin(_ context.Context, subject string) (bool, error) {
+	return f.instanceAdmins[subject], nil
 }
 
 func TestGroupNamesFromClaims(t *testing.T) {
@@ -274,6 +280,66 @@ func TestWallDecisions(t *testing.T) {
 	// An unknown cookie value is anonymous.
 	if rec := do(http.MethodGet, "/explore", "forged"); rec.Code != http.StatusFound {
 		t.Errorf("forged cookie = %d, want the wall", rec.Code)
+	}
+}
+
+func TestWallRejectsTheAdminSurface(t *testing.T) {
+	// The admin surface sits behind the wall AND its instance-admin gate:
+	// authenticated non-admins are sent home, admins pass, the bootstrap
+	// subject holds the posture, and anonymous navigations get the login
+	// handoff like every other app route.
+	store := newFakeStore()
+	const plainToken = "plain-session"
+	const adminToken = "admin-session"
+	store.sessions[HashToken(plainToken)] = "subject-1"
+	store.sessions[HashToken(adminToken)] = "subject-admin"
+	store.instanceAdmins["subject-admin"] = true
+
+	svc := &Service{cfg: Config{BootstrapToken: "bootstrap-secret"}, store: store}
+	stub := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	wall := svc.Wall(stub)
+
+	do := func(path string, cookie, bearer string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: CookieName, Value: cookie})
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		wall.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Anonymous: the login handoff, remembering the target.
+	rec := do("/admin", "", "")
+	if rec.Code != http.StatusFound ||
+		rec.Header().Get("Location") != "/login?target=%2Fadmin" {
+		t.Errorf("anonymous GET /admin = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// Authenticated but not an instance admin: sent home.
+	rec = do("/admin", plainToken, "")
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Errorf("non-admin GET /admin = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// The instance admin passes; so does the bootstrap subject (the
+	// instance admin's posture, exempt by construction).
+	if rec := do("/admin", adminToken, ""); rec.Code != http.StatusOK {
+		t.Errorf("admin GET /admin = %d, want the pass-through", rec.Code)
+	}
+	if rec := do("/admin", "", "bootstrap-secret"); rec.Code != http.StatusOK {
+		t.Errorf("bootstrap GET /admin = %d, want the pass-through", rec.Code)
+	}
+
+	// The gate is the admin surface's alone — every other route passes
+	// the plain session untouched.
+	if rec := do("/explore", plainToken, ""); rec.Code != http.StatusOK {
+		t.Errorf("non-admin GET /explore = %d, want the pass-through", rec.Code)
 	}
 }
 
