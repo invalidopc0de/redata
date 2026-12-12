@@ -165,17 +165,11 @@ test.describe('the admin surface', () => {
     const addSelect = page.getByRole('combobox', {
       name: `Add member to ${ROLE_NAME}`,
     });
-    // A native option is hidden until the select opens — the wait is for
-    // the users list to have loaded (the option attached), not for the
-    // option to be visible.
-    const copilotOption = addSelect
-      .locator('option')
-      .filter({ hasText: /copilot/i })
-      .first();
-    await copilotOption.waitFor({ state: 'attached' });
-    const copilotValue = await copilotOption.getAttribute('value');
-    expect(copilotValue).toMatch(/^USER:/);
-    await addSelect.selectOption(copilotValue!);
+    // The kit select opens its popup on the trigger click, and the click
+    // waits for the users list to have loaded (the option appears with
+    // it). The value encoding is the app's own — the unit suite pins it.
+    await addSelect.click();
+    await page.getByRole('option', { name: /copilot/i }).click();
     // One Add button per role row — the one beside the select (its cell
     // holds exactly the two controls).
     await addSelect
@@ -198,27 +192,22 @@ test.describe('the admin surface', () => {
         .getByRole('combobox', {
           name: `Grant a role Viewer on ${TAG_NAME}`,
         })
-        .selectOption(roleId);
+        .click();
+      await page
+        .getByRole('option', { name: ROLE_NAME, exact: true })
+        .click();
     }
     await expect(revoke).toBeVisible();
 
     // The probe compiles the answer: copilot on the tagged system holds
     // viewer through the tag — and the tiers that are not granted print
     // too (the compiled answer shows its holes).
-    const subjectSelect = page.getByRole('combobox', {
-      name: 'Probe subject',
-    });
-    const subjectOption = subjectSelect
-      .locator('option')
-      .filter({ hasText: /copilot/i })
-      .first();
-    await subjectOption.waitFor({ state: 'attached' });
-    const subjectValue = await subjectOption.getAttribute('value');
-    expect(subjectValue).toBeTruthy();
-    await subjectSelect.selectOption(subjectValue!);
+    await page.getByRole('combobox', { name: 'Probe subject' }).click();
+    await page.getByRole('option', { name: /copilot/i }).click();
+    await page.getByRole('combobox', { name: 'Probe object' }).click();
     await page
-      .getByRole('combobox', { name: 'Probe object' })
-      .selectOption(`SYSTEM:${systemId}`);
+      .getByRole('option', { name: `system: ${SYSTEM_NAME}` })
+      .click();
     await page.getByRole('button', { name: 'Resolve' }).click();
     const result = page
       .getByRole('region', { name: 'Probe' })

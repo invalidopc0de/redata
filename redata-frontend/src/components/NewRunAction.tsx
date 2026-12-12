@@ -9,6 +9,7 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -85,17 +86,22 @@ export function NewRunAction() {
         <PlusIcon aria-hidden="true" data-icon="inline-start" />
         New Run
       </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        {/* Draft is preserved on error/dismiss; outside clicks never close
-            the form; Esc still does. */}
-        <DialogContent
-          className="sm:max-w-md"
-          onInteractOutside={(e) => e.preventDefault()}
-        >
+      <Dialog
+        open={open}
+        onOpenChange={(next, details) => {
+          // Draft is preserved on error/dismiss; outside clicks never
+          // close the form — Esc and the controls do.
+          if (!next && details.reason === 'outside-press') return;
+          setOpen(next);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle asChild>
-              <h2 className="font-heading text-sm font-medium">New Run</h2>
-            </DialogTitle>
+            <DialogTitle>New Run</DialogTitle>
+            <DialogDescription className="sr-only">
+              Create a run: give it a name and, optionally, attach it to a
+              system.
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={submitNewRun}>
             <FieldGroup className="gap-3">
@@ -117,7 +123,17 @@ export function NewRunAction() {
                 </FieldDescription>
                 <Select
                   value={runSystemId || 'none'}
-                  onValueChange={(v) => setRunSystemId(v === 'none' ? '' : v)}
+                  onValueChange={(v) =>
+                    setRunSystemId(v !== null && v !== 'none' ? v : '')
+                  }
+                  // Children mode keeps no label registry, so the trigger's
+                  // label resolves from the value: the sentinel reads as its
+                  // item's text, a pick as the system's name.
+                  itemToStringLabel={(v) =>
+                    v === 'none'
+                      ? 'No system'
+                      : systems.find((system) => system.id === v)?.name ?? v
+                  }
                 >
                   <SelectTrigger
                     id="new-run-system"
@@ -146,11 +162,9 @@ export function NewRunAction() {
               )}
             </FieldGroup>
             <DialogFooter className="mt-3">
-              <DialogClose asChild>
-                <Button type="button" variant="outline">
-                  Cancel
-                </Button>
-              </DialogClose>
+              <DialogClose
+                render={<Button type="button" variant="outline">Cancel</Button>}
+              />
               <Button type="submit" disabled={submitting}>
                 {submitting ? (
                   <Spinner data-icon="inline-start" />

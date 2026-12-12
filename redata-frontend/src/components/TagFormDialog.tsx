@@ -13,6 +13,7 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -105,6 +106,14 @@ export function TagFormDialog({
     setChannelId(editing?.channelId ?? '');
   }, [open, editing]);
 
+  // Children mode keeps no label registry, so both pickers resolve the
+  // trigger's label from the value: the sentinel reads as its item's
+  // text, a channel as its name.
+  const channelLabel = (v: string): string =>
+    v === 'none'
+      ? 'Run-level (no channel)'
+      : channels.find((channel) => channel.id === v)?.name ?? v;
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
@@ -146,19 +155,21 @@ export function TagFormDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      {/* Draft is preserved on error/dismiss; outside clicks never close
-          the form; Esc still does (the NewRunAction lifecycle). */}
-      <DialogContent
-        className="sm:max-w-md"
-        onInteractOutside={(e) => e.preventDefault()}
-      >
+    <Dialog
+      open={open}
+      onOpenChange={(next, details) => {
+        // Draft is preserved on error/dismiss; outside clicks never close
+        // the form — Esc and the controls do (the NewRunAction lifecycle).
+        if (!next && details.reason === 'outside-press') return;
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle asChild>
-            <h2 className="font-heading text-sm font-medium">
-              {editing ? 'Edit tag' : 'New tag'}
-            </h2>
-          </DialogTitle>
+          <DialogTitle>{editing ? 'Edit tag' : 'New tag'}</DialogTitle>
+          <DialogDescription className="sr-only">
+            Name the tag and, optionally, bind it to a channel.
+          </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit}>
           <FieldGroup className="gap-3">
@@ -243,7 +254,11 @@ export function TagFormDialog({
                   <FieldDescription id="tag-channel-hint">
                     Immutable after placement.
                   </FieldDescription>
-                  <Select value={channelId || 'none'} disabled>
+                  <Select
+                    value={channelId || 'none'}
+                    disabled
+                    itemToStringLabel={channelLabel}
+                  >
                     <SelectTrigger
                       id="tag-channel"
                       aria-describedby="tag-channel-hint"
@@ -268,7 +283,10 @@ export function TagFormDialog({
               ) : (
                 <Select
                   value={channelId || 'none'}
-                  onValueChange={(v) => setChannelId(v === 'none' ? '' : v)}
+                  onValueChange={(v) =>
+                    setChannelId(v !== null && v !== 'none' ? v : '')
+                  }
+                  itemToStringLabel={channelLabel}
                 >
                   <SelectTrigger id="tag-channel" className="w-full">
                     <SelectValue />
@@ -296,11 +314,9 @@ export function TagFormDialog({
             )}
           </FieldGroup>
           <DialogFooter className="mt-3">
-            <DialogClose asChild>
-              <Button type="button" variant="outline">
-                Cancel
-              </Button>
-            </DialogClose>
+            <DialogClose
+              render={<Button type="button" variant="outline">Cancel</Button>}
+            />
             <Button type="submit" disabled={submitting}>
               {submitting && <Spinner aria-hidden="true" className="size-3" />}
               {editing ? 'Save tag' : 'Place tag'}
