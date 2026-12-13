@@ -44,9 +44,9 @@ verified on the development machine (macOS, Apple Silicon).
    the server at it:
 
    ```bash
-   cd redata-frontend && bun install && bun run build
+   cd web && bun install && bun run build
    cd ../redata-server
-   REDATA_STATIC_DIR="$PWD/../redata-frontend/dist" \
+   REDATA_STATIC_DIR="$PWD/../web/dist" \
    REDATA_POSTGRES_HOST=localhost REDATA_POSTGRES_PORT=55432 \
    REDATA_POSTGRES_DATABASE=redata REDATA_POSTGRES_USER=redata \
    REDATA_POSTGRES_PASSWORD=redata \
@@ -95,7 +95,7 @@ the feature boundary rather than at startup.
 ## Run the frontend in dev mode
 
 ```bash
-cd redata-frontend
+cd web
 bun install
 bun run dev
 ```
@@ -141,24 +141,24 @@ REDATA_TEST_POSTGRES_URL='postgres://redata:redata@localhost:55432/redata?sslmod
   go test ./internal/store/ -v -count=1
 
 # Frontend: strict typecheck + production build + lint
-cd redata-frontend && bun run lint && bun run build
+cd web && bun run lint && bun run build
 
 # Docs site (syncs the schema page automatically on start/build)
-cd ../docs/site && yarn start    # or: yarn build
+cd ../docs-site && yarn start    # or: yarn build
 ```
 
 The built docs site ships inside the Docker image (`/www/docs`) and the
 server serves it same-origin at `/docs` (`REDATA_DOCS_DIR`); the app
 header's **Docs** link opens it. For a local `go run` with docs, point
-`REDATA_DOCS_DIR` at `docs/site/build` (the Vite dev server proxies
+`REDATA_DOCS_DIR` at `docs-site/build` (the Vite dev server proxies
 `/docs` to `REDATA_DEV_PROXY`).
 
 After changing `redata-server/graph/schemas/schema.graphqls`, regenerate the
 downstream artifacts and commit them:
 
 ```bash
-cd redata-frontend && bun run codegen   # typed GraphQL client
-cd ../docs/site && yarn sync-schema       # generated schema page
+cd web && bun run codegen   # typed GraphQL client
+cd ../docs-site && yarn sync-schema       # generated schema page
 ```
 
 ## End-to-end API smoke test
@@ -177,7 +177,7 @@ check. This is the suite referenced by the verification statuses on the
 
 ## Browser end-to-end tests (Playwright)
 
-`redata-frontend/e2e/` drives the real UI in Chromium against a running
+`web/e2e/` drives the real UI in Chromium against a running
 instance: a full run-lifecycle journey (create → inspect → property CRUD →
 rename → delete) driven exclusively through accessible queries — so it
 doubles as a keyboard/AT sanity check — plus search filtering, the
@@ -185,7 +185,7 @@ run-not-found state, and axe WCAG 2.x AA scans of every page and the
 destructive dialog. Any console error fails the journey tests.
 
 ```bash
-cd redata-frontend
+cd web
 bunx playwright install chromium   # once per machine
 REDATA_E2E_BASE_URL=http://localhost:8080 bun run test:e2e
 ```

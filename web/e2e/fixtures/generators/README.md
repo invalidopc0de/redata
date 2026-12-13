@@ -24,13 +24,13 @@ The generators are `package main` programs depending on
 
 ```sh
 cd redata-server
-go run ../redata-frontend/e2e/fixtures/generators/telemetry_fixture.go \
-  ../redata-frontend/e2e/fixtures/telemetry-fixture.parquet
-go run ../redata-frontend/e2e/fixtures/generators/no_time_column_fixture.go \
-  ../redata-frontend/e2e/fixtures/no-time-column.parquet
-go run ../redata-frontend/e2e/fixtures/generators/multistream_fixture.go \
-  ../redata-frontend/e2e/fixtures/multistream-imu.parquet \
-  ../redata-frontend/e2e/fixtures/multistream-gps.parquet
+go run ../web/e2e/fixtures/generators/telemetry_fixture.go \
+  ../web/e2e/fixtures/telemetry-fixture.parquet
+go run ../web/e2e/fixtures/generators/no_time_column_fixture.go \
+  ../web/e2e/fixtures/no-time-column.parquet
+go run ../web/e2e/fixtures/generators/multistream_fixture.go \
+  ../web/e2e/fixtures/multistream-imu.parquet \
+  ../web/e2e/fixtures/multistream-gps.parquet
 ```
 
 (Provenance recorded for the timeseries slice CDR — the fixtures were first

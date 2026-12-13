@@ -105,7 +105,7 @@ error —
 evolution never retypes. Reserved columns (`msg_id`, `stream_id`) are
 adopted onto pre-existing tables the same way.
 
-## Frontend (`redata-frontend/`)
+## Frontend (`web/`)
 
 React 19 + Vite + TypeScript (strict) + shadcn/ui on Radix (Mira dense
 style, Sky accent, dark theme, square corners) + Tailwind CSS v4 +

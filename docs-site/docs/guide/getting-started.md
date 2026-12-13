@@ -42,7 +42,7 @@ its details, properties, and telemetry sections.
 ## 3. Upload telemetry
 
 re:Data takes Parquet telemetry files. For a first taste the repo ships a
-fixture — `redata-frontend/e2e/fixtures/telemetry-fixture.parquet`: two
+fixture — `web/e2e/fixtures/telemetry-fixture.parquet`: two
 channels (`thrust` with unit `lbf`, and `ego`) at 1 Hz for ten minutes.
 
 1. On the run's RunInfo page, choose **Upload telemetry** — in the

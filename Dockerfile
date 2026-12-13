@@ -3,11 +3,11 @@
 FROM oven/bun:1 AS frontend-build
 WORKDIR /app
 
-COPY redata-frontend/package.json redata-frontend/bun.lock ./
+COPY web/package.json web/bun.lock ./
 
 RUN bun install --frozen-lockfile
 
-COPY redata-frontend ./
+COPY web ./
 
 RUN bun run build
 
@@ -17,7 +17,7 @@ RUN bun run build
 FROM node:22-bookworm AS docs-build
 WORKDIR /site
 
-COPY docs/site/package.json docs/site/yarn.lock ./
+COPY docs-site/package.json docs-site/yarn.lock ./
 
 RUN corepack enable && yarn install --frozen-lockfile
 
@@ -25,7 +25,7 @@ RUN corepack enable && yarn install --frozen-lockfile
 # schema as its single source of truth — ship it at the path the script
 # resolves relative to the site.
 COPY redata-server/graph/schemas/schema.graphqls /redata-server/graph/schemas/schema.graphqls
-COPY docs/site ./
+COPY docs-site ./
 
 RUN yarn build
 

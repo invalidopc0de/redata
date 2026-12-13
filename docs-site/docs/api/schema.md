@@ -2,7 +2,7 @@
 
 <!-- GENERATED FILE — do not edit by hand.
      Source: redata-server/graph/schemas/schema.graphqls
-     Regenerate: cd docs/site && yarn sync-schema (also runs on start/build). -->
+     Regenerate: cd docs-site && yarn sync-schema (also runs on start/build). -->
 
 ```graphql
 # 64-bit integers (upload sizes, row counts) exceed GraphQL's Int32.

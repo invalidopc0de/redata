@@ -1,6 +1,6 @@
 name: pages
 
-# Publishes the Docusaurus site (docs/site) as the GitHub Pages project site
+# Publishes the Docusaurus site (docs-site) as the GitHub Pages project site
 # at https://invalidopc0de.github.io/redata/. Deploys run on every push to
 # develop and on manual dispatch; pull requests never deploy, because a PR
 # branch is not the source of truth for the published site (and PRs from
@@ -34,7 +34,7 @@ jobs:
           node-version: 22
 
       - name: Install site dependencies
-        working-directory: docs/site
+        working-directory: docs-site
         run: |
           corepack enable
           yarn install --frozen-lockfile
@@ -43,7 +43,7 @@ jobs:
       # the /redata/ project-site path. The server-image build is untouched:
       # the config only reads the env var when it is set.
       - name: Build site
-        working-directory: docs/site
+        working-directory: docs-site
         env:
           PAGES_BASE_URL: /redata/
         run: yarn build
@@ -51,7 +51,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: docs/site/build
+          path: docs-site/build
 
   deploy:
     needs: build

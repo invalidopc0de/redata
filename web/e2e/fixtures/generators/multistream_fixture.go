@@ -17,9 +17,9 @@
 // from 2026-12-01T00:00:00Z.
 //
 // Run from the redata-server module so the vendored parquet-go resolves:
-//   cd redata-server && go run ../redata-frontend/e2e/fixtures/generators/multistream_fixture.go \
-//     ../redata-frontend/e2e/fixtures/multistream-imu.parquet \
-//     ../redata-frontend/e2e/fixtures/multistream-gps.parquet
+//   cd redata-server && go run ../web/e2e/fixtures/generators/multistream_fixture.go \
+//     ../web/e2e/fixtures/multistream-imu.parquet \
+//     ../web/e2e/fixtures/multistream-gps.parquet
 package main
 
 import (

@@ -954,16 +954,16 @@ ever writing a GraphQL query.
 ## Verification mapping
 
 **Slice 1 (in place):** every acceptance criterion above maps to the
-Playwright suite in `redata-frontend/e2e/` (journey test drives
+Playwright suite in `web/e2e/` (journey test drives
 US-runs.create → US-runs.inspect → US-props.manage → US-runs.modify through
 the UI with accessible queries, entering via US-runs.browse; search +
 not-found tests drive US-runs.search and the US-runs.inspect error path; axe
 scans cover the WCAG target; console-error watchers cover silent failures).
 Run with `bun run test:e2e` against a running instance (see
-`docs/site/docs/development.md`).
+`docs-site/docs/development.md`).
 
 **Timeseries (implemented — contract built and green):** Playwright
-suite in `redata-frontend/e2e/` (slice-1 harness), driven by committed
+suite in `web/e2e/` (slice-1 harness), driven by committed
 fixture Parquets (`e2e/fixtures/`, generators in `generators/`), plus a
 Vitest + Testing Library unit layer (`bun run test:unit`) that catches
 logic/markup-class defects earlier — a complement to, not a replacement for,

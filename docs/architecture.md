@@ -8,7 +8,7 @@ What each component *does* lives in its feature's design doc
 [`requirements.md`](requirements.md); the traceability matrix in
 [`test-plan.md`](test-plan.md). Keep this document lean and link outward —
 duplicating per-feature detail here is how it goes stale. The user-facing
-architecture page (`docs/site/docs/architecture.md`) serves a different
+architecture page (`docs-site/docs/architecture.md`) serves a different
 audience and is refreshed separately.
 
 ## System overview
@@ -81,11 +81,11 @@ engine -> s3: read staging · write run tables
 | Postgres store — `internal/store/`, migrations `00001`–`00006` | run-management (runs/props/systems), timeseries-ingest (channel/job metadata), plot-link (snapshots), python-client (dedup count), stream-hierarchy (streams table + channel→stream FK) | All persistent metadata | goose migrations embedded, fail-fast at startup; `ErrNotFound`/`ErrAlreadyExists` sentinels; channels carry `stream_id` + `qualified_name` (unique per run) |
 | Ingest pipeline — `internal/ingest/` | timeseries-ingest; python-client (dedup load path); stream-hierarchy (stream resolution + qualification + additive evolution) | Async job ingest: schema discovery, staging, pre-checks, MERGE/INSERT load, per-run serialization | `chunk_id` job idempotency; `(stream_id, msg_id)` row dedup; `deduplicatedRows`; stream-label resolution (reserved `stream_id` column); qualified-name collision prechecks; ALTER-additive table evolution |
 | Series query — `internal/series/` + `internal/trino/` | timeseries-ingest; plot-resolution (ms buckets + envelope) | Bucketed series over Iceberg run tables via Trino | `channelIds`/`from`/`to`/`buckets`; millisecond bucket width (1 ms floor); per-bucket min/avg/max envelope (`valuesMin`/`valuesMax`) with live queries bucket-counted at the plot's pixel width; `MaxChannels`; `InvalidError` pass-through |
-| React frontend — `redata-frontend/` | run-management, timeseries-ingest, plot-link, stream-hierarchy | Home / RunInfo / Explore; upload dialog; snapshot capture/replay; scoped channel tree + run selector | urql, same-origin `/query`; graphql-codegen types from the schema |
+| React frontend — `web/` | run-management, timeseries-ingest, plot-link, stream-hierarchy | Home / RunInfo / Explore; upload dialog; snapshot capture/replay; scoped channel tree + run selector | urql, same-origin `/query`; graphql-codegen types from the schema |
 | `redata` Python client — `clients/python/` | python-client; stream-hierarchy (D8) | Sync reference client: live-push sessions, file/DataFrame upload, `wait()`, GraphQL-hiding queries, stream stamping + `run_streams`/`streams()` | pip git-install; httpx + pyarrow core, pandas extra |
 | Deployment — `Dockerfile`, `docker-compose.yml`, `k8s/`, `skaffold.yaml`, `deploy/` | cross-cutting (infrastructure) | Image (non-root, UI baked in), compose dev stack, k8s/skaffold environment | `skaffold run` → port-forward :18090; Trino pinned to 484 |
 | Smoke scripts — `scripts/` | timeseries-ingest (also run-management) | Live-stack verification of the full pipeline | `smoke.py`, `smoke_timeseries.py` |
-| Docs site — `docs/site/` | cross-cutting (contract docs) | Published docs + the generated GraphQL schema page | Docusaurus; `yarn build` fails on broken links; `yarn sync-schema` |
+| Docs site — `docs-site/` | cross-cutting (contract docs) | Published docs + the generated GraphQL schema page | Docusaurus; `yarn build` fails on broken links; `yarn sync-schema` |
 
 ## Shared components
 
