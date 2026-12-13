@@ -1,0 +1,81 @@
+name: pages
+
+# Publishes the Docusaurus site (docs/site) as the GitHub Pages project site
+# at https://invalidopc0de.github.io/redata/. Deploys run on every push to
+# develop and on manual dispatch; pull requests never deploy, because a PR
+# branch is not the source of truth for the published site (and PRs from
+# forks would not carry Pages credentials anyway).
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+# One deployment at a time: a newer run waits for the in-flight one instead
+# of cancelling it mid-upload, which could leave a half-published site.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same toolchain as the Dockerfile's docs-build stage: node 22 with
+      # corepack-provided yarn 1, matching the committed yarn.lock.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install site dependencies
+        working-directory: docs/site
+        run: |
+          corepack enable
+          yarn install --frozen-lockfile
+
+      # PAGES_BASE_URL moves the site from its embedded /docs mount point to
+      # the /redata/ project-site path. The server-image build is untouched:
+      # the config only reads the env var when it is set.
+      - name: Build site
+        working-directory: docs/site
+        env:
+          PAGES_BASE_URL: /redata/
+        run: yarn build
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/site/build
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # deploy-pages fails hard when Pages is not enabled on the repo, so
+      # check first and skip cleanly instead — keeps the workflow usable on
+      # mirrors or forks where Pages has not been turned on.
+      - name: Check that Pages is enabled
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api repos/invalidopc0de/redata/pages > /dev/null; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+            echo '::notice::GitHub Pages is not enabled for this repository; skipping deploy'
+          fi
+
+      - name: Deploy to GitHub Pages
+        if: steps.guard.outputs.enabled == 'true'
+        id: deployment
+        uses: actions/deploy-pages@v4

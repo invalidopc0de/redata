@@ -11,4 +11,4 @@ line-length=100
 min-length=5
 
 [contrib-title-conventional-commits]
-types = fix,feat,chore,build,docs
+types = fix,feat,chore,build,docs,ci
