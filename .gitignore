@@ -203,6 +203,9 @@ dist
 # macOS
 .DS_Store
 
+# Editor-local settings (kept on each developer's disk, never committed)
+.vscode/
+
 # JetBrains IDE (whole directory; supersedes the per-file patterns above)
 .idea/
 

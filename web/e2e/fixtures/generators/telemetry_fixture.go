@@ -9,8 +9,8 @@
 // Values are deterministic (no RNG): smooth sine curves.
 //
 // Run from the redata-server module so the vendored parquet-go resolves:
-//   cd redata-server && go run ../redata-frontend/e2e/fixtures/generators/telemetry_fixture.go \
-//     ../redata-frontend/e2e/fixtures/telemetry-fixture.parquet
+//   cd redata-server && go run ../web/e2e/fixtures/generators/telemetry_fixture.go \
+//     ../web/e2e/fixtures/telemetry-fixture.parquet
 package main
 
 import (

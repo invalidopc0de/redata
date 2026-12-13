@@ -10,8 +10,8 @@
 
 COMPOSE    := docker compose -p redata
 SERVER_DIR := redata-server
-WEB_DIR    := redata-frontend
-DOCS_SITE  := docs/site
+WEB_DIR    := web
+DOCS_SITE  := docs-site
 SERVER_BIN := bin/redata-server
 DESIGN_KIT := $(HOME)/Projects/marktronics-design/sync.ts
 

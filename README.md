@@ -194,8 +194,8 @@ surfaces:
 
 - **Docker** — the Compose stack runs everything re:Data needs.
 - **Go 1.27+** — the server module (`redata-server/`).
-- **bun 1.4+** — the frontend (`redata-frontend/`).
-- **Node.js 22+ and yarn 1.x** — only for the docs site (`docs/site/`); the
+- **bun 1.4+** — the frontend (`web/`).
+- **Node.js 22+ and yarn 1.x** — only for the docs site (`docs-site/`); the
   Docker image build supplies the matching yarn via corepack.
 
 ### Installation
@@ -303,15 +303,15 @@ production setup.
 
 The user guide walks from an empty stack to a plotted run:
 
-- [Getting started](docs/site/docs/guide/getting-started.md) — bring up the
+- [Getting started](docs-site/docs/guide/getting-started.md) — bring up the
   stack, create a run, ingest timeseries, and plot it.
-- [Managing runs](docs/site/docs/guide/managing-runs.md) — run properties
+- [Managing runs](docs-site/docs/guide/managing-runs.md) — run properties
   and lifecycle.
-- [Ingesting timeseries](docs/site/docs/guide/ingesting-timeseries.md) —
+- [Ingesting timeseries](docs-site/docs/guide/ingesting-timeseries.md) —
   the three upload paths and the job pipeline.
-- [Exploring & plotting](docs/site/docs/guide/exploring-and-plotting.md) —
+- [Exploring & plotting](docs-site/docs/guide/exploring-and-plotting.md) —
   the row stack, zoom, and snapshots.
-- [The Python client](docs/site/docs/guide/python-client.md) — live push,
+- [The Python client](docs-site/docs/guide/python-client.md) — live push,
   file/DataFrame upload, and the query API.
 
 Scripted ingest and queries look like this (full API reference in
@@ -360,10 +360,10 @@ of a flight.
 <!-- Documentation -->
 ## Documentation
 
-The user-facing docs live in `docs/site` as a Docusaurus site and are
+The user-facing docs live in `docs-site` as a Docusaurus site and are
 treated as a **contract**: they describe only features that exist and are
 verified to work, each with its verification status. See the
-[docs policy](docs/site/docs/docs-policy.md) for the rules. Engineering docs
+[docs policy](docs-site/docs/docs-policy.md) for the rules. Engineering docs
 (requirements, user stories, test plan, design proposals) live alongside in
 `docs/`.
 
@@ -378,7 +378,7 @@ make docs-serve    # http://localhost:3013
 
 Keeping it honest: any change to behavior updates the docs in the same
 branch. After changing the GraphQL schema, regenerate the frontend types
-with `bun run codegen` in `redata-frontend/`; the docs site syncs the
+with `bun run codegen` in `web/`; the docs site syncs the
 schema automatically (`sync-schema` runs on its install, serve, and build).
 
 
@@ -476,7 +476,7 @@ re:Data is a single-maintainer project — there is no contributor pipeline
 yet. The [AGENTS.md](AGENTS.md) documents how development actually runs:
 the agent-assisted workflow, the design kit
 (`~/Projects/marktronics-design`, private), and the merge gates. Kit-managed
-frontend files (`redata-frontend/src/components/ui|shell/` and friends) are
+frontend files (`web/src/components/ui|shell/` and friends) are
 synced from the design kit and never hand-edited — `make design-check`
 verifies before a merge.
 

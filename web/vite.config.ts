@@ -23,7 +23,7 @@ export default defineConfig({
       '/api': process.env.REDATA_DEV_PROXY ?? 'http://localhost:8080',
       // The docs app ships with the server (REDATA_DOCS_DIR) and is
       // served same-origin at /docs; without a docs-enabled dev server
-      // the link falls through to the SPA (see docs/site/docs/development.md).
+      // the link falls through to the SPA (see docs-site/docs/development.md).
       '/docs': process.env.REDATA_DEV_PROXY ?? 'http://localhost:8080',
       // The auth routes (login handoff, callback, logout) are the server's;
       // the wall redirects browsers through them, so dev needs them proxied

@@ -3,7 +3,7 @@ import { AUTH_STATE } from './e2e/helpers';
 
 // E2E tests drive a *running* reData instance — the Go server serves the UI
 // and the API together, so one process is all that's needed. Start one
-// first (see docs/site/docs/development.md), then:
+// first (see docs-site/docs/development.md), then:
 //
 //   REDATA_E2E_BASE_URL=http://localhost:18090 bun run test:e2e
 //

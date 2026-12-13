@@ -5,14 +5,13 @@
 
 # Frontend: rebuilt inside the image; keep big/local dirs out of context
 **/node_modules
-redata-frontend/dist
+web/dist
 
-# Docs site: the in-image build (docs-build stage) needs docs/site's
+# Docs site: the in-image build (docs-build stage) needs docs-site's
 # source; engineering docs and the local build output stay out of context.
 docs/*
-!docs/site
-docs/site/build
-docs/site/.docusaurus
+docs-site/build
+docs-site/.docusaurus
 
 # Former Rust build artifacts (server moved to Go)
 target

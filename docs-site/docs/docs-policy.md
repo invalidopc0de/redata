@@ -19,9 +19,9 @@ These docs are a **contract of features that already work**. The rules:
    change is incomplete work.
 4. **Generated artifacts stay in sync.**
    - Changing `redata-server/graph/schemas/schema.graphqls` → run
-     `yarn sync-schema` in `docs/site/` (the raw-schema page is generated from
+     `yarn sync-schema` in `docs-site/` (the raw-schema page is generated from
      the schema; it also regenerates automatically on `yarn start`/`yarn
-     build`) **and** `yarn codegen` in `redata-frontend/`. Commit both
+     build`) **and** `yarn codegen` in `web/`. Commit both
      generated outputs.
 5. **Broken links fail the build** (`onBrokenLinks: throw`). Docs that
    don't build don't ship.

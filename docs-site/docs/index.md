@@ -42,7 +42,7 @@ Verification evidence lives in the repo: `go test ./...` from `redata-server/`
 (unit; integration tests activate with `REDATA_TEST_POSTGRES_URL`);
 `npx vitest run`, `npx tsc -b --force`, `npx eslint src`, and
 `REDATA_E2E_BASE_URL=… bun run test:e2e` (dev and production paths) from
-`redata-frontend/`; `pytest` + pyflakes from `clients/python/` (integration
+`web/`; `pytest` + pyflakes from `clients/python/` (integration
 activates with `REDATA_TEST_SERVER_URL`). The authoritative test plan —
 traceability matrix — is `docs/test-plan.md`; design proposals, frozen PDR/CDR
 records, and code-review registers live under `docs/design/`.
